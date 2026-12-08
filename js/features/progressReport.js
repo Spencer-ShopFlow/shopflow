@@ -7,9 +7,14 @@
 //    replay of the ratings the marks use) and the trend, oldest rating first, with dates.
 //  - The two category marks: masteryEngine.recomputeAll(classId), the call the Progressbook export
 //    makes, and that export's own mark() rounding, so the printout and the CSVs can't disagree.
+//  - i410: under each rated skill, "Now (Level): ..." and "Next (Level): ..." with the program-wide
+//    descriptions of the approved Skills List Draft 3 (js/data/skillLevelAnchors.js), matched by the
+//    skill's stored name, capitals ignored. At Advanced, no Next line. A skill whose name isn't in the
+//    module (an old, merged or retired name) shows its level and trend only, never a blank "Now:".
 //  - The three lowest rated skills (lowest engine score first; ties by skill name A-Z, then skill id),
-//    each with what the next level needs: that level's descriptor for the skill, found by skill id in
-//    an assignment's skillsAssessed (this class's newest assignment first). No descriptor: a fixed line.
+//    each with what the next level needs: the next level's description from skillLevelAnchors when the
+//    skill's name is there (i410); otherwise, as before i410, that level's descriptor for the skill found
+//    by skill id in an assignment's skillsAssessed (this class's newest assignment first), else a fixed line.
 // ============================================
 
 const progressReport = {
@@ -53,6 +58,18 @@ const progressReport = {
         return '';
     },
 
+    // i410: the Now / Next lines for a skill at `level`, from skillLevelAnchors by the skill's stored name.
+    // { now, next, nextText }; now is '' when the name or level has no description (then no lines print).
+    anchorsFor: function(name, level) {
+        const none = { now: '', next: null, nextText: '' };
+        if (typeof skillLevelAnchors === 'undefined') return none;
+        const now = skillLevelAnchors.describe(name, level);
+        if (!now) return none;
+        const i = this.LEVELS.indexOf(level);
+        const next = i >= 0 && i < this.LEVELS.length - 1 ? this.LEVELS[i + 1] : null;
+        return { now, next: next, nextText: next ? skillLevelAnchors.describe(name, next) : '' };
+    },
+
     // Pure: the report for one student. d: { student, classId, className, skills, observations,
     // activities, result (the engine's compute() result for the class, or null when the class isn't
     // graded by skills), config, mode, today, comment }.
@@ -72,10 +89,12 @@ const progressReport = {
             const h = masteryEngine.scoreHistory(obsBy.get(S(sk.id)) || [], cfg, histMode);
             if (h.raw === null) continue;   // not rated
             const trend = h.steps.map(st => ({ rating: st.rating, date: this.shortDate(st.at) }));
+            const a = this.anchorsFor(sk.name || '', h.level);
             skills.push({
                 skillId: S(sk.id), name: sk.name || '', category: masteryEngine.isProfessional(sk, cfg) ? 'professional' : 'technical',
                 raw: h.raw, score: h.score, level: h.level, trend,
-                trendText: trend.map(t => t.date ? `${t.rating} (${t.date})` : t.rating).join(' → ')
+                trendText: trend.map(t => t.date ? `${t.rating} (${t.date})` : t.rating).join(' → '),
+                nowText: a.now, nextLevel: a.now && a.nextText ? a.next : null, nextText: a.now ? a.nextText : ''
             });
         }
         const byName = (a, b) => a.name.localeCompare(b.name) || a.skillId.localeCompare(b.skillId, undefined, { numeric: true });
@@ -92,9 +111,11 @@ const progressReport = {
         const lowest = skills.slice().sort((a, b) => a.raw - b.raw || byName(a, b)).slice(0, 3).map(s => {
             const i = this.LEVELS.indexOf(s.level);
             const next = i >= 0 && i < this.LEVELS.length - 1 ? this.LEVELS[i + 1] : null;
-            if (!next) return { skillId: s.skillId, name: s.name, level: s.level, next: null, text: this.TOP, fromDescriptor: false };
+            if (!next) return { skillId: s.skillId, name: s.name, level: s.level, next: null, text: this.TOP, fromDescriptor: false, fromAnchors: false };
+            const anchor = typeof skillLevelAnchors !== 'undefined' ? skillLevelAnchors.describe(s.name, next) : '';
+            if (anchor) return { skillId: s.skillId, name: s.name, level: s.level, next, text: anchor, fromDescriptor: false, fromAnchors: true };
             const desc = this.descriptorFor(d.activities, s.skillId, next, d.classId);
-            return { skillId: s.skillId, name: s.name, level: s.level, next, text: desc || this.FALLBACK, fromDescriptor: !!desc };
+            return { skillId: s.skillId, name: s.name, level: s.level, next, text: desc || this.FALLBACK, fromDescriptor: !!desc, fromAnchors: false };
         });
 
         return {
@@ -114,10 +135,14 @@ const progressReport = {
         const E = escapeHtml;
         const date = r.today ? this.shortDate(r.today) + ', ' + String(r.today).slice(0, 4) : '';
         const markCell = m => (m.mark ? E(m.mark) : '—');
-        const skillRows = list => list.map(s => `<tr class="progress-report__skill" data-skill-id="${E(s.skillId)}">
-                <td>${E(s.name)}</td><td class="progress-report__level">${E(s.level)}</td><td class="progress-report__trend">${E(s.trendText)}</td></tr>`).join('');
+        // i410: one <tbody> per skill (its row, then its Now / Next lines) so a page break never splits it
+        const descRow = s => (s.nowText ? `<tr class="progress-report__desc-row"><td colspan="3" class="progress-report__desc">
+                <div class="progress-report__now">Now (${E(s.level)}): ${E(s.nowText)}</div>${s.nextLevel && s.nextText
+                    ? `<div class="progress-report__next-level">Next (${E(s.nextLevel)}): ${E(s.nextText)}</div>` : ''}</td></tr>` : '');
+        const skillRows = list => list.map(s => `<tbody class="progress-report__block${s.nowText ? ' progress-report__block--desc' : ''}"><tr class="progress-report__skill" data-skill-id="${E(s.skillId)}">
+                <td>${E(s.name)}</td><td class="progress-report__level">${E(s.level)}</td><td class="progress-report__trend">${E(s.trendText)}</td></tr>${descRow(s)}</tbody>`).join('');
         const section = (title, list) => `<h3 class="progress-report__h3">${E(title)}</h3>${list.length
-            ? `<table class="progress-report__table"><thead><tr><th>Skill</th><th>Current level</th><th>Ratings so far (oldest first)</th></tr></thead><tbody>${skillRows(list)}</tbody></table>`
+            ? `<table class="progress-report__table"><thead><tr><th>Skill</th><th>Current level</th><th>Ratings so far (oldest first)</th></tr></thead>${skillRows(list)}</table>`
             : '<p class="progress-report__none">No skills rated yet.</p>'}`;
         return `<header class="progress-report__head">
                 <h2 class="progress-report__name">${E(r.name)}</h2>

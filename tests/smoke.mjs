@@ -7632,7 +7632,7 @@ const tests = [
         }
     },
     {
-        name: 'i334: progress report: each rated skill with its level and dated trend oldest first; marks equal the Progressbook export; three lowest (ties by name); next-level descriptor or fallback; comment shown, not stored; nothing written',
+        name: 'i334: progress report: each rated skill with its level and dated trend oldest first; marks equal the Progressbook export; three lowest (ties by name); next steps never read contract teacher-only descriptors (i410 amendment); comment shown, not stored; nothing written',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
             const ids = await i334Seed(page);
@@ -7686,9 +7686,13 @@ const tests = [
             // Technical: 50, 50, 100 (85 then up 0.65 -> 94.75), 79.75 -> mean 68.625 -> 68.63; Professional: 85, 70 -> 77.5
             assert(r.tech === '68.63' && r.prof === '77.5', 'expected 68.63 / 77.5, got ' + r.tech + ' / ' + r.prof);
             assert(r.next.length === 3, 'next steps: ' + r.next.length);
-            assert(r.next[0] === 'Fake Alpha <i>x</i> (now Beginning), to reach Developing: Fake: measures twice with a ruler.', 'lowest 1: ' + r.next[0]);
-            assert(r.next[1] === 'Fake Beta (now Beginning), to reach Developing: ' + await page.evaluate(() => progressReport.FALLBACK), 'lowest 2 (tie, by name, fallback): ' + r.next[1]);
-            assert(r.next[2] === 'Fake Prof Low (now Developing), to reach Proficient: Fake: this class says on time, every time.', 'lowest 3 (this class descriptor first): ' + r.next[2]);
+            // i410 amendment (META, Dec 8): the seed's contract levelDescriptors are teacher-only and never print;
+            // these fake names aren't Draft 3 skills, so each next step is the fixed sentence
+            const FALLBACK = await page.evaluate(() => progressReport.FALLBACK);
+            assert(r.next[0] === 'Fake Alpha <i>x</i> (now Beginning), to reach Developing: ' + FALLBACK, 'lowest 1: ' + r.next[0]);
+            assert(r.next[1] === 'Fake Beta (now Beginning), to reach Developing: ' + FALLBACK, 'lowest 2 (tie, by name, fallback): ' + r.next[1]);
+            assert(r.next[2] === 'Fake Prof Low (now Developing), to reach Proficient: ' + FALLBACK, 'lowest 3: ' + r.next[2]);
+            assert(!/Fake: (measures twice|this class says|the other class says|not the next level)/.test(await page.evaluate(() => document.getElementById('progress-report-sheet').textContent)), 'a contract descriptor printed');
             assert(r.commentHidden, 'an empty comment should not print');
 
             // The comment: shown on the sheet, one line
@@ -8299,6 +8303,37 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    {
+        name: "i410 amendment: a contract's teacher-only level descriptors for a skill not in the Draft 3 list never print; Next steps shows the fixed sentence",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            await page.evaluate(async ({ classId, activityId, s }) => {
+                const now = new Date().toISOString();
+                const sk = await db.skills.add({ name: 'Fake Contract-Only Skill', category: 'Design', createdAt: now });
+                // Teacher-only descriptors at every level, keys in odd capitals, as a contract import stores them
+                await db.activities.update(activityId, { endDate: formatDateString(new Date(Date.now() - 86400000)), skillsAssessed: [
+                    { skillId: sk, skillName: 'Fake Contract-Only Skill', levels: { beginning: 'FAKE-TEACHER-ONLY-B', DEVELOPING: 'FAKE-TEACHER-ONLY-D', Proficient: 'FAKE-TEACHER-ONLY-P', Advanced: 'FAKE-TEACHER-ONLY-A' } }
+                ] });
+                await db.skillObservations.add({ studentId: s[0], skillId: sk, activityId, checkpointId: null, rating: 'Developing', evidenceType: 'checkpoint_conversation', createdAt: new Date(Date.UTC(2026, 10, 3, 16)).toISOString(), updatedAt: now });
+                await setClassMasteryMode(classId, 'weighted-average');
+            }, { classId: ids.classId, activityId: ids.activityId, s: ids.studentIds });
+            await page.evaluate(id => viewStudent(id), ids.studentIds[0]);
+            await page.waitForSelector('#student-print-progress');
+            await page.click('#student-print-progress');
+            await page.waitForSelector('#progress-report-sheet .progress-report__head');
+            await page.emulateMedia({ media: 'print' });
+            const r = await page.evaluate(() => ({ text: document.getElementById('progress-report-sheet').textContent,
+                next: [...document.querySelectorAll('.progress-report__next-item')].map(li => li.textContent.trim()), fallback: progressReport.FALLBACK,
+                descRows: document.querySelectorAll('#progress-report-sheet .progress-report__desc-row').length }));
+            await page.emulateMedia({ media: 'screen' });
+            assert(!/FAKE-TEACHER-ONLY/.test(r.text), 'a teacher-only descriptor printed: ' + r.next.join(' | '));
+            assert(r.next.length === 1 && r.next[0] === 'Fake Contract-Only Skill (now Developing), to reach Proficient: ' + r.fallback, 'next steps: ' + JSON.stringify(r.next));
+            assert(r.descRows === 0, 'an unknown name got Now / Next lines');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 
@@ -8425,7 +8460,8 @@ async function q10Seed(page) {
 }
 
 // i334: a fake class with six rated skills for Ada (two tie at Beginning), level descriptors in two
-// classes' assignments, and a retired skill, a removed rating and Liam's ratings that must not show.
+// classes' assignments (teacher-only: since the i410 amendment they must never print), and a retired
+// skill, a removed rating and Liam's ratings that must not show.
 async function i334Seed(page) {
     const ids = await seedFakeData(page);
     await page.evaluate(async ({ classId, activityId, s }) => {

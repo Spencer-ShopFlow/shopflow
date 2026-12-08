@@ -13,8 +13,8 @@
 //    module (an old, merged or retired name) shows its level and trend only, never a blank "Now:".
 //  - The three lowest rated skills (lowest engine score first; ties by skill name A-Z, then skill id),
 //    each with what the next level needs: the next level's description from skillLevelAnchors when the
-//    skill's name is there (i410); otherwise, as before i410, that level's descriptor for the skill found
-//    by skill id in an assignment's skillsAssessed (this class's newest assignment first), else a fixed line.
+//    skill's name is there (i410), else a fixed line. The contracts' own levelDescriptors
+//    (activities[].skillsAssessed[].levels) are teacher-only and are never read here (META, Dec 8).
 // ============================================
 
 const progressReport = {
@@ -38,26 +38,6 @@ const progressReport = {
         return String(text == null ? '' : text).replace(/\s+/g, ' ').trim().slice(0, 200);
     },
 
-    // The descriptor for `level` on this skill: by skill id, in this class's assignments first,
-    // newest due date first (then highest id); '' when none has one.
-    descriptorFor: function(activities, skillId, level, classId) {
-        const S = x => String(x);
-        const want = String(level).toLowerCase();
-        const list = (activities || []).filter(a => a && !a.deletedAt && Array.isArray(a.skillsAssessed)).slice().sort((a, b) =>
-            ((S(b.classId) === S(classId)) - (S(a.classId) === S(classId)))
-            || String(b.endDate || '').localeCompare(String(a.endDate || ''))
-            || S(b.id).localeCompare(S(a.id), undefined, { numeric: true }));
-        for (const a of list) {
-            for (const sa of a.skillsAssessed) {
-                if (!sa || sa.skillId == null || S(sa.skillId) !== S(skillId) || !sa.levels || typeof sa.levels !== 'object') continue;
-                const key = Object.keys(sa.levels).find(k => String(k).trim().toLowerCase() === want);
-                const text = key ? String(sa.levels[key] || '').trim() : '';
-                if (text) return text;
-            }
-        }
-        return '';
-    },
-
     // i410: the Now / Next lines for a skill at `level`, from skillLevelAnchors by the skill's stored name.
     // { now, next, nextText }; now is '' when the name or level has no description (then no lines print).
     anchorsFor: function(name, level) {
@@ -71,7 +51,7 @@ const progressReport = {
     },
 
     // Pure: the report for one student. d: { student, classId, className, skills, observations,
-    // activities, result (the engine's compute() result for the class, or null when the class isn't
+    // result (the engine's compute() result for the class, or null when the class isn't
     // graded by skills), config, mode, today, comment }.
     build: function(d) {
         const S = x => String(x);
@@ -111,11 +91,9 @@ const progressReport = {
         const lowest = skills.slice().sort((a, b) => a.raw - b.raw || byName(a, b)).slice(0, 3).map(s => {
             const i = this.LEVELS.indexOf(s.level);
             const next = i >= 0 && i < this.LEVELS.length - 1 ? this.LEVELS[i + 1] : null;
-            if (!next) return { skillId: s.skillId, name: s.name, level: s.level, next: null, text: this.TOP, fromDescriptor: false, fromAnchors: false };
+            if (!next) return { skillId: s.skillId, name: s.name, level: s.level, next: null, text: this.TOP, fromAnchors: false };
             const anchor = typeof skillLevelAnchors !== 'undefined' ? skillLevelAnchors.describe(s.name, next) : '';
-            if (anchor) return { skillId: s.skillId, name: s.name, level: s.level, next, text: anchor, fromDescriptor: false, fromAnchors: true };
-            const desc = this.descriptorFor(d.activities, s.skillId, next, d.classId);
-            return { skillId: s.skillId, name: s.name, level: s.level, next, text: desc || this.FALLBACK, fromDescriptor: !!desc, fromAnchors: false };
+            return { skillId: s.skillId, name: s.name, level: s.level, next, text: anchor || this.FALLBACK, fromAnchors: !!anchor };
         });
 
         return {
@@ -185,11 +163,11 @@ const progressReport = {
         const cls = classId != null ? await db.classes.get(classId) : null;
         const mode = classId != null ? await getClassMasteryMode(classId) : 'off';
         const result = classId != null && isSkillsGradedMode(mode) ? await masteryEngine.recomputeAll(classId) : null;
-        const [skills, observations, activities, config] = await Promise.all([
-            db.skills.toArray(), db.skillObservations.toArray(), db.activities.toArray(),
+        const [skills, observations, config] = await Promise.all([
+            db.skills.toArray(), db.skillObservations.toArray(),
             classId != null ? masteryEngine.configFor(classId) : masteryEngine.mergeConfig(null)
         ]);
-        return this.build({ student, classId, className: cls ? cls.name : '', skills, observations, activities, result, config, mode, today: getTodayString(), comment });
+        return this.build({ student, classId, className: cls ? cls.name : '', skills, observations, result, config, mode, today: getTodayString(), comment });
     },
 
     // ── The screen (inside #app, so the PIN lock hides it with the rest of the app) ──

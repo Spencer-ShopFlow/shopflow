@@ -49,6 +49,7 @@ const LOCAL_FILES = [
     './js/features/progressbookExport.js',
     './js/data/skillLevelAnchors.js',
     './js/features/progressReport.js',
+    './js/features/contractReport.js',
     './js/features/pinLock.js',
     './js/features/releaseCheck.js',
     './js/features/exportManager.js',

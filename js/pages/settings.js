@@ -3019,6 +3019,24 @@ pages.settings = {
     // Level-description keys a guide may use, in any capitals (i176), and the name each is stored under
     CONTRACT_LEVELS: { beginning: 'Beginning', developing: 'Developing', proficient: 'Proficient', advanced: 'Advanced' },
 
+    // One skill's levelDescriptors → { Beginning, Developing, Proficient, Advanced } (i176): keys in any
+    // capitals, trimmed; an unknown key is warned about and left out; a level given twice keeps the last,
+    // with a warning. `label` starts each warning. Used for skillsAssessed and for a checkpoint's
+    // skillLevelDescriptors (i422), so both follow the same rules.
+    contractLevelLines: function(levelDescriptors, label, warnings) {
+        const levels = {};
+        for (const [key, text] of Object.entries(levelDescriptors || {})) {
+            const level = this.CONTRACT_LEVELS[String(key).trim().toLowerCase()];
+            if (!level) {
+                warnings.push(`${label}: the level description "${key}" isn't Beginning, Developing, Proficient or Advanced, so it wasn't imported.`);
+                continue;
+            }
+            if (levels[level] !== undefined) warnings.push(`${label}: the ${level} description is given twice; the last one is kept.`);
+            if (text) levels[level] = text;
+        }
+        return levels;
+    },
+
     // i174: the assignment field → the guide key it comes from. On an update, a field whose key is
     // absent from the guide keeps its stored value; a present key (even empty) is written.
     // (name, status and instructionSteps have their own rules in importContractGuide.)
@@ -3079,6 +3097,16 @@ pages.settings = {
                 if (present(cp, 'title') && !isText(cp.title)) problems.push(`${where}"title" must be text (it's ${kind(cp.title)}).`);
                 textList(cp, 'skillsAssessable', where);
                 textList(cp, 'certificationDemos', where);
+                // i422: the checkpoint's own level lines per skill
+                if (present(cp, 'skillLevelDescriptors')) {
+                    if (!Array.isArray(cp.skillLevelDescriptors)) problems.push(`${where}"skillLevelDescriptors" must be a list (it's ${kind(cp.skillLevelDescriptors)}).`);
+                    else cp.skillLevelDescriptors.forEach((e, j) => {
+                        const at = `${where}"skillLevelDescriptors" item ${j + 1}${isObj(e) && isText(e.skillName) ? ` ("${e.skillName}")` : ''}: `;
+                        if (!isObj(e)) { problems.push(`${at}must be an object (it's ${kind(e)}).`); return; }
+                        if (!isText(e.skillName) || !e.skillName.trim()) problems.push(`${at}"skillName" must be text (it's ${kind(e.skillName)}).`);
+                        if (!isObj(e.levelDescriptors)) problems.push(`${at}"levelDescriptors" must be an object (it's ${kind(e.levelDescriptors)}).`);
+                    });
+                }
                 if (present(cp, 'questions')) {
                     if (!Array.isArray(cp.questions)) problems.push(`${where}"questions" must be a list (it's ${kind(cp.questions)}).`);
                     else cp.questions.forEach((q, j) => { if (!isObj(q)) problems.push(`${where}"questions" item ${j + 1} must be an object (it's ${kind(q)}).`); });
@@ -3260,16 +3288,7 @@ pages.settings = {
                         resolvedSkillIds.push(match.id);
                         // levelDescriptors keys in any capitals (i176), stored under the names the grading
                         // tab and checkpoint page read: Beginning, Developing, Proficient, Advanced
-                        const levels = {};
-                        for (const [key, text] of Object.entries(sa.levelDescriptors || {})) {
-                            const level = this.CONTRACT_LEVELS[String(key).trim().toLowerCase()];
-                            if (!level) {
-                                warnings.push(`Skill "${sa.skillName}": the level description "${key}" isn't Beginning, Developing, Proficient or Advanced, so it wasn't imported.`);
-                                continue;
-                            }
-                            if (levels[level] !== undefined) warnings.push(`Skill "${sa.skillName}": the ${level} description is given twice; the last one is kept.`);
-                            if (text) levels[level] = text;
-                        }
+                        const levels = this.contractLevelLines(sa.levelDescriptors, `Skill "${sa.skillName}"`, warnings);
                         resolvedSkillsAssessed.push({
                             skillName: sa.skillName,
                             skillId: match.id,
@@ -3326,6 +3345,74 @@ pages.settings = {
                     } else {
                         warnings.push(`WebXam standard not found: "${code}"`);
                     }
+                }
+            }
+
+            // ── Step 4b (i422): each checkpoint's own level lines per skill (teacher-only) ──
+            // skillLevelDescriptors [{ skillName, levelDescriptors }] → skillLevels [{ skillId, skillName, levels }],
+            // names matched as skillsAssessed's are (visible skills, capitals ignored). Levels are stored in
+            // B, D, P, A order; an entry with no line is left out. A checkpoint without the key gets [] on
+            // import: the guide is the source (the confirm below asks before lines are removed).
+            const resolvedCpSkillLevels = (Array.isArray(guide.checkpoints) ? guide.checkpoints : []).map(cp => {
+                const where = `Checkpoint "${cp.title}"`;
+                const list = [];
+                for (const entry of cp.skillLevelDescriptors || []) {
+                    const match = skillNameMap.get(entry.skillName.toLowerCase());
+                    if (!match) {
+                        const w = skillMissingWarning(entry.skillName, where);
+                        warnings.push(w.endsWith('(not linked)') ? w.replace(/\(not linked\)$/, '(its level lines were not imported)') : `${w} (its level lines were not imported)`);
+                        continue;
+                    }
+                    const given = this.contractLevelLines(entry.levelDescriptors, `${where}, skill "${entry.skillName}"`, warnings);
+                    const levels = {};
+                    for (const level of LEVEL_LINE_ORDER) if (given[level] !== undefined) levels[level] = given[level];
+                    const stored = { skillId: match.id, skillName: entry.skillName, levels };
+                    const prior = list.findIndex(e => e.skillId === match.id);
+                    if (prior !== -1) {
+                        warnings.push(`${where}: level lines for "${entry.skillName}" are given twice; the last ones are kept.`);
+                        list[prior] = stored;
+                    } else list.push(stored);
+                }
+                const kept = list.filter(e => hasLevelLines(e.levels));
+                // Her point 1: lines for a skill this checkpoint doesn't rate are kept, never dropped silently.
+                // "Rates" = its resolved skillsAssessable, exactly the skills Mark Checkpoints lists.
+                const rated = new Set((cp.skillsAssessable || []).map(n => skillNameMap.get(String(n).toLowerCase())).filter(Boolean).map(s => s.id));
+                for (const e of kept) {
+                    if (!rated.has(e.skillId)) warnings.push(`${where}: level lines for "${e.skillName}" are saved, but this checkpoint doesn't rate that skill, so they won't show until "${e.skillName}" is added to its skillsAssessable.`);
+                }
+                return kept;
+            });
+
+            // Her point 3: a re-import that would remove a checkpoint's level lines asks first. Each stored
+            // checkpoint is compared with what the guide stores in the same place; changed text isn't a
+            // removal. Checkpoints dropped from the end are i313's (above). A new assignment never asks.
+            let removedLinesNote = null;
+            if (Array.isArray(guide.checkpoints)) {
+                const target = excludeDeleted(await db.activities.toArray()).find(a =>
+                    typeof a.contractCode === 'string' && a.contractCode.toLowerCase() === guide.contractCode.toLowerCase());
+                const storedCps = target ? (await db.checkpoints.where('activityId').equals(target.id).toArray())
+                    .sort((a, b) => (a.number || 0) - (b.number || 0)) : [];
+                const losing = [];
+                storedCps.forEach((old, i) => {
+                    if (i >= guide.checkpoints.length) return;
+                    const next = resolvedCpSkillLevels[i];
+                    const loses = (Array.isArray(old.skillLevels) ? old.skillLevels : []).some(e => e && hasLevelLines(e.levels)
+                        && !next.some(n => n.skillId === e.skillId && hasLevelLines(n.levels)));
+                    if (loses) losing.push(old.number || i + 1);
+                });
+                if (losing.length) {
+                    const nums = losing.length > 10 ? `${losing.slice(0, 10).join(', ')} and ${losing.length - 10} more` : losing.join(', ');
+                    const which = `${losing.length} checkpoint${losing.length === 1 ? '' : 's'} (${nums})`;
+                    if (!confirm(`Re-importing ${guide.contractCode} will remove checkpoint level lines from ${which}, because the guide doesn't include them. Import anyway?`)) {
+                        if (warningsBox) {
+                            warningsBox.innerHTML = `<div class="import-contract-cancelled" style="padding: var(--space-sm) var(--space-base); border: 1px solid var(--color-border); border-radius: var(--radius-md);">
+                                <strong>Nothing was imported.</strong> ${escapeHtml(guide.contractCode)} keeps its checkpoint level lines on ${escapeHtml(which)}.
+                            </div>`;
+                        }
+                        ui.showToast(`Nothing was imported. ${guide.contractCode} keeps its checkpoint level lines.`, 'info', 8000);
+                        return;
+                    }
+                    removedLinesNote = `checkpoint level lines removed from ${which}, because the guide doesn't include them`;
                 }
             }
 
@@ -3499,6 +3586,8 @@ pages.settings = {
                             // a renamed checkpoint from a different one in the same place
                             guideCheckpointId: (cp.id === 0 || cp.id) ? String(cp.id) : null,
                             skillsAssessable: resolvedAssessable,
+                            // i422: this checkpoint's own level lines per skill (teacher-only; not indexed)
+                            skillLevels: resolvedCpSkillLevels[i] || [],
                             certificationDemos: resolvedCertDemos,
                             questions: (cp.questions || []).map(q => ({
                                 question: q.question || '',
@@ -3589,6 +3678,7 @@ pages.settings = {
                 warnings.push(`Checkpoint${planFill.unmatched.length === 1 ? '' : 's'} ${planFill.unmatched.join(', ')}: the day plan has no "checkpoint" step for ${planFill.unmatched.length === 1 ? 'it' : 'them'} (the n-th checkpoint step is checkpoint n's), so the target date was left blank.`);
             }
             if (planFill.noStart) parts.push('target dates not filled: set the start date, then import again to fill them from the day plan');
+            if (removedLinesNote) parts.push(removedLinesNote);
 
             // Clear the textarea
             const textarea = document.getElementById('import-contract-json');

@@ -482,11 +482,15 @@ pages.checkpoint = {
                             this._loadedSkillRatings[`${student.id}-${skill.id}`] = existingObs.rating;
                         }
 
-                        // Look up level descriptors from activity.skillsAssessed
+                        // i422: this checkpoint's own level lines for the skill, when it has any (only those:
+                        // a missing level isn't filled in from the contract's lines); otherwise the contract's
+                        // general lines from activity.skillsAssessed, as before
                         const skillAssessedInfo = (this.selectedActivity.skillsAssessed || []).find(
                             sa => sa.skillId === skill.id
                         );
-                        const hasRubric = skillAssessedInfo && skillAssessedInfo.levels && Object.keys(skillAssessedInfo.levels).length > 0;
+                        const rubricLevels = checkpointLevelLines(checkpoint, skill.id)
+                            || (skillAssessedInfo && skillAssessedInfo.levels) || null;
+                        const hasRubric = !!rubricLevels && Object.keys(rubricLevels).length > 0;
                         const rubricId = `rubric-${student.id}-${skill.id}`;
 
                         skillsHtml += `
@@ -511,7 +515,7 @@ pages.checkpoint = {
                                 ${hasRubric ? `
                                 <div class="checkpoint__rubric" id="${rubricId}">
                                     ${['Beginning', 'Developing', 'Proficient', 'Advanced'].map(level => {
-                                        const desc = skillAssessedInfo.levels[level];
+                                        const desc = rubricLevels[level];
                                         if (!desc) return '';
                                         const abbr = level.charAt(0);
                                         const color = this._getLevelColor(level);

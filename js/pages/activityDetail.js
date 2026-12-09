@@ -1122,8 +1122,23 @@ pages.activityDetail = {
                             <div>${ratingBadge}</div>
                         </div>`;
 
-                    // Level descriptors (collapsible)
-                    if (descriptorEntry && descriptorEntry.levels) {
+                    // Level descriptors (collapsible). i422: the contract's general lines, as before; only when
+                    // the skill has none, the checkpoints' own lines for it, grouped by checkpoint in order.
+                    const cpLineGroups = (descriptorEntry && hasLevelLines(descriptorEntry.levels)) ? []
+                        : (checkpoints || []).map(cp => ({ cp, levels: checkpointLevelLines(cp, skill.id) })).filter(g => g.levels);
+                    if (cpLineGroups.length > 0) {
+                        html += `<details class="mastery-obs-cp-lines" style="margin-bottom: var(--space-xs);">
+                            <summary style="cursor: pointer; font-size: 11px; color: var(--color-text-tertiary); user-select: none;">📖 Level Descriptors</summary>
+                            <div style="font-size: 11px; color: var(--color-text-secondary); padding: var(--space-xs); background: var(--color-background-secondary); border-radius: var(--radius-sm); margin-top: 4px;">
+                                ${cpLineGroups.map(({ cp, levels }) => `<div class="mastery-obs-cp-group" style="margin-bottom: 6px;">
+                                    <div style="font-weight: 600; margin-bottom: 2px;">Checkpoint ${escapeHtml(String(cp.number != null ? cp.number : ''))}: ${escapeHtml(cp.title || '')}</div>
+                                    ${LEVEL_LINE_ORDER.filter(lvl => levels[lvl] != null && String(levels[lvl]).trim() !== '').map(lvl =>
+                                        `<div style="margin-bottom: 4px;"><span style="font-weight: 600; color: ${levelColors[lvl] || 'inherit'};">${escapeHtml(lvl)}:</span> ${escapeHtml(levels[lvl])}</div>`
+                                    ).join('')}
+                                </div>`).join('')}
+                            </div>
+                        </details>`;
+                    } else if (descriptorEntry && descriptorEntry.levels) {
                         html += `<details style="margin-bottom: var(--space-xs);">
                             <summary style="cursor: pointer; font-size: 11px; color: var(--color-text-tertiary); user-select: none;">📖 Level Descriptors</summary>
                             <div style="font-size: 11px; color: var(--color-text-secondary); padding: var(--space-xs); background: var(--color-background-secondary); border-radius: var(--radius-sm); margin-top: 4px;">

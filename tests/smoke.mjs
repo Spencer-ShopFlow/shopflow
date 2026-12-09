@@ -8803,7 +8803,267 @@ const tests = [
             for (const X of [A, B, C]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
             await A.context.close(); await B.context.close(); await C.context.close();
         }
-    }
+    },
+    {
+        name: 'i411: deliverable marks: save and reload; team copy sets status only and asks before overwriting (Cancel writes nothing); no deliverables shows the Full Edit line; the submission row is untouched',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i411Seed(page);
+            const [ada, liam, maya] = ids.studentIds;
+            await i411OpenGrading(page, ids.activityId);
+            const D = ['Fake sketch with three views', 'Fake prototype photo', 'Fake one-page reflection'];
+            const heads = await page.evaluate(() => [...document.querySelectorAll('#activity-deliverables tr[data-d-index] td.deliv-table__d')].map(td => td.textContent.trim()));
+            assert(JSON.stringify([...new Set(heads)]) === JSON.stringify(D), 'deliverables shown: ' + JSON.stringify(heads));
+            // Ada: Missing with a comment on the first deliverable
+            await page.selectOption(`#activity-deliverables select.deliv-status[data-student-id="${ada}"][data-d-index="0"]`, 'missing');
+            await page.fill(`#activity-deliverables input.deliv-comment[data-student-id="${ada}"][data-d-index="0"]`, 'Fake: only two views');
+            await page.press(`#activity-deliverables input.deliv-comment[data-student-id="${ada}"][data-d-index="0"]`, 'Tab');
+            await page.waitForFunction(async ({ aid, a }) => { const m = await contractReport.load(aid); const x = m.get(String(a)) && m.get(String(a)).get('Fake sketch with three views'); return !!x && x.comment === 'Fake: only two views'; }, { aid: ids.activityId, a: ada });
+            const m1 = await page.evaluate(async aid => { const m = await contractReport.load(aid); return Object.fromEntries([...m].map(([s, x]) => [s, Object.fromEntries([...x].map(([d, v]) => [d, [v.status, v.comment]]))])); }, ids.activityId);
+            assert(JSON.stringify(m1[String(ada)]) === JSON.stringify({ [D[0]]: ['missing', 'Fake: only two views'] }), 'after marking: ' + JSON.stringify(m1));
+            // Reload: the mark is still there and the select shows it
+            await page.reload(); await waitForStartup(page);
+            await i411OpenGrading(page, ids.activityId);
+            // From here (the start-up's own submission rows are in), marking never touches a submission row
+            await page.waitForTimeout(500);
+            const subBefore = await page.evaluate(async aid => JSON.stringify(await db.submissions.where('activityId').equals(aid).toArray()), ids.activityId);
+            const shown = await page.evaluate(a => ({ st: document.querySelector(`#activity-deliverables select.deliv-status[data-student-id="${a}"][data-d-index="0"]`).value,
+                c: document.querySelector(`#activity-deliverables input.deliv-comment[data-student-id="${a}"][data-d-index="0"]`).value }), ada);
+            assert(shown.st === 'missing' && shown.c === 'Fake: only two views', 'after reload: ' + JSON.stringify(shown));
+            // Team copy (Test Team A = Ada and Liam): Ada already Missing, so it asks; Cancel writes nothing
+            await page.evaluate(() => { window.__asked = []; window.__answer = false; window.confirm = q => { window.__asked.push(q); return window.__answer; }; });
+            const dumpNotes = () => page.evaluate(async () => JSON.stringify(await db.notes.toArray()));
+            const n0 = await dumpNotes();
+            await page.selectOption('#activity-deliverables details[data-deliv-team] select.deliv-copy[data-d-index="0"]', 'complete');
+            await page.waitForFunction(() => window.__asked.length === 1);
+            await page.waitForTimeout(300);
+            const q1 = await page.evaluate(() => window.__asked[0]);
+            assert(q1 === '1 student on this team already has a different status for "Fake sketch with three views". Replace it with Complete?', 'question: ' + q1);
+            assert(await dumpNotes() === n0, 'Cancel changed the notes');
+            // OK: both get Complete; Ada's comment stays; no comment copied to Liam
+            await page.evaluate(() => { window.__answer = true; });
+            await page.selectOption('#activity-deliverables details[data-deliv-team] select.deliv-copy[data-d-index="0"]', 'complete');
+            await page.waitForFunction(() => window.__asked.length === 2);
+            await page.waitForFunction(async ({ aid, l }) => { const m = await contractReport.load(aid); const x = m.get(String(l)); return !!(x && x.get('Fake sketch with three views')); }, { aid: ids.activityId, l: liam });
+            await page.waitForTimeout(300);
+            const m2 = await page.evaluate(async aid => { const m = await contractReport.load(aid); return Object.fromEntries([...m].map(([s, x]) => [s, Object.fromEntries([...x].map(([d, v]) => [d, [v.status, v.comment]]))])); }, ids.activityId);
+            assert(JSON.stringify(m2[String(ada)]) === JSON.stringify({ [D[0]]: ['complete', 'Fake: only two views'] }) && JSON.stringify(m2[String(liam)]) === JSON.stringify({ [D[0]]: ['complete', ''] }) && !m2[String(maya)], 'after team copy: ' + JSON.stringify(m2));
+            // A copy where nobody differs asks nothing
+            await page.selectOption('#activity-deliverables details[data-deliv-team] select.deliv-copy[data-d-index="1"]', 'incomplete');
+            await page.waitForFunction(async aid => { const m = await contractReport.load(aid); return [...m.values()].filter(x => x.get('Fake prototype photo')).length === 2; }, ids.activityId);
+            assert(await page.evaluate(() => window.__asked.length) === 2, 'asked when nothing differed');
+            // Each mark is its own notes row; the submission rows are untouched
+            const rows = await page.evaluate(async () => (await db.notes.where('entityType').equals('deliverable-mark').toArray()).map(r => [r.deliverable, r.status]));
+            assert(rows.length === 4, 'mark rows: ' + JSON.stringify(rows));
+            assert(await page.evaluate(async aid => JSON.stringify(await db.submissions.where('activityId').equals(aid).toArray()), ids.activityId) === subBefore, 'submissions changed: ' + subBefore + ' → ' + await page.evaluate(async aid => JSON.stringify(await db.submissions.where('activityId').equals(aid).toArray()), ids.activityId));
+            // No deliverables: the one line
+            await page.evaluate(async aid => { await db.activities.update(aid, { contractBrief: { clientName: 'Fake client', deliverables: [] } }); }, ids.activityId);
+            await i411OpenGrading(page, ids.activityId);
+            const empty = await page.evaluate(() => (document.getElementById('deliv-empty') || {}).textContent);
+            assert(empty === 'This assignment lists no deliverables. Add them in Full Edit, Contract Brief.', 'empty line: ' + empty);
+            // A non-contract assignment shows no panel
+            await page.evaluate(async aid => { await db.activities.update(aid, { contractBrief: null, contractCode: '' }); }, ids.activityId);
+            await i411OpenGrading(page, ids.activityId, false);
+            assert(await page.evaluate(() => document.getElementById('activity-deliverables').classList.contains('hidden')), 'panel shown on a non-contract assignment');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i411: deliverable marks sync (uid mode): each device marks a different student and both marks are kept; the same mark, newer wins on both; a student made after the cutover keeps their mark on the other device',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers;
+            const stub = new WebhookStub();
+            const A = await openApp(browser, base, { stub });
+            const ids = await i411Seed(A.page);
+            const [ada, liam] = ids.studentIds;
+            await T.cutover(A.page);
+            const B = await openApp(browser, base, { stub });
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // Offset ids: B makes a student of its own first, then A makes one; A's lands on a different id on B
+            const yul = await B.page.evaluate(async () => db.students.add({ firstName: 'Yul', lastName: 'Fakeb', classId: 1, status: 'active' }));
+            const zed = await A.page.evaluate(async () => db.students.add({ firstName: 'Zed', lastName: 'Fakea', classId: 1, status: 'active' }));
+            assert(String(yul) === String(zed), 'setup: expected the same raw id on both devices, got ' + yul + ' / ' + zed);
+            const D0 = 'Fake sketch with three views';
+            const mark = (P, sid, st, c) => P.page.evaluate(({ aid, sid, d, st, c }) => contractReport.setMark(aid, sid, d, { status: st, comment: c }), { aid: ids.activityId, sid, d: D0, st, c });
+            await mark(A, ada, 'missing', 'Fake A');
+            await mark(A, zed, 'complete', '');
+            await mark(B, liam, 'incomplete', 'Fake B');
+            const view = P => P.page.evaluate(async ({ aid }) => {
+                const m = await contractReport.load(aid);
+                const studs = await db.students.toArray();
+                const nm = id => { const s = studs.find(x => String(x.id) === String(id)); return s ? s.firstName : '?' + id; };
+                return Object.fromEntries([...m].map(([s, x]) => [nm(s), [...x].map(([d, v]) => v.status + '/' + v.comment).join(';')]));
+            }, { aid: ids.activityId });
+            const pullFrom = async (from, to) => { const r = await T.pull(to.page, await T.syncFile(from.page)); return r; };
+            await pullFrom(A, B); await pullFrom(B, A);
+            const srt = o => JSON.stringify(Object.fromEntries(Object.entries(o).sort()));
+            const va = await view(A), vb = await view(B);
+            const want = { Ada: 'missing/Fake A', Liam: 'incomplete/Fake B', Zed: 'complete/' };
+            assert(srt(va) === srt(want), 'A after sync: ' + JSON.stringify(va));
+            assert(JSON.stringify(Object.fromEntries(Object.entries(vb).sort())) === JSON.stringify(Object.fromEntries(Object.entries(want).sort())), 'B after sync: ' + JSON.stringify(vb));
+            assert(!('Yul' in vb), 'B: Zed\'s mark landed on Yul');
+            // Same student and deliverable on both devices: the newer one wins everywhere
+            await mark(B, ada, 'incomplete', 'Fake B older');
+            await new Promise(r => setTimeout(r, 30));
+            await mark(A, ada, 'complete', 'Fake A newer');
+            await pullFrom(A, B); await pullFrom(B, A);
+            const va2 = await view(A), vb2 = await view(B);
+            assert(va2.Ada === 'complete/Fake A newer' && vb2.Ada === 'complete/Fake A newer', 'newer wins: ' + JSON.stringify({ va2, vb2 }));
+            assert(va2.Liam === 'incomplete/Fake B' && vb2.Liam === 'incomplete/Fake B', 'Liam kept: ' + JSON.stringify({ va2, vb2 }));
+            assert(await A.page.evaluate(() => identity.unresolvedCount()) === 0 && await B.page.evaluate(() => identity.unresolvedCount()) === 0, 'unresolved references');
+            assert(real(A.errors).length === 0 && real(B.errors).length === 0, 'page errors: ' + real(A.errors).concat(real(B.errors)).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 'i411: a renamed deliverable keeps its old mark under "No longer on the list" in the Grading tab; it never moves to the new text and never prints',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i411Seed(page);
+            const ada = ids.studentIds[0];
+            await page.evaluate(({ aid, s }) => contractReport.setMark(aid, s, 'Fake prototype photo', { status: 'missing', comment: 'Fake old' }), { aid: ids.activityId, s: ada });
+            await page.evaluate(async aid => {
+                const a = await db.activities.get(aid);
+                await db.activities.update(aid, { contractBrief: { ...a.contractBrief, deliverables: ['Fake sketch with three views', 'Fake prototype photo, labelled', 'Fake one-page reflection'] } });
+            }, ids.activityId);
+            await i411OpenGrading(page, ids.activityId);
+            const r = await page.evaluate(a => ({
+                old: [...document.querySelectorAll('#activity-deliverables .deliv-old__item')].map(li => li.textContent.trim()),
+                newSel: document.querySelector(`#activity-deliverables select.deliv-status[data-student-id="${a}"][data-d-index="1"]`).value
+            }), ada);
+            assert(r.old.length === 1 && /Fake prototype photo/.test(r.old[0]) && /Missing/.test(r.old[0]) && /Fake old/.test(r.old[0]), 'old list: ' + JSON.stringify(r.old));
+            assert(r.newSel === '', 'the old mark moved to the renamed deliverable: ' + r.newSel);
+            await page.evaluate(() => { window.print = () => {}; });
+            await page.click(`#activity-deliverables th[data-student-id="${ada}"] .deliv-print-one`);
+            await page.waitForSelector('#contract-report-sheet .contract-report__page');
+            const sheet = await page.evaluate(() => document.getElementById('contract-report-sheet').textContent);
+            assert(!/Fake old/.test(sheet) && !/Fake prototype photo(?!, labelled)/.test(sheet), 'the old mark printed');
+            assert(/0 of 3 deliverables complete/.test(sheet), 'count: ' + sheet.replace(/\s+/g, ' ').slice(0, 400));
+            await page.click('#contract-report-close');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i411: marking deliverables leaves the mastery engine output, both Progressbook CSVs and the Hub payload byte-identical',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i411Seed(page);
+            await page.evaluate(c => setClassMasteryMode(c, 'weighted-average'), ids.classId);
+            const outputs = () => page.evaluate(async ({ cid, aid }) => {
+                const result = await masteryEngine.recomputeAll(cid, '2026-12-09');
+                const byId = new Map((await db.students.toArray()).map(s => [String(s.id), s]));
+                const rows = progressbookExport.rowsFor(result, byId);
+                const hub = await hubSync.buildPayload(await db.activities.get(aid), 'test-token', { classroomDetails: true });
+                return JSON.stringify({ result, t: progressbookExport.buildCsv(rows, 'technical'), p: progressbookExport.buildCsv(rows, 'professional'), hub });
+            }, { cid: ids.classId, aid: ids.activityId });
+            const before = await outputs();
+            for (const [i, s] of ids.studentIds.entries()) {
+                await page.evaluate(({ aid, s, st }) => contractReport.setMark(aid, s, 'Fake sketch with three views', { status: st, comment: 'Fake comment' }), { aid: ids.activityId, s, st: ['complete', 'incomplete', 'missing', 'complete'][i] });
+            }
+            assert(await page.evaluate(async () => db.notes.where('entityType').equals('deliverable-mark').count()) === 4, 'marks not stored');
+            assert(await outputs() === before, 'an output changed after marking deliverables');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i411: overall contract level: latest ratings on this contract P, P, A → Proficient; B, D → Developing; none → "Not rated yet"; each equals masteryEngine.levelFor of the 50/70/85/100 average; another contract\'s rating is left out',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i411Seed(page);
+            const [ada, liam, maya] = ids.studentIds;
+            const r = await page.evaluate(async ({ aid, cid, s }) => {
+                const now = new Date().toISOString();
+                const sk = [];
+                for (const n of ['Precision Measurement', 'Shop & Electrical Safety', 'Teamwork & Collaboration']) sk.push(await db.skills.add({ name: n, category: n === 'Teamwork & Collaboration' ? 'Professional' : 'Design', createdAt: now }));
+                const other = await db.activities.add({ name: 'Fake other contract', classId: cid, startDate: '2026-11-01', endDate: '2026-11-20', status: 'active', createdAt: now });
+                const rate = (studentId, skillId, rating, day, activityId = aid) => db.skillObservations.add({ studentId, skillId, activityId, checkpointId: null, rating, evidenceType: 'checkpoint_conversation', createdAt: new Date(Date.UTC(2026, 10, day, 16)).toISOString(), updatedAt: now });
+                // Ada: P, P, A (latest each); an older Beginning on skill 0 and another contract's Beginning don't count
+                await rate(s[0], sk[0], 'Beginning', 2); await rate(s[0], sk[0], 'Proficient', 5);
+                await rate(s[0], sk[1], 'Proficient', 3);
+                await rate(s[0], sk[2], 'Advanced', 4);
+                await rate(s[0], sk[1], 'Beginning', 9, other);
+                // Liam: B, D
+                await rate(s[1], sk[0], 'Beginning', 3); await rate(s[1], sk[1], 'Developing', 4);
+                const cfg = await masteryEngine.configFor(cid);
+                const obs = await db.skillObservations.toArray(), skills = await db.skills.toArray();
+                const o = id => contractReport.overall(obs, id, aid, skills, cfg);
+                return { ada: o(s[0]), liam: o(s[1]), maya: o(s[2]), lvPPA: masteryEngine.levelFor((85 + 85 + 100) / 3, cfg), lvBD: masteryEngine.levelFor((50 + 70) / 2, cfg),
+                    values: cfg.levelValues };
+            }, { aid: ids.activityId, cid: ids.classId, s: ids.studentIds });
+            assert(JSON.stringify(r.values) === JSON.stringify({ beginning: 50, developing: 70, proficient: 85, advanced: 100 }), 'level values: ' + JSON.stringify(r.values));
+            assert(r.ada.level === 'Proficient' && r.lvPPA === 'Proficient' && r.ada.skills.map(x => x.rating).join(',') === 'Proficient,Proficient,Advanced', 'P,P,A: ' + JSON.stringify(r.ada));
+            assert(Math.abs(r.ada.average - 90) < 1e-9, 'P,P,A average: ' + r.ada.average);
+            assert(r.liam.level === 'Developing' && r.lvBD === 'Developing' && r.liam.average === 60, 'B,D: ' + JSON.stringify(r.liam));
+            assert(r.maya.level === null && r.maya.skills.length === 0, 'none: ' + JSON.stringify(r.maya));
+            // On the printout
+            await i411OpenGrading(page, ids.activityId);
+            await page.evaluate(() => { window.print = () => {}; });
+            await page.click('#contract-report-print-all');
+            await page.waitForSelector('#contract-report-sheet .contract-report__page');
+            const levels = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#contract-report-sheet .contract-report__page')].map(p => [p.querySelector('.progress-report__name').textContent.trim(), p.querySelector('.contract-report__overall strong').textContent.trim()])));
+            assert(levels['Ada Tester'] === 'Proficient' && levels["Liam O'Brien"] === 'Developing' && levels['Maya Sample'] === 'Not rated yet', 'printed levels: ' + JSON.stringify(levels));
+            const lines = await page.evaluate(a => [...document.querySelector(`#contract-report-sheet .contract-report__page[data-student-id="${a}"]`).querySelectorAll('.progress-report__now, .progress-report__next-level')].map(x => x.textContent.trim()), ada);
+            assert(lines.some(l => /^Now \(Proficient\): /.test(l)) && lines.some(l => /^Now \(Advanced\): /.test(l)), 'Now / Next lines: ' + JSON.stringify(lines));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i411: printing the contract report for one student and for the whole class writes nothing (tables, rows, localStorage); one student per page in the tab\'s order; Missing and Incomplete stand out; comment shown, not stored',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i411Seed(page);
+            const [ada] = ids.studentIds;
+            await page.evaluate(async ({ aid, s }) => {
+                await contractReport.setMark(aid, s, 'Fake sketch with three views', { status: 'complete' });
+                await contractReport.setMark(aid, s, 'Fake prototype photo', { status: 'missing', comment: 'Fake: not uploaded' });
+                await contractReport.setMark(aid, s, 'Fake one-page reflection', { status: 'incomplete' });
+            }, { aid: ids.activityId, s: ada });
+            await i411OpenGrading(page, ids.activityId);
+            const dump = () => page.evaluate(async () => { const out = {}; for (const t of db.tables) out[t.name] = await t.toArray(); return JSON.stringify(out); });
+            const dumpObj = () => page.evaluate(async () => { const out = {}; for (const t of db.tables) out[t.name] = JSON.stringify(await t.toArray()); return out; });
+            const beforeObj = await dumpObj();
+            const before = await dump();
+            const lsBefore = await page.evaluate(() => JSON.stringify(Object.fromEntries(Object.keys(localStorage).sort().map(k => [k, localStorage.getItem(k)]))));
+            const order = await page.evaluate(() => contractReport._panel.studentIds.map(String));
+            await page.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
+            // One student
+            await page.click(`#activity-deliverables th[data-student-id="${ada}"] .deliv-print-one`);
+            await page.waitForSelector('#contract-report-sheet .contract-report__page');
+            await page.fill('#contract-report-comment', 'Fake comment for the printout');
+            const one = await page.evaluate(() => {
+                const pg = document.querySelectorAll('#contract-report-sheet .contract-report__page');
+                const rows = [...pg[0].querySelectorAll('tr.contract-report__deliv')].map(tr => ({ mark: tr.cells[0].textContent.trim(), status: tr.cells[2].textContent.trim(), bold: !!tr.cells[2].querySelector('strong'), weight: getComputedStyle(tr.cells[1]).fontWeight }));
+                return { pages: pg.length, rows, count: pg[0].querySelector('.contract-report__count').textContent.trim(), comment: pg[0].querySelector('.contract-report__comment-text').textContent, meta: pg[0].querySelector('.progress-report__meta').textContent };
+            });
+            assert(one.pages === 1 && one.count === '1 of 3 deliverables complete', 'one: ' + JSON.stringify(one));
+            assert(JSON.stringify(one.rows.map(r => [r.mark, r.status, r.bold])) === JSON.stringify([['✓', 'Complete', false], ['✗', 'MISSING', true], ['◐', 'INCOMPLETE', true]]), 'rows: ' + JSON.stringify(one.rows));
+            assert(Number(one.rows[1].weight) >= 700 && Number(one.rows[0].weight) < 700, 'bold: ' + JSON.stringify(one.rows));
+            assert(one.comment === 'Fake comment for the printout' && /Contract report · Fake Contract C9/.test(one.meta) && /Period 1/.test(one.meta), 'header/comment: ' + JSON.stringify(one));
+            await page.click('#contract-report-print');
+            await page.click('#contract-report-close');
+            // Whole class: one page per student, in the tab's order, each breaks after
+            await page.click('#contract-report-print-all');
+            await page.waitForSelector('#contract-report-sheet .contract-report__page');
+            await page.click('#contract-report-print');
+            await page.emulateMedia({ media: 'print' });
+            const all = await page.evaluate(() => [...document.querySelectorAll('#contract-report-sheet .contract-report__page')].map(p => ({ id: p.dataset.studentId, brk: getComputedStyle(p).breakAfter })));
+            await page.emulateMedia({ media: 'screen' });
+            assert(JSON.stringify(all.map(x => x.id)) === JSON.stringify(order) && all.length === 4, 'order: ' + JSON.stringify(all) + ' vs ' + JSON.stringify(order));
+            assert(all.slice(0, -1).every(x => x.brk === 'page') && all[all.length - 1].brk === 'auto', 'page breaks: ' + JSON.stringify(all));
+            await page.click('#contract-report-close');
+            assert(await page.evaluate(() => window.__printed) === 2, 'print calls');
+            const afterObj = await dumpObj();
+            assert(await dump() === before, 'the database changed: ' + Object.keys(afterObj).filter(k => afterObj[k] !== beforeObj[k]).join(', '));
+            assert(await page.evaluate(() => JSON.stringify(Object.fromEntries(Object.keys(localStorage).sort().map(k => [k, localStorage.getItem(k)])))) === lsBefore, 'localStorage changed');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
 ];
 
 run(tests);
@@ -9044,4 +9304,24 @@ async function i422Rubric(page, ids, index, which) {
             text: rubric ? rubric.textContent.replace(/\s+/g, ' ').trim() : null,
             levels: rubric ? [...rubric.querySelectorAll('.checkpoint__rubric-label')].map(x => x.textContent.trim()) : [] };
     }, { ids, index, skillId });
+}
+
+// i411: a fake contract with three deliverables on the seed's activity (Ada and Liam on Test Team A)
+async function i411Seed(page) {
+    const ids = await seedFakeData(page);
+    await page.evaluate(async aid => {
+        await db.activities.update(aid, { name: 'Fake Contract C9', contractCode: 'FAKE-C9', startDate: '2026-11-30', endDate: '2026-12-11',
+            contractBrief: { clientName: 'Fake client', deliverables: ['Fake sketch with three views', ' Fake prototype photo ', 'Fake one-page reflection'] } });
+    }, ids.activityId);
+    return ids;
+}
+
+// i411: the assignment's Grading tab, with its deliverables panel rendered (or hidden, for a non-contract)
+async function i411OpenGrading(page, activityId, expectPanel = true) {
+    await page.evaluate(aid => { const el = document.getElementById('activity-deliverables'); if (el) el.innerHTML = ''; router.navigate('dashboard'); state.activityDetailInitialTab = 'grading'; pages.activityDetail.open(aid); }, activityId);
+    if (expectPanel) {
+        await page.waitForSelector('#activity-deliverables .deliv-panel__head', { state: 'attached' });
+        await page.evaluate(() => document.querySelectorAll('#activity-deliverables details[data-deliv-team]').forEach(d => { d.open = true; }));
+    }
+    else await page.waitForFunction(() => { const el = document.getElementById('activity-deliverables'); return el && el.classList.contains('hidden') && !el.innerHTML; });
 }

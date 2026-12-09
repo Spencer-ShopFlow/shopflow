@@ -441,6 +441,20 @@ function isSkillHidden(s) { return !!(s && (s.deletedAt || s.retiredAt)); }
 
 function isLevelLive(l) { return !!(l && !l.deletedAt); }
 
+// i422: a checkpoint can carry its own level lines per skill it rates (teacher-only), stored on the
+// checkpoint as skillLevels: [{ skillId, skillName, levels: { Beginning, Developing, Proficient, Advanced } }].
+// A set of lines counts only when at least one line has text.
+const LEVEL_LINE_ORDER = ['Beginning', 'Developing', 'Proficient', 'Advanced'];
+function hasLevelLines(levels) {
+    return !!levels && typeof levels === 'object' && Object.values(levels).some(t => t != null && String(t).trim() !== '');
+}
+// The checkpoint's own lines for one skill (its levels object), or null when it has none with text
+function checkpointLevelLines(checkpoint, skillId) {
+    const list = checkpoint && Array.isArray(checkpoint.skillLevels) ? checkpoint.skillLevels : [];
+    const entry = list.find(e => e && e.skillId === skillId);
+    return entry && hasLevelLines(entry.levels) ? entry.levels : null;
+}
+
 async function getVisibleSkills() {
     return (await db.skills.toArray()).filter(s => !isSkillHidden(s));
 }

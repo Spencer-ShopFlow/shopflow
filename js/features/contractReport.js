@@ -24,7 +24,7 @@ const contractReport = {
     TYPE: 'deliverable-mark',
     STATUSES: ['complete', 'incomplete', 'missing'],
     LABELS: { '': 'Not marked', complete: 'Complete', incomplete: 'Incomplete', missing: 'Missing' },
-    MARKS: { '': '–', complete: '✓', incomplete: '◐', missing: '✗' },
+    MARKS: { '': '–', complete: '✓', incomplete: '!', missing: '✗' },
     LEVELS: ['Beginning', 'Developing', 'Proficient', 'Advanced'],
     _panel: null,   // { activityId, deliverables, students, teams }
     _screen: null,  // { activityId, studentIds }

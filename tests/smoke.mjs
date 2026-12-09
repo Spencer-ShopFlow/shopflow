@@ -8572,7 +8572,7 @@ const tests = [
                 return { pages: pg.length, rows, count: pg[0].querySelector('.contract-report__count').textContent.trim(), comment: pg[0].querySelector('.contract-report__comment-text').textContent, meta: pg[0].querySelector('.progress-report__meta').textContent };
             });
             assert(one.pages === 1 && one.count === '1 of 3 deliverables complete', 'one: ' + JSON.stringify(one));
-            assert(JSON.stringify(one.rows.map(r => [r.mark, r.status, r.bold])) === JSON.stringify([['✓', 'Complete', false], ['✗', 'MISSING', true], ['◐', 'INCOMPLETE', true]]), 'rows: ' + JSON.stringify(one.rows));
+            assert(JSON.stringify(one.rows.map(r => [r.mark, r.status, r.bold])) === JSON.stringify([['✓', 'Complete', false], ['✗', 'MISSING', true], ['!', 'INCOMPLETE', true]]), 'rows: ' + JSON.stringify(one.rows));
             assert(Number(one.rows[1].weight) >= 700 && Number(one.rows[0].weight) < 700, 'bold: ' + JSON.stringify(one.rows));
             assert(one.comment === 'Fake comment for the printout' && /Contract report · Fake Contract C9/.test(one.meta) && /Period 1/.test(one.meta), 'header/comment: ' + JSON.stringify(one));
             await page.click('#contract-report-print');

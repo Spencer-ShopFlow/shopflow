@@ -149,6 +149,28 @@ document.addEventListener('DOMContentLoaded', async () => {
     } finally {
         await pinLock.init();
     }
+    // i412: the noon and 4 PM auto-backups also run while the app stays open. Until now
+    // runIfDue ran only when the page loaded, so a page opened before noon and left open
+    // all day made none. Each slot is checked at most once a day here, because runIfDue
+    // reads every stored snapshot.
+    const autoBackupChecked = {};
+    let autoBackupBusy = false;
+    setInterval(async () => {
+        const hour = new Date().getHours();
+        const slot = hour >= 16 ? '4pm' : (hour >= 12 ? 'noon' : null);
+        if (!slot || autoBackupBusy) return;
+        const key = getTodayString() + ' ' + slot;
+        if (autoBackupChecked[key]) return;
+        autoBackupBusy = true;
+        try {
+            await autoBackup.runIfDue();
+        } catch (err) {
+            console.error('Auto-backup check failed:', err);
+        } finally {
+            autoBackupChecked[key] = true;
+            autoBackupBusy = false;
+        }
+    }, 60 * 1000);
     await exportReminder.check();
     driveSyncPull.checkOnLoad();
     router.navigate('dashboard');

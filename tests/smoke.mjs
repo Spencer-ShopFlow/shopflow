@@ -8150,6 +8150,50 @@ const tests = [
             assert(real(pc.errors).length === 0 && real(ipad.errors).length === 0, 'page errors: ' + real(pc.errors).concat(real(ipad.errors)).join(' | '));
             await pc.context.close(); await ipad.context.close();
         }
+    },
+    {
+        name: 'auto-backups (i412): a page opened at 9 AM and left open saves the noon and 4 PM snapshots, and checks each slot once a day',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T09:00:00-05:00' });
+            await seedFakeData(page);
+            await page.evaluate(() => { window.__runs = 0; const orig = autoBackup.runIfDue.bind(autoBackup); autoBackup.runIfDue = async () => { window.__runs++; return orig(); }; });
+            const slots = () => page.evaluate(async () => (await backupDb.backups.toArray()).map(b => b.localDate + ' ' + b.slot).sort().join(', '));
+            assert(await slots() === '', '9:00 open made a backup: ' + await slots());
+            await page.clock.runFor(3 * 3600 * 1000 + 2 * 60 * 1000);   // 12:02
+            await page.waitForTimeout(1500);
+            assert(await slots() === '2026-12-01 noon', 'at 12:02, page open since 9:00: ' + (await slots() || 'no backups'));
+            await page.clock.runFor(60 * 60 * 1000);   // 13:02: no new snapshot, and no new check
+            await page.waitForTimeout(500);
+            const runsNoon = await page.evaluate(() => window.__runs);
+            assert(runsNoon === 1, `runIfDue ran ${runsNoon} times between 12:00 and 13:02 (expected 1)`);
+            await page.clock.runFor(3 * 3600 * 1000);   // 16:02
+            await page.waitForTimeout(1500);
+            assert(await slots() === '2026-12-01 4pm, 2026-12-01 noon', 'at 16:02: ' + await slots());
+            assert(await page.evaluate(() => window.__runs) === 2, 'runIfDue runs by 16:02: ' + await page.evaluate(() => window.__runs));
+            assert(!(await page.evaluate(() => localStorage.getItem('auto-backup-last-failure'))), 'a failure was recorded');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'auto-backups (i412): at her data size (about 20.9 million characters) a page left open since morning saves the noon snapshot',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T11:58:00-05:00' });
+            const size = await page.evaluate(async () => {
+                const pad = 'x'.repeat(10000); const rows = [];
+                for (let i = 0; i < 2050; i++) rows.push({ entityType: 'fake', entityId: i, content: 'Fake note ' + i + ' ' + pad, createdAt: new Date().toISOString() });
+                await db.notes.bulkAdd(rows);
+                const d = {}; for (const t of db.tables) d[t.name] = await t.toArray(); return JSON.stringify(d).length;
+            });
+            assert(size > 20000000, 'fake data too small: ' + size);
+            assert(await page.evaluate(() => backupDb.backups.count()) === 0, '11:58 open made a backup');
+            await page.clock.runFor(4 * 60 * 1000);   // 12:02
+            for (let i = 0; i < 60 && !(await page.evaluate(() => backupDb.backups.count())); i++) await page.waitForTimeout(500);   // real time: the save takes 1-2 s at this size
+            const rows = await page.evaluate(async () => (await backupDb.backups.toArray()).map(b => ({ d: b.localDate, s: b.slot, n: b.size })));
+            assert(rows.length === 1 && rows[0].d === '2026-12-01' && rows[0].s === 'noon' && rows[0].n > 20000000, 'at 12:02: ' + JSON.stringify(rows));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

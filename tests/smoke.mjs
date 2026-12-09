@@ -6228,7 +6228,8 @@ const tests = [
                 const act = await add('activities', { name: 'Fake RT Activity', classId: cls, assignmentTypeId: at,
                     skillsAssessed: [{ skillId: sk, levels: {}, mergedFrom: [{ skillId: sk2, skillName: 'x' }] }],
                     certificationsRequired: [{ name: 'Fake', toolId: inv }], certificationsAvailable: [{ name: 'Fake', toolId: inv }] });
-                const cp = await add('checkpoints', { activityId: act, number: 1, title: 'Fake RT CP', skillsAssessable: [sk, sk2], certificationDemos: [inv] });
+                const cp = await add('checkpoints', { activityId: act, number: 1, title: 'Fake RT CP', skillsAssessable: [sk, sk2], certificationDemos: [inv],
+                    skillLevels: [{ skillId: sk, skillName: 'Fake RT Skill', levels: { Beginning: 'Fake RT line' } }, { skillId: sk2, skillName: 'x', levels: { Advanced: 'Fake RT line 2' } }] });
                 const lv0 = await add('skillLevels', { studentId: st, skillId: sk2, level: 'Beginning' });
                 const lv = await add('skillLevels', { studentId: st, skillId: sk, level: 'Developing', demonstratedIn: act, mergedInto: sk2,
                     migration: { fromSkillIds: [sk, sk2], carriedFromSkillId: sk2, carriedFromLevelId: lv0 } });
@@ -6282,6 +6283,14 @@ const tests = [
             const onB = await resolved(B.page);
             for (const k of Object.keys(onA.out)) assert(JSON.stringify(onA.out[k]) === JSON.stringify(onB.out[k]), `${k}: A ${JSON.stringify(onA.out[k])} B ${JSON.stringify(onB.out[k])}`);
             assert(!JSON.stringify(onB.out).includes('unresolved'), 'an RT reference did not resolve on B');
+            // i422: the RT checkpoint's own level lines name the same skills (by uid) on both devices
+            const cpLineSkills = page => page.evaluate(async () => {
+                const uidOf = new Map((await db.skills.toArray()).map(k => [k.id, k.uid]));
+                const cp = (await db.checkpoints.toArray()).find(c => c.fakeRT);
+                return cp ? (cp.skillLevels || []).map(e => (uidOf.get(e.skillId) || 'none:' + e.skillId) + '=' + Object.values(e.levels).join('')) : null;
+            });
+            const linesA = await cpLineSkills(A.page), linesB = await cpLineSkills(B.page);
+            assert(linesA && linesA.length === 2 && JSON.stringify(linesA) === JSON.stringify(linesB), 'checkpoint level lines by skill uid: A ' + JSON.stringify(linesA) + ' B ' + JSON.stringify(linesB));
             // Every registry entry is exercised
             const expected = await A.page.evaluate(() => {
                 const e = [];
@@ -8497,6 +8506,74 @@ const tests = [
             assert(restored === lines, 'after Export JSON and Replace All: ' + restored + '\nexpected ' + lines);
             for (const x of [a, b, c]) assert(real(x.errors).length === 0, 'page errors: ' + real(x.errors).join(' | '));
             await a.context.close(); await b.context.close(); await c.context.close();
+        }
+    },
+    {
+        name: 'checkpoint level lines (i422, test 11): uid mode, the other device\'s skill ids offset: after a Drive pull and after a Merge import, Mark Checkpoints shows the right checkpoint\'s lines for the right skill',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const early = await T.exportFile(A.page);
+            // B (Drive pull) and C (Merge import) start as copies of A, then make skills of their own first,
+            // so A's new skill ids mean other skills (or none) on B and C
+            const B = await openApp(browser, base);
+            const C = await openApp(browser, base);
+            for (const X of [B, C]) {
+                await T.asIPad(X.page);
+                await T.reseed(X.page, early);
+                await X.page.evaluate(async () => {
+                    const now = new Date().toISOString();
+                    for (const n of ['Fake Spare 1', 'Fake Spare 2', 'Fake Spare 3']) await db.skills.add({ name: n, category: 'Fake', createdAt: now });
+                });
+            }
+            // A: the skills, and a guide with checkpoint lines (and general lines for both skills)
+            const aIds = await A.page.evaluate(async ({ g, classId }) => {
+                const now = new Date().toISOString();
+                const weld = await db.skills.add({ name: 'Fake Welding', category: 'Fabrication', createdAt: now });
+                const sketch = await db.skills.add({ name: 'Fake Sketching', category: 'Design', createdAt: now });
+                await db.skills.add({ name: 'Fake Painting', category: 'Design', createdAt: now });
+                router.navigate('settings');
+                document.getElementById('import-contract-json').value = JSON.stringify(g);
+                await pages.settings.importContractGuide('paste');
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-422');
+                await db.activities.update(act.id, { classId });
+                return { weld, sketch };
+            }, { g: i422Guide(), classId: ids.classId });
+            const check = async (X, how) => {
+                const own = await X.page.evaluate(async () => {
+                    const byName = n => db.skills.toArray().then(list => list.find(s => s.name === n).id);
+                    const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-422');
+                    const cps = act ? (await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((a, b) => a.number - b.number) : [];
+                    return { weld: await byName('Fake Welding'), sketch: await byName('Fake Sketching'), paint: await byName('Fake Painting'),
+                        stored: cps.map(c => (c.skillLevels || []).map(e => e.skillId)) };
+                });
+                assert(own.weld !== aIds.weld, `setup (${how}): the skill ids should differ between the devices`);
+                assert(JSON.stringify(own.stored) === JSON.stringify([[own.weld], [own.weld]]), `${how}: the stored lines point at ${JSON.stringify(own.stored)}, not this device's Fake Welding (${own.weld})`);
+                const want = { classId: ids.classId, teamId: ids.teamId, studentId: ids.studentIds[0], weld: own.weld, sketch: own.sketch, paint: own.paint };
+                const r1 = await i422Rubric(X.page, want, 0, 'weld');
+                assert(r1.text && r1.text.includes('CP1 weld B') && r1.text.includes('CP1 weld A') && !/GEN|CP2/.test(r1.text), `${how}: checkpoint 1, Fake Welding shows ${r1.text}`);
+                const r2 = await i422Rubric(X.page, want, 1, 'weld');
+                assert(r2.text && r2.text.includes('CP2 weld D') && !/GEN|CP1/.test(r2.text), `${how}: checkpoint 2, Fake Welding shows ${r2.text}`);
+                const r3 = await i422Rubric(X.page, want, 0, 'sketch');
+                assert(r3.text && r3.text.includes('GEN sketch B') && !/CP\d/.test(r3.text), `${how}: checkpoint 1, Fake Sketching shows ${r3.text}`);
+            };
+            // The Drive pull
+            await T.pull(B.page, await T.syncFile(A.page));
+            await check(B, 'after the Drive pull');
+            // Merge import (Import JSON → Merge) of A's export
+            const exp = await T.exportFile(A.page);
+            await C.page.evaluate(async f => {
+                const st = window.setTimeout;
+                window.setTimeout = (fn, ms, ...a) => (ms === 1200 && /reload/.test(String(fn))) ? 0 : st(fn, ms, ...a);
+                pages.settings._importStaged = f;
+                await pages.settings.executeImport('merge');
+                window.setTimeout = st;
+            }, exp);
+            await check(C, 'after the Merge import');
+            for (const X of [A, B, C]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close(); await C.context.close();
         }
     }
 ];

@@ -586,6 +586,7 @@ pages.activityEdit = {
         const skillsDiv = document.getElementById('fe-skills-checkboxes');
         skillsDiv.innerHTML = skills.length === 0 ? '<p class="form-helper">No skills defined</p>' :
             skills.map(s => `<label style="display: block; padding: 2px 0;"><input type="checkbox" value="${s.id}" class="fe-skill-cb"> ${escapeHtml(s.name)}</label>`).join('');
+        this._data.levelSkills = skills;   // i422: names for each checkpoint's level lines
 
         if (activityId) {
             // --- EDIT MODE ---
@@ -1084,8 +1085,110 @@ pages.activityEdit = {
             </div>
             <div class="fe-cp-qa-container">${qaPairsHtml}</div>
             <button type="button" class="btn btn--secondary" style="margin-top: var(--space-xs); font-size: var(--font-size-body-small); padding: 4px 8px;" onclick="pages.activityEdit.addQAPair(this.previousElementSibling)">+ Add Q&A Pair</button>
+            ${cp.id ? this._levelLinesHtml(cp, row) : ''}
         `;
+        // i422: the boxes get their text here, not in the HTML, so a box left alone reads back exactly as stored
+        (row._feLevelLines || []).forEach((s, k) => {
+            const box = row.querySelector(`.fe-cp-skill-levels[data-key="${k}"]`);
+            if (!box || !s.entry || !s.entry.levels) return;
+            box.querySelectorAll('.fe-cp-level').forEach(el => {
+                const text = s.entry.levels[el.dataset.level];
+                if (text != null) el.value = String(text);
+            });
+        });
         list.appendChild(row);
+    },
+
+    // i422 (her point 2): a saved checkpoint's own level lines per skill, teacher-only, closed by default.
+    // Lists every skill the checkpoint rates (its skillsAssessable, the skills Mark Checkpoints lists), then
+    // any skill with stored lines that it doesn't rate. Four boxes per skill; an empty box shows the
+    // contract line it falls back to. Which skills a checkpoint rates is still set by re-import.
+    _levelLinesHtml: function(cp, row) {
+        const skills = (this._data && this._data.levelSkills) || [];
+        const byId = new Map(skills.map(s => [s.id, s]));
+        const stored = Array.isArray(cp.skillLevels) ? cp.skillLevels : [];
+        const shown = [];
+        for (const id of (Array.isArray(cp.skillsAssessable) ? cp.skillsAssessable : [])) {
+            const skill = byId.get(id);
+            if (!skill || shown.some(s => s.id === id)) continue;   // a hidden skill isn't rated on Mark Checkpoints either
+            shown.push({ id, name: skill.name, rated: true, entry: stored.find(e => e && e.skillId === id) || null });
+        }
+        for (const e of stored) {
+            if (!e || shown.some(s => s.id === e.skillId)) continue;
+            const skill = byId.get(e.skillId);
+            shown.push({ id: e.skillId, name: skill ? skill.name : (e.skillName || 'Unknown skill'), rated: false, entry: e });
+        }
+        row._feLevelLines = shown;
+        const general = (this._data && this._data.activity && this._data.activity.skillsAssessed) || [];
+        const withLines = shown.filter(s => s.entry && hasLevelLines(s.entry.levels)).length;
+        const body = shown.length === 0
+            ? '<p class="form-helper" style="margin: var(--space-xs) 0;">This checkpoint rates no skills. (Which skills it rates comes from the contract guide.)</p>'
+            : shown.map((s, k) => {
+                const sa = general.find(g => g && g.skillId === s.id);
+                return `<div class="fe-cp-skill-levels" data-key="${k}" style="border-top: 1px solid var(--color-border); padding: var(--space-xs) 0;">
+                    <div class="fe-cp-skill-name" style="font-weight: 600; font-size: var(--font-size-body-small);">${escapeHtml(s.name)}${s.rated ? '' : ' <span class="fe-cp-not-rated" style="font-weight: 400; color: var(--color-warning);">(not rated at this checkpoint)</span>'}</div>
+                    ${LEVEL_LINE_ORDER.map(level => {
+                        const line = sa && sa.levels && sa.levels[level] != null && String(sa.levels[level]).trim() !== '' ? String(sa.levels[level]) : '';
+                        const placeholder = line ? 'Uses the contract line: ' + line : 'No line';
+                        return `<label style="display: grid; grid-template-columns: 32px 1fr; gap: var(--space-xs); align-items: start; margin-top: 4px;">
+                            <span title="${level}" style="font-weight: 700; line-height: 44px; text-align: center;">${level.charAt(0)}</span>
+                            <textarea class="form-input fe-cp-level" data-level="${level}" rows="2" aria-label="${escapeHtml(s.name)}, ${level}" placeholder="${escapeHtml(placeholder)}" style="min-height: 44px; font-size: var(--font-size-body-small);"></textarea>
+                        </label>`;
+                    }).join('')}
+                </div>`;
+            }).join('');
+        return `<details class="fe-cp-levels" style="margin-top: var(--space-xs);">
+            <summary style="cursor: pointer; min-height: 44px; line-height: 44px; font-size: var(--font-size-body-small); color: var(--color-text-secondary); user-select: none;">Level lines by skill (teacher only)${withLines ? ` · ${withLines} skill${withLines === 1 ? '' : 's'} with lines` : ''}</summary>
+            ${body}
+        </details>`;
+    },
+
+    // i422: a checkpoint row's level-line boxes → its skillLevels. A box left as it opened keeps the stored
+    // text exactly; an edited box is trimmed; a skill whose four boxes are empty has no entry. Entries the
+    // row doesn't show, and a row without the section, are carried forward unchanged. Returns undefined
+    // when there is nothing to write (no stored field and no lines).
+    _readLevelLines: function(row, existingCp) {
+        const stored = existingCp && Array.isArray(existingCp.skillLevels) ? existingCp.skillLevels : undefined;
+        const shown = row._feLevelLines;
+        if (!Array.isArray(shown) || !row.querySelector('.fe-cp-levels')) return stored;
+        const norm = t => String(t).replace(/\r\n?/g, '\n');
+        // The boxes of shown skill k over the record's current levels: unchanged → the same object
+        const read = (k, current) => {
+            const box = row.querySelector(`.fe-cp-skill-levels[data-key="${k}"]`);
+            if (!box) return current;
+            const loaded = shown[k].entry && shown[k].entry.levels ? shown[k].entry.levels : {};
+            const out = {};
+            let changed = false;
+            for (const level of LEVEL_LINE_ORDER) {
+                const el = box.querySelector(`.fe-cp-level[data-level="${level}"]`);
+                const was = current ? current[level] : undefined;
+                if (!el || el.value === (loaded[level] != null ? norm(loaded[level]) : '')) {
+                    if (was !== undefined) out[level] = was;
+                    continue;
+                }
+                changed = true;
+                const text = el.value.trim();
+                if (text) out[level] = text;
+            }
+            return changed ? out : current;
+        };
+        const result = [];
+        const done = new Set();
+        for (const e of stored || []) {
+            const k = e ? shown.findIndex(s => s.id === e.skillId) : -1;
+            if (k === -1 || done.has(k)) { result.push(e); continue; }
+            done.add(k);
+            const levels = read(k, e.levels);
+            if (levels === e.levels) result.push(e);
+            else if (hasLevelLines(levels)) result.push({ ...e, levels });
+        }
+        shown.forEach((s, k) => {
+            if (done.has(k)) return;
+            const levels = read(k, null);
+            if (levels && hasLevelLines(levels)) result.push({ skillId: s.id, skillName: s.name, levels });
+        });
+        if (stored === undefined && result.length === 0) return undefined;
+        return result;
     },
 
     addQAPair: function(container) {
@@ -2652,6 +2755,9 @@ pages.activityEdit = {
                 if (existingCp) {
                     if (existingCp.skillsAssessable) cpData.skillsAssessable = existingCp.skillsAssessable;
                     if (existingCp.certificationDemos) cpData.certificationDemos = existingCp.certificationDemos;
+                    // i422: the level lines as edited in the row (or carried forward if it couldn't show them)
+                    const skillLevels = this._readLevelLines(row, existingCp);
+                    if (skillLevels !== undefined) cpData.skillLevels = skillLevels;
                 }
                 await db.checkpoints.update(existingId, cpData);
                 keptIds.add(existingId);

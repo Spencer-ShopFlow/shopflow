@@ -112,7 +112,8 @@ const identity = {
             ['certificationsRequired.[].toolId', 'inventory'],
             ['certificationsAvailable.[].toolId', 'inventory']
         ],
-        checkpoints: [['skillsAssessable.[]', 'skills'], ['certificationDemos.[]', 'inventory']],
+        checkpoints: [['skillsAssessable.[]', 'skills'], ['certificationDemos.[]', 'inventory'],
+            ['skillLevels.[].skillId', 'skills']],   // i422: a checkpoint's own level lines, by skill
         skills: [['migration.mergedFrom.[]', 'skills']],
         skillLevels: [
             ['migration.fromSkillIds.[]', 'skills'],

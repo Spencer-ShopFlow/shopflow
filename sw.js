@@ -4,7 +4,7 @@
 // Update CACHE_VERSION when deploying changes.
 // ============================================
 
-const CACHE_VERSION = 'esb-v134';
+const CACHE_VERSION = 'esb-v136';
 
 const EXTERNAL_SCRIPTS = [
     'https://unpkg.com/dexie@4.0.8/dist/dexie.js',
@@ -41,6 +41,7 @@ const LOCAL_FILES = [
     './js/features/formImport.js',
     './js/features/masteryEngine.js',
     './js/features/progressbookExport.js',
+    './js/data/skillLevelAnchors.js',
     './js/features/progressReport.js',
     './js/features/pinLock.js',
     './js/features/releaseCheck.js',

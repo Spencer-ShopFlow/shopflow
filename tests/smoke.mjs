@@ -6228,7 +6228,8 @@ const tests = [
                 const act = await add('activities', { name: 'Fake RT Activity', classId: cls, assignmentTypeId: at,
                     skillsAssessed: [{ skillId: sk, levels: {}, mergedFrom: [{ skillId: sk2, skillName: 'x' }] }],
                     certificationsRequired: [{ name: 'Fake', toolId: inv }], certificationsAvailable: [{ name: 'Fake', toolId: inv }] });
-                const cp = await add('checkpoints', { activityId: act, number: 1, title: 'Fake RT CP', skillsAssessable: [sk, sk2], certificationDemos: [inv] });
+                const cp = await add('checkpoints', { activityId: act, number: 1, title: 'Fake RT CP', skillsAssessable: [sk, sk2], certificationDemos: [inv],
+                    skillLevels: [{ skillId: sk, skillName: 'Fake RT Skill', levels: { Beginning: 'Fake RT line' } }, { skillId: sk2, skillName: 'x', levels: { Advanced: 'Fake RT line 2' } }] });
                 const lv0 = await add('skillLevels', { studentId: st, skillId: sk2, level: 'Beginning' });
                 const lv = await add('skillLevels', { studentId: st, skillId: sk, level: 'Developing', demonstratedIn: act, mergedInto: sk2,
                     migration: { fromSkillIds: [sk, sk2], carriedFromSkillId: sk2, carriedFromLevelId: lv0 } });
@@ -6282,6 +6283,14 @@ const tests = [
             const onB = await resolved(B.page);
             for (const k of Object.keys(onA.out)) assert(JSON.stringify(onA.out[k]) === JSON.stringify(onB.out[k]), `${k}: A ${JSON.stringify(onA.out[k])} B ${JSON.stringify(onB.out[k])}`);
             assert(!JSON.stringify(onB.out).includes('unresolved'), 'an RT reference did not resolve on B');
+            // i422: the RT checkpoint's own level lines name the same skills (by uid) on both devices
+            const cpLineSkills = page => page.evaluate(async () => {
+                const uidOf = new Map((await db.skills.toArray()).map(k => [k.id, k.uid]));
+                const cp = (await db.checkpoints.toArray()).find(c => c.fakeRT);
+                return cp ? (cp.skillLevels || []).map(e => (uidOf.get(e.skillId) || 'none:' + e.skillId) + '=' + Object.values(e.levels).join('')) : null;
+            });
+            const linesA = await cpLineSkills(A.page), linesB = await cpLineSkills(B.page);
+            assert(linesA && linesA.length === 2 && JSON.stringify(linesA) === JSON.stringify(linesB), 'checkpoint level lines by skill uid: A ' + JSON.stringify(linesA) + ' B ' + JSON.stringify(linesB));
             // Every registry entry is exercised
             const expected = await A.page.evaluate(() => {
                 const e = [];
@@ -7632,7 +7641,7 @@ const tests = [
         }
     },
     {
-        name: 'i334: progress report: each rated skill with its level and dated trend oldest first; marks equal the Progressbook export; three lowest (ties by name); next-level descriptor or fallback; comment shown, not stored; nothing written',
+        name: 'i334: progress report: each rated skill with its level and dated trend oldest first; marks equal the Progressbook export; three lowest (ties by name); next steps never read contract teacher-only descriptors (i410 amendment); comment shown, not stored; nothing written',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
             const ids = await i334Seed(page);
@@ -7686,9 +7695,13 @@ const tests = [
             // Technical: 50, 50, 100 (85 then up 0.65 -> 94.75), 79.75 -> mean 68.625 -> 68.63; Professional: 85, 70 -> 77.5
             assert(r.tech === '68.63' && r.prof === '77.5', 'expected 68.63 / 77.5, got ' + r.tech + ' / ' + r.prof);
             assert(r.next.length === 3, 'next steps: ' + r.next.length);
-            assert(r.next[0] === 'Fake Alpha <i>x</i> (now Beginning), to reach Developing: Fake: measures twice with a ruler.', 'lowest 1: ' + r.next[0]);
-            assert(r.next[1] === 'Fake Beta (now Beginning), to reach Developing: ' + await page.evaluate(() => progressReport.FALLBACK), 'lowest 2 (tie, by name, fallback): ' + r.next[1]);
-            assert(r.next[2] === 'Fake Prof Low (now Developing), to reach Proficient: Fake: this class says on time, every time.', 'lowest 3 (this class descriptor first): ' + r.next[2]);
+            // i410 amendment (META, Dec 8): the seed's contract levelDescriptors are teacher-only and never print;
+            // these fake names aren't Draft 3 skills, so each next step is the fixed sentence
+            const FALLBACK = await page.evaluate(() => progressReport.FALLBACK);
+            assert(r.next[0] === 'Fake Alpha <i>x</i> (now Beginning), to reach Developing: ' + FALLBACK, 'lowest 1: ' + r.next[0]);
+            assert(r.next[1] === 'Fake Beta (now Beginning), to reach Developing: ' + FALLBACK, 'lowest 2 (tie, by name, fallback): ' + r.next[1]);
+            assert(r.next[2] === 'Fake Prof Low (now Developing), to reach Proficient: ' + FALLBACK, 'lowest 3: ' + r.next[2]);
+            assert(!/Fake: (measures twice|this class says|the other class says|not the next level)/.test(await page.evaluate(() => document.getElementById('progress-report-sheet').textContent)), 'a contract descriptor printed');
             assert(r.commentHidden, 'an empty comment should not print');
 
             // The comment: shown on the sheet, one line
@@ -8150,6 +8163,646 @@ const tests = [
             assert(real(pc.errors).length === 0 && real(ipad.errors).length === 0, 'page errors: ' + real(pc.errors).concat(real(ipad.errors)).join(' | '));
             await pc.context.close(); await ipad.context.close();
         }
+    },
+    {
+        name: 'auto-backups (i412): a page opened at 9 AM and left open saves the noon and 4 PM snapshots, and checks each slot once a day',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T09:00:00-05:00' });
+            await seedFakeData(page);
+            await page.evaluate(() => { window.__runs = 0; const orig = autoBackup.runIfDue.bind(autoBackup); autoBackup.runIfDue = async () => { window.__runs++; return orig(); }; });
+            const slots = () => page.evaluate(async () => (await backupDb.backups.toArray()).map(b => b.localDate + ' ' + b.slot).sort().join(', '));
+            assert(await slots() === '', '9:00 open made a backup: ' + await slots());
+            await page.clock.runFor(3 * 3600 * 1000 + 2 * 60 * 1000);   // 12:02
+            await page.waitForTimeout(1500);
+            assert(await slots() === '2026-12-01 noon', 'at 12:02, page open since 9:00: ' + (await slots() || 'no backups'));
+            await page.clock.runFor(60 * 60 * 1000);   // 13:02: no new snapshot, and no new check
+            await page.waitForTimeout(500);
+            const runsNoon = await page.evaluate(() => window.__runs);
+            assert(runsNoon === 1, `runIfDue ran ${runsNoon} times between 12:00 and 13:02 (expected 1)`);
+            await page.clock.runFor(3 * 3600 * 1000);   // 16:02
+            await page.waitForTimeout(1500);
+            assert(await slots() === '2026-12-01 4pm, 2026-12-01 noon', 'at 16:02: ' + await slots());
+            assert(await page.evaluate(() => window.__runs) === 2, 'runIfDue runs by 16:02: ' + await page.evaluate(() => window.__runs));
+            assert(!(await page.evaluate(() => localStorage.getItem('auto-backup-last-failure'))), 'a failure was recorded');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'auto-backups (i412): at her data size (about 20.9 million characters) a page left open since morning saves the noon snapshot',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T11:58:00-05:00' });
+            const size = await page.evaluate(async () => {
+                const pad = 'x'.repeat(10000); const rows = [];
+                for (let i = 0; i < 2050; i++) rows.push({ entityType: 'fake', entityId: i, content: 'Fake note ' + i + ' ' + pad, createdAt: new Date().toISOString() });
+                await db.notes.bulkAdd(rows);
+                const d = {}; for (const t of db.tables) d[t.name] = await t.toArray(); return JSON.stringify(d).length;
+            });
+            assert(size > 20000000, 'fake data too small: ' + size);
+            assert(await page.evaluate(() => backupDb.backups.count()) === 0, '11:58 open made a backup');
+            await page.clock.runFor(4 * 60 * 1000);   // 12:02
+            for (let i = 0; i < 60 && !(await page.evaluate(() => backupDb.backups.count())); i++) await page.waitForTimeout(500);   // real time: the save takes 1-2 s at this size
+            const rows = await page.evaluate(async () => (await backupDb.backups.toArray()).map(b => ({ d: b.localDate, s: b.slot, n: b.size })));
+            assert(rows.length === 1 && rows[0].d === '2026-12-01' && rows[0].s === 'noon' && rows[0].n > 20000000, 'at 12:02: ' + JSON.stringify(rows));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i410: progress report: a fake student at Beginning, Developing, Proficient and Advanced shows each skill\'s Now and Next lines from the Draft 3 descriptions (no Next at Advanced); next steps use them; printable; nothing written',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i410Seed(page);
+            const dump = () => page.evaluate(async () => {
+                const out = {};
+                for (const t of db.tables) out[t.name] = await t.toArray();
+                return JSON.stringify(out);
+            });
+            const counts = () => page.evaluate(async () => Object.fromEntries(await Promise.all(db.tables.map(async t => [t.name, await t.count()]))));
+            const before = await dump(), countsBefore = await counts();
+            const lsBefore = await page.evaluate(() => JSON.stringify(Object.keys(localStorage).sort()));
+
+            await page.evaluate(id => viewStudent(id), ids.studentIds[0]);
+            await page.waitForSelector('#student-print-progress');
+            await page.click('#student-print-progress');
+            await page.waitForSelector('#progress-report-sheet .progress-report__head');
+            const blocks = await page.evaluate(() => [...document.querySelectorAll('#progress-report-sheet tbody.progress-report__block')].map(b => {
+                const row = b.querySelector('.progress-report__skill');
+                const now = b.querySelectorAll('.progress-report__now'), next = b.querySelectorAll('.progress-report__next-level');
+                return { name: row.cells[0].textContent.trim(), level: row.cells[1].textContent.trim(), rows: b.rows.length,
+                    now: [...now].map(x => x.textContent.trim()), next: [...next].map(x => x.textContent.trim()) };
+            }));
+            const want = {
+        "Precision Measurement": {
+            "level": "Beginning",
+            "now": "Uses measuring tools incorrectly.",
+            "next": "Developing",
+            "nextText": "Reads tools with frequent errors; forgets to zero or convert."
+        },
+        "Shop & Electrical Safety": {
+            "level": "Developing",
+            "now": "Follows safety rules when reminded.",
+            "next": "Proficient",
+            "nextText": "Selects and uses PPE, safety equipment, and lockout/tagout, and operates tools safely without reminders."
+        },
+        "Teamwork & Collaboration": {
+            "level": "Proficient",
+            "now": "Contributes consistently, gives and receives feedback, respects differences, and resolves minor conflicts.",
+            "next": "Advanced",
+            "nextText": "Raises the whole team's performance and draws in quieter teammates."
+        },
+        "3D Solid Modeling (CAD)": {
+            "level": "Advanced",
+            "now": "Chooses efficient modeling strategies for unfamiliar parts and builds models that update cleanly when changed.",
+            "next": null,
+            "nextText": null
+        }
+    };
+            for (const [name, w] of Object.entries(want)) {
+                const b = blocks.find(x => x.name === name);
+                assert(b, 'no block for ' + name + ': ' + JSON.stringify(blocks.map(x => x.name)));
+                assert(b.level === w.level, `${name}: level cell ${b.level}, want ${w.level}`);
+                assert(b.rows === 2 && b.now.length === 1 && b.now[0] === `Now (${w.level}): ${w.now}`, `${name}: Now line ${JSON.stringify(b.now)}`);
+                if (w.next) assert(b.next.length === 1 && b.next[0] === `Next (${w.next}): ${w.nextText}`, `${name}: Next line ${JSON.stringify(b.next)}`);
+                else assert(b.next.length === 0, `${name}: Advanced should have no Next line: ${JSON.stringify(b.next)}`);
+            }
+            assert(blocks.length === 4, 'blocks: ' + blocks.length);
+            // Now uses the engine's level (the level the report already shows): the same as build()'s level
+            const engine = await page.evaluate(async ({ s, c }) => (await progressReport.gather(s, c, '')), { s: ids.studentIds[0], c: ids.classId });
+            for (const x of engine.technical.concat(engine.professional)) assert(want[x.name] && want[x.name].level === x.level, 'engine level ' + x.name + ' ' + x.level);
+            // Next steps: the three lowest, each with the next level's Draft 3 description
+            const nextSteps = await page.evaluate(() => [...document.querySelectorAll('.progress-report__next-item')].map(li => li.textContent.trim()));
+            const lowest = ['Precision Measurement', 'Shop & Electrical Safety', 'Teamwork & Collaboration'];
+            assert(JSON.stringify(nextSteps) === JSON.stringify(lowest.map(n => `${n} (now ${want[n].level}), to reach ${want[n].next}: ${want[n].nextText}`)), 'next steps:\n' + nextSteps.join('\n'));
+
+            // Printable: description smaller than the skill name; a skill's block never splits across pages
+            await page.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
+            await page.click('#progress-report-print');
+            assert(await page.evaluate(() => window.__printed) === 1, 'Print did not call window.print');
+            await page.emulateMedia({ media: 'print' });
+            const pr = await page.evaluate(() => {
+                const b = document.querySelector('#progress-report-sheet tbody.progress-report__block');
+                const px = el => parseFloat(getComputedStyle(el).fontSize);
+                return { brk: getComputedStyle(b).breakInside, name: px(b.querySelector('.progress-report__skill td')), now: px(b.querySelector('.progress-report__now')),
+                    shown: b.querySelector('.progress-report__now').getClientRects().length > 0 };
+            });
+            assert(pr.brk === 'avoid' && pr.now < pr.name && pr.shown, 'print layout: ' + JSON.stringify(pr));
+            await page.emulateMedia({ media: 'screen' });
+            await page.click('#progress-report-close');
+
+            // Writes nothing (i334's check): same tables, rows and localStorage after opening and printing
+            assert(JSON.stringify(await counts()) === JSON.stringify(countsBefore), 'table counts changed');
+            assert(await dump() === before, 'the database changed');
+            assert(await page.evaluate(() => JSON.stringify(Object.keys(localStorage).sort())) === lsBefore, 'localStorage changed');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i410: progress report: a skill name differing only in capitals still gets its Now / Next lines; an unknown, old or spaced-differently name shows level and trend with no description lines',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const r = await page.evaluate(() => {
+                const student = { id: 7, firstName: 'Fake', lastName: 'Pupil' };
+                const skills = [
+                    { id: 1, name: 'project MANAGEMENT', category: 'Professional' },
+                    { id: 2, name: 'Fake Unknown Skill', category: 'Design' },
+                    { id: 3, name: 'Design Iteration', category: 'Design' },
+                    { id: 4, name: 'Precision  Measurement', category: 'Measurement' },
+                    { id: 5, name: ' Precision Measurement', category: 'Measurement' }
+                ];
+                const obs = [1, 2, 3, 4, 5].map(k => ({ id: k, studentId: 7, skillId: k, rating: 'Developing', createdAt: '2026-10-20T16:00:00Z' }));
+                const out = progressReport.build({ student, classId: 1, className: 'Fake Class', skills, observations: obs, activities: [], result: null, mode: 'off', today: '2026-12-08', comment: '' });
+                const div = document.createElement('div');
+                div.innerHTML = progressReport.html(out);
+                const blocks = [...div.querySelectorAll('tbody.progress-report__block')].map(b => ({ id: b.querySelector('.progress-report__skill').dataset.skillId,
+                    level: b.querySelector('.progress-report__level').textContent, trend: b.querySelector('.progress-report__trend').textContent, rows: b.rows.length, text: b.textContent }));
+                return { blocks, pm: skillLevelAnchors.find('Project Management') };
+            });
+            const by = id => r.blocks.find(b => b.id === id);
+            assert(r.blocks.length === 5, 'blocks: ' + JSON.stringify(r.blocks));
+            const pm = by('1');
+            assert(pm.rows === 2 && pm.text.includes(`Now (Developing): ${r.pm.developing}`) && pm.text.includes(`Next (Proficient): ${r.pm.proficient}`), 'capitals: ' + pm.text);
+            for (const id of ['2', '3', '4', '5']) {
+                const b = by(id);
+                assert(b.rows === 1 && !/Now|Next \(/.test(b.text), 'unknown name ' + id + ' should show no description lines: ' + b.text);
+                assert(b.level === 'Developing' && b.trend === 'Developing (Oct 20)', 'unknown name ' + id + ' level/trend: ' + JSON.stringify(b));
+            }
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i410: skillLevelAnchors: all 46 Draft 3 skills load, each with exactly four non-empty levels, text identical to ShopFlow_Skill_Level_Anchors_Draft3_v1.json; every key is a stored name in a fake library migrated by the app',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const m = await page.evaluate(async () => {
+                const keys = Object.keys(skillLevelAnchors.SKILLS);
+                const bad = keys.filter(k => { const v = skillLevelAnchors.SKILLS[k]; const ks = Object.keys(v);
+                    return ks.join() !== 'beginning,developing,proficient,advanced' || ks.some(x => typeof v[x] !== 'string' || !v[x].trim()); });
+                const bytes = new TextEncoder().encode(JSON.stringify(skillLevelAnchors.SKILLS));
+                const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
+                return { n: keys.length, bad, sha, unique: new Set(keys.map(k => k.toLowerCase())).size };
+            });
+            assert(m.n === 46 && m.unique === 46 && m.bad.length === 0, 'module: ' + JSON.stringify(m));
+            // SHA-256 of the JSON file's "skills" object, serialized compactly (no description reworded)
+            assert(m.sha === 'bd8609474142b9319920d581a393fcba847d22c3ed38a96a8ef22e5c803cdf93', 'the descriptions differ from the Drive file: ' + m.sha);
+            // A fake library built the way the app stores it: the Part-B-shaped fixture, migrated by the app's own tool
+            await seedMigrationFixture(page, smFixture.full());
+            const lib = await page.evaluate(async () => { const x = await skillsMigration.run(); const names = (await getVisibleSkills()).map(s => s.name);
+                return { ok: x.ok, names, keysNotStored: Object.keys(skillLevelAnchors.SKILLS).filter(k => !names.includes(k)), storedNoMatch: names.filter(n => !skillLevelAnchors.find(n)) }; });
+            assert(lib.ok && lib.names.length === 46, 'migration: ' + JSON.stringify({ ok: lib.ok, n: lib.names.length }));
+            assert(lib.keysNotStored.length === 0 && lib.storedNoMatch.length === 0, 'names: ' + JSON.stringify(lib));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: "i410 amendment: a contract's teacher-only level descriptors for a skill not in the Draft 3 list never print; Next steps shows the fixed sentence",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            await page.evaluate(async ({ classId, activityId, s }) => {
+                const now = new Date().toISOString();
+                const sk = await db.skills.add({ name: 'Fake Contract-Only Skill', category: 'Design', createdAt: now });
+                // Teacher-only descriptors at every level, keys in odd capitals, as a contract import stores them
+                await db.activities.update(activityId, { endDate: formatDateString(new Date(Date.now() - 86400000)), skillsAssessed: [
+                    { skillId: sk, skillName: 'Fake Contract-Only Skill', levels: { beginning: 'FAKE-TEACHER-ONLY-B', DEVELOPING: 'FAKE-TEACHER-ONLY-D', Proficient: 'FAKE-TEACHER-ONLY-P', Advanced: 'FAKE-TEACHER-ONLY-A' } }
+                ] });
+                await db.skillObservations.add({ studentId: s[0], skillId: sk, activityId, checkpointId: null, rating: 'Developing', evidenceType: 'checkpoint_conversation', createdAt: new Date(Date.UTC(2026, 10, 3, 16)).toISOString(), updatedAt: now });
+                await setClassMasteryMode(classId, 'weighted-average');
+            }, { classId: ids.classId, activityId: ids.activityId, s: ids.studentIds });
+            await page.evaluate(id => viewStudent(id), ids.studentIds[0]);
+            await page.waitForSelector('#student-print-progress');
+            await page.click('#student-print-progress');
+            await page.waitForSelector('#progress-report-sheet .progress-report__head');
+            await page.emulateMedia({ media: 'print' });
+            const r = await page.evaluate(() => ({ text: document.getElementById('progress-report-sheet').textContent,
+                next: [...document.querySelectorAll('.progress-report__next-item')].map(li => li.textContent.trim()), fallback: progressReport.FALLBACK,
+                descRows: document.querySelectorAll('#progress-report-sheet .progress-report__desc-row').length }));
+            await page.emulateMedia({ media: 'screen' });
+            assert(!/FAKE-TEACHER-ONLY/.test(r.text), 'a teacher-only descriptor printed: ' + r.next.join(' | '));
+            assert(r.next.length === 1 && r.next[0] === 'Fake Contract-Only Skill (now Developing), to reach Proficient: ' + r.fallback, 'next steps: ' + JSON.stringify(r.next));
+            assert(r.descRows === 0, 'an unknown name got Now / Next lines');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'checkpoint level lines (i422, test 1): an import stores each checkpoint\'s lines on that checkpoint, by skill id, under the four capitalised level names',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i422Setup(page);
+            const r = await page.evaluate(async g => {
+                await i422imp(g);
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-422');
+                const cps = (await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((a, b) => a.number - b.number);
+                return { lines: cps.map(c => c.skillLevels), shown: [...document.querySelectorAll('#import-contract-warnings li')].map(li => li.textContent) };
+            }, i422Guide());
+            const want = [
+                [{ skillId: ids.weld, skillName: 'fake welding', levels: { Beginning: 'CP1 weld B', Advanced: 'CP1 weld A' } }],
+                [{ skillId: ids.weld, skillName: 'Fake Welding', levels: { Developing: 'CP2 weld D' } }]
+            ];
+            assert(JSON.stringify(r.lines) === JSON.stringify(want), 'stored: ' + JSON.stringify(r.lines) + '\nexpected ' + JSON.stringify(want));
+            assert(r.shown.length === 0, 'unexpected warnings: ' + JSON.stringify(r.shown));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'checkpoint level lines (i422, test 2): Mark Checkpoints at checkpoint 1 shows only checkpoint 1\'s lines (not the contract\'s, not checkpoint 2\'s)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i422Setup(page);
+            await page.evaluate(g => i422imp(g), i422Guide());
+            const r = await i422Rubric(page, ids, 0, 'weld');
+            assert(r.chevron, 'no rubric chevron for Fake Welding at checkpoint 1');
+            assert(r.text.includes('CP1 weld B') && r.text.includes('CP1 weld A'), 'checkpoint 1\'s lines are missing: ' + r.text);
+            assert(!r.text.includes('GEN weld') && !r.text.includes('CP2 weld'), 'other lines are shown (contract or checkpoint 2): ' + r.text);
+            assert(JSON.stringify(r.levels) === JSON.stringify(['Beginning:', 'Advanced:']), 'levels shown (missing ones must not be filled from the contract): ' + JSON.stringify(r.levels));
+            const r2 = await i422Rubric(page, ids, 1, 'weld');
+            assert(r2.text.includes('CP2 weld D') && !r2.text.includes('CP1 weld') && !r2.text.includes('GEN weld'), 'checkpoint 2 shows: ' + r2.text);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'checkpoint level lines (i422, test 3): a skill with no lines at that checkpoint shows the contract\'s general lines, as before; neither, no chevron',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i422Setup(page);
+            await page.evaluate(g => i422imp(g), i422Guide());
+            const r = await i422Rubric(page, ids, 0, 'sketch');
+            assert(r.chevron && r.text.includes('GEN sketch B') && !r.text.includes('CP'), 'Fake Sketching at checkpoint 1 shows: ' + JSON.stringify(r));
+            const r2 = await i422Rubric(page, ids, 0, 'paint');
+            assert(!r2.chevron && r2.text === null, 'Fake Painting (no lines anywhere) has a rubric: ' + JSON.stringify(r2));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'checkpoint level lines (i422, test 4): an unmatched or retired name, an unknown level key and a skill given twice are warned about; the entry is left out, or the last kept; a bad shape is refused',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i422Setup(page);
+            const g = i422Guide();
+            g.checkpoints[0].skillLevelDescriptors = [
+                { skillName: 'Fake Welding', levelDescriptors: { beginning: 'first B', advanced: 'first A' } },
+                { skillName: 'Fake Nowhere', levelDescriptors: { beginning: 'lost' } },
+                { skillName: 'Fake Retired', levelDescriptors: { beginning: 'lost too' } },
+                { skillName: 'Fake Sketching', levelDescriptors: { beginning: 'sketch B', Expert: 'x' } },
+                { skillName: 'FAKE WELDING', levelDescriptors: { developing: 'second D' } }
+            ];
+            const r = await page.evaluate(async g => {
+                await i422imp(g);
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-422');
+                const cps = (await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((a, b) => a.number - b.number);
+                const shown = [...document.querySelectorAll('#import-contract-warnings li')].map(li => li.textContent);
+                // A bad shape is refused with the other checkpoint checks, and nothing is written
+                const bad = JSON.parse(JSON.stringify(g));
+                bad.checkpoints[1].skillLevelDescriptors = [{ skillName: 'Fake Welding', levelDescriptors: 'text' }, 'not an object'];
+                bad.checkpoints[0].skillLevelDescriptors = { skillName: 'Fake Welding' };
+                const before = JSON.stringify(await db.checkpoints.toArray());
+                await i422imp(bad);
+                const refused = [...document.querySelectorAll('#import-contract-warnings li')].map(li => li.textContent);
+                return { lines: cps[0].skillLevels, shown, refused, same: before === JSON.stringify(await db.checkpoints.toArray()) };
+            }, g);
+            const want = [
+                { skillId: ids.weld, skillName: 'FAKE WELDING', levels: { Developing: 'second D' } },
+                { skillId: ids.sketch, skillName: 'Fake Sketching', levels: { Beginning: 'sketch B' } }
+            ];
+            assert(JSON.stringify(r.lines) === JSON.stringify(want), 'stored: ' + JSON.stringify(r.lines) + '\nexpected ' + JSON.stringify(want));
+            const has = t => r.shown.includes(t);
+            assert(has('Checkpoint "Plan": skill not found: "Fake Nowhere" (its level lines were not imported)'), 'unmatched: ' + JSON.stringify(r.shown));
+            assert(r.shown.some(t => /^Checkpoint "Plan": 'Fake Retired' was retired on .+ — update the guide \(its level lines were not imported\)$/.test(t)), 'retired: ' + JSON.stringify(r.shown));
+            assert(has('Checkpoint "Plan", skill "Fake Sketching": the level description "Expert" isn\'t Beginning, Developing, Proficient or Advanced, so it wasn\'t imported.'), 'level key: ' + JSON.stringify(r.shown));
+            assert(has('Checkpoint "Plan": level lines for "FAKE WELDING" are given twice; the last ones are kept.'), 'twice: ' + JSON.stringify(r.shown));
+            assert(r.shown.length === 4, 'warnings: ' + JSON.stringify(r.shown));
+            assert(r.refused.includes('Checkpoint 1 ("Plan"): "skillLevelDescriptors" must be a list (it\'s an object).')
+                && r.refused.includes('Checkpoint 2 ("Build"): "skillLevelDescriptors" item 1 ("Fake Welding"): "levelDescriptors" must be an object (it\'s text).')
+                && r.refused.includes('Checkpoint 2 ("Build"): "skillLevelDescriptors" item 2: must be an object (it\'s text).') && r.same, 'shape refusal: ' + JSON.stringify(r.refused));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'checkpoint level lines (i422, test 5): lines for a skill the checkpoint doesn\'t rate are kept, with her warning',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i422Setup(page);
+            const g = i422Guide();
+            g.checkpoints[1].skillLevelDescriptors.push({ skillName: 'Fake Sketching', levelDescriptors: { proficient: 'CP2 sketch P' } });
+            const r = await page.evaluate(async g => {
+                await i422imp(g);
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-422');
+                const cps = (await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((a, b) => a.number - b.number);
+                return { lines: cps[1].skillLevels, shown: [...document.querySelectorAll('#import-contract-warnings li')].map(li => li.textContent) };
+            }, g);
+            assert(JSON.stringify((r.lines || [])[1]) === JSON.stringify({ skillId: ids.sketch, skillName: 'Fake Sketching', levels: { Proficient: 'CP2 sketch P' } }), 'the lines were not kept: ' + JSON.stringify(r.lines));
+            const want = 'Checkpoint "Build": level lines for "Fake Sketching" are saved, but this checkpoint doesn\'t rate that skill, so they won\'t show until "Fake Sketching" is added to its skillsAssessable.';
+            assert(r.shown.length === 1 && r.shown[0] === want, 'warning: ' + JSON.stringify(r.shown));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'checkpoint level lines (i422, test 6): a re-import that would remove lines asks first with the count and numbers; Cancel writes nothing; OK clears the lines and keeps completions; keeping or changing lines asks nothing',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i422Setup(page);
+            const r = await page.evaluate(async ({ g, sid }) => {
+                const asked = [];
+                let answer = false;
+                window.confirm = m => { asked.push(m); return answer; };
+                const toasts = [];
+                const show = ui.showToast.bind(ui);
+                ui.showToast = (m, ...rest) => { toasts.push(m); return show(m, ...rest); };
+                await i422imp(g);
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-422');
+                const cps = (await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((a, b) => a.number - b.number);
+                await db.checkpointCompletions.add({ checkpointId: cps[0].id, studentId: sid, completed: true, completedAt: new Date().toISOString() });
+                const snap = async () => JSON.stringify({ a: await db.activities.toArray(), c: await db.checkpoints.toArray(), k: await db.checkpointCompletions.toArray(), s: await db.activitySkills.toArray() });
+                const asked0 = asked.length;
+                const without = JSON.parse(JSON.stringify(g));
+                without.checkpoints.forEach(cp => { delete cp.skillLevelDescriptors; });
+                without.checkpoints[0].description = 'changed';
+                const before = await snap();
+                toasts.length = 0;
+                await i422imp(without);
+                const cancel = { asked: asked.slice(asked0), same: before === await snap(), box: document.getElementById('import-contract-warnings').textContent.replace(/\s+/g, ' ').trim(), toast: toasts[0] };
+                answer = true; toasts.length = 0;
+                const comps = JSON.stringify(await db.checkpointCompletions.toArray());
+                await i422imp(without);
+                const after = (await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((a, b) => a.number - b.number);
+                const ok = { asked: asked.length - asked0, lines: after.map(c => c.skillLevels), comps: comps === JSON.stringify(await db.checkpointCompletions.toArray()), desc: after[0].description, toast: toasts.find(t => t.startsWith('Imported Contract')) };
+                // Lines back, then the same lines and changed text: neither asks
+                const n0 = asked.length;
+                await i422imp(g);
+                await i422imp(g);
+                const changed = JSON.parse(JSON.stringify(g));
+                changed.checkpoints[0].skillLevelDescriptors[0].levelDescriptors.beginning = 'CP1 weld B, reworded';
+                await i422imp(changed);
+                const quiet = asked.length - n0;
+                // A new assignment never asks; twelve checkpoints losing lines list ten numbers, then "and 2 more"
+                const twelve = { contractCode: 'E9-FAKE-422-12', checkpoints: Array.from({ length: 12 }, (_, i) => ({ number: i + 1, title: 'Step ' + (i + 1), skillsAssessable: ['Fake Welding'], skillLevelDescriptors: [{ skillName: 'Fake Welding', levelDescriptors: { beginning: 'B' + (i + 1) } }] })) };
+                const n1 = asked.length;
+                await i422imp(twelve);
+                const newAsked = asked.length - n1;
+                answer = false;
+                twelve.checkpoints.forEach(cp => { delete cp.skillLevelDescriptors; });
+                await i422imp(twelve);
+                return { cancel, ok, quiet, newAsked, twelve: asked[asked.length - 1] };
+            }, { g: i422Guide(), sid: ids.studentId });
+            assert(r.cancel.asked.length === 1 && r.cancel.asked[0] === 'Re-importing E9-FAKE-422 will remove checkpoint level lines from 2 checkpoints (1, 2), because the guide doesn\'t include them. Import anyway?', 'the question: ' + JSON.stringify(r.cancel.asked));
+            assert(r.cancel.same, 'Cancel changed the assignment, checkpoints, completions or skill links');
+            assert(r.cancel.box === 'Nothing was imported. E9-FAKE-422 keeps its checkpoint level lines on 2 checkpoints (1, 2).', 'the import box after Cancel: ' + r.cancel.box);
+            assert(r.cancel.toast === 'Nothing was imported. E9-FAKE-422 keeps its checkpoint level lines.', 'toast after Cancel: ' + r.cancel.toast);
+            assert(r.ok.asked === 2 && JSON.stringify(r.ok.lines) === '[[],[]]' && r.ok.comps && r.ok.desc === 'changed', 'OK: ' + JSON.stringify(r.ok));
+            assert(r.ok.toast && r.ok.toast.includes('checkpoint level lines removed from 2 checkpoints (1, 2), because the guide doesn\'t include them'), 'the summary: ' + r.ok.toast);
+            assert(r.quiet === 0, `a re-import that keeps or rewords the lines asked ${r.quiet} time(s)`);
+            assert(r.newAsked === 0, 'a new assignment asked');
+            assert(r.twelve === 'Re-importing E9-FAKE-422-12 will remove checkpoint level lines from 12 checkpoints (1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more), because the guide doesn\'t include them. Import anyway?', 'twelve: ' + r.twelve);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'checkpoint level lines (i422, test 7): Full Edit shows the stored lines (closed by default, contract line as placeholder, unrated skill marked); one edited box changes only that line; four empty boxes remove the entry; an unchanged save leaves skillLevels identical; a row it can\'t read is carried forward',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i422Setup(page);
+            const g = i422Guide();
+            g.checkpoints[1].skillLevelDescriptors.push({ skillName: 'Fake Sketching', levelDescriptors: { proficient: 'CP2 sketch P' } });
+            const aid = await page.evaluate(async ({ g, classId }) => {
+                await i422imp(g);
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-422');
+                await db.activities.update(act.id, { classId });
+                return act.id;
+            }, { g, classId: ids.classId });
+            const open = async () => {
+                await page.evaluate(id => modals.openFullEdit(id), aid);
+                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, aid, { timeout: 8000 });
+            };
+            const stored = () => page.evaluate(async id => (await db.checkpoints.where('activityId').equals(id).toArray()).sort((a, b) => a.number - b.number).map(c => c.skillLevels), aid);
+            const box = (row, skill, level) => `.fe-checkpoint-row:nth-child(${row}) .fe-cp-skill-levels:nth-of-type(${skill}) .fe-cp-level[data-level="${level}"]`;
+            // The sections are closed, so a box is filled the way typing leaves it (value, then an input event)
+            const type = (sel, text) => page.evaluate(({ sel, text }) => { const el = document.querySelector(sel); el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); }, { sel, text });
+            const start = await stored();
+            await open();
+            const seen = await page.evaluate(() => {
+                const rows = [...document.querySelectorAll('.fe-checkpoint-row')];
+                return rows.map(row => {
+                    const d = row.querySelector('details.fe-cp-levels');
+                    return { open: d ? d.open : null, summary: d ? d.querySelector('summary').textContent.trim() : null,
+                        skills: [...row.querySelectorAll('.fe-cp-skill-levels')].map(s => ({ name: s.querySelector('.fe-cp-skill-name').textContent.trim(),
+                            boxes: [...s.querySelectorAll('.fe-cp-level')].map(t => [t.dataset.level, t.value, t.placeholder]) })) };
+                });
+            });
+            const cp1 = seen[0], cp2 = seen[1];
+            assert(cp1.open === false && cp1.summary.startsWith('Level lines by skill (teacher only)'), 'section: ' + JSON.stringify(cp1));
+            assert(JSON.stringify(cp1.skills.map(s => s.name)) === JSON.stringify(['Fake Welding', 'Fake Sketching', 'Fake Painting']), 'checkpoint 1 skills: ' + JSON.stringify(cp1.skills.map(s => s.name)));
+            assert(JSON.stringify(cp1.skills[0].boxes) === JSON.stringify([['Beginning', 'CP1 weld B', 'Uses the contract line: GEN weld B'], ['Developing', '', 'No line'], ['Proficient', '', 'Uses the contract line: GEN weld P'], ['Advanced', 'CP1 weld A', 'No line']]), 'checkpoint 1, Fake Welding: ' + JSON.stringify(cp1.skills[0].boxes));
+            assert(JSON.stringify(cp2.skills.map(s => s.name)) === JSON.stringify(['Fake Welding', 'Fake Sketching (not rated at this checkpoint)']), 'checkpoint 2 skills: ' + JSON.stringify(cp2.skills.map(s => s.name)));
+            assert(cp2.skills[1].boxes[2][1] === 'CP2 sketch P', 'checkpoint 2, unrated Fake Sketching: ' + JSON.stringify(cp2.skills[1].boxes));
+            // A save with no changes
+            await page.evaluate(async () => { await pages.activityEdit.save(); });
+            const r1 = await stored();
+            assert(JSON.stringify(r1) === JSON.stringify(start), 'an unchanged save changed skillLevels: ' + JSON.stringify(r1));
+            // One box edited
+            await open();
+            await type(box(1, 1, 'Beginning'), 'CP1 weld B, edited');
+            // A row whose lines Full Edit couldn't read (should not happen) keeps them as stored, edits ignored
+            await type(box(2, 1, 'Developing'), 'ignored');
+            await page.evaluate(() => { delete document.querySelectorAll('.fe-checkpoint-row')[1]._feLevelLines; });
+            await page.evaluate(async () => { await pages.activityEdit.save(); });
+            const r2 = await stored();
+            const want2 = JSON.parse(JSON.stringify(start));
+            want2[0][0].levels.Beginning = 'CP1 weld B, edited';
+            assert(JSON.stringify(r2) === JSON.stringify(want2), 'after one edit: ' + JSON.stringify(r2) + '\nexpected ' + JSON.stringify(want2));
+            // Four boxes emptied, and a first line typed for a skill with none
+            await open();
+            for (const level of ['Beginning', 'Developing', 'Proficient', 'Advanced']) await type(box(1, 1, level), '');
+            await type(box(1, 2, 'Developing'), '  CP1 sketch D  ');
+            await page.evaluate(async () => { await pages.activityEdit.save(); });
+            const r3 = await stored();
+            const want3 = [[{ skillId: ids.sketch, skillName: 'Fake Sketching', levels: { Developing: 'CP1 sketch D' } }], want2[1]];
+            assert(JSON.stringify(r3) === JSON.stringify(want3), 'after emptying: ' + JSON.stringify(r3) + '\nexpected ' + JSON.stringify(want3));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'checkpoint level lines (i422, test 8): the lines are on the checkpoint, but never in the Hub payload or the Mode B draft steps',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            await i422Setup(page);
+            const r = await page.evaluate(async g => {
+                await i422imp(g);
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-422');
+                const cps = await db.checkpoints.where('activityId').equals(act.id).toArray();
+                const payload = JSON.stringify(await hubSync.buildPayload(act, 'test-token', { classroomDetails: true }));
+                const draft = JSON.stringify(pages.settings.generateInstructionSteps(g)) + JSON.stringify(act.instructionSteps);
+                return { stored: JSON.stringify(cps.map(c => c.skillLevels)), payload, draft };
+            }, i422Guide());
+            assert(r.stored.includes('CP1 weld B') && r.stored.includes('CP2 weld D'), 'setup: the lines are not on the checkpoints: ' + r.stored);
+            for (const [where, text] of [['Hub payload', r.payload], ['Mode B draft', r.draft]]) {
+                assert(!/CP1 weld|CP2 weld|skillLevels|skillLevelDescriptors/.test(text), `the ${where} carries checkpoint level lines`);
+            }
+            assert(r.payload.includes('"checkpoints"') && r.payload.includes('Plan'), 'setup: the payload has no checkpoints');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'checkpoint level lines (i422, test 9): the Grading tab keeps the contract\'s lines; a skill with none shows the checkpoints\' lines, grouped by checkpoint in order',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const { classId, activityId, checkpointIds } = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, activityId, cp1 }) => {
+                const now = new Date().toISOString();
+                const weld = await db.skills.add({ name: 'Fake Welding', category: 'Fake', createdAt: now });
+                const sketch = await db.skills.add({ name: 'Fake Sketching', category: 'Fake', createdAt: now });
+                await db.activitySkills.bulkAdd([{ activityId, skillId: weld }, { activityId, skillId: sketch }]);
+                await db.activities.update(activityId, { skillsAssessed: [
+                    { skillName: 'Fake Welding', skillId: weld, checkpoints: [], levels: { Proficient: 'GEN weld P' } },
+                    { skillName: 'Fake Sketching', skillId: sketch, checkpoints: [], levels: {} }
+                ] });
+                const cp2 = await db.checkpoints.add({ activityId, number: 2, title: 'Fake Build', createdAt: now, skillsAssessable: [weld, sketch],
+                    skillLevels: [{ skillId: sketch, skillName: 'Fake Sketching', levels: { Developing: 'CP2 sketch D' } }] });
+                await db.checkpoints.update(cp1, { title: 'Fake Plan', skillsAssessable: [weld, sketch], skillLevels: [
+                    { skillId: weld, skillName: 'Fake Welding', levels: { Beginning: 'CP1 weld B' } },
+                    { skillId: sketch, skillName: 'Fake Sketching', levels: { Beginning: 'CP1 sketch B', Advanced: 'CP1 sketch A' } }] });
+                await db.settings.put({ key: 'mastery-mode-' + classId, value: 'current-best' });
+                state.selectedActivity = activityId;
+                state.activityDetailInitialTab = 'grading';
+                router.navigate('activity-detail');
+                for (let i = 0; i < 50 && !document.querySelector('#ad-tab-grading .mastery-obs-section'); i++) await new Promise(res => setTimeout(res, 100));
+                const card = name => [...document.querySelectorAll('#ad-tab-grading .mastery-obs-skill')].find(c => c.textContent.includes(name));
+                const w = card('Fake Welding'), s = card('Fake Sketching');
+                return { weld: w ? w.querySelector('details').textContent.replace(/\s+/g, ' ').trim() : null,
+                    sketch: s && s.querySelector('details') ? s.querySelector('details').textContent.replace(/\s+/g, ' ').trim() : null,
+                    sketchOpen: s && s.querySelector('details') ? s.querySelector('details').open : null };
+            }, { classId, activityId, cp1: checkpointIds[0] });
+            assert(r.weld && r.weld.includes('GEN weld P') && !r.weld.includes('CP1'), 'Fake Welding (has contract lines): ' + r.weld);
+            const order = ['Checkpoint 1: Fake Plan', 'Beginning: CP1 sketch B', 'Advanced: CP1 sketch A', 'Checkpoint 2: Fake Build', 'Developing: CP2 sketch D'].map(t => r.sketch ? r.sketch.indexOf(t) : -1);
+            assert(order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])) && !/GEN|weld/.test(r.sketch), 'Fake Sketching (no contract lines), grouped in order: ' + r.sketch);
+            assert(r.sketchOpen === false, 'the details are not collapsed');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'checkpoint level lines (i422, test 10): skillLevels survive the Drive sync to the other device and an Export JSON → Replace All round trip',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const a = await openApp(browser, base, { stub, localStorageInit: ls });
+            await i422Setup(a.page);
+            const lines = await a.page.evaluate(async g => {
+                await i422imp(g);
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-422');
+                return JSON.stringify((await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((x, y) => x.number - y.number).map(c => ({ n: c.number, l: c.skillLevels })));
+            }, i422Guide());
+            assert(lines.includes('CP1 weld B'), 'setup: no lines on device A: ' + lines);
+            const read = p => p.evaluate(async () => {
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-422');
+                if (!act) return null;
+                return JSON.stringify((await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((x, y) => x.number - y.number).map(c => ({ n: c.number, l: c.skillLevels })));
+            });
+            // The Drive sync: device A uploads, device B (the iPad) pulls
+            await a.page.evaluate(async () => { driveSync._dirty = true; await driveSync.push(); });
+            const b = await openApp(browser, base, { stub, localStorageInit: ls });
+            await b.page.evaluate(() => { Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)' }); });
+            await b.page.evaluate(async () => { await driveSyncPull.checkOnLoad(); if (driveSyncPull.applyPending) await driveSyncPull.applyPending(); });
+            let pulled = null;
+            for (let i = 0; i < 30 && !pulled; i++) { pulled = await read(b.page); if (!pulled) await b.page.waitForTimeout(200); }
+            assert(pulled === lines, 'after the sync: ' + pulled + '\nexpected ' + lines);
+            // Export JSON, then Replace All on a fresh copy
+            await a.page.evaluate(() => { const ans = ['fake-pass-1234', 'fake-pass-1234']; window.prompt = () => ans.shift() ?? null; });
+            const [download] = await Promise.all([a.page.waitForEvent('download'), a.page.evaluate(() => pages.settings.exportData())]);
+            const file = path.join(os.tmpdir(), `shopflow-test-${process.pid}-i422-export.json`);
+            await download.saveAs(file);
+            const c = await openApp(browser, base);
+            await c.page.evaluate(() => { window.prompt = () => 'fake-pass-1234'; });
+            await c.page.evaluate(() => router.navigate('settings'));
+            await c.page.setInputFiles('#import-file-input', file);
+            await c.page.waitForSelector('#import-replace-btn', { state: 'visible' });
+            await c.page.click('#import-replace-btn');
+            let restored = null;
+            for (let i = 0; i < 50 && !restored; i++) { restored = await read(c.page); if (!restored) await c.page.waitForTimeout(200); }
+            fs.unlinkSync(file);
+            assert(restored === lines, 'after Export JSON and Replace All: ' + restored + '\nexpected ' + lines);
+            for (const x of [a, b, c]) assert(real(x.errors).length === 0, 'page errors: ' + real(x.errors).join(' | '));
+            await a.context.close(); await b.context.close(); await c.context.close();
+        }
+    },
+    {
+        name: 'checkpoint level lines (i422, test 11): uid mode, the other device\'s skill ids offset: after a Drive pull and after a Merge import, Mark Checkpoints shows the right checkpoint\'s lines for the right skill',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const early = await T.exportFile(A.page);
+            // B (Drive pull) and C (Merge import) start as copies of A, then make skills of their own first,
+            // so A's new skill ids mean other skills (or none) on B and C
+            const B = await openApp(browser, base);
+            const C = await openApp(browser, base);
+            for (const X of [B, C]) {
+                await T.asIPad(X.page);
+                await T.reseed(X.page, early);
+                await X.page.evaluate(async () => {
+                    const now = new Date().toISOString();
+                    for (const n of ['Fake Spare 1', 'Fake Spare 2', 'Fake Spare 3']) await db.skills.add({ name: n, category: 'Fake', createdAt: now });
+                });
+            }
+            // A: the skills, and a guide with checkpoint lines (and general lines for both skills)
+            const aIds = await A.page.evaluate(async ({ g, classId }) => {
+                const now = new Date().toISOString();
+                const weld = await db.skills.add({ name: 'Fake Welding', category: 'Fabrication', createdAt: now });
+                const sketch = await db.skills.add({ name: 'Fake Sketching', category: 'Design', createdAt: now });
+                await db.skills.add({ name: 'Fake Painting', category: 'Design', createdAt: now });
+                router.navigate('settings');
+                document.getElementById('import-contract-json').value = JSON.stringify(g);
+                await pages.settings.importContractGuide('paste');
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-422');
+                await db.activities.update(act.id, { classId });
+                return { weld, sketch };
+            }, { g: i422Guide(), classId: ids.classId });
+            const check = async (X, how) => {
+                const own = await X.page.evaluate(async () => {
+                    const byName = n => db.skills.toArray().then(list => list.find(s => s.name === n).id);
+                    const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-422');
+                    const cps = act ? (await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((a, b) => a.number - b.number) : [];
+                    return { weld: await byName('Fake Welding'), sketch: await byName('Fake Sketching'), paint: await byName('Fake Painting'),
+                        stored: cps.map(c => (c.skillLevels || []).map(e => e.skillId)) };
+                });
+                assert(own.weld !== aIds.weld, `setup (${how}): the skill ids should differ between the devices`);
+                assert(JSON.stringify(own.stored) === JSON.stringify([[own.weld], [own.weld]]), `${how}: the stored lines point at ${JSON.stringify(own.stored)}, not this device's Fake Welding (${own.weld})`);
+                const want = { classId: ids.classId, teamId: ids.teamId, studentId: ids.studentIds[0], weld: own.weld, sketch: own.sketch, paint: own.paint };
+                const r1 = await i422Rubric(X.page, want, 0, 'weld');
+                assert(r1.text && r1.text.includes('CP1 weld B') && r1.text.includes('CP1 weld A') && !/GEN|CP2/.test(r1.text), `${how}: checkpoint 1, Fake Welding shows ${r1.text}`);
+                const r2 = await i422Rubric(X.page, want, 1, 'weld');
+                assert(r2.text && r2.text.includes('CP2 weld D') && !/GEN|CP1/.test(r2.text), `${how}: checkpoint 2, Fake Welding shows ${r2.text}`);
+                const r3 = await i422Rubric(X.page, want, 0, 'sketch');
+                assert(r3.text && r3.text.includes('GEN sketch B') && !/CP\d/.test(r3.text), `${how}: checkpoint 1, Fake Sketching shows ${r3.text}`);
+            };
+            // The Drive pull
+            await T.pull(B.page, await T.syncFile(A.page));
+            await check(B, 'after the Drive pull');
+            // Merge import (Import JSON → Merge) of A's export
+            const exp = await T.exportFile(A.page);
+            await C.page.evaluate(async f => {
+                const st = window.setTimeout;
+                window.setTimeout = (fn, ms, ...a) => (ms === 1200 && /reload/.test(String(fn))) ? 0 : st(fn, ms, ...a);
+                pages.settings._importStaged = f;
+                await pages.settings.executeImport('merge');
+                window.setTimeout = st;
+            }, exp);
+            await check(C, 'after the Merge import');
+            for (const X of [A, B, C]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close(); await C.context.close();
+        }
     }
 ];
 
@@ -8276,7 +8929,8 @@ async function q10Seed(page) {
 }
 
 // i334: a fake class with six rated skills for Ada (two tie at Beginning), level descriptors in two
-// classes' assignments, and a retired skill, a removed rating and Liam's ratings that must not show.
+// classes' assignments (teacher-only: since the i410 amendment they must never print), and a retired
+// skill, a removed rating and Liam's ratings that must not show.
 async function i334Seed(page) {
     const ids = await seedFakeData(page);
     await page.evaluate(async ({ classId, activityId, s }) => {
@@ -8313,4 +8967,81 @@ async function i334Seed(page) {
         await setClassMasteryMode(classId, 'weighted-average');
     }, { classId: ids.classId, activityId: ids.activityId, s: ids.studentIds });
     return ids;
+}
+
+// i410: a fake class where Ada is rated on four Draft 3 skills, one at each level (fake student, real skill names)
+async function i410Seed(page) {
+    const ids = await seedFakeData(page);
+    await page.evaluate(async ({ activityId, s }) => {
+        const now = new Date().toISOString();
+        const add = (name, category) => db.skills.add({ name, category, createdAt: now });
+        const pm = await add('Precision Measurement', 'Measurement'), safety = await add('Shop & Electrical Safety', 'Fabrication');
+        const team = await add('Teamwork & Collaboration', 'Professional'), cad = await add('3D Solid Modeling (CAD)', 'Digital/CAD');
+        const rate = (studentId, skillId, rating, day) => db.skillObservations.add({ studentId, skillId, activityId, checkpointId: null, rating, evidenceType: 'checkpoint_conversation', createdAt: new Date(Date.UTC(2026, 10, day, 16)).toISOString(), updatedAt: now });
+        await rate(s[0], pm, 'Beginning', 2);
+        await rate(s[0], safety, 'Developing', 3);
+        await rate(s[0], team, 'Proficient', 4);
+        await rate(s[0], cad, 'Proficient', 5); await rate(s[0], cad, 'Advanced', 9); await rate(s[0], cad, 'Advanced', 12);
+        await rate(s[1], pm, 'Advanced', 5);
+    }, { activityId: ids.activityId, s: ids.studentIds });
+    await page.evaluate(async c => setClassMasteryMode(c, 'weighted-average'), ids.classId);
+    return ids;
+}
+
+// i422: fake skills, and the page-side import helper the i422 tests use. Fake Retired is retired; Fake
+// Painting is linked to nothing. Returns the skill ids, the seeded class and team, and a student id.
+async function i422Setup(page) {
+    const seeded = await seedFakeData(page);
+    const skills = await page.evaluate(async () => {
+        const now = new Date().toISOString();
+        const weld = await db.skills.add({ name: 'Fake Welding', category: 'Fabrication', createdAt: now });
+        const sketch = await db.skills.add({ name: 'Fake Sketching', category: 'Design', createdAt: now });
+        const paint = await db.skills.add({ name: 'Fake Painting', category: 'Design', createdAt: now });
+        await db.skills.add({ name: 'Fake Retired', category: 'Design', createdAt: now, retiredAt: now });
+        window.i422imp = async g => { document.getElementById('import-contract-json').value = JSON.stringify(g); await pages.settings.importContractGuide('paste'); };
+        router.navigate('settings');
+        return { weld, sketch, paint };
+    });
+    return { ...skills, classId: seeded.classId, teamId: seeded.teamId, studentId: seeded.studentIds[0] };
+}
+
+// A fake guide: general lines for both skills; checkpoint 1 has its own Welding lines (B and A only),
+// checkpoint 2 its own Welding D line; Sketching has no checkpoint lines.
+function i422Guide() {
+    return {
+        contractCode: 'E9-FAKE-422',
+        skillsAssessed: [
+            { skillName: 'Fake Welding', levelDescriptors: { beginning: 'GEN weld B', proficient: 'GEN weld P' } },
+            { skillName: 'Fake Sketching', levelDescriptors: { beginning: 'GEN sketch B' } },
+            { skillName: 'Fake Painting', levelDescriptors: {} }
+        ],
+        checkpoints: [
+            { number: 1, title: 'Plan', skillsAssessable: ['Fake Welding', 'Fake Sketching', 'Fake Painting'], skillLevelDescriptors: [
+                { skillName: 'fake welding', levelDescriptors: { Advanced: 'CP1 weld A', beginning: 'CP1 weld B' } }] },
+            { number: 2, title: 'Build', skillsAssessable: ['Fake Welding'], skillLevelDescriptors: [
+                { skillName: 'Fake Welding', levelDescriptors: { developing: 'CP2 weld D' } }] }
+        ]
+    };
+}
+
+// Opens Mark Checkpoints at checkpoint `index` of E9-FAKE-422 (for the seeded team) and reads the rubric
+// under `which` skill for the first student: { chevron, text, levels } (text null when there's no rubric).
+async function i422Rubric(page, ids, index, which) {
+    const skillId = { weld: ids.weld, sketch: ids.sketch, paint: ids.paint }[which];
+    return page.evaluate(async ({ ids, index, skillId }) => {
+        const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-422');
+        await db.activities.update(act.id, { classId: ids.classId });
+        const cps = (await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((a, b) => a.number - b.number);
+        await pages.checkpoint.openAt(ids.classId, act.id, ids.teamId, cps[index].id);
+        for (let i = 0; i < 80; i++) {
+            const c = pages.checkpoint;
+            if (c.selectedCheckpoint && c.selectedCheckpoint.id === cps[index].id && document.querySelector('#checkpoint-students-list .checkpoint__student-wrapper')) break;
+            await new Promise(res => setTimeout(res, 100));
+        }
+        const sid = ids.studentId;
+        const rubric = document.getElementById(`rubric-${sid}-${skillId}`);
+        return { chevron: !!document.getElementById(`chevron-rubric-${sid}-${skillId}`),
+            text: rubric ? rubric.textContent.replace(/\s+/g, ' ').trim() : null,
+            levels: rubric ? [...rubric.querySelectorAll('.checkpoint__rubric-label')].map(x => x.textContent.trim()) : [] };
+    }, { ids, index, skillId });
 }

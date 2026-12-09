@@ -1191,3 +1191,48 @@
     /* i410: a skill's row and its Now / Next lines stay on one page */
     .progress-report__block { break-inside: avoid; page-break-inside: avoid; }
 }
+
+/* i411: deliverable marks in the Grading tab (report only) */
+.deliv-panel { margin-top: var(--space-lg, 24px); border-top: 1px solid var(--color-border, #ddd); padding-top: var(--space-base, 12px); }
+.deliv-panel__head { display: flex; align-items: center; gap: var(--space-sm, 8px); flex-wrap: wrap; margin-bottom: var(--space-sm, 8px); }
+.deliv-panel__title { margin: 0; font-size: var(--font-size-h4, 18px); }
+.deliv-panel__note { font-size: var(--font-size-body-small); color: var(--color-text-secondary); }
+.deliv-panel__btn { font-size: var(--font-size-body-small); min-height: 44px; }
+.deliv-panel__empty { color: var(--color-text-secondary); font-style: italic; }
+.deliv-team { border: 1px solid var(--color-border, #ddd); border-radius: 8px; margin-bottom: var(--space-sm, 8px); }
+.deliv-team__summary { cursor: pointer; padding: 10px 12px; min-height: 44px; display: flex; align-items: center; gap: 4px; }
+.deliv-team__body { overflow-x: auto; padding: 0 8px 8px; }
+.deliv-table { border-collapse: collapse; width: 100%; }
+.deliv-table th, .deliv-table td { text-align: left; vertical-align: top; padding: 6px; border-bottom: 1px solid var(--color-border, #e5e5e5); font-size: var(--font-size-body-small); }
+.deliv-table th.deliv-table__d, .deliv-table td.deliv-table__d { min-width: 180px; max-width: 280px; }
+.deliv-table__s, .deliv-table__team { min-width: 150px; }
+.deliv-table select, .deliv-table input { width: 100%; min-height: 44px; margin-bottom: 4px; }
+.deliv-status--missing { font-weight: 700; color: var(--color-error, #b91c1c); }
+.deliv-status--incomplete { font-weight: 700; color: var(--color-warning, #b45309); }
+.deliv-status--complete { color: var(--color-success, #15803d); }
+.deliv-old { margin-top: 8px; font-size: var(--font-size-body-small); color: var(--color-text-secondary); }
+.deliv-old ul { margin: 4px 0 0; padding-left: 1.2em; }
+
+/* i411: the printable contract report (shares the progress report's sheet styles) */
+.contract-report__page + .contract-report__page { margin-top: 32px; padding-top: 16px; border-top: 2px dashed #999; }
+.contract-report__from { font-size: 12px; color: #333; margin: 0 0 6px; }
+.contract-report__count { margin: 2px 0 4px; }
+.contract-report__table th:nth-child(1) { width: 6%; }
+.contract-report__table th:nth-child(2) { width: 44%; }
+.contract-report__table th:nth-child(3) { width: 18%; }
+.contract-report__mark { font-weight: 700; text-align: center; }
+.contract-report__deliv--missing td, .contract-report__deliv--incomplete td { font-weight: 700; }
+
+@media print {
+    body.contract-report-open { background: #fff; }
+    body.contract-report-open > :not(#app) { display: none !important; }
+    body.contract-report-open #app { display: block; height: auto; overflow: visible; }
+    body.contract-report-open #app > :not(#contract-report-screen) { display: none !important; }
+    body.contract-report-open .contract-report-screen { position: static; overflow: visible; padding: 0; background: #fff; }
+    body.contract-report-open .progress-report__toolbar { display: none !important; }
+    body.contract-report-open .progress-report__sheet { max-width: none; border: none; border-radius: 0; padding: 0; }
+    .contract-report__page { break-after: page; page-break-after: always; }
+    .contract-report__page:last-child { break-after: auto; page-break-after: auto; }
+    .contract-report__page + .contract-report__page { margin-top: 0; padding-top: 0; border-top: none; }
+    .contract-report__table tr { break-inside: avoid; }
+}

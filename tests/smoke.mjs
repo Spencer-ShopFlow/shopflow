@@ -7632,7 +7632,7 @@ const tests = [
         }
     },
     {
-        name: 'i334: progress report: each rated skill with its level and dated trend oldest first; marks equal the Progressbook export; three lowest (ties by name); next-level descriptor or fallback; comment shown, not stored; nothing written',
+        name: 'i334: progress report: each rated skill with its level and dated trend oldest first; marks equal the Progressbook export; three lowest (ties by name); next steps never read contract teacher-only descriptors (i410 amendment); comment shown, not stored; nothing written',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
             const ids = await i334Seed(page);
@@ -7686,9 +7686,13 @@ const tests = [
             // Technical: 50, 50, 100 (85 then up 0.65 -> 94.75), 79.75 -> mean 68.625 -> 68.63; Professional: 85, 70 -> 77.5
             assert(r.tech === '68.63' && r.prof === '77.5', 'expected 68.63 / 77.5, got ' + r.tech + ' / ' + r.prof);
             assert(r.next.length === 3, 'next steps: ' + r.next.length);
-            assert(r.next[0] === 'Fake Alpha <i>x</i> (now Beginning), to reach Developing: Fake: measures twice with a ruler.', 'lowest 1: ' + r.next[0]);
-            assert(r.next[1] === 'Fake Beta (now Beginning), to reach Developing: ' + await page.evaluate(() => progressReport.FALLBACK), 'lowest 2 (tie, by name, fallback): ' + r.next[1]);
-            assert(r.next[2] === 'Fake Prof Low (now Developing), to reach Proficient: Fake: this class says on time, every time.', 'lowest 3 (this class descriptor first): ' + r.next[2]);
+            // i410 amendment (META, Dec 8): the seed's contract levelDescriptors are teacher-only and never print;
+            // these fake names aren't Draft 3 skills, so each next step is the fixed sentence
+            const FALLBACK = await page.evaluate(() => progressReport.FALLBACK);
+            assert(r.next[0] === 'Fake Alpha <i>x</i> (now Beginning), to reach Developing: ' + FALLBACK, 'lowest 1: ' + r.next[0]);
+            assert(r.next[1] === 'Fake Beta (now Beginning), to reach Developing: ' + FALLBACK, 'lowest 2 (tie, by name, fallback): ' + r.next[1]);
+            assert(r.next[2] === 'Fake Prof Low (now Developing), to reach Proficient: ' + FALLBACK, 'lowest 3: ' + r.next[2]);
+            assert(!/Fake: (measures twice|this class says|the other class says|not the next level)/.test(await page.evaluate(() => document.getElementById('progress-report-sheet').textContent)), 'a contract descriptor printed');
             assert(r.commentHidden, 'an empty comment should not print');
 
             // The comment: shown on the sheet, one line
@@ -8194,6 +8198,186 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    {
+        name: 'i410: progress report: a fake student at Beginning, Developing, Proficient and Advanced shows each skill\'s Now and Next lines from the Draft 3 descriptions (no Next at Advanced); next steps use them; printable; nothing written',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i410Seed(page);
+            const dump = () => page.evaluate(async () => {
+                const out = {};
+                for (const t of db.tables) out[t.name] = await t.toArray();
+                return JSON.stringify(out);
+            });
+            const counts = () => page.evaluate(async () => Object.fromEntries(await Promise.all(db.tables.map(async t => [t.name, await t.count()]))));
+            const before = await dump(), countsBefore = await counts();
+            const lsBefore = await page.evaluate(() => JSON.stringify(Object.keys(localStorage).sort()));
+
+            await page.evaluate(id => viewStudent(id), ids.studentIds[0]);
+            await page.waitForSelector('#student-print-progress');
+            await page.click('#student-print-progress');
+            await page.waitForSelector('#progress-report-sheet .progress-report__head');
+            const blocks = await page.evaluate(() => [...document.querySelectorAll('#progress-report-sheet tbody.progress-report__block')].map(b => {
+                const row = b.querySelector('.progress-report__skill');
+                const now = b.querySelectorAll('.progress-report__now'), next = b.querySelectorAll('.progress-report__next-level');
+                return { name: row.cells[0].textContent.trim(), level: row.cells[1].textContent.trim(), rows: b.rows.length,
+                    now: [...now].map(x => x.textContent.trim()), next: [...next].map(x => x.textContent.trim()) };
+            }));
+            const want = {
+        "Precision Measurement": {
+            "level": "Beginning",
+            "now": "Uses measuring tools incorrectly.",
+            "next": "Developing",
+            "nextText": "Reads tools with frequent errors; forgets to zero or convert."
+        },
+        "Shop & Electrical Safety": {
+            "level": "Developing",
+            "now": "Follows safety rules when reminded.",
+            "next": "Proficient",
+            "nextText": "Selects and uses PPE, safety equipment, and lockout/tagout, and operates tools safely without reminders."
+        },
+        "Teamwork & Collaboration": {
+            "level": "Proficient",
+            "now": "Contributes consistently, gives and receives feedback, respects differences, and resolves minor conflicts.",
+            "next": "Advanced",
+            "nextText": "Raises the whole team's performance and draws in quieter teammates."
+        },
+        "3D Solid Modeling (CAD)": {
+            "level": "Advanced",
+            "now": "Chooses efficient modeling strategies for unfamiliar parts and builds models that update cleanly when changed.",
+            "next": null,
+            "nextText": null
+        }
+    };
+            for (const [name, w] of Object.entries(want)) {
+                const b = blocks.find(x => x.name === name);
+                assert(b, 'no block for ' + name + ': ' + JSON.stringify(blocks.map(x => x.name)));
+                assert(b.level === w.level, `${name}: level cell ${b.level}, want ${w.level}`);
+                assert(b.rows === 2 && b.now.length === 1 && b.now[0] === `Now (${w.level}): ${w.now}`, `${name}: Now line ${JSON.stringify(b.now)}`);
+                if (w.next) assert(b.next.length === 1 && b.next[0] === `Next (${w.next}): ${w.nextText}`, `${name}: Next line ${JSON.stringify(b.next)}`);
+                else assert(b.next.length === 0, `${name}: Advanced should have no Next line: ${JSON.stringify(b.next)}`);
+            }
+            assert(blocks.length === 4, 'blocks: ' + blocks.length);
+            // Now uses the engine's level (the level the report already shows): the same as build()'s level
+            const engine = await page.evaluate(async ({ s, c }) => (await progressReport.gather(s, c, '')), { s: ids.studentIds[0], c: ids.classId });
+            for (const x of engine.technical.concat(engine.professional)) assert(want[x.name] && want[x.name].level === x.level, 'engine level ' + x.name + ' ' + x.level);
+            // Next steps: the three lowest, each with the next level's Draft 3 description
+            const nextSteps = await page.evaluate(() => [...document.querySelectorAll('.progress-report__next-item')].map(li => li.textContent.trim()));
+            const lowest = ['Precision Measurement', 'Shop & Electrical Safety', 'Teamwork & Collaboration'];
+            assert(JSON.stringify(nextSteps) === JSON.stringify(lowest.map(n => `${n} (now ${want[n].level}), to reach ${want[n].next}: ${want[n].nextText}`)), 'next steps:\n' + nextSteps.join('\n'));
+
+            // Printable: description smaller than the skill name; a skill's block never splits across pages
+            await page.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
+            await page.click('#progress-report-print');
+            assert(await page.evaluate(() => window.__printed) === 1, 'Print did not call window.print');
+            await page.emulateMedia({ media: 'print' });
+            const pr = await page.evaluate(() => {
+                const b = document.querySelector('#progress-report-sheet tbody.progress-report__block');
+                const px = el => parseFloat(getComputedStyle(el).fontSize);
+                return { brk: getComputedStyle(b).breakInside, name: px(b.querySelector('.progress-report__skill td')), now: px(b.querySelector('.progress-report__now')),
+                    shown: b.querySelector('.progress-report__now').getClientRects().length > 0 };
+            });
+            assert(pr.brk === 'avoid' && pr.now < pr.name && pr.shown, 'print layout: ' + JSON.stringify(pr));
+            await page.emulateMedia({ media: 'screen' });
+            await page.click('#progress-report-close');
+
+            // Writes nothing (i334's check): same tables, rows and localStorage after opening and printing
+            assert(JSON.stringify(await counts()) === JSON.stringify(countsBefore), 'table counts changed');
+            assert(await dump() === before, 'the database changed');
+            assert(await page.evaluate(() => JSON.stringify(Object.keys(localStorage).sort())) === lsBefore, 'localStorage changed');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i410: progress report: a skill name differing only in capitals still gets its Now / Next lines; an unknown, old or spaced-differently name shows level and trend with no description lines',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const r = await page.evaluate(() => {
+                const student = { id: 7, firstName: 'Fake', lastName: 'Pupil' };
+                const skills = [
+                    { id: 1, name: 'project MANAGEMENT', category: 'Professional' },
+                    { id: 2, name: 'Fake Unknown Skill', category: 'Design' },
+                    { id: 3, name: 'Design Iteration', category: 'Design' },
+                    { id: 4, name: 'Precision  Measurement', category: 'Measurement' },
+                    { id: 5, name: ' Precision Measurement', category: 'Measurement' }
+                ];
+                const obs = [1, 2, 3, 4, 5].map(k => ({ id: k, studentId: 7, skillId: k, rating: 'Developing', createdAt: '2026-10-20T16:00:00Z' }));
+                const out = progressReport.build({ student, classId: 1, className: 'Fake Class', skills, observations: obs, activities: [], result: null, mode: 'off', today: '2026-12-08', comment: '' });
+                const div = document.createElement('div');
+                div.innerHTML = progressReport.html(out);
+                const blocks = [...div.querySelectorAll('tbody.progress-report__block')].map(b => ({ id: b.querySelector('.progress-report__skill').dataset.skillId,
+                    level: b.querySelector('.progress-report__level').textContent, trend: b.querySelector('.progress-report__trend').textContent, rows: b.rows.length, text: b.textContent }));
+                return { blocks, pm: skillLevelAnchors.find('Project Management') };
+            });
+            const by = id => r.blocks.find(b => b.id === id);
+            assert(r.blocks.length === 5, 'blocks: ' + JSON.stringify(r.blocks));
+            const pm = by('1');
+            assert(pm.rows === 2 && pm.text.includes(`Now (Developing): ${r.pm.developing}`) && pm.text.includes(`Next (Proficient): ${r.pm.proficient}`), 'capitals: ' + pm.text);
+            for (const id of ['2', '3', '4', '5']) {
+                const b = by(id);
+                assert(b.rows === 1 && !/Now|Next \(/.test(b.text), 'unknown name ' + id + ' should show no description lines: ' + b.text);
+                assert(b.level === 'Developing' && b.trend === 'Developing (Oct 20)', 'unknown name ' + id + ' level/trend: ' + JSON.stringify(b));
+            }
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i410: skillLevelAnchors: all 46 Draft 3 skills load, each with exactly four non-empty levels, text identical to ShopFlow_Skill_Level_Anchors_Draft3_v1.json; every key is a stored name in a fake library migrated by the app',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const m = await page.evaluate(async () => {
+                const keys = Object.keys(skillLevelAnchors.SKILLS);
+                const bad = keys.filter(k => { const v = skillLevelAnchors.SKILLS[k]; const ks = Object.keys(v);
+                    return ks.join() !== 'beginning,developing,proficient,advanced' || ks.some(x => typeof v[x] !== 'string' || !v[x].trim()); });
+                const bytes = new TextEncoder().encode(JSON.stringify(skillLevelAnchors.SKILLS));
+                const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
+                return { n: keys.length, bad, sha, unique: new Set(keys.map(k => k.toLowerCase())).size };
+            });
+            assert(m.n === 46 && m.unique === 46 && m.bad.length === 0, 'module: ' + JSON.stringify(m));
+            // SHA-256 of the JSON file's "skills" object, serialized compactly (no description reworded)
+            assert(m.sha === 'bd8609474142b9319920d581a393fcba847d22c3ed38a96a8ef22e5c803cdf93', 'the descriptions differ from the Drive file: ' + m.sha);
+            // A fake library built the way the app stores it: the Part-B-shaped fixture, migrated by the app's own tool
+            await seedMigrationFixture(page, smFixture.full());
+            const lib = await page.evaluate(async () => { const x = await skillsMigration.run(); const names = (await getVisibleSkills()).map(s => s.name);
+                return { ok: x.ok, names, keysNotStored: Object.keys(skillLevelAnchors.SKILLS).filter(k => !names.includes(k)), storedNoMatch: names.filter(n => !skillLevelAnchors.find(n)) }; });
+            assert(lib.ok && lib.names.length === 46, 'migration: ' + JSON.stringify({ ok: lib.ok, n: lib.names.length }));
+            assert(lib.keysNotStored.length === 0 && lib.storedNoMatch.length === 0, 'names: ' + JSON.stringify(lib));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: "i410 amendment: a contract's teacher-only level descriptors for a skill not in the Draft 3 list never print; Next steps shows the fixed sentence",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            await page.evaluate(async ({ classId, activityId, s }) => {
+                const now = new Date().toISOString();
+                const sk = await db.skills.add({ name: 'Fake Contract-Only Skill', category: 'Design', createdAt: now });
+                // Teacher-only descriptors at every level, keys in odd capitals, as a contract import stores them
+                await db.activities.update(activityId, { endDate: formatDateString(new Date(Date.now() - 86400000)), skillsAssessed: [
+                    { skillId: sk, skillName: 'Fake Contract-Only Skill', levels: { beginning: 'FAKE-TEACHER-ONLY-B', DEVELOPING: 'FAKE-TEACHER-ONLY-D', Proficient: 'FAKE-TEACHER-ONLY-P', Advanced: 'FAKE-TEACHER-ONLY-A' } }
+                ] });
+                await db.skillObservations.add({ studentId: s[0], skillId: sk, activityId, checkpointId: null, rating: 'Developing', evidenceType: 'checkpoint_conversation', createdAt: new Date(Date.UTC(2026, 10, 3, 16)).toISOString(), updatedAt: now });
+                await setClassMasteryMode(classId, 'weighted-average');
+            }, { classId: ids.classId, activityId: ids.activityId, s: ids.studentIds });
+            await page.evaluate(id => viewStudent(id), ids.studentIds[0]);
+            await page.waitForSelector('#student-print-progress');
+            await page.click('#student-print-progress');
+            await page.waitForSelector('#progress-report-sheet .progress-report__head');
+            await page.emulateMedia({ media: 'print' });
+            const r = await page.evaluate(() => ({ text: document.getElementById('progress-report-sheet').textContent,
+                next: [...document.querySelectorAll('.progress-report__next-item')].map(li => li.textContent.trim()), fallback: progressReport.FALLBACK,
+                descRows: document.querySelectorAll('#progress-report-sheet .progress-report__desc-row').length }));
+            await page.emulateMedia({ media: 'screen' });
+            assert(!/FAKE-TEACHER-ONLY/.test(r.text), 'a teacher-only descriptor printed: ' + r.next.join(' | '));
+            assert(r.next.length === 1 && r.next[0] === 'Fake Contract-Only Skill (now Developing), to reach Proficient: ' + r.fallback, 'next steps: ' + JSON.stringify(r.next));
+            assert(r.descRows === 0, 'an unknown name got Now / Next lines');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 
@@ -8320,7 +8504,8 @@ async function q10Seed(page) {
 }
 
 // i334: a fake class with six rated skills for Ada (two tie at Beginning), level descriptors in two
-// classes' assignments, and a retired skill, a removed rating and Liam's ratings that must not show.
+// classes' assignments (teacher-only: since the i410 amendment they must never print), and a retired
+// skill, a removed rating and Liam's ratings that must not show.
 async function i334Seed(page) {
     const ids = await seedFakeData(page);
     await page.evaluate(async ({ classId, activityId, s }) => {
@@ -8356,5 +8541,24 @@ async function i334Seed(page) {
         await db.students.update(s[0], { progressbookId: '1001' });
         await setClassMasteryMode(classId, 'weighted-average');
     }, { classId: ids.classId, activityId: ids.activityId, s: ids.studentIds });
+    return ids;
+}
+
+// i410: a fake class where Ada is rated on four Draft 3 skills, one at each level (fake student, real skill names)
+async function i410Seed(page) {
+    const ids = await seedFakeData(page);
+    await page.evaluate(async ({ activityId, s }) => {
+        const now = new Date().toISOString();
+        const add = (name, category) => db.skills.add({ name, category, createdAt: now });
+        const pm = await add('Precision Measurement', 'Measurement'), safety = await add('Shop & Electrical Safety', 'Fabrication');
+        const team = await add('Teamwork & Collaboration', 'Professional'), cad = await add('3D Solid Modeling (CAD)', 'Digital/CAD');
+        const rate = (studentId, skillId, rating, day) => db.skillObservations.add({ studentId, skillId, activityId, checkpointId: null, rating, evidenceType: 'checkpoint_conversation', createdAt: new Date(Date.UTC(2026, 10, day, 16)).toISOString(), updatedAt: now });
+        await rate(s[0], pm, 'Beginning', 2);
+        await rate(s[0], safety, 'Developing', 3);
+        await rate(s[0], team, 'Proficient', 4);
+        await rate(s[0], cad, 'Proficient', 5); await rate(s[0], cad, 'Advanced', 9); await rate(s[0], cad, 'Advanced', 12);
+        await rate(s[1], pm, 'Advanced', 5);
+    }, { activityId: ids.activityId, s: ids.studentIds });
+    await page.evaluate(async c => setClassMasteryMode(c, 'weighted-average'), ids.classId);
     return ids;
 }

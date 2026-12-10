@@ -1857,25 +1857,25 @@ const modals = {
             // Load students enrolled in this period
             const allEnrollments = await db.enrollments.toArray();
             const periodEnrollments = allEnrollments.filter(e => e.period === period);
-            const studentIds = periodEnrollments.map(e => e.studentId);
-            
             const allStudents = excludeDeleted(await db.students.toArray());
-            const periodStudents = allStudents
-                .filter(s => studentIds.includes(s.id))
-                .sort(sortByStudentName);
             
-            // Load teams for this period (get teams with students in this period)
-            const allTeams = await db.teams.toArray();
-            const allTeamMembers = await db.teamMembers.toArray();
-            
-            // i392: a team belongs in this period's list only through this school
-            // year's enrollments (no school year counts as this year) of students
-            // who exist and aren't deleted. Prior-year rows are history.
+            // i392 / i402: a student is in this period's lists (teams and Wildcat) only
+            // through this school year's enrollments (no school year counts as this year)
+            // that aren't deleted, of students who exist and aren't deleted.
+            // Prior-year rows are history (the student detail page still shows them).
             const activeYear = await getActiveSchoolYear();
             const liveStudentIds = new Set(allStudents.filter(s => s.status !== 'deleted').map(s => s.id));
             const teamPeriodStudentIds = new Set(periodEnrollments
                 .filter(e => !e.deletedAt && (!e.schoolYear || e.schoolYear === activeYear) && liveStudentIds.has(e.studentId))
                 .map(e => e.studentId));
+            
+            const periodStudents = allStudents
+                .filter(s => teamPeriodStudentIds.has(s.id))
+                .sort(sortByStudentName);
+            
+            // Load teams for this period (get teams with students in this period)
+            const allTeams = await db.teams.toArray();
+            const allTeamMembers = await db.teamMembers.toArray();
             
             const periodTeams = allTeams.filter(team => {
                 if (team.deletedAt) return false;

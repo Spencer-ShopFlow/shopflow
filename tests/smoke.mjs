@@ -7827,6 +7827,92 @@ const tests = [
         }
     },
     {
+        name: "end class (i402): the Wildcat student list reads only this year's live enrollments of live students",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString(); const year = await getActiveSchoolYear();
+                const prior = year === '2025-2026' ? '2024-2025' : '2025-2026';
+                await db.settings.put({ key: 'period-year-map', value: { 1: classId, 2: classId } });
+                const stu = (n, extra = {}) => db.students.add({ firstName: 'Fake', lastName: n, name: 'Fake ' + n, email: n.toLowerCase() + '@example.test', classId, status: 'active', createdAt: now, ...extra });
+                const moved = await stu('Moved');
+                await db.enrollments.add({ studentId: moved, period: '1', schoolYear: year, createdAt: now });
+                await db.enrollments.add({ studentId: moved, period: '2', schoolYear: prior, createdAt: now });
+                const noyear = await stu('Noyear');
+                await db.enrollments.add({ studentId: noyear, period: '2', createdAt: now });
+                const gone = await stu('Gone', { deletedAt: now });
+                await db.enrollments.add({ studentId: gone, period: '2', schoolYear: year, createdAt: now });
+                const gone2 = await stu('Gonetoo', { status: 'deleted' });
+                await db.enrollments.add({ studentId: gone2, period: '2', schoolYear: year, createdAt: now });
+                const dropped = await stu('Dropped');
+                await db.enrollments.add({ studentId: dropped, period: '2', schoolYear: year, createdAt: now, deletedAt: now });
+                const sel = document.getElementById('end-class-period');
+                for (const v of ['1', '2']) if (![...sel.options].some(o => o.value === v)) { const o = document.createElement('option'); o.value = v; o.textContent = v; sel.appendChild(o); }
+                const list = async p => { sel.value = p; await modals.loadEndClassTeams(); return [...document.querySelectorAll('#end-class-wildcat-list label')].map(l => l.textContent.trim()); };
+                return { p1: await list('1'), p2: await list('2') };
+            }, { classId: ids.classId });
+            const has = (arr, n) => arr.some(t => t.includes(n));
+            assert(!has(r.p2, 'Moved'), 'a prior-year row put the student in period 2\'s Wildcat list: ' + r.p2.join(', '));
+            assert(has(r.p1, 'Moved'), 'this-year enrollment should keep the student in period 1: ' + r.p1.join(', '));
+            assert(has(r.p2, 'Noyear'), 'a row with no school year should count as this year: ' + r.p2.join(', '));
+            for (const n of ['Gone', 'Gonetoo', 'Dropped']) assert(!r.p2.some(t => t.endsWith(n)), n + ' should not be in the Wildcat list: ' + r.p2.join(', '));
+            assert(has(r.p1, 'Tester') && !has(r.p2, 'Tester'), 'seed students: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: "students page (i402): period chips and the period filter read only this year's live enrollments (each period once)",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString(); const year = await getActiveSchoolYear();
+                const prior = year === '2025-2026' ? '2024-2025' : '2025-2026';
+                await db.settings.put({ key: 'period-year-map', value: { 1: classId, 2: classId, 3: classId } });
+                const stu = n => db.students.add({ firstName: 'Fake', lastName: n, name: 'Fake ' + n, email: n.toLowerCase() + '@example.test', classId, status: 'active', createdAt: now });
+                const moved = await stu('Moved');
+                await db.enrollments.add({ studentId: moved, period: '1', schoolYear: year, createdAt: now });
+                await db.enrollments.add({ studentId: moved, period: '2', schoolYear: prior, classId, createdAt: now });
+                const twice = await stu('Twice');
+                await db.enrollments.add({ studentId: twice, period: '1', schoolYear: year, createdAt: now });
+                await db.enrollments.add({ studentId: twice, period: '1', schoolYear: year, createdAt: now });
+                const dropped = await stu('Dropped');
+                await db.enrollments.add({ studentId: dropped, period: '1', schoolYear: year, createdAt: now });
+                await db.enrollments.add({ studentId: dropped, period: '2', schoolYear: year, createdAt: now, deletedAt: now });
+                const noyear = await stu('Noyear');
+                await db.enrollments.add({ studentId: noyear, period: '3', createdAt: now });
+                const cards = async () => {
+                    await pages.students.render();
+                    const out = {};
+                    document.querySelectorAll('#students-grid .student-card').forEach(c => {
+                        const name = c.querySelector('h4').textContent.trim();
+                        out[name] = [...c.querySelectorAll('.student-card__info p')].map(p => p.innerText.trim()).join(' | ');
+                    });
+                    return out;
+                };
+                pages.students.currentFilter = 'active';
+                const sel = document.getElementById('period-select');
+                for (const v of ['', '2']) if (![...sel.options].some(o => o.value === v)) { const o = document.createElement('option'); o.value = v; o.textContent = v || 'All'; sel.appendChild(o); }
+                sel.value = '';
+                const all = await cards();
+                sel.value = '2';
+                const p2 = await cards();
+                sel.value = '';
+                return { all, p2: Object.keys(p2) };
+            }, { classId: ids.classId });
+            const card = n => { const k = Object.keys(r.all).find(x => x.includes(n)); return k ? r.all[k] : null; };
+            assert(card('Moved') !== null && /Period 1/.test(card('Moved')) && !/Period 2/.test(card('Moved')), 'Moved card should show only this year\'s Period 1: ' + card('Moved'));
+            assert(card('Twice') !== null && (card('Twice').match(/Period 1/g) || []).length === 1, 'Twice card should show Period 1 once: ' + card('Twice'));
+            assert(card('Dropped') !== null && !/Period 2/.test(card('Dropped')), 'a deleted enrollment should not show: ' + card('Dropped'));
+            assert(card('Noyear') !== null && /Period 3/.test(card('Noyear')), 'a row with no school year counts as this year: ' + card('Noyear'));
+            assert(!r.p2.some(n => n.includes('Moved') || n.includes('Dropped')), 'period 2 filter lists last year\'s or deleted rows: ' + r.p2.join(', '));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 'i396 case A: behind list: missing work shows through school day 10 after the due date and not on day 11 (a no-school day inside the window is skipped)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);

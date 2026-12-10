@@ -669,8 +669,8 @@
     background: var(--color-background);
 }
 .by-date-badge--ahead { color: var(--color-success); }
-.by-date-badge--ontime { color: #2563eb; }
-.by-date-badge--behind { color: #b45309; }
+.by-date-badge--ontime { color: var(--color-info); }      /* R1 maps it to --bp-blue */
+.by-date-badge--behind { color: var(--color-warning); }   /* R1 maps it to --bp-caution */
 .by-date-badge--none { color: var(--color-text-tertiary); }
 
 .by-date-line {

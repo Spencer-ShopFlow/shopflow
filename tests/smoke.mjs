@@ -7360,6 +7360,49 @@ const tests = [
         }
     },
     {
+        name: "teams (i429 H1): saving a team sets its period from this year's live enrollments only, not last year's or deleted rows",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString(); const year = await getActiveSchoolYear();
+                const prior = year === '2025-2026' ? '2024-2025' : '2025-2026';
+                const stu = (n, extra = {}) => db.students.add({ firstName: 'Fake', lastName: n, name: 'Fake ' + n, email: n.toLowerCase() + '@example.test', classId, status: 'active', createdAt: now, ...extra });
+                const enr = (studentId, period, extra = {}) => db.enrollments.add({ studentId, period, createdAt: now, ...extra });
+                // Three members in period 1 this year, each with a period 3 row from last year;
+                // one also has a deleted period 3 row this year. Every year counted: 3 wins (4 to 3).
+                const m = [];
+                for (const n of ['Hone', 'Htwo', 'Hthree']) {
+                    const id = await stu(n); m.push(id);
+                    await enr(id, '1', { schoolYear: year });
+                    await enr(id, '3', { schoolYear: prior });
+                }
+                await enr(m[2], '3', { schoolYear: year, deletedAt: now });
+                // Part 1: a new team saved through the real form
+                await modals.showAddTeam();
+                await new Promise(res => setTimeout(res, 300));
+                document.getElementById('team-name').value = 'Fake Team H1';
+                document.getElementById('team-class-id').value = String(classId);
+                for (const id of m) document.querySelector(`.team-member-checkbox[value="${id}"]`).checked = true;
+                await modals.saveTeam();
+                const saved = (await db.teams.toArray()).find(t => t.name === 'Fake Team H1');
+                // Part 2: a member with no school year on the row counts as this year; deleted
+                // students (deletedAt, or status 'deleted') don't count at all
+                const ny = await stu('Hnoyear'); await enr(ny, '2');
+                const g1 = await stu('Hgone', { deletedAt: now }); await enr(g1, '4', { schoolYear: year });
+                const g2 = await stu('Hgonetoo', { status: 'deleted' }); await enr(g2, '4', { schoolYear: year }); await enr(g2, '4');
+                const t2 = await db.teams.add({ name: 'Fake Team H1b', classId, createdAt: now });
+                for (const sid of [ny, g1, g2]) await db.teamMembers.add({ teamId: t2, studentId: sid });
+                await modals.autoAssignTeamPeriod(t2);
+                return { savedPeriod: saved ? saved.period : 'no team saved', t2Period: (await db.teams.get(t2)).period };
+            }, { classId: ids.classId });
+            assert(String(r.savedPeriod) === '1', "last year's or deleted enrollments set the team's period: " + JSON.stringify(r));
+            assert(String(r.t2Period) === '2', 'a row with no school year should count, and deleted students should not: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 'inventory editor: Save writes to the item it was opened for, not the shared editing id; a new item still creates (s360)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);

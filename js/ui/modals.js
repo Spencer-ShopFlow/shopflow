@@ -591,9 +591,12 @@ const modals = {
 
             let teamId;
             const editing = formFor.mode === 'edit';
+            // i429 (H1): the school year is read before the transaction (settings isn't part of it)
+            const activeYear = await getActiveSchoolYear();
 
             // 3-16: the team, its members and their history rows are saved together, or not at all
-            await saveTogether(['teams', 'teamMembers', 'teamHistory', 'enrollments'], async () => {
+            // (students is read inside, for the team's period: i429 H1)
+            await saveTogether(['teams', 'teamMembers', 'teamHistory', 'enrollments', 'students'], async () => {
             if (editing) {
                 // Update existing team
                 await db.teams.update(formFor.id, teamData);
@@ -666,7 +669,7 @@ const modals = {
             }
 
             // Auto-assign period based on team members
-            await this.autoAssignTeamPeriod(teamId);
+            await this.autoAssignTeamPeriod(teamId, activeYear);
             });
             driveSync.markDirty();
             ui.showToast(editing ? 'Team updated successfully' : 'Team created successfully', 'success');
@@ -679,15 +682,31 @@ const modals = {
         }
     },
 
-    autoAssignTeamPeriod: async function(teamId) {
+    // i429 (H1): the team's period comes from this school year's enrollments only (a row with no
+    // school year counts as this year), not deleted ones, of members who exist and aren't deleted:
+    // the rule End Class uses (i392, PR #101; i402, PR #112). Prior-year rows are history. Each
+    // member's period counts once, so a doubled sync row can't tip the count. A caller inside a
+    // transaction that doesn't include settings passes activeYear in.
+    autoAssignTeamPeriod: async function(teamId, activeYear) {
+        if (!activeYear) activeYear = await getActiveSchoolYear();
         const teamMembers = await db.teamMembers.where('teamId').equals(teamId).toArray();
         const enrollments = await db.enrollments.toArray();
+        const liveStudentIds = new Set(excludeDeleted(await db.students.toArray())
+            .filter(s => s.status !== 'deleted').map(s => s.id));
         
-        // Get all students on this team
-        const memberIds = teamMembers.map(tm => tm.studentId);
+        // Get the live students on this team
+        const memberIds = teamMembers.map(tm => tm.studentId).filter(id => liveStudentIds.has(id));
         
-        // Get enrollments for these students (i430: not ended ones)
-        const memberEnrollments = enrollments.filter(e => memberIds.includes(e.studentId) && !enrollmentEnded(e));
+        // Get this year's live enrollments for these students (each student and period once)
+        const seen = new Set();
+        const memberEnrollments = enrollments.filter(e => {
+            if (!memberIds.includes(e.studentId)) return false;
+            if (e.deletedAt || enrollmentEnded(e) || (e.schoolYear && e.schoolYear !== activeYear)) return false;
+            const key = e.studentId + '|' + e.period;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
         
         // Count which period appears most
         const periodCounts = {};

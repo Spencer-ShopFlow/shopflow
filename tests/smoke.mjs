@@ -5260,6 +5260,40 @@ const tests = [
         }
     },
     {
+        name: "student detail (i429 H2): Past Enrollments lists this student's prior-year enrollments, newest year first, and leaves deleted rows out",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, sid, other }) => {
+                const now = new Date().toISOString(); const year = await getActiveSchoolYear();
+                const y0 = Number(year.slice(0, 4));
+                const prior = `${y0 - 1}-${y0}`, older = `${y0 - 2}-${y0 - 1}`;
+                const pastClass = await db.classes.add({ name: 'Fake Past Class', color: '#999999', createdAt: now });
+                await db.enrollments.add({ studentId: sid, period: '2', schoolYear: prior, classId: pastClass, createdAt: now });
+                await db.enrollments.add({ studentId: sid, period: '3', schoolYear: older, createdAt: now });
+                await db.enrollments.add({ studentId: sid, period: '4', schoolYear: prior, classId: pastClass, createdAt: now, deletedAt: now });
+                await db.enrollments.add({ studentId: other, period: '6', schoolYear: prior, classId: pastClass, createdAt: now });
+                await pages.studentDetail.render(sid);
+                const box = document.getElementById('student-detail-content');
+                const det = [...box.querySelectorAll('details')].find(d => /Past Enrollments/.test(d.querySelector('summary')?.textContent || ''));
+                return {
+                    summary: det ? det.querySelector('summary').textContent.trim() : null,
+                    rows: det ? [...det.querySelectorAll('.card')].map(c => c.textContent.trim().replace(/\s+/g, ' ')) : [],
+                    current: box.textContent.replace(/\s+/g, ' '),
+                    prior, older
+                };
+            }, { classId: ids.classId, sid: ids.studentIds[0], other: ids.studentIds[1] });
+            assert(r.summary !== null, 'the Past Enrollments section does not show: ' + r.current.slice(0, 300));
+            assert(/Past Enrollments \(2\)/.test(r.summary), 'expected 2 past enrollments: ' + r.summary + ' | ' + r.rows.join(' / '));
+            assert(r.rows.length === 2 && r.rows[0].includes('Fake Past Class') && r.rows[0].includes('Period 2') && r.rows[0].includes(r.prior), 'first row should be last year\'s Period 2 in its class: ' + r.rows.join(' / '));
+            assert(r.rows[1].includes('Period 3') && r.rows[1].includes(r.older), 'second row should be the older Period 3: ' + r.rows.join(' / '));
+            assert(!r.rows.some(t => /Period 4|Period 6/.test(t)), 'a deleted row or another student\'s row is listed: ' + r.rows.join(' / '));
+            assert(/Current Enrollments/.test(r.current) && /Period 1/.test(r.current), 'this year\'s enrollment should still show under Current Enrollments: ' + r.current.slice(0, 300));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 'i331: feedback Sent badge and CSV column match the exact assignment (Lab 1 is not Sent when only Lab 10 was sent; older name-only logs still count on their own)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);

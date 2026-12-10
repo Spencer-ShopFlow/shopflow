@@ -2062,12 +2062,15 @@ pages.activityDetail = {
         const allowed = masteryEngine.mcqLevels(config);
         const saved = excludeDeleted(await db.skillObservations.where('activityId').equals(activity.id).toArray())
             .filter(o => o.evidenceType === 'conclusion-questions');
-        let rows = '', waiting = 0, notes = null;
+        let rows = '', waiting = 0;
+        // R6: why questions didn't count, for the whole class. Unknown skill tags come from the questions (the same
+        // for everyone); the rest are the most found for any one student.
+        const notes = { unknownSkills: masteryEngine.conclusionProposals(activity, null, skills, config).unknownSkills, notInForm: 0, unscorable: 0, ambiguous: 0 };
         for (const student of students) {
             const sub = submissionMap.get(student.id);
             if (!sub || !sub.formResponses || !Array.isArray(sub.formResponses.answers) || !sub.formResponses.answers.length) { waiting++; continue; }
             const res = masteryEngine.conclusionProposals(activity, sub.formResponses, skills, config);
-            if (!notes) notes = res;
+            for (const k of ['notInForm', 'unscorable', 'ambiguous']) notes[k] = Math.max(notes[k], res[k] || 0);
             if (!res.skills.length) continue;
             rows += `<div class="cq-student" data-student-id="${student.id}" style="border-top: 1px solid var(--color-border); padding: var(--space-sm) 0;">
                 <div style="font-weight: 600; margin-bottom: var(--space-xs);">${escapeHtml(displayName(student))}</div>`;
@@ -2093,8 +2096,10 @@ pages.activityDetail = {
             rows += `<button class="btn btn--primary cq-save" style="min-height: 44px; margin-top: var(--space-xs);" onclick="pages.activityDetail.saveConclusionRatings(${activity.id}, ${student.id})">Save Form ratings</button></div>`;
         }
         const warn = [];
-        if (notes && notes.unknownSkills.length) warn.push(`Skill not found (not rated): ${notes.unknownSkills.map(escapeHtml).join(', ')}. Fix the guide's "skill" names.`);
-        if (notes && notes.notInForm) warn.push(`${notes.notInForm} tagged question(s) aren't in the Form's responses with the same wording, so they aren't counted.`);
+        if (notes.unknownSkills.length) warn.push(`Skill not found (not rated): ${notes.unknownSkills.map(escapeHtml).join(', ')}. Fix the guide's "skill" names.`);
+        if (notes.notInForm) warn.push(`${notes.notInForm} tagged question(s) aren't in the Form's responses with the same wording, so they aren't counted.`);
+        if (notes.unscorable) warn.push(`${notes.unscorable} answer(s) match none of the guide's options, so they weren't marked.`);
+        if (notes.ambiguous) warn.push(`${notes.ambiguous} question(s) share their wording with another, so they weren't counted.`);
         const html = `<details id="cq-proposals" class="cq-proposals" open style="border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-base); margin-top: var(--space-lg); background: var(--color-background-secondary);">
             <summary style="cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center;">Form questions: suggested skill ratings</summary>
             <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin: var(--space-xs) 0;">From each student's Form answers, for skills with at least ${escapeHtml(String(config.mcq.minQuestions))} tagged questions: 80% or more suggests Proficient, 40–79% Developing, under 40% Beginning. Multiple choice never suggests Advanced. Nothing counts until you save it.</p>
@@ -2129,10 +2134,14 @@ pages.activityDetail = {
             let written = 0;
             await saveTogether(['skillObservations'], async () => {
                 const mine = (await db.skillObservations.where('activityId').equals(activityId).toArray())
-                    .filter(o => o.evidenceType === 'conclusion-questions' && S(o.studentId) === S(studentId) && !o.deletedAt);
+                    .filter(o => o.evidenceType === 'conclusion-questions' && S(o.studentId) === S(studentId) && !o.deletedAt)
+                    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')) || S(a.id).localeCompare(S(b.id), undefined, { numeric: true }));
+                const kept = new Set();
                 for (const o of mine) {
                     const c = chosen.get(S(o.skillId));
-                    if (!c || !c.level) { await db.skillObservations.update(o.id, { deletedAt: now, updatedAt: now }); written++; }
+                    // Not counted any more, or a second live one on the skill (two devices saved before syncing; R6): removed. The oldest is kept.
+                    if (!c || !c.level || kept.has(S(o.skillId))) { await db.skillObservations.update(o.id, { deletedAt: now, updatedAt: now }); written++; continue; }
+                    kept.add(S(o.skillId));
                 }
                 for (const [key, c] of chosen) {
                     if (!c.level) continue;

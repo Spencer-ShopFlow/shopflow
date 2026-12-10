@@ -522,7 +522,9 @@ const identity = {
         const senderDevice = this.fileDevice(data);
         const localSpace = await this.spaceToken();
         const senderSpace = (typeof data.syncSpace === 'string' && data.syncSpace) ? data.syncSpace : 'dev-' + senderDevice;
-        const s = { mode, added: 0, updated: 0, skipped: 0, unresolved: 0, skippedNoUid: 0, tombstonesStored: 0, deduped: 0, settings: 0 };
+        const s = { mode, added: 0, updated: 0, skipped: 0, unresolved: 0, skippedNoUid: 0, tombstonesStored: 0, deduped: 0, settings: 0, deletionsKept: 0, deletionsApplied: 0 };
+        const dl = typeof deletionLog !== 'undefined' ? deletionLog : null;
+        let cascaded = [], newPerm = false;
         await this.fillMissingUids();
         const uidTables = db.tables.filter(t => this.carriesUid(t.name) && !this.LOCAL_IN_UID_MODE.includes(t.name));
 
@@ -539,6 +541,24 @@ const identity = {
             const survivorOf = new Map();
             const ctx = { sender, local, survivorOf, thisDevice, senderDevice, localSpace, senderSpace };
 
+            // s620: the deletion list, this device's and the file's, newer wins per entry. A row on it
+            // is never added or updated from the file, and this device's copy is deleted below.
+            let gone = new Map();
+            if (dl) {
+                const entries = new Map();
+                for (const r of await db.settings.toArray()) if (dl.isKey(r.key)) entries.set(r.key, r);
+                for (const r of (Array.isArray(data.settings) ? data.settings : [])) {
+                    if (!r || !dl.isKey(r.key) || dl.tooOld(r)) continue;
+                    const l = entries.get(r.key);
+                    if (!l || this.time(r) > this.time(l)) {
+                        if (dl.isActive(r) && r.value.perm && !(l && dl.isActive(l))) newPerm = true;
+                        entries.set(r.key, r);
+                    }
+                }
+                gone = dl.activeSets([...entries.values()]);
+            }
+            const isGone = (name, uid) => !!(uid && gone.has(name) && gone.get(name).has(uid));
+
             // Phase A: decide, per row, without writing
             const plan = [];   // { table, rec, localId (null = new), kind }
             for (const t of uidTables) {
@@ -549,6 +569,7 @@ const identity = {
                 if (natFields) {
                     byNat = new Map();
                     for (const r of localRows[name]) {
+                        if (isGone(name, r.uid)) continue;   // s620: going below; never a match
                         const k = this.naturalKey(name, r, local, localSpace, localSpace, local);
                         if (k && !k.unresolved && !byNat.has(k.key)) byNat.set(k.key, r);
                     }
@@ -562,6 +583,7 @@ const identity = {
                     if (!rec.uid) { s.skippedNoUid++; continue; }
                     if (seen.has(rec.uid)) { s.skipped++; continue; }
                     seen.add(rec.uid);
+                    if (isGone(name, rec.uid)) { s.deletionsKept++; continue; }   // s620: deleted on one device: stays deleted
                     const loc = byUid.get(rec.uid);
                     if (loc) {
                         claimed.add(loc.id);
@@ -616,6 +638,7 @@ const identity = {
             for (const rec of (Array.isArray(data.settings) ? data.settings : [])) {
                 if (!rec || typeof rec.key !== 'string') continue;
                 if (rec.key === 'sync-epoch' || deviceOnly.includes(rec.key)) continue;
+                if (dl && dl.isKey(rec.key) && dl.tooOld(rec)) { s.skipped++; continue; }   // s620: pruned here by age
                 const tr = this.translateSetting(rec, ctx);
                 if (!tr) { s.skipped++; s.unresolved++; continue; }
                 s.unresolved += tr.unresolved;
@@ -623,7 +646,24 @@ const identity = {
                 if (!loc || this.time(tr.row) > this.time(loc)) { await db.settings.put(tr.row); s.settings++; }
                 else s.skipped++;
             }
+
+            // s620: this device's copies of rows on the list go, with their children
+            if (dl && gone.size) {
+                const r = await dl.applyLocal(gone);
+                s.deletionsApplied = r.removed;
+                cascaded = r.children;
+            }
+            // and rows here that point at a student or team the other device permanently deleted
+            if (dl) {
+                const more = await dl.cascadeTombstones();
+                s.deletionsApplied += more.length;
+                cascaded = cascaded.concat(more);
+            }
         });
+        // s620: children this device had of a row deleted elsewhere: on the list too (the other device
+        // may already have them from an earlier upload)
+        if (dl && cascaded.length) await dl.flush(cascaded);
+        if (dl && newPerm && typeof autoBackup !== 'undefined') autoBackup.scrubSoon();
 
         s.deduped = await this.dedupe();
         try { if (typeof driveSync !== 'undefined') await driveSync.reconcileTeamMembers(); } catch (e) { console.error('Identity merge: team removals error', e); }

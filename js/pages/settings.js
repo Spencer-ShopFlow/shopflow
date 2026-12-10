@@ -537,57 +537,74 @@ pages.settings = {
         }
     },
 
+    // s620: open checkouts of an inventory item (an item that is out can't be deleted)
+    openCheckouts: async function(itemId) {
+        return (await db.checkouts.toArray()).filter(c => String(c.itemId) === String(itemId) && !c.returnedAt && !c.deletedAt).length;
+    },
+
     permanentlyDelete: async function(table, id) {
         const record = await db[table].get(id);
         const name = record ? (table === 'students' ? displayName(record) : (record.name || 'this item')) : 'this item';
+        // s620: an inventory item that is checked out can't be deleted
+        if (table === 'inventory') {
+            const out = await this.openCheckouts(id);
+            if (out > 0) {
+                ui.showToast(`"${name}" is checked out (${out}). Check it back in first, then delete it.`, 'error', 8000);
+                return;
+            }
+        }
         if (!confirm(`Permanently delete "${name}"? This will remove all associated data and CANNOT be undone.`)) {
             return;
         }
 
         try {
             const now = new Date().toISOString();
-
-            // Keep the main record as a tombstone so Drive sync propagates the deletion.
-            // Only wipe associated data (natural-key tables that don't have this problem).
+            // s620 (i233): every row deleted here goes on the synced deletion list, so the other device
+            // deletes it too and never sends it back. A student is removed everywhere (Mitch Q3): every
+            // row that points at them, and their own record down to a tombstone with no name, email or
+            // anonId; the stored snapshots on both devices are scrubbed the same way. A team, assignment
+            // or inventory item keeps its tombstone (no student data in it), as before.
+            const removed = [];
+            const del = async (t, rows) => {
+                for (const r of rows) {
+                    if (r.uid) removed.push({ table: t, uid: r.uid });
+                    await db.table(t).delete(r.id);
+                }
+            };
             // 3-16: the tombstone and the associated data go together, or not at all
-            await saveTogether([table, 'students', 'enrollments', 'teamMembers', 'attendance', 'checkpointCompletions', 'submissions', 'notes',
-                'skillLevels', 'skillObservations', 'certifications', 'checkouts', 'teams', 'activities', 'checkpoints'], async () => {
+            await saveTogether(db.tables.map(t => t.name), async () => {
             if (table === 'students') {
-                await db.students.update(id, {
-                    deletedAt: now, status: 'deleted', permanentlyDeleted: true, updatedAt: now
+                for (const [t, rows] of await deletionLog.rowsPointingAt('students', [id])) await del(t, rows);
+                const current = await db.students.get(id);
+                await db.students.put({
+                    ...deletionLog.studentTombstone(current || { id }),
+                    deletedAt: (current && current.deletedAt) || now, status: 'deleted', permanentlyDeleted: true, permanentlyDeletedAt: now, updatedAt: now
                 });
-                await Promise.all([
-                    db.enrollments.where('studentId').equals(id).delete(),
-                    db.teamMembers.where('studentId').equals(id).delete(),
-                    db.attendance.where('studentId').equals(String(id)).delete(),
-                    db.checkpointCompletions.where('studentId').equals(id).delete(),
-                    db.submissions.where('studentId').equals(id).delete(),
-                    db.notes.where('entityType').equals('student').filter(n => n.entityId === id).delete(),
-                ]);
-                if (db.skillLevels) await db.skillLevels.where('studentId').equals(id).delete();
-                if (db.skillObservations) await db.skillObservations.where('studentId').equals(id).delete();
-                if (db.certifications) await db.certifications.where('studentId').equals(id).delete();
-                if (db.checkouts) await db.checkouts.where('studentId').equals(id).delete();
             } else if (table === 'teams') {
                 await db.teams.update(id, {
-                    deletedAt: now, permanentlyDeleted: true, updatedAt: now
+                    deletedAt: now, permanentlyDeleted: true, permanentlyDeletedAt: now, updatedAt: now
                 });
-                await db.teamMembers.where('teamId').equals(id).delete();
+                for (const [t, rows] of await deletionLog.rowsPointingAt('teams', [id])) await del(t, rows);
             } else if (table === 'activities') {
-                const checkpointIds = (await db.checkpoints.where('activityId').equals(id).toArray()).map(cp => cp.id);
+                const checkpoints = await db.checkpoints.where('activityId').equals(id).toArray();
+                const checkpointIds = checkpoints.map(cp => cp.id);
                 await db.activities.update(id, {
-                    deletedAt: now, permanentlyDeleted: true, updatedAt: now
+                    deletedAt: now, permanentlyDeleted: true, permanentlyDeletedAt: now, updatedAt: now
                 });
-                await db.checkpoints.where('activityId').equals(id).delete();
                 if (checkpointIds.length > 0) {
-                    await db.checkpointCompletions.where('checkpointId').anyOf(checkpointIds).delete();
+                    await del('checkpointCompletions', await db.checkpointCompletions.where('checkpointId').anyOf(checkpointIds).toArray());
                 }
+                await del('checkpoints', checkpoints);
+                await del('activitySkills', await db.activitySkills.where('activityId').equals(id).toArray());
+                await del('activityStandards', await db.activityStandards.where('activityId').equals(id).toArray());
             } else {
                 await db[table].update(id, {
-                    deletedAt: now, permanentlyDeleted: true, updatedAt: now
+                    deletedAt: now, permanentlyDeleted: true, permanentlyDeletedAt: now, updatedAt: now
                 });
             }
             });
+            await deletionLog.flush(removed, { perm: table === 'students' });
+            if (table === 'students') autoBackup.scrubSoon();
 
             ui.showToast('Permanently deleted', 'success');
             driveSync.markDirty();

@@ -172,6 +172,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }, 60 * 1000);
     await exportReminder.check();
+    await deletionLog.start();   // s620: deletions left from a close go on the list before the pull
     driveSyncPull.checkOnLoad();
     router.navigate('dashboard');
 

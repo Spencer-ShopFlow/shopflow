@@ -1389,7 +1389,7 @@ pages.activityEdit = {
             // or not at all (the Classroom creates above stay outside: they wait on the webhook)
             let activityId;
             try {
-            await saveTogether(['activities', 'checkpoints', 'activityStandards', 'activitySkills', 'skills'], async () => {
+            await saveTogether(['activities', 'checkpoints', 'checkpointCompletions', 'activityStandards', 'activitySkills', 'skills'], async () => {
             if (formFor.mode === 'edit') {
                 activityData.updatedAt = new Date().toISOString();
                 await db.activities.update(formFor.id, activityData);
@@ -2767,20 +2767,25 @@ pages.activityEdit = {
             }
         }
 
-        for (const id of existingIds) {
-            if (!keptIds.has(id)) {
-                await db.checkpoints.delete(id);
-            }
-        }
+        // s620 (i233): a removed checkpoint takes its completions with it (they were left behind as
+        // orphans), and both go on the deletion list, so they stay gone on the other device
+        const removedIds = [...existingIds].filter(id => !keptIds.has(id));
+        if (removedIds.length) await deletionLog.removeWithChildren('checkpoints', removedIds);
     },
 
     _saveLinkedStandards: async function(activityId) {
+        // s620 (i233): a link still ticked stays the same record; only unticked links are deleted
+        // (each deletion goes on the synced list), and only newly ticked ones are added
         const existing = await db.activityStandards.where('activityId').equals(activityId).toArray();
+        const ticked = new Set(Array.from(document.querySelectorAll('.fe-standard-cb:checked')).map(cb => String(parseInt(cb.value))));
+        const have = new Set();
         for (const link of existing) {
+            if (ticked.has(String(link.standardId)) && !have.has(String(link.standardId))) { have.add(String(link.standardId)); continue; }
             await db.activityStandards.delete(link.id);
         }
-        const checked = document.querySelectorAll('.fe-standard-cb:checked');
+        const checked = Array.from(document.querySelectorAll('.fe-standard-cb:checked')).filter(cb => !have.has(String(parseInt(cb.value))));
         for (const cb of checked) {
+            have.add(String(parseInt(cb.value)));
             await db.activityStandards.add({
                 activityId,
                 standardId: parseInt(cb.value),
@@ -2792,14 +2797,20 @@ pages.activityEdit = {
     _saveLinkedSkills: async function(activityId) {
         // Links on retired or merged-away skills aren't shown here, so they're kept as they are
         // (hidden history, P16 C3); only the visible links are replaced by the ticked boxes.
+        // s620 (i233): a link still ticked stays the same record; only unticked links are deleted
+        // (each deletion goes on the synced list), and only newly ticked ones are added.
         const hidden = await getHiddenSkillIds();
         const existing = await db.activitySkills.where('activityId').equals(activityId).toArray();
+        const ticked = new Set(Array.from(document.querySelectorAll('.fe-skill-cb:checked')).map(cb => String(parseInt(cb.value))));
+        const have = new Set();
         for (const link of existing) {
             if (link.deletedAt || hidden.has(link.skillId)) continue;
+            if (ticked.has(String(link.skillId)) && !have.has(String(link.skillId))) { have.add(String(link.skillId)); continue; }
             await db.activitySkills.delete(link.id);
         }
-        const checked = document.querySelectorAll('.fe-skill-cb:checked');
+        const checked = Array.from(document.querySelectorAll('.fe-skill-cb:checked')).filter(cb => !have.has(String(parseInt(cb.value))));
         for (const cb of checked) {
+            have.add(String(parseInt(cb.value)));
             await db.activitySkills.add({
                 activityId,
                 skillId: parseInt(cb.value),

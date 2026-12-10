@@ -2,11 +2,35 @@
 // DASHBOARD PAGE
 // ----------------------------------------
 pages.dashboard = {
+    // i419 (b102): "Last automatic backup failed: <date>" from the failure autoBackup stores in this
+    // device's localStorage. The next automatic backup that works removes it (autoBackup.save).
+    renderBackupFailure: function() {
+        const line = document.getElementById('dashboard-backup-failure');
+        if (!line) return;
+        const stored = localStorage.getItem('auto-backup-last-failure') || '';
+        if (!stored) {
+            line.style.display = 'none';
+            line.textContent = '';
+            return;
+        }
+        const space = stored.indexOf(' ');
+        const iso = space > 0 ? stored.slice(0, space) : stored;
+        const reason = space > 0 ? stored.slice(space + 1).trim() : '';
+        const when = new Date(iso);
+        const date = isNaN(when.getTime()) ? 'date unknown'
+            : when.toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        line.textContent = `Last automatic backup failed: ${date}${reason ? ` (${reason})` : ''}. Export a backup by hand (Settings → Data → Export JSON). This line goes away after the next automatic backup works.`;
+        line.style.display = '';
+    },
+
     render: async function() {
         // Update the date displayed on the dashboard
         const dateElement = document.getElementById('dashboard-date');
         const today = new Date();
         dateElement.textContent = ui.formatDate(today);
+
+        // i419 (b102): a failed automatic backup stays visible here, even if the PIN screen covered its toast
+        this.renderBackupFailure();
 
         // Sprint 13.3: Render quick action buttons
         await this.renderQuickActions();

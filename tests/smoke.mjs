@@ -9041,7 +9041,7 @@ const tests = [
     {
         name: 's910: the alert list is in her order (D16): behind and absences, then missing work, then stock and checkouts, newest first; group headers; top 5 then "Show n more"; a count on the Dashboard link',
         fn: async ({ browser, base }) => {
-            const { context, page, errors } = await openApp(browser, base);
+            const { context, page, errors } = await openApp(browser, base, { clockTime: '2026-12-10T14:00:00-05:00' });   // q40: a school day (Thu), so quiet days never fold this test's alerts
             const ids = await seedFakeData(page);
             await page.evaluate(() => router.navigate('dashboard'));
             await page.waitForTimeout(1500);
@@ -9102,7 +9102,7 @@ const tests = [
     {
         name: 's910: early warning two class days before a team misses its next checkpoint date (no-school days skipped); alerts stay local (not stamped, not dirty)',
         fn: async ({ browser, base }) => {
-            const { context, page, errors } = await openApp(browser, base);
+            const { context, page, errors } = await openApp(browser, base, { clockTime: '2026-12-10T14:00:00-05:00' });   // q40: a school day (Thu), so quiet days never fold this test's alerts
             const ids = await seedFakeData(page);
             await page.waitForTimeout(1200);
             const plan = await page.evaluate(async ({ ids }) => {
@@ -9152,7 +9152,7 @@ const tests = [
     {
         name: 's920: privacy mode: off by default; on, the dashboard shows counts only (no student names or emails anywhere on it, alerts included), with a banner; remembered on this device; off brings the names back',
         fn: async ({ browser, base }) => {
-            const { context, page, errors } = await openApp(browser, base);
+            const { context, page, errors } = await openApp(browser, base, { clockTime: '2026-12-10T14:00:00-05:00' });   // q40: a school day (Thu), so quiet days never fold this test's alerts
             const ids = await seedFakeData(page);
             await page.evaluate(async ({ ids }) => {
                 const now = new Date().toISOString();
@@ -9511,6 +9511,130 @@ const tests = [
             assert(/^Last synced \d{1,2}:\d{2} [AP]M · tap to retry$/.test(failed[0]) && /sync-line--failed/.test(failed[1]) && failed[2] === false, 'failed sync line: ' + JSON.stringify(failed));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
+        }
+    },
+    {
+        name: 'q40 (i448): quiet days: on a Saturday, a grading day she marks in Settings and a no-school range, only the critical alert shows; missing work and low stock are folded under a closed "Held until the next school day (2)" she can open; the Dashboard count is 1; no pop-up; the next school day shows all three; no alert or task row written or deleted (fake clock)',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base, { clockTime: '2026-12-12T10:00:00-05:00' });   // Sat 12 Dec
+            const ids = await seedFakeData(page);
+            await page.evaluate(() => router.navigate('dashboard'));
+            await page.waitForTimeout(1500);
+            // Fake rows only: one critical alert, one missing-work alert, one low-stock auto task
+            await page.evaluate(async ({ s }) => {
+                await db.alerts.clear(); await db.tasks.clear();
+                await db.alerts.bulkAdd([
+                    { alertKey: 'cp-behind-q40-1', type: 'checkpoint', since: '2026-12-09', title: 'QUIET critical', detail: '', linkedEntityType: 'student', linkedEntityId: s[1] },
+                    { alertKey: 'overdue-q40-1', type: 'overdue', since: '2026-12-08', title: 'QUIET missing work', detail: '', linkedEntityType: 'student', linkedEntityId: s[0] }
+                ]);
+                await db.tasks.add({ description: 'QUIET low stock', type: 'auto', autoKey: 'low-inv-q40', status: 'pending', completed: false, linkedEntityType: 'inventory', linkedEntityId: 7, createdAt: '2026-12-07T09:00:00.000Z' });
+            }, { s: ids.studentIds });
+            const tables = () => page.evaluate(async () => JSON.stringify({ alerts: await db.alerts.toArray(), tasks: await db.tasks.toArray() }));
+            const before = await tables();
+            const read = async () => {
+                await page.evaluate(async () => { await pages.dashboard.loadAlerts(); });
+                return page.evaluate(() => {
+                    const box = document.getElementById('dashboard-alerts-accordion');
+                    const held = box.querySelector('details.alert-board__held');
+                    const rows = [...box.querySelectorAll('.alert-board-row')];
+                    const badge = document.getElementById('nav-dashboard-badge');
+                    return {
+                        shown: rows.filter(r => !r.closest('details.alert-board__held')).map(r => r.dataset.kind),
+                        held: rows.filter(r => r.closest('details.alert-board__held')).map(r => r.dataset.kind).sort(),
+                        heldOpen: held ? held.open : null,
+                        heldLabel: held ? held.querySelector('summary').textContent.replace(/\s+/g, ' ').trim() : '',
+                        summaryH: held ? held.querySelector('summary').getBoundingClientRect().height : null,
+                        badge: badge && !badge.hidden ? badge.textContent : '0'
+                    };
+                });
+            };
+            const quietShape = (v, when) => {
+                assert(JSON.stringify(v.shown) === '["behind-student"]', when + ': only the critical alert shows: ' + JSON.stringify(v));
+                assert(JSON.stringify(v.held) === '["inventory","missing-work"]' && v.heldOpen === false && v.heldLabel === 'Held until the next school day (2)', when + ': the rest is held, closed: ' + JSON.stringify(v));
+                assert(v.badge === '1', when + ': the Dashboard count shows urgent only: ' + JSON.stringify(v));
+            };
+            // Saturday
+            let v = await read();
+            quietShape(v, 'Saturday');
+            assert(v.summaryH >= 44, 'the held section header is under 44 px: ' + v.summaryH);
+            await page.click('#dashboard-alerts-accordion details.alert-board__held > summary');
+            assert(await page.evaluate(() => document.querySelector('#dashboard-alerts-accordion details.alert-board__held').open), 'she can open the held section');
+            // She marks Mon 14 to Tue 15 Dec as grading days in Settings (Calendar tab)
+            await page.evaluate(() => router.navigate('settings'));
+            await page.waitForTimeout(500);
+            await page.click('#page-settings .tab-btn:has-text("Calendar")');
+            await page.waitForSelector('#quiet-grading-start', { state: 'visible', timeout: 5000 });
+            await page.fill('#quiet-grading-start', '2026-12-14');
+            await page.fill('#quiet-grading-end', '2026-12-15');
+            await page.click('#quiet-grading-add-btn');
+            await page.waitForTimeout(400);
+            const stored = await page.evaluate(async () => (await db.settings.get('quiet-grading-days') || {}).value);
+            assert(JSON.stringify(stored) === JSON.stringify([{ start: '2026-12-14', end: '2026-12-15' }]), 'stored grading days: ' + JSON.stringify(stored));
+            const listText = await page.evaluate(() => document.getElementById('quiet-grading-days-list').textContent.replace(/\s+/g, ' '));
+            assert(/Dec 14, 2026/.test(listText) && /Dec 15, 2026/.test(listText), 'the list shows the range: ' + listText);
+            // (No dashboard visit here: its refresh rebuilds the device-only alert rows from the data, and these
+            // fake ones would go. read() draws the board directly; the badge is in the sidebar.)
+            // Monday 14 Dec, a marked grading day: same as Saturday; the missing-work pop-up doesn't open
+            await page.clock.setSystemTime(new Date('2026-12-14T10:00:00-05:00'));
+            v = await read();
+            quietShape(v, 'grading day (Mon)');
+            await page.evaluate(async () => { localStorage.removeItem('behind-popup-shown'); await pages.dashboard.maybeShowBehindPopup('1'); });
+            const pop = await page.evaluate(() => ({ hidden: document.getElementById('modal-behind-period').classList.contains('hidden'), marked: localStorage.getItem('behind-popup-shown') }));
+            assert(pop.hidden && !pop.marked, 'the start-of-period pop-up ran on a quiet day: ' + JSON.stringify(pop));
+            // Wednesday 16 Dec, the next school day: everything shows, nothing was dismissed
+            await page.clock.setSystemTime(new Date('2026-12-16T10:00:00-05:00'));
+            v = await read();
+            assert(JSON.stringify(v.shown) === '["behind-student","missing-work","inventory"]' && v.heldOpen === null && v.badge === '3', 'the next school day shows all three: ' + JSON.stringify(v));
+            // A no-school range from the calendar settings is quiet (Tue 22 Dec, inside a fake break)
+            await page.evaluate(async () => {
+                const ni = (await db.settings.get('non-instructional-days'))?.value || [];
+                await db.settings.put({ key: 'non-instructional-days', value: [...ni, { name: 'Fake winter break', type: 'break', start: '2026-12-21', end: '2027-01-01' }] });
+            });
+            await page.clock.setSystemTime(new Date('2026-12-22T10:00:00-05:00'));
+            v = await read();
+            quietShape(v, 'no-school range');
+            // Folding wrote and deleted nothing
+            const after = await tables();
+            assert(after === before, 'alert or task rows changed: ' + before + ' -> ' + after);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q40 (i448) sync: the quiet grading days the PC marks reach the iPad, and the iPad\'s removal reaches the PC (one synced settings row, never deleted)',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const a = await openApp(browser, base, { stub, localStorageInit: ls });
+            await seedFakeData(a.page);
+            const push = page => page.evaluate(async () => { driveSync._dirty = true; await driveSync.push(); });
+            const pull = page => page.evaluate(async () => { await driveSyncPull.checkOnLoad(); if (driveSyncPull.applyPending) await driveSyncPull.applyPending(); });
+            await push(a.page);
+            const b = await openApp(browser, base, { stub, localStorageInit: ls });
+            await b.page.evaluate(() => { Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)' }); });
+            await pull(b.page);
+            await b.page.waitForTimeout(500);
+            const state = page => page.evaluate(async () => {
+                const row = await db.settings.get('quiet-grading-days');
+                return { value: row ? row.value : null, quietMon: quietDays.isQuiet('2026-12-14', [], row ? row.value : []), quietThu: quietDays.isQuiet('2026-12-17', [], row ? row.value : []) };
+            });
+            // The PC marks Mon 14 to Tue 15 Dec and Fri 18 Dec
+            await a.page.evaluate(async () => { await quietDays.add('2026-12-14', '2026-12-15'); await quietDays.add('2026-12-18', ''); });
+            await push(a.page); await pull(b.page);
+            const want = [{ start: '2026-12-14', end: '2026-12-15' }, { start: '2026-12-18', end: null }];
+            let sb = await state(b.page);
+            assert(JSON.stringify(sb.value) === JSON.stringify(want) && sb.quietMon === true && sb.quietThu === false, 'iPad after sync: ' + JSON.stringify(sb));
+            // The iPad removes the range; the PC gets the removal; the row stays on both
+            await b.page.evaluate(async () => { await quietDays.remove({ start: '2026-12-14', end: '2026-12-15' }); });
+            await push(b.page); await pull(a.page);
+            const sa = await state(a.page);
+            assert(JSON.stringify(sa.value) === JSON.stringify([{ start: '2026-12-18', end: null }]) && sa.quietMon === false, 'PC after the removal: ' + JSON.stringify(sa));
+            sb = await state(b.page);
+            assert(JSON.stringify(sb.value) === JSON.stringify(sa.value), 'iPad: ' + JSON.stringify(sb));
+            const device = await a.page.evaluate(() => syncHooks.DEVICE_SETTINGS.includes('quiet-grading-days'));
+            assert(device === false, 'quiet-grading-days must not be device-only');
+            assert(real(a.errors).length === 0 && real(b.errors).length === 0, 'page errors: ' + real(a.errors).concat(real(b.errors)).join(' | '));
+            await a.context.close(); await b.context.close();
         }
     }
 ];

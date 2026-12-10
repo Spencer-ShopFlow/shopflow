@@ -9071,10 +9071,10 @@ const tests = [
             assert(JSON.stringify(r.days.map(d => d.title)) === JSON.stringify(['Day 1', 'Day 2', 'Day 3']), 'day titles: ' + r.days.map(d => d.title));
             // The END OF DAY title without its label; a title that is only the label, or no endOfDay (the last day), gives the day's first step title
             assert(JSON.stringify(r.days.map(d => d.summary)) === JSON.stringify(['Fake parts cut', 'Fake Glue Frame', 'Fake Test Bridge']), 'day summaries: ' + r.days.map(d => d.summary));
-            assert(JSON.stringify(r.days.map(d => d.steps.length)) === JSON.stringify([4, 3, 2]), 'steps per day: ' + r.days.map(d => d.steps.length));
+            assert(JSON.stringify(r.days.map(d => d.steps.length)) === JSON.stringify([4, 5, 2]), 'steps per day: ' + r.days.map(d => d.steps.length));
             const all = r.days.flatMap(d => d.steps);
             // Standard steps are numbered 1, 2, 3... across the packet (as "Step X of Y" counts them); checkpoint slides are CP 1, CP 2
-            assert(JSON.stringify(all.map(s => s.num)) === JSON.stringify(['Step 1', 'Step 2', 'CP 1', 'END OF DAY', 'Step 3', 'UPCOMING GOALS', 'END OF DAY', 'Step 4', 'CP 2']), 'numbers: ' + all.map(s => s.num));
+            assert(JSON.stringify(all.map(s => s.num)) === JSON.stringify(['Step 1', 'Step 2', 'CP 1', 'END OF DAY', 'Step 3', 'UPCOMING GOALS', 'BEFORE MOVING ON', 'BEFORE MOVING ON', 'END OF DAY', 'Step 4', 'CP 2']), 'numbers: ' + all.map(s => s.num));
             const s1 = all[0];
             assert(s1.title === 'Fake Get Ready' && s1.time === '5 min', 'step 1: ' + JSON.stringify(s1));
             assert(JSON.stringify(s1.roles) === JSON.stringify(['Team Leader: Fake lead task', 'Materials Manager: Fake materials task']), 'roles (blank ones hidden): ' + JSON.stringify(s1.roles));
@@ -9086,7 +9086,12 @@ const tests = [
             assert(/Appendix: Fake Missing Title/.test(s2.body) && !/Fake Missing Title \(online\)/.test(s2.body), 'an appendix line that matches no item stays plain text: ' + s2.body);
             const cp1 = all[2];
             assert(cp1.kind === 'checkpoint' && cp1.title === 'Fake Parts Check' && cp1.boxes === 2 && cp1.roles.length === 0 && cp1.time === '', 'checkpoint slide: ' + JSON.stringify(cp1));
-            assert(all[3].title === 'END OF DAY 1 — Fake parts cut' && all[3].roles.length === 0, 'END OF DAY banner: ' + JSON.stringify(all[3]));
+            assert(all[3].title === 'Fake parts cut' && all[3].roles.length === 0, 'END OF DAY banner: ' + JSON.stringify(all[3]));
+            // META fix (Dec 10): a banner's title never repeats its tag ("END OF DAY n —", "BEFORE MOVING ON", any capitals, any dash)
+            assert(all[5].title === 'Fake Goals Banner', 'a title without the tag is kept: ' + JSON.stringify(all[5]));
+            assert(all[6].title === 'Fake frame dry' && all[7].title === '', 'BEFORE MOVING ON titles: ' + JSON.stringify([all[6], all[7]]));
+            assert(all[8].title === '' && all[8].num === 'END OF DAY', 'a title that is only "END OF DAY 2" prints the tag alone: ' + JSON.stringify(all[8]));
+            assert(!r.days.flatMap(d => d.steps).some(s => /^(end of day|before moving on|upcoming goals)\b/i.test(s.title)), 'a banner title repeats its tag: ' + JSON.stringify(all.map(s => s.title)));
             assert(!/SENTINEL/.test(r.sheetText), 'a teacher-only field printed');
 
             // Print: only the sheet shows, and every day after the first starts a new page
@@ -9453,6 +9458,8 @@ async function i455Seed(page) {
             { kind: ' endOfDay ', title: 'END OF DAY 1 — Fake parts cut', body: 'Fake clean up.' },
             { title: 'Fake Glue Frame', time: '30 min', body: 'Fake glue it.' },
             { kind: 'upcomingGoals', title: 'Fake Goals Banner', body: 'Fake goal text.' },
+            { kind: 'beforeMoving', title: 'before moving on – Fake frame dry', body: 'Fake check it.' },
+            { kind: 'beforeMoving', title: 'Before moving on', body: 'Fake check again.' },
             { kind: 'endOfDay', title: 'END OF DAY 2', body: '' },
             { title: 'Fake Test Bridge', time: '15 min', body: 'Fake test it.' },
             { kind: 'checkpoint', title: 'Fake Final Check', body: 'Fake show the bridge.' }

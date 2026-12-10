@@ -1737,17 +1737,19 @@ loadAlerts: async function() {
 
     try {
         // s910: alerts and the D16 auto tasks in one list, in her order (alertOrder.compare)
-        const items = alertOrder.sort(alertOrder.collect(await db.alerts.toArray(), await db.tasks.toArray()));
+        const all = alertOrder.sort(alertOrder.collect(await db.alerts.toArray(), await db.tasks.toArray()));
+        // q40 (i448): on a quiet day only the urgent group shows (and counts); the rest is held, folded
+        const { shown: items, held } = quietDays.split(all, await quietDays.isTodayQuiet());
         this.updateNavBadge(items.length);
 
-        if (items.length === 0) {
+        if (items.length === 0 && held.length === 0) {
             container.innerHTML = '';
             return;
         }
 
         // s920: counts only, by kind (alert titles name students)
         if (privacyMode.isOn()) {
-            container.innerHTML = this.privacyAlertCounts(items);
+            container.innerHTML = this.privacyAlertCounts(items, held.length);
             return;
         }
 
@@ -1764,18 +1766,7 @@ loadAlerts: async function() {
 
         let lastGroup = null;
         let header = null;
-        items.forEach((it, i) => {
-            if (it.group !== lastGroup) {
-                lastGroup = it.group;
-                header = document.createElement('div');
-                header.className = `alert-group-header alert-group-header--${it.group}`;
-                header.dataset.group = it.group;
-                header.textContent = `${groupLabel[it.group] || it.group} (${groupCounts[it.group]})`;
-                // A group whose rows are all past the top N starts hidden with them
-                if (i >= top) header.hidden = true;
-                content.appendChild(header);
-            }
-
+        const makeRow = (it) => {
             const hasLink = it.source === 'task'
                 ? !!it.linkedEntityType
                 : (it.linkedEntityType === 'student' || it.linkedEntityType === 'team') && it.linkedEntityId;
@@ -1783,7 +1774,6 @@ loadAlerts: async function() {
             row.className = 'alert-row alert-board-row';
             row.dataset.kind = it.kind;
             row.dataset.group = it.group;
-            if (i >= top) row.hidden = true;
 
             if (hasLink) {
                 row.type = 'button';
@@ -1807,7 +1797,22 @@ loadAlerts: async function() {
                     <div class="alert-row__detail">${escapeHtml(it.detail || '')}</div>
                 </div>
             `;
+            return row;
+        };
+        items.forEach((it, i) => {
+            if (it.group !== lastGroup) {
+                lastGroup = it.group;
+                header = document.createElement('div');
+                header.className = `alert-group-header alert-group-header--${it.group}`;
+                header.dataset.group = it.group;
+                header.textContent = `${groupLabel[it.group] || it.group} (${groupCounts[it.group]})`;
+                // A group whose rows are all past the top N starts hidden with them
+                if (i >= top) header.hidden = true;
+                content.appendChild(header);
+            }
 
+            const row = makeRow(it);
+            if (i >= top) row.hidden = true;
             content.appendChild(row);
         });
 
@@ -1824,6 +1829,19 @@ loadAlerts: async function() {
         }
 
         board.appendChild(content);
+
+        // q40 (i448): a quiet day's non-urgent rows, in her order, in one closed section she can open
+        if (held.length) {
+            const box = document.createElement('details');
+            box.className = 'alert-board__held';
+            const summary = document.createElement('summary');
+            summary.className = 'alert-board__held-summary';
+            summary.textContent = `Held until the next school day (${held.length})`;
+            box.appendChild(summary);
+            held.forEach(it => box.appendChild(makeRow(it)));
+            board.appendChild(box);
+        }
+
         container.innerHTML = '';
         container.appendChild(board);
 
@@ -1851,10 +1869,11 @@ updateNavBadge: function(count) {
 },
 
 // s920: the alert list as counts by kind (alerts name students). items: alertOrder.collect() rows
-privacyAlertCounts: function(items) {
+privacyAlertCounts: function(items, heldCount) {
     const counts = {};
     items.forEach(it => { counts[it.kind] = (counts[it.kind] || 0) + 1; });
     const lines = Object.keys(alertOrder.RANK).filter(k => counts[k]).map(k => `${alertOrder.LABEL[k]}: ${counts[k]}`);
+    if (heldCount) lines.push(`Held until the next school day: ${heldCount}`);   // q40 (i448)
     return `<div class="alert-board privacy-alerts"><div class="privacy-alerts__title">Needs you: ${items.length}</div>${lines.map(l => privacyMode.countHtml(l)).join('')}</div>`;
 },
 
@@ -2119,6 +2138,7 @@ maybeShowBehindPopup: async function(period) {
     try {
         const data = await behindList.load(today);
         if (!behindList.isSchoolDay(today, data.niDays)) return;
+        if (quietDays.isGradingDay(today, await quietDays.load())) return;   // q40 (i448): not on her grading days
         behindList.markPopupShown(today, period);
         const entry = data.periods.find(p => p.period === String(period));
         if (!entry || (!entry.missing.length && !entry.teams.length)) return;

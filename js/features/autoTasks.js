@@ -371,6 +371,69 @@ const alertOrder = {
 
 
 // ============================================
+// q40 (i448): QUIET DAYS
+// ============================================
+// A quiet day is a weekend, a no-school day (the calendar's non-instructional days, start/end ranges,
+// counted by behindList.isSchoolDay) or a grading day she marks in Settings. On a quiet day the
+// dashboard shows only the urgent group (alertOrder.GROUP 'critical'); the rest is folded under
+// "Held until the next school day", never dismissed, snoozed or deleted. Her grading days are one
+// settings row, 'quiet-grading-days' = [{ start, end }] (end null for one day); it syncs like
+// 'non-instructional-days' (not in syncHooks.DEVICE_SETTINGS). Teacher-only; no email change.
+const quietDays = {
+    KEY: 'quiet-grading-days',
+    URGENT_GROUP: 'critical',
+    _date: /^\d{4}-\d{2}-\d{2}$/,
+
+    isGradingDay(day, ranges) {
+        return (ranges || []).some(r => r && r.start && (r.end ? day >= r.start && day <= r.end : day === r.start));
+    },
+
+    isQuiet(day, niDays, ranges) {
+        return !behindList.isSchoolDay(day, niDays || []) || this.isGradingDay(day, ranges);
+    },
+
+    async load() {
+        const row = await db.settings.get(this.KEY);
+        return Array.isArray(row && row.value) ? row.value : [];
+    },
+
+    async isTodayQuiet() {
+        const [niDays, ranges] = await Promise.all([getActiveNonInstructionalDays(), this.load()]);
+        return this.isQuiet(getTodayString(), niDays, ranges);
+    },
+
+    // { shown, held }: on a quiet day only the urgent group is shown
+    split(items, quiet) {
+        if (!quiet) return { shown: items || [], held: [] };
+        return {
+            shown: (items || []).filter(it => it.group === this.URGENT_GROUP),
+            held: (items || []).filter(it => it.group !== this.URGENT_GROUP)
+        };
+    },
+
+    // Adds a day or range (end blank for one day); returns false and changes nothing for a bad date
+    async add(start, end) {
+        start = String(start || ''); end = String(end || '');
+        if (!this._date.test(start) || (end && (!this._date.test(end) || end < start))) return false;
+        const ranges = await this.load();
+        const range = { start, end: end && end !== start ? end : null };
+        if (!ranges.some(r => r.start === range.start && (r.end || null) === range.end)) ranges.push(range);
+        ranges.sort((a, b) => a.start < b.start ? -1 : a.start > b.start ? 1 : 0);
+        await db.settings.put({ key: this.KEY, value: ranges });
+        driveSync.markDirty();
+        return true;
+    },
+
+    // Removes one day or range; the row stays (an empty list), so the removal syncs
+    async remove(range) {
+        const ranges = await this.load();
+        const keep = ranges.filter(r => !(r.start === range.start && (r.end || null) === (range.end || null)));
+        await db.settings.put({ key: this.KEY, value: keep });
+        driveSync.markDirty();
+    }
+};
+
+// ============================================
 // AUTO-TASKS (Actionable items — persist until you act)
 // ============================================
 // Now only generates: absence follow-up tasks, low inventory, overdue checkouts.

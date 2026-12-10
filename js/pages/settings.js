@@ -478,6 +478,28 @@ pages.settings = {
         }
     },
 
+    // s1070 (i473): (log) → the name of the student, group or assignment a row names by id, or ''
+    _activityLogNames: async function(logs) {
+        const kinds = { student: ['students', 'student', s => displayName(s)], team: ['teams', 'group', t => t.name], activity: ['activities', 'assignment', a => a.name] };
+        const maps = {};
+        for (const [type, [table]] of Object.entries(kinds)) {
+            const wanted = [...new Set(logs.filter(l => l.entityType === type && l.entityId != null).map(l => l.entityId))];
+            if (!wanted.length) continue;
+            try {
+                const rows = await db.table(table).bulkGet(wanted);
+                maps[type] = new Map(rows.filter(Boolean).map(r => [r.id, r]));
+            } catch (e) { /* names are only a help on this screen */ }
+        }
+        return (log) => {
+            const kind = kinds[log.entityType];
+            if (!kind || !maps[log.entityType] || typeof log.description !== 'string') return '';
+            // only rows written the ids-only way ("student 412"), so older rows don't show a name twice
+            if (!new RegExp(`\\b${kind[1]} ${log.entityId}\\b`, 'i').test(log.description)) return '';
+            const rec = maps[log.entityType].get(log.entityId);
+            return rec ? String(kind[2](rec) || '') : '';
+        };
+    },
+
     renderActivityLog: async function() {
         const container = document.getElementById('activity-log-list');
         if (!container) return;
@@ -496,14 +518,19 @@ pages.settings = {
                 attendance: '📋', undo: '↩️'
             };
 
+            // s1070 (i473): rows name a student, group or assignment by id; this screen (on this device
+            // only) looks the name up as it draws. Rows are never rewritten.
+            const nameOf = await this._activityLogNames(logs);
+
             let html = '<div style="max-height: 400px; overflow-y: auto;">';
             for (const log of logs) {
                 const icon = actionIcons[log.action] || '•';
                 const timeAgo = formatTimeAgo(new Date(log.timestamp));
+                const who = nameOf(log);
                 html += `<div style="display: flex; gap: var(--space-sm); align-items: flex-start; padding: var(--space-sm) 0; border-bottom: 1px solid var(--color-border);">
                     <span style="flex-shrink: 0; font-size: 1.1em;">${icon}</span>
                     <div style="flex: 1; min-width: 0;">
-                        <span style="font-size: var(--font-size-body-small);">${escapeHtml(log.description)}</span>
+                        <span style="font-size: var(--font-size-body-small);">${escapeHtml(log.description)}${who ? ` · ${escapeHtml(who)}` : ''}</span>
                         <div style="font-size: 11px; color: var(--color-text-tertiary); margin-top: 2px;">${timeAgo}</div>
                     </div>
                 </div>`;
@@ -1361,6 +1388,22 @@ pages.settings = {
         return null;
     },
 
+    // s1070 (i473): the webhook address types a backup can bring (Export JSON writes wildcat and absent)
+    WEBHOOK_LABELS: { wildcat: 'Wildcat', absent: 'Absence' },
+
+    // A file's https:// address of one type, or null (an old file's webhookUrl is the Wildcat one)
+    _webhookFromFile: function(data, type) {
+        const ok = v => (typeof v === 'string' && v.trim().startsWith('https://')) ? v : null;
+        const fromList = data && data.webhooks && typeof data.webhooks === 'object' ? ok(data.webhooks[type]) : null;
+        if (fromList) return fromList;
+        return type === 'wildcat' && data ? ok(data.webhookUrl) : null;
+    },
+
+    // The types the file has an address for and this device has none
+    _webhookOffers: function(data) {
+        return Object.keys(this.WEBHOOK_LABELS).filter(type => this._webhookFromFile(data, type) && !localStorage.getItem(`webhook_${type}`));
+    },
+
     importData: async function(event) {
         const file = event.target.files[0];
         if (!file) return;
@@ -1436,6 +1479,8 @@ pages.settings = {
                 });
                 data.webhooks = cleanedWebhooks;
             }
+            // s1070 (i473): addresses this device lacks, offered by type only (never shown), unticked
+            this._importWebhookOffers = this._webhookOffers(data);
 
             // Sanitize all table data
             for (const table of db.tables) {
@@ -1604,6 +1649,17 @@ pages.settings = {
             if (problems.length) {
                 html = `<div id="import-safety-warning" style="margin-bottom: var(--space-base); padding: var(--space-sm) var(--space-base); border: 1px solid var(--color-warning); border-radius: var(--radius-md); font-size: var(--font-size-body-small);"><ul style="margin: 0; padding-left: 1.2em;">${problems.join('')}</ul></div>` + html;
             }
+            // s1070 (i473): a webhook address this device lacks is listed by type, never by its value
+            if (this._importWebhookOffers.length) {
+                html += `<div id="import-webhook-offers" style="margin-top: var(--space-base); font-size: var(--font-size-body-small);">`;
+                for (const type of this._importWebhookOffers) {
+                    const label = this.WEBHOOK_LABELS[type];
+                    const article = /^[AEIOU]/.test(label) ? 'an' : 'a';
+                    html += `<p style="margin: var(--space-sm) 0 0;">The backup has ${article} ${escapeHtml(label)} webhook address; this device has none.</p>
+                        <label style="display: flex; align-items: center; gap: var(--space-sm); min-height: 44px; cursor: pointer;"><input type="checkbox" id="import-webhook-use-${type}" style="width: 22px; height: 22px;"> Use it on this device</label>`;
+                }
+                html += `</div>`;
+            }
             html += `<p style="margin-top: var(--space-base); font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Before anything is imported, the app saves a snapshot of this device's data. It's listed under Auto-Backups as "Before import", so you can restore it.</p>`;
 
             previewBody.innerHTML = html;
@@ -1627,6 +1683,12 @@ pages.settings = {
         // i298: asked again when Merge is pressed; Cancel leaves the preview open
         if (mode === 'merge' && !confirm(this.MERGE_WARNING + '\n\nOK: merge anyway. Cancel: go back.')) return;
 
+        // s1070 (i473): only the addresses she ticked in the preview
+        const ticked = (this._importWebhookOffers || []).filter(type => {
+            const box = document.getElementById(`import-webhook-use-${type}`);
+            return !!(box && box.checked);
+        });
+
         ui.hideModal('modal-import-preview');
 
         try {
@@ -1645,17 +1707,15 @@ pages.settings = {
                 return;
             }
 
-            // Restore webhook URLs
-            if (data.webhooks) {
-                Object.keys(data.webhooks).forEach(type => {
-                    localStorage.setItem(`webhook_${type}`, data.webhooks[type]);
-                });
+            // s1070 (i473): an import never replaces an address this device has; one it lacks is
+            // written only when its box was ticked in the preview (checked again here)
+            const offered = this._webhookOffers(data);
+            for (const type of ticked) {
+                if (!offered.includes(type)) continue;
+                const url = this._webhookFromFile(data, type);
+                if (url) localStorage.setItem(`webhook_${type}`, url);
             }
-            if (data.webhookUrl !== undefined) {
-                if (typeof data.webhookUrl === 'string' && data.webhookUrl.trim().startsWith('https://')) {
-                    localStorage.setItem('webhook_wildcat', data.webhookUrl);
-                }
-            }
+            this._importWebhookOffers = [];
 
             if (mode === 'replace') {
                 await db.transaction('rw', db.tables, async () => {

@@ -487,7 +487,7 @@ pages.students = {
                 updatedAt: deletedAt
             });
 
-            driveSync.markDirty(); await logAction('delete', 'student', id, `Deleted student ${displayName(student)}`);
+            driveSync.markDirty(); await logAction('delete', 'student', id, `Deleted student ${id}`);
 
             // Re-render the list so the student disappears immediately
             this.render();
@@ -502,7 +502,7 @@ pages.students = {
                     restoredAt: now,
                     updatedAt: now
                 });
-                driveSync.markDirty(); await logAction('undo', 'student', id, `Undid delete of student ${displayName(student)}`);
+                driveSync.markDirty(); await logAction('undo', 'student', id, `Undid delete of student ${id}`);
                 this.render();
             });
         } catch (error) {

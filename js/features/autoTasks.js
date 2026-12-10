@@ -353,7 +353,7 @@ const autoTasks = {
                             continue;
                         }
                         await db.tasks.delete(existingTask.id);
-                        console.log(`🗑️ Removed stale completed absence task for ${displayName(student)}, creating fresh one`);
+                        console.log(`🗑️ Removed stale completed absence task for student ${studentId}, creating fresh one`);
                         // Fall through to create new task below
                     } else {
                         // UPDATE the existing pending task: add today's date to the absence streak
@@ -381,7 +381,7 @@ const autoTasks = {
                                 missedWork: allMissed,
                                 updatedAt: new Date().toISOString()
                             });
-                            console.log(`📝 Absence follow-up updated: ${displayName(student)} (${absenceDates.length} days)`);
+                            console.log(`📝 Absence follow-up updated: student ${studentId} (${absenceDates.length} days)`);
                         }
                         continue; // Already handled — skip the create block
                     }
@@ -408,7 +408,7 @@ const autoTasks = {
                     updatedAt: new Date().toISOString()
                 });
                 driveSync.markDirty();
-                console.log(`🆕 Absence follow-up created: ${displayName(student)}`);
+                console.log(`🆕 Absence follow-up created: student ${studentId}`);
             }
         } catch (err) {
             console.error('Absence follow-up generation failed:', err);
@@ -535,7 +535,7 @@ const autoTasks = {
                                 description: desc,
                                 updatedAt: new Date().toISOString()
                             });
-                            console.log(`📝 Grading task updated: ${activity.name} (${submittedCount} submitted)`);
+                            console.log(`📝 Grading task updated: assignment ${activity.id} (${submittedCount} submitted)`);
                         }
                     } else if (!existingTask) {
                         // CREATE new task
@@ -553,7 +553,7 @@ const autoTasks = {
                             createdAt: new Date().toISOString(),
                             updatedAt: new Date().toISOString()
                         });
-                        console.log(`🆕 Grading task created: ${activity.name} (${submittedCount} submitted)`);
+                        console.log(`🆕 Grading task created: assignment ${activity.id} (${submittedCount} submitted)`);
                     }
                     // If existingTask is completed but new submissions came in,
                     // delete the completed one so a fresh one can be created
@@ -573,13 +573,13 @@ const autoTasks = {
                             createdAt: new Date().toISOString(),
                             updatedAt: new Date().toISOString()
                         });
-                        console.log(`🔄 Grading task regenerated: ${activity.name} (${submittedCount} new submissions after previous grading)`);
+                        console.log(`🔄 Grading task regenerated: assignment ${activity.id} (${submittedCount} new submissions after previous grading)`);
                     }
                 } else {
                     // No submitted work — remove the task if it exists and isn't completed
                     if (existingTask && !existingTask.completed) {
                         await db.tasks.delete(existingTask.id);
-                        console.log(`✅ Grading task auto-resolved: ${activity.name} (all graded)`);
+                        console.log(`✅ Grading task auto-resolved: assignment ${activity.id} (all graded)`);
                     }
                 }
             }

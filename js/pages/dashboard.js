@@ -794,7 +794,7 @@ sendRosterNotifications: async function() {
             const teacherEmail = (student.wildcatTeacherEmail || '').trim();
             if (!teacherEmail) {
                 // Can't notify a teacher if we don't have their email
-                console.warn(`Student ${displayName(student)} has no Wildcat teacher email — skipping.`);
+                console.warn(`Student ${student.id} has no Wildcat teacher email — skipping.`);
                 continue;
             }
 
@@ -1587,7 +1587,7 @@ checkAllFormSubmissions: async function(btn) {
             totalUnmatched += c.unmatched;
             totalAutoGraded += c.autoGraded;
         } catch (err) {
-            console.error(`Form check failed for ${activity.name}:`, err);
+            console.error(`Form check failed for assignment ${activity.id}:`, err);
             if (!firstError) firstError = `${activity.name}: ${err && err.message ? err.message : 'unknown error'}`;
             errors++;
         }

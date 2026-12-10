@@ -184,7 +184,8 @@
                 <input type="password" id="pin-input" class="form-input" placeholder="Enter PIN" style="font-size: 24px; letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
             </div>
             <p id="pin-error-msg" style="color: var(--color-error); font-size: var(--font-size-body-small); min-height: 20px; margin-bottom: var(--space-sm);"></p>
-            <button onclick="pinLock.attemptUnlock()" class="btn btn--primary" style="width: 100%; margin-bottom: var(--space-md);">Unlock</button>
+            <p id="pin-wait-note" role="status" aria-live="polite" style="font-size: var(--font-size-body-small); margin-bottom: var(--space-sm);"></p>
+            <button id="pin-unlock-btn" onclick="pinLock.attemptUnlock()" class="btn btn--primary" style="width: 100%; margin-bottom: var(--space-md);">Unlock</button>
             <button onclick="pinLock.showPanel('forgot')" class="btn btn--secondary" style="width: 100%; border: none; background: transparent;">Forgot PIN?</button>
         </div>
 
@@ -219,7 +220,8 @@
                 <input type="text" id="pin-recovery-input" class="form-input" placeholder="Enter recovery phrase">
             </div>
             <p id="pin-recovery-error" style="color: var(--color-error); font-size: var(--font-size-body-small); min-height: 20px; margin-bottom: var(--space-sm);"></p>
-            <button onclick="pinLock.verifyRecovery()" class="btn btn--primary" style="width: 100%; margin-bottom: var(--space-md);">Verify</button>
+            <p id="pin-recovery-wait-note" role="status" aria-live="polite" style="font-size: var(--font-size-body-small); margin-bottom: var(--space-sm);"></p>
+            <button id="pin-recovery-verify-btn" onclick="pinLock.verifyRecovery()" class="btn btn--primary" style="width: 100%; margin-bottom: var(--space-md);">Verify</button>
             <button onclick="pinLock.showPanel('unlock')" class="btn btn--secondary" style="width: 100%; border: none; background: transparent;">← Back</button>
         </div>
 

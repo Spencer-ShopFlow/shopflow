@@ -8803,6 +8803,332 @@ const tests = [
             for (const X of [A, B, C]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
             await A.context.close(); await B.context.close(); await C.context.close();
         }
+    },
+    // ── s1070 (i473, B63): security hardening, parts 1-5. Fake PIN, phrase, password and addresses only ──
+    {
+        name: 's1070 (i473): five wrong PINs → a 30 s wait that survives a reload and refuses even the right PIN; then the right PIN unlocks; each further wrong try doubles it; the recovery phrase has its own count and stays the way out',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-07T09:00:00-05:00' });
+            const PIN = '1357', PHRASE = 'fake phrase one';
+            await page.evaluate(async ({ PIN, PHRASE }) => {
+                localStorage.setItem('pin-hash', await pinLock.hash(PIN));
+                localStorage.setItem('pin-recovery-hash', await pinLock.hash(PHRASE));
+                pinLock.showPanel('unlock');
+            }, { PIN, PHRASE });
+            const state = () => page.evaluate(() => {
+                const t = id => (document.getElementById(id) || {}).textContent || '';
+                const shown = id => { const el = document.getElementById(id); return !!el && el.style.display !== 'none'; };
+                return {
+                    locked: document.getElementById('pin-lock-screen').style.display !== 'none',
+                    reset: shown('pin-panel-reset'),
+                    msg: [t('pin-error-msg'), t('pin-wait-note')].join(' '),
+                    rmsg: [t('pin-recovery-error'), t('pin-recovery-wait-note')].join(' '),
+                    count: localStorage.getItem('pin-fail-count'), until: Number(localStorage.getItem('pin-wait-until')) || 0,
+                    rcount: localStorage.getItem('pin-recovery-fail-count'), now: Date.now()
+                };
+            });
+            const tryPin = p => page.evaluate(async p => { document.getElementById('pin-input').value = p; await pinLock.attemptUnlock(); }, p);
+            const tryPhrase = p => page.evaluate(async p => { document.getElementById('pin-recovery-input').value = p; await pinLock.verifyRecovery(); }, p);
+            for (let i = 0; i < 5; i++) await tryPin('0000');
+            let s = await state();
+            assert(s.locked && s.count === '5' && s.until - s.now > 25000 && s.until - s.now <= 30000, 'after 5 wrong PINs: ' + JSON.stringify(s));
+            assert(/Too many tries\. Wait 30 seconds\./.test(s.msg), 'the words after 5 wrong PINs: ' + s.msg);
+            await tryPin(PIN);
+            s = await state();
+            assert(s.locked && /Too many tries/.test(s.msg), 'the right PIN was accepted during the wait: ' + JSON.stringify(s));
+            // A reload keeps the count and the wait
+            await page.reload({ waitUntil: 'load' });
+            await page.waitForFunction(() => typeof db !== 'undefined' && db.isOpen && db.isOpen());
+            await page.waitForFunction(() => { const el = document.getElementById('pin-lock-screen'); return el && el.style.display && el.style.display !== 'none'; }, null, { timeout: 15000 });
+            await page.waitForTimeout(300);
+            await tryPin(PIN);
+            s = await state();
+            assert(s.locked && s.count === '5' && /Too many tries/.test(s.msg), 'after a reload: ' + JSON.stringify(s));
+            // After the wait the right PIN unlocks and resets the count
+            await page.clock.fastForward(45000);
+            await tryPin(PIN);
+            s = await state();
+            assert(!s.locked && !s.count && !s.until, 'the right PIN after the wait: ' + JSON.stringify(s));
+            // Locked again: 5 wrong, the wait passes, a 6th wrong doubles it to 60 s
+            await page.evaluate(() => pinLock.showPanel('unlock'));
+            for (let i = 0; i < 5; i++) await tryPin('0000');
+            await page.clock.fastForward(45000);
+            await tryPin('0000');
+            s = await state();
+            assert(s.count === '6' && s.until - s.now > 55000 && s.until - s.now <= 60000 && /Wait 1 minute\./.test(s.msg), 'a 6th wrong PIN: ' + JSON.stringify(s));
+            // The recovery phrase still works during the PIN wait (the way out)
+            await page.evaluate(() => pinLock.showPanel('forgot'));
+            await tryPhrase(PHRASE);
+            s = await state();
+            assert(s.reset, 'the recovery phrase was refused during the PIN wait: ' + JSON.stringify(s));
+            // Its own count: five wrong phrases → the right one is refused until its wait passes
+            await page.evaluate(() => pinLock.showPanel('forgot'));
+            for (let i = 0; i < 5; i++) await tryPhrase('fake wrong phrase');
+            await tryPhrase(PHRASE);
+            s = await state();
+            assert(!s.reset && s.rcount === '5' && s.count === '6' && /Too many tries/.test(s.rmsg), 'recovery throttling: ' + JSON.stringify(s));
+            await page.clock.fastForward(45000);
+            await tryPhrase(PHRASE);
+            s = await state();
+            assert(s.reset && !s.rcount, 'the right phrase after its wait: ' + JSON.stringify(s));
+            // Setting a new PIN there unlocks and clears the PIN wait
+            await page.evaluate(() => {
+                document.getElementById('pin-reset-new').value = '2468';
+                document.getElementById('pin-reset-confirm').value = '2468';
+                document.getElementById('pin-reset-recovery').value = 'fake phrase two';
+                return pinLock.saveResetPin();
+            });
+            s = await state();
+            assert(!s.locked && !s.count && !s.until, 'after a new PIN: ' + JSON.stringify(s));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 (i473): hidden 61 s then visible → the unlock panel shows; hidden 10 s → still unlocked; text typed in Full Edit is still there after unlocking',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-07T09:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            await page.evaluate(async () => {
+                localStorage.setItem('pin-hash', await pinLock.hash('1357'));
+                localStorage.setItem('pin-recovery-hash', await pinLock.hash('fake phrase one'));
+                let vis = 'visible';
+                Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => vis });
+                Object.defineProperty(document, 'hidden', { configurable: true, get: () => vis === 'hidden' });
+                window.__setVis = v => { vis = v; document.dispatchEvent(new Event('visibilitychange')); };
+            });
+            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
+            await page.waitForFunction(() => !!document.getElementById('fe-description'), null, { timeout: 5000 });
+            await page.waitForTimeout(500);
+            await page.evaluate(() => { document.getElementById('fe-description').value = 'Fake typed text, not saved yet'; });
+            const locked = () => page.evaluate(() => document.getElementById('pin-lock-screen').style.display !== 'none');
+            await page.evaluate(() => window.__setVis('hidden'));
+            await page.clock.fastForward(10000);
+            await page.evaluate(() => window.__setVis('visible'));
+            assert(!(await locked()), 'a 10 s hide locked the app');
+            await page.evaluate(() => window.__setVis('hidden'));
+            await page.clock.fastForward(61000);
+            await page.evaluate(() => window.__setVis('visible'));
+            assert(await locked(), 'a 61 s hide did not lock the app');
+            await page.evaluate(async () => { document.getElementById('pin-input').value = '1357'; await pinLock.attemptUnlock(); });
+            const after = await page.evaluate(() => ({ locked: document.getElementById('pin-lock-screen').style.display !== 'none', text: (document.getElementById('fe-description') || {}).value }));
+            assert(!after.locked && after.text === 'Fake typed text, not saved yet', 'after unlocking: ' + JSON.stringify(after));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 (i473): a backup import never replaces this device\'s webhook address; one the device lacks is listed by type only, unticked, and written only when ticked',
+        fn: async ({ browser, base }) => {
+            const DEVICE = 'https://example.test/fake-device';
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: { webhook_wildcat: DEVICE } });
+            await seedFakeData(page);
+            await page.evaluate(() => {
+                const st = window.setTimeout;
+                window.setTimeout = (fn, ms, ...a) => (ms === 1200 && /reload/.test(String(fn))) ? 0 : st(fn, ms, ...a);
+            });
+            const exp = await page.evaluate(async () => JSON.parse(JSON.stringify(await pages.settings.buildExportData())));
+            const preview = f => page.evaluate(async f => {
+                const file = new File([JSON.stringify(f)], 'fake-backup.json', { type: 'application/json' });
+                await pages.settings.importData({ target: { files: [file], value: '' } });
+                const body = document.getElementById('import-preview-body');
+                const box = id => { const el = document.getElementById(id); return el ? { checked: el.checked } : null; };
+                return { html: body.innerHTML, text: body.textContent.replace(/\s+/g, ' '), wildcat: box('import-webhook-use-wildcat'), absent: box('import-webhook-use-absent') };
+            }, f);
+            const merge = tick => page.evaluate(async tick => {
+                for (const t of tick) document.getElementById('import-webhook-use-' + t).checked = true;
+                await pages.settings.executeImport('merge');
+                return { wildcat: localStorage.getItem('webhook_wildcat'), absent: localStorage.getItem('webhook_absent') };
+            }, tick);
+            const f1 = { ...exp, webhooks: { wildcat: 'https://example.test/fake', absent: 'https://example.test/fake-absent' }, webhookUrl: 'https://example.test/fake-legacy' };
+            // The device has a Wildcat address: it is kept, and not offered; the Absence one is offered unticked
+            let p = await preview(f1);
+            assert(!/example\.test/.test(p.html), 'an address appears in the preview\'s DOM');
+            assert(/The backup has an Absence webhook address; this device has none\./.test(p.text) && p.absent && p.absent.checked === false && !p.wildcat, 'preview 1: ' + JSON.stringify({ text: p.text.slice(-600), wildcat: p.wildcat, absent: p.absent }));
+            let ls = await merge([]);
+            assert(ls.wildcat === DEVICE && ls.absent === null, 'unticked import: ' + JSON.stringify(ls));
+            // Ticked: written; the device's Wildcat address still kept
+            p = await preview(f1);
+            ls = await merge(['absent']);
+            assert(ls.wildcat === DEVICE && ls.absent === 'https://example.test/fake-absent', 'ticked import: ' + JSON.stringify(ls));
+            // An old file's webhookUrl, on a device with no Wildcat address: offered by type, written only when ticked
+            await page.evaluate(() => localStorage.removeItem('webhook_wildcat'));
+            const f2 = { ...exp, webhooks: {}, webhookUrl: 'https://example.test/fake' };
+            p = await preview(f2);
+            assert(!/example\.test/.test(p.html) && /The backup has a Wildcat webhook address; this device has none\./.test(p.text) && p.wildcat && p.wildcat.checked === false, 'preview 3: ' + JSON.stringify({ text: p.text.slice(-600), wildcat: p.wildcat }));
+            ls = await merge([]);
+            assert(ls.wildcat === null, 'unticked webhookUrl was written: ' + JSON.stringify(ls));
+            p = await preview(f2);
+            ls = await merge(['wildcat']);
+            assert(ls.wildcat === 'https://example.test/fake', 'ticked webhookUrl: ' + JSON.stringify(ls));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 (i473): a sync pull refuses an unencrypted file, a cut salt and a file that isn\'t an object (and, in uid mode, one without syncFormat 2), each in words; nothing is applied; a good file still applies',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            await page.evaluate(() => { window.__toasts = []; const orig = ui.showToast.bind(ui); ui.showToast = (m, t, d) => { window.__toasts.push(String(m)); return orig(m, t, d); }; });
+            let n = 0;
+            // The other device's copy: this device's data plus one more fake student
+            const otherCopy = (extra) => page.evaluate(async ({ classId, extra }) => {
+                const f = JSON.parse(JSON.stringify(await driveSync.buildSyncFile()));
+                f.students.push({ id: 9001, ...extra, firstName: 'Fake', lastName: 'Pulled', classId, status: 'active', anonId: 'STU-TEST-91', createdAt: '2026-12-01T12:00:00.000Z', updatedAt: '2026-12-01T12:00:00.000Z' });
+                return f;
+            }, { classId: ids.classId, extra: extra || {} });
+            const pull = async (encryptedData) => {
+                n++;
+                stub.reply('load_from_drive', { status: 'success', encryptedData, deviceId: 'iPad', timestamp: `2026-12-10T15:00:${String(n).padStart(2, '0')}.000Z` });
+                return page.evaluate(async () => {
+                    window.__toasts = [];
+                    const before = {};
+                    for (const t of db.tables) if (t.name !== 'activityLog') before[t.name] = await t.count();
+                    const res = await driveSyncPull.checkOnLoad({ manual: true });
+                    const changed = [];
+                    for (const t of db.tables) if (t.name !== 'activityLog' && await t.count() !== before[t.name]) changed.push(t.name);
+                    return { res, changed, toasts: window.__toasts.join(' | ') };
+                });
+            };
+            const enc = (obj, mangle) => page.evaluate(async ({ obj, mangle }) => {
+                const pkg = JSON.parse(await secureStorage.encrypt(JSON.stringify(obj), 'test-sync-pass', { compact: true }));
+                if (mangle === 'cut-salt') pkg.salt = pkg.salt.slice(0, 8);
+                return JSON.stringify(pkg);
+            }, { obj, mangle });
+            const file = await otherCopy();
+            let r = await pull(JSON.stringify(file));
+            assert(r.res === 'failed' && r.changed.length === 0 && /isn't encrypted/.test(r.toasts) && /Nothing was changed/.test(r.toasts), 'unencrypted: ' + JSON.stringify(r));
+            r = await pull(await enc(file, 'cut-salt'));
+            assert(r.res === 'failed' && r.changed.length === 0 && /salt/.test(r.toasts) && /Nothing was changed/.test(r.toasts), 'cut salt: ' + JSON.stringify(r));
+            r = await pull(await enc([file]));
+            assert(r.res === 'failed' && r.changed.length === 0 && /doesn't hold ShopFlow data/.test(r.toasts) && /Nothing was changed/.test(r.toasts), 'not an object: ' + JSON.stringify(r));
+            r = await pull(await enc(file));
+            assert(r.res === 'applied' && r.changed.includes('students'), 'a good file did not apply: ' + JSON.stringify(r));
+            // Uid mode: a copy without syncFormat 2 is refused; the same copy with it applies
+            await p20Helpers.cutover(page);
+            await page.evaluate(() => localStorage.setItem('drive-sync-enabled', 'true'));
+            const uidFile = await otherCopy({ id: 9002, uid: 'FAKEuidFAKEuidFAKEuid7', anonId: 'STU-TEST-92' });
+            assert(uidFile.syncFormat === 2, 'setup: the uid-mode file has no syncFormat 2');
+            const noFormat = { ...uidFile };
+            delete noFormat.syncFormat;
+            r = await pull(await enc(noFormat));
+            assert(r.res === 'failed' && r.changed.length === 0 && /format 2/.test(r.toasts) && /Nothing was changed/.test(r.toasts), 'uid mode, no syncFormat: ' + JSON.stringify(r));
+            r = await pull(await enc(uidFile));
+            assert(r.res === 'applied' && r.changed.includes('students'), 'uid mode, a good file did not apply: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 (i473): absence follow-up and grading tasks, and deleting a student, team and assignment, log ids only: no sentinel name in the console or in new activityLog rows',
+        fn: async ({ browser, base }) => {
+            const { page, logs, context } = await openApp(browser, base, {});
+            const ids = await seedFakeData(page);
+            const S = 'Zqxsentinel';
+            const made = await page.evaluate(async ({ ids, S }) => {
+                const now = new Date().toISOString();
+                const today = getTodayString();
+                const year = await getActiveSchoolYear();
+                const sid = await db.students.add({ firstName: S + 'first', lastName: S + 'last', name: S + 'first ' + S + 'last', email: 'sentinel@example.test', classId: ids.classId, status: 'active', anonId: 'STU-TEST-77', createdAt: now, updatedAt: now });
+                await db.enrollments.add({ studentId: sid, period: '1', schoolYear: year, createdAt: now });
+                const teamId = await db.teams.add({ name: S + 'team', classId: ids.classId, period: '1', createdAt: now });
+                await db.teamMembers.add({ teamId, studentId: sid });
+                const aid = await db.activities.add({ name: S + 'assignment', classId: ids.classId, startDate: today, endDate: today, status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
+                await db.attendance.add({ studentId: String(sid), date: today, period: '1', status: 'absent' });
+                await db.submissions.add({ activityId: aid, studentId: sid, status: 'submitted', createdAt: now, updatedAt: now });
+                const logBefore = await db.activityLog.count();
+                return { sid, teamId, aid, logMax: (await db.activityLog.orderBy('id').last() || { id: 0 }).id, logBefore };
+            }, { ids, S });
+            logs.length = 0;
+            await page.evaluate(async ({ sid, teamId, aid }) => {
+                await autoTasks.generate();
+                await pages.students.deleteStudent(sid);
+                await pages.teams.deleteTeam(teamId);
+                await pages.activities.deleteActivity(aid);
+                await new Promise(r => setTimeout(r, 500));
+            }, made);
+            const rows = await page.evaluate(max => db.activityLog.where('id').above(max).toArray(), made.logMax);
+            const tasks = await page.evaluate(() => db.tasks.toArray());
+            assert(tasks.some(t => t.autoKey === 'absence-followup-' + made.sid) && tasks.some(t => t.autoKey === 'grading-needed-' + made.aid), 'setup: the absence and grading tasks were not made: ' + JSON.stringify(tasks.map(t => t.autoKey)));
+            const leaked = logs.filter(l => l.includes(S));
+            assert(leaked.length === 0, 'a name in the console: ' + leaked.map(l => l.replace(new RegExp(S + '\\w*', 'g'), '<sentinel>')).join(' | '));
+            assert(rows.length >= 3, 'setup: expected the three delete rows in activityLog: ' + rows.length);
+            const named = rows.filter(r => JSON.stringify(r).includes(S));
+            assert(named.length === 0, 'a name in new activityLog rows: ' + named.map(r => r.action + ' ' + r.entityType).join(', '));
+            assert(rows.some(r => r.entityType === 'student' && r.description.includes('student ' + made.sid)), 'the student row does not name the id: ' + JSON.stringify(rows.map(r => r.description.replace(new RegExp(S + '\\w*', 'g'), '<sentinel>'))));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 fix (i473, R9): in uid mode a pre-cutover copy is refused by the epoch check (the "before the identity cutover" pause), tables unchanged; Look still shows it with its Sync-epoch line',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            // The other device's copy from before the cutover (no uid epoch, no syncFormat), with one more fake student
+            const oldCopy = await page.evaluate(async classId => {
+                const f = JSON.parse(JSON.stringify(await driveSync.buildSyncFile()));
+                f.students.push({ id: 9003, firstName: 'Fake', lastName: 'PreCutover', classId, status: 'active', anonId: 'STU-TEST-93', createdAt: '2026-12-01T12:00:00.000Z', updatedAt: '2026-12-01T12:00:00.000Z' });
+                return f;
+            }, ids.classId);
+            await p20Helpers.cutover(page);
+            await page.evaluate(() => { localStorage.setItem('drive-sync-enabled', 'true'); localStorage.removeItem('drive-sync-paused'); });
+            const encrypted = await page.evaluate(async f => secureStorage.encrypt(JSON.stringify(f), 'test-sync-pass', { compact: true }), oldCopy);
+            stub.reply('load_from_drive', { status: 'success', encryptedData: encrypted, deviceId: 'iPad', timestamp: '2026-12-10T16:00:00.000Z' });
+            const r = await page.evaluate(async () => {
+                window.__toasts = [];
+                const orig = ui.showToast.bind(ui);
+                ui.showToast = (m, t, d) => { window.__toasts.push(String(m)); return orig(m, t, d); };
+                const before = {};
+                for (const t of db.tables) if (t.name !== 'activityLog') before[t.name] = await t.count();
+                const res = await driveSyncPull.checkOnLoad({ manual: true });
+                const changed = [];
+                for (const t of db.tables) if (t.name !== 'activityLog' && await t.count() !== before[t.name]) changed.push(t.name);
+                return { res, changed, paused: localStorage.getItem('drive-sync-paused') || '', toasts: window.__toasts.join(' | ') };
+            });
+            assert(r.res === 'refused' && r.changed.length === 0 && /from before the identity cutover/.test(r.paused) && /Upload only/.test(r.paused), 'uid device, pre-cutover copy: ' + JSON.stringify(r));
+            await page.evaluate(() => router.navigate('settings'));
+            await page.waitForTimeout(300);
+            const look = await page.evaluate(async () => {
+                const res = await driveSyncLook.run();
+                const ep = document.getElementById('drive-look-epoch');
+                return { res, epoch: ep ? ep.textContent.replace(/\s+/g, ' ') : null };
+            });
+            assert(look.res === 'shown' && look.epoch && /Sync-epoch:/.test(look.epoch) && /differs from this device/.test(look.epoch), 'Look on a pre-cutover copy: ' + JSON.stringify(look));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 fix (i473, R9): a right PIN also clears an old wrong-phrase count; a wait stored too far ahead is capped at 5 minutes, and the words say the same as the countdown',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-07T09:00:00-05:00' });
+            const r = await page.evaluate(async () => {
+                localStorage.setItem('pin-hash', await pinLock.hash('1357'));
+                localStorage.setItem('pin-recovery-hash', await pinLock.hash('fake phrase one'));
+                pinLock.showPanel('forgot');
+                for (let i = 0; i < 3; i++) { document.getElementById('pin-recovery-input').value = 'fake wrong phrase'; await pinLock.verifyRecovery(); }
+                const phraseCount = localStorage.getItem('pin-recovery-fail-count');
+                pinLock.showPanel('unlock');
+                document.getElementById('pin-input').value = '1357';
+                await pinLock.attemptUnlock();
+                const afterPin = localStorage.getItem('pin-recovery-fail-count');
+                // A wait stored an hour ahead (a clock put back) with a count of 5
+                localStorage.setItem('pin-fail-count', '5');
+                localStorage.setItem('pin-wait-until', String(Date.now() + 3600 * 1000));
+                pinLock.showPanel('unlock');
+                const left = Number(localStorage.getItem('pin-wait-until')) - Date.now();
+                return { phraseCount, afterPin, left, words: document.getElementById('pin-error-msg').textContent, note: document.getElementById('pin-wait-note').textContent };
+            });
+            assert(r.phraseCount === '3' && !r.afterPin, 'a right PIN left the phrase count: ' + JSON.stringify(r));
+            assert(r.left > 295000 && r.left <= 300000 && /Wait 5 minutes\./.test(r.words) && /Try again in [45]:\d\d\./.test(r.note), 'capped wait: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

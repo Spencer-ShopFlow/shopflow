@@ -704,7 +704,7 @@ function renderTaskCard(task, options = {}) {
                     completedAt: new Date().toISOString(),
                     updatedAt: new Date().toISOString()
                 }).then(() => {
-                    logAction('task-complete', 'task', task.id, task.description);
+                    logAction('task-complete', 'task', task.id, `Completed task ${task.id}`);
                     if (typeof driveSync !== 'undefined') driveSync.markDirty();
                     ui.showUndoToast('Task completed!', () => {
                         db.tasks.update(task.id, {

@@ -98,6 +98,56 @@ const secureStorage = {
         
         const dec = new TextDecoder();
         return dec.decode(decrypted);
+    },
+
+    // s1070 (i473): the two sync pulls (the pull and "Look at the other device's copy") use this,
+    // never decrypt. It refuses, in words, a copy that isn't encrypted, has an unknown form, has a
+    // salt, iv or data that is missing or the wrong length, or doesn't hold a plain object; in uid
+    // mode, also one without syncFormat 2. Returns the parsed object. A refusal throws an error whose
+    // syncRefusal is the words to show. Backup import keeps decrypt (old unencrypted exports import).
+    // R9: the format check is only for a copy whose own epoch is a uid epoch; a copy from before the
+    // cutover goes on to the pull's epoch check (the "Sync paused" words) and Look still shows it.
+    SALT_BYTES: 16,
+    IV_BYTES: 12,
+    GCM_TAG_BYTES: 16,
+
+    async decryptSync(jsonString, password) {
+        const refuse = (what) => {
+            const err = new Error('Sync copy refused: ' + what);
+            err.syncRefusal = `The other device's Drive copy ${what}, so it wasn't used. Nothing was changed.`;
+            return err;
+        };
+        let parsed;
+        try { parsed = JSON.parse(jsonString); } catch (e) { throw refuse("isn't readable"); }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.isEncrypted !== true) throw refuse("isn't encrypted");
+        if (parsed.encoding !== undefined && parsed.encoding !== 'base64') {
+            const err = new Error('Unknown encrypted form: ' + parsed.encoding);
+            err.newerFormat = true;
+            err.syncRefusal = secureStorage.NEWER_FORMAT_MESSAGE;
+            throw err;
+        }
+        const bytesOf = (name) => {
+            const v = parsed[name];
+            if (parsed.encoding === 'base64') {
+                if (typeof v !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(v)) return null;
+                try { return secureStorage._fromBase64(v); } catch (e) { return null; }
+            }
+            return Array.isArray(v) ? v : null;
+        };
+        const parts = [['salt', this.SALT_BYTES, true], ['iv', this.IV_BYTES, true], ['data', this.GCM_TAG_BYTES, false]];
+        for (const [name, size, exact] of parts) {
+            const b = bytesOf(name);
+            if (!b) throw refuse(`is damaged (its ${name} is missing)`);
+            if (exact ? b.length !== size : b.length < size) throw refuse(`is damaged (its ${name} is the wrong length)`);
+        }
+        const text = await secureStorage.decrypt(jsonString, password);   // a wrong password throws: the callers' own words
+        let data;
+        try { data = JSON.parse(text); } catch (e) { throw refuse("doesn't hold ShopFlow data"); }
+        if (!data || typeof data !== 'object' || Array.isArray(data)) throw refuse("doesn't hold ShopFlow data");
+        if (typeof identity !== 'undefined' && await identity.uidMode() && identity.isUidEpoch(syncEpochOf(data)) && data.syncFormat !== identity.FORMAT) {
+            throw refuse(`isn't in this device's sync format (format ${identity.FORMAT})`);
+        }
+        return data;
     }
 };
 // ============================================
@@ -1121,11 +1171,10 @@ const driveSyncPull = {
             // Decrypt and validate before doing anything
             let decryptedData;
             try {
-                const decryptedText = await secureStorage.decrypt(result.encryptedData, syncPassword);
-                decryptedData = JSON.parse(decryptedText);
+                decryptedData = await secureStorage.decryptSync(result.encryptedData, syncPassword);   // s1070: the strict form
             } catch (decryptErr) {
-                console.error('Drive sync: decryption failed — password mismatch?', decryptErr);
-                const failMsg = decryptErr && decryptErr.newerFormat ? '⚠️ ' + secureStorage.NEWER_FORMAT_MESSAGE : '⚠️ Sync data found but decryption failed. Check that both devices use the same sync password.';
+                console.error('Drive sync: decryption failed or the copy was refused', decryptErr && decryptErr.message);
+                const failMsg = decryptErr && decryptErr.syncRefusal ? '⚠️ ' + decryptErr.syncRefusal : '⚠️ Sync data found but decryption failed. Check that both devices use the same sync password.';
                 ui.showToast(failMsg, 'error', 8000);
                 return 'failed';
             }
@@ -1271,9 +1320,9 @@ const driveSyncLook = {
 
         let data;
         try {
-            data = JSON.parse(await secureStorage.decrypt(result.encryptedData, syncPassword));
+            data = await secureStorage.decryptSync(result.encryptedData, syncPassword);   // s1070: the strict form
         } catch (err) {
-            if (err && err.newerFormat) return note(secureStorage.NEWER_FORMAT_MESSAGE);
+            if (err && err.syncRefusal) return note(err.syncRefusal);
             return note("Couldn't read it (different sync password?). Nothing was changed.");
         }
 

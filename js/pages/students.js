@@ -516,7 +516,8 @@ pages.students = {
         let plan;
         try {
             // 3-16: the whole file's students and enrollments are imported together, or not at all
-            await saveTogether(['students', 'enrollments', 'teachers', 'settings'], async () => {
+            // (classes and teachers are only read, so the check below sees the same data as the preview)
+            await saveTogether(['students', 'enrollments', 'classes', 'teachers', 'settings'], async () => {
                 const data = await this._rosterData();
                 plan = this._rosterPlanFor(held.rows, data);
                 // Something changed since the preview (a sync, another tab): write nothing

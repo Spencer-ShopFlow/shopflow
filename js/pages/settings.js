@@ -3116,11 +3116,6 @@ pages.settings = {
         return problems;
     },
 
-    // i313: Step 7 matches checkpoints by position, and completion records follow the checkpoint
-    // record, not its content. So a re-import that would delete a checkpoint with completion records,
-    // or put a differently titled checkpoint in its place, is refused before anything is written.
-    // A title change is allowed when only capitals or spaces differ, or when the guide's checkpoint
-    // carries the same id stored on the record by the last import.
     // i375: the day plan, read the way the student widget's day list reads it (Steps, Roles and Banners
     // reference v3, §3 and §3a). Each step whose "kind" is exactly "endOfDay" (trimmed, capitals
     // included) closes a day; days are numbered 1, 2, 3... in order, whatever the banner's title says, and
@@ -3142,8 +3137,43 @@ pages.settings = {
         return Array.from({ length: checkpointCount }, (_, i) => cpDays[i] || null);
     },
 
-    checkpointReimportProblems: async function(guide, activityId) {
-        const problems = [];
+    // s710: which stored checkpoint each of the guide's checkpoints updates. First by the id the last
+    // import stored (guideCheckpointId, #66), so a checkpoint keeps its record, and its completion
+    // records, wherever it moves in the list and whatever its title becomes. Then, for a guide
+    // checkpoint no stored id matched, by position, as before s710, unless both sides carry ids (then
+    // they are different checkpoints). existingCps: the assignment's checkpoints by number.
+    // Returns { pairs: [stored index or null per guide checkpoint], how: ['id' | 'position' | null],
+    // removed: [stored indexes no guide checkpoint matched] }.
+    checkpointPairs: function(guideCps, existingCps) {
+        const idOf = v => (v === 0 || (v !== undefined && v !== null && v !== '')) ? String(v) : null;
+        const pairs = guideCps.map(() => null);
+        const how = guideCps.map(() => null);
+        const claimed = new Set();
+        const byStored = new Map();
+        existingCps.forEach((e, j) => { const s = idOf(e.guideCheckpointId); if (s !== null && !byStored.has(s)) byStored.set(s, j); });
+        guideCps.forEach((cp, i) => {
+            const g = idOf(cp && cp.id);
+            if (g === null) return;
+            const j = byStored.get(g);
+            if (j === undefined || claimed.has(j)) return;
+            pairs[i] = j; how[i] = 'id'; claimed.add(j);
+        });
+        guideCps.forEach((cp, i) => {
+            if (pairs[i] !== null || i >= existingCps.length || claimed.has(i)) return;
+            if (idOf(cp && cp.id) !== null && idOf(existingCps[i].guideCheckpointId) !== null) return;
+            pairs[i] = i; how[i] = 'position'; claimed.add(i);
+        });
+        const removed = existingCps.map((_, j) => j).filter(j => !claimed.has(j));
+        return { pairs, how, removed };
+    },
+
+    // i313 (#66), matching by id since s710: a re-import that would delete a checkpoint with completion
+    // records, or put a differently titled checkpoint in its place when they are matched by position,
+    // is refused before anything is written. A title change is allowed when only capitals or spaces
+    // differ, or when the checkpoint is matched by the id stored on the record by the last import.
+    // Returns { problems, added: [guide numbers], removed: [{ num, title, records }], reordered }.
+    checkpointReimportPlan: async function(guide, activityId) {
+        const found = [];   // [stored index, problem], listed in the stored checkpoints' order
         const existingCps = (await db.checkpoints.where('activityId').equals(activityId).toArray())
             .sort((a, b) => (a.number || 0) - (b.number || 0));
         const sameTitle = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase()
@@ -3151,25 +3181,48 @@ pages.settings = {
         const named = t => (typeof t === 'string' && t.trim()) ? `"${t}"` : 'untitled';
         const records = n => `${n} completion record${n === 1 ? '' : 's'}`;
         const len = guide.checkpoints.length;
-        for (let i = 0; i < existingCps.length; i++) {
-            const old = existingCps[i];
-            const n = await db.checkpointCompletions.where('checkpointId').equals(old.id).count();
+        const { pairs, how, removed } = this.checkpointPairs(guide.checkpoints, existingCps);
+        const counts = [];
+        for (const old of existingCps) counts.push(await db.checkpointCompletions.where('checkpointId').equals(old.id).count());
+        const storedIdOf = old => (old.guideCheckpointId !== undefined && old.guideCheckpointId !== null && old.guideCheckpointId !== '') ? old.guideCheckpointId : null;
+        const removedList = [];
+        for (const j of removed) {
+            const old = existingCps[j];
+            const n = counts[j];
+            const num = old.number || j + 1;
+            removedList.push({ num, title: old.title, records: n });
+            if (!n) continue;
+            const storedId = storedIdOf(old);
+            if (storedId === null && j >= len) {
+                found.push([j, `Checkpoint ${num} (${named(old.title)}) has ${records(n)}, but the new "checkpoints" list has only ${len}. Re-importing ${guide.contractCode} would delete checkpoint ${num} and its completion records. Keep it in the list, in the same place.`]);
+            } else {
+                found.push([j, `Checkpoint ${num} (${named(old.title)}) has ${records(n)}, but no checkpoint in the guide matches it${storedId !== null ? ` by its id "${storedId}"` : ''}. Re-importing ${guide.contractCode} would delete checkpoint ${num} and its completion records. Keep it in the list${storedId !== null ? ` with the id "${storedId}"` : ', in the same place'}.`]);
+            }
+        }
+        for (let i = 0; i < len; i++) {
+            if (how[i] !== 'position') continue;
+            const old = existingCps[pairs[i]];
+            const n = counts[pairs[i]];
             if (!n) continue;
             const num = old.number || i + 1;
-            if (i >= len) {
-                problems.push(`Checkpoint ${num} (${named(old.title)}) has ${records(n)}, but the new "checkpoints" list has only ${len}. Re-importing ${guide.contractCode} would delete checkpoint ${num} and its completion records. Keep it in the list, in the same place.`);
-                continue;
-            }
             const cp = guide.checkpoints[i];
             if (sameTitle(cp.title, old.title)) continue;
-            const storedId = old.guideCheckpointId;
-            const hasStoredId = storedId !== undefined && storedId !== null && storedId !== '';
-            if (hasStoredId && cp.id !== undefined && cp.id !== null && String(cp.id) === String(storedId)) continue;
-            problems.push(`Checkpoint ${num} (${named(old.title)}) has ${records(n)}, but the guide's checkpoint ${i + 1} is ${named(cp.title)}. Checkpoints are matched by position, so those completion records would move to ${named(cp.title)}. A checkpoint was likely removed, inserted or moved in the list: keep each checkpoint that has completion records in its old place, and add new ones at the end. Rewriting a checkpoint's wording under the same title is still allowed.`
+            const storedId = storedIdOf(old);
+            const hasStoredId = storedId !== null;
+            found.push([pairs[i], `Checkpoint ${num} (${named(old.title)}) has ${records(n)}, but the guide's checkpoint ${i + 1} is ${named(cp.title)}. Checkpoints are matched by position, so those completion records would move to ${named(cp.title)}. A checkpoint was likely removed, inserted or moved in the list: keep each checkpoint that has completion records in its old place, and add new ones at the end. Rewriting a checkpoint's wording under the same title is still allowed.`
                 + (!hasStoredId ? ' (No checkpoint id is stored for it, so only the titles were compared.)'
-                    : ` (Its id from the last import is "${storedId}"; the guide's checkpoint ${i + 1} has ${(cp.id === undefined || cp.id === null) ? 'no id' : `id "${cp.id}"`}.)`));
+                    : ` (Its id from the last import is "${storedId}"; the guide's checkpoint ${i + 1} has ${(cp.id === undefined || cp.id === null) ? 'no id' : `id "${cp.id}"`}.)`)]);
         }
-        return problems;
+        const problems = found.sort((a, b) => a[0] - b[0]).map(x => x[1]);
+        const added = [];
+        guide.checkpoints.forEach((cp, i) => { if (pairs[i] === null) added.push(cp.number || i + 1); });
+        const order = pairs.filter(j => j !== null);
+        const reordered = order.some((j, k) => k > 0 && j < order[k - 1]);
+        return { problems, added, removed: removedList, reordered };
+    },
+
+    checkpointReimportProblems: async function(guide, activityId) {
+        return (await this.checkpointReimportPlan(guide, activityId)).problems;
     },
 
     importContractGuide: async function(mode, event) {
@@ -3209,6 +3262,7 @@ pages.settings = {
             // i175: the whole guide's shape is checked before anything is written. A problem is
             // refused, naming the checkpoint (or list) and field, and nothing is saved.
             const problems = this.contractGuideProblems(guide);
+            let cpPlan = null;   // s710: how a re-import's checkpoints match the stored ones
             if (!problems.length && Array.isArray(guide.checkpoints)) {
                 const match = excludeDeleted(await db.activities.toArray()).find(a =>
                     typeof a.contractCode === 'string' && a.contractCode.toLowerCase() === guide.contractCode.toLowerCase());
@@ -3219,7 +3273,8 @@ pages.settings = {
                     const n = await db.checkpoints.where('activityId').equals(match.id).count();
                     problems.push(`"checkpoints" is an empty list. Re-importing ${guide.contractCode} with it would delete all ${n} of its checkpoints and their completion records. Leave "checkpoints" out to keep them.`);
                 } else if (match) {
-                    problems.push(...await this.checkpointReimportProblems(guide, match.id));
+                    cpPlan = await this.checkpointReimportPlan(guide, match.id);
+                    problems.push(...cpPlan.problems);
                 }
             }
             if (problems.length) {
@@ -3231,6 +3286,29 @@ pages.settings = {
                 }
                 ui.showToast(`Nothing was imported: ${problems[0]}${problems.length > 1 ? ` (and ${problems.length - 1} more, listed under the import box)` : ''}`, 'error', 10000);
                 return;
+            }
+
+            // s710: a re-import that adds, removes or reorders checkpoints asks first. Checkpoints are
+            // matched by the id the last import stored, so completion records stay with their checkpoint
+            // (a removal that would delete completion records was refused above). A new assignment never asks.
+            let cpChangeNote = null;
+            if (cpPlan && (cpPlan.added.length || cpPlan.removed.length || cpPlan.reordered)) {
+                const few = list => list.length > 10 ? `${list.slice(0, 10).join(', ')} and ${list.length - 10} more` : list.join(', ');
+                const changes = [];
+                if (cpPlan.added.length) changes.push(`${cpPlan.added.length} new checkpoint${cpPlan.added.length === 1 ? '' : 's'} (${few(cpPlan.added)})`);
+                if (cpPlan.removed.length) changes.push(`${cpPlan.removed.length} checkpoint${cpPlan.removed.length === 1 ? '' : 's'} removed (${few(cpPlan.removed.map(r => r.num))}), with no completion records`);
+                if (cpPlan.reordered) changes.push('the checkpoints change order');
+                const what = changes.join('; ');
+                if (!confirm(`Re-importing ${guide.contractCode} changes its checkpoints: ${what}. Completion records stay with their checkpoints. Import anyway?`)) {
+                    if (warningsBox) {
+                        warningsBox.innerHTML = `<div class="import-contract-cancelled" style="padding: var(--space-sm) var(--space-base); border: 1px solid var(--color-border); border-radius: var(--radius-md);">
+                            <strong>Nothing was imported.</strong> ${escapeHtml(guide.contractCode)} keeps its checkpoints as they are.
+                        </div>`;
+                    }
+                    ui.showToast(`Nothing was imported. ${guide.contractCode} keeps its checkpoints as they are.`, 'info', 8000);
+                    return;
+                }
+                cpChangeNote = `checkpoints changed: ${what}`;
             }
 
             const warnings = [];
@@ -3384,8 +3462,9 @@ pages.settings = {
             });
 
             // Her point 3: a re-import that would remove a checkpoint's level lines asks first. Each stored
-            // checkpoint is compared with what the guide stores in the same place; changed text isn't a
-            // removal. Checkpoints dropped from the end are i313's (above). A new assignment never asks.
+            // checkpoint is compared with the guide checkpoint it is matched to (s710: by stored id, else by
+            // position); changed text isn't a removal. Removed checkpoints are i313's and s710's (above). A new
+            // assignment never asks.
             let removedLinesNote = null;
             if (Array.isArray(guide.checkpoints)) {
                 const target = excludeDeleted(await db.activities.toArray()).find(a =>
@@ -3393,13 +3472,17 @@ pages.settings = {
                 const storedCps = target ? (await db.checkpoints.where('activityId').equals(target.id).toArray())
                     .sort((a, b) => (a.number || 0) - (b.number || 0)) : [];
                 const losing = [];
-                storedCps.forEach((old, i) => {
-                    if (i >= guide.checkpoints.length) return;
+                // s710: each stored checkpoint is compared with the guide checkpoint it is matched to
+                const { pairs } = this.checkpointPairs(guide.checkpoints, storedCps);
+                pairs.forEach((j, i) => {
+                    if (j === null) return;
+                    const old = storedCps[j];
                     const next = resolvedCpSkillLevels[i];
                     const loses = (Array.isArray(old.skillLevels) ? old.skillLevels : []).some(e => e && hasLevelLines(e.levels)
                         && !next.some(n => n.skillId === e.skillId && hasLevelLines(n.levels)));
-                    if (loses) losing.push(old.number || i + 1);
+                    if (loses) losing.push(old.number || j + 1);
                 });
+                losing.sort((a, b) => a - b);
                 if (losing.length) {
                     const nums = losing.length > 10 ? `${losing.slice(0, 10).join(', ')} and ${losing.length - 10} more` : losing.join(', ');
                     const which = `${losing.length} checkpoint${losing.length === 1 ? '' : 's'} (${nums})`;
@@ -3507,10 +3590,13 @@ pages.settings = {
                     const checkpointIdMap = {}; // Maps "C1-CP1" → database ID for portfolioPrompt linking
 
                 if (guide.checkpoints && Array.isArray(guide.checkpoints)) {
-                    // Match by position and update in place so checkpoint IDs — and the
-                    // completion records pointing at them — survive the import.
+                    // s710: match by the id the last import stored, else by position (checkpointPairs), and
+                    // update in place so checkpoint IDs, and the completion records pointing at them, survive
+                    // the import.
                     const existingCps = (await db.checkpoints.where('activityId').equals(activityId).toArray())
                         .sort((a, b) => (a.number || 0) - (b.number || 0));
+                    const cpMatch = pages.settings.checkpointPairs(guide.checkpoints, existingCps);
+                    const storedFor = i => (cpMatch.pairs[i] === null ? null : existingCps[cpMatch.pairs[i]]);
 
                     // i375: a checkpoint left with no target date gets one from the day plan, counted in
                     // school days from the assignment's start date. Only blanks: a date set in the app or
@@ -3598,13 +3684,14 @@ pages.settings = {
                         };
 
                         let newCpId;
-                        if (existingCps[i]) {
-                            newCpId = existingCps[i].id;
+                        const stored = storedFor(i);
+                        if (stored) {
+                            newCpId = stored.id;
                             delete cpData.createdAt;   // keep the original creation timestamp
                             // #35's update rule for target dates: a guide that leaves suggestedDate out keeps the
                             // date set in the app (Full Edit); a guide that has the key, even empty, writes it.
                             if (!Object.prototype.hasOwnProperty.call(cp, 'suggestedDate')) delete cpData.suggestedDate;
-                            await fillFromPlan(i, cpData, existingCps[i].suggestedDate, existingCps[i].id);
+                            await fillFromPlan(i, cpData, stored.suggestedDate, stored.id);
                             await db.checkpoints.update(newCpId, cpData);
                         } else {
                             await fillFromPlan(i, cpData, null, null);
@@ -3619,15 +3706,19 @@ pages.settings = {
                         checkpointIdMap[cp.number] = newCpId;
                     }
 
-                    // Remove checkpoints the new guide no longer defines, and their completions.
-                    for (let x = guide.checkpoints.length; x < existingCps.length; x++) {
-                        const staleId = existingCps[x].id;
+                    // Remove checkpoints the new guide no longer defines, and their completions (one with
+                    // completions was refused before the import; the confirm above asked first).
+                    // s710 fix (R4): completions are never deleted here. One that arrived after the check above
+                    // (a Drive pull during the question) fails the import, and the transaction writes nothing.
+                    for (const x of cpMatch.removed) {
+                        const stale = existingCps[x];
                         const staleCompletions = await db.checkpointCompletions
-                            .where('checkpointId').equals(staleId).toArray();
-                        for (const c of staleCompletions) {
-                            await db.checkpointCompletions.delete(c.id);
+                            .where('checkpointId').equals(stale.id).toArray();
+                        if (staleCompletions.length > 0) {
+                            const n = staleCompletions.length;
+                            throw new Error(`checkpoint ${stale.number || x + 1} ("${stale.title || 'untitled'}") got ${n} completion record${n === 1 ? '' : 's'} while the import was running, so nothing was imported. Import again to see what would change.`);
                         }
-                        await db.checkpoints.delete(staleId);
+                        await db.checkpoints.delete(stale.id);
                     }
                 }
 
@@ -3678,6 +3769,7 @@ pages.settings = {
                 warnings.push(`Checkpoint${planFill.unmatched.length === 1 ? '' : 's'} ${planFill.unmatched.join(', ')}: the day plan has no "checkpoint" step for ${planFill.unmatched.length === 1 ? 'it' : 'them'} (the n-th checkpoint step is checkpoint n's), so the target date was left blank.`);
             }
             if (planFill.noStart) parts.push('target dates not filled: set the start date, then import again to fill them from the day plan');
+            if (cpChangeNote) parts.push(cpChangeNote);
             if (removedLinesNote) parts.push(removedLinesNote);
 
             // Clear the textarea

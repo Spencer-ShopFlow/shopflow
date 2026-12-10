@@ -9150,6 +9150,77 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    {
+        name: 'i460 R9 fix: after her moves empty a team, Save writes each team under the name the panel showed; the emptied team is named in the toast; an empty new team is not created',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                for (const f of ['Iris', 'Owen', 'Zara', 'Eli', 'Nora', 'Theo', 'Lena', 'Jude']) {
+                    const id = await db.students.add({ firstName: f, lastName: 'Placer', name: f + ' Placer', email: f.toLowerCase() + '.placer@example.test', classId, status: 'active', createdAt: now, updatedAt: now });
+                    await db.enrollments.add({ studentId: id, period: '1', schoolYear: year, createdAt: now });
+                }
+                for (const n of ['Fake Team Q', 'Fake Team M', 'Fake Team Z']) await db.teams.add({ name: n, classId, period: '1', createdAt: now });
+                const toasts = [], confirms = [];
+                const showToast = ui.showToast;
+                ui.showToast = (msg, type) => { toasts.push(String(msg)); return showToast.call(ui, msg, type); };
+                window.confirm = msg => { confirms.push(String(msg)); return true; };
+                const membersByName = async () => {
+                    const out = {};
+                    const teams = excludeDeleted(await db.teams.toArray());
+                    for (const t of teams) out[t.name] = (await db.teamMembers.where('teamId').equals(t.id).toArray()).map(x => x.studentId).sort((a, b) => a - b);
+                    return out;
+                };
+                // What the panel shows: each non-empty team under its card title
+                const panelTeams = () => [...document.querySelectorAll('#team-builder-teams .team-builder__team')].map(card => ({
+                    label: card.querySelector('.card__title').textContent.trim(),
+                    ids: [...card.querySelectorAll('.team-builder__move')].map(s => Number(s.dataset.studentId)).sort((a, b) => a - b)
+                }));
+                document.getElementById('period-select').value = '1';
+                router.navigate('teams');
+                await pages.teams.render();
+                // 1. Size 4: 3 teams (Fake Team M, Q, Z); she empties the middle one by moves
+                await teamBuilder.open();
+                teamBuilder.runSuggest();
+                for (const id of teamBuilder.state.teams[1].slice()) teamBuilder.move(id, teamBuilder.state.teams[0].length <= teamBuilder.state.teams[2].length ? 0 : 2);
+                const shown1 = panelTeams();
+                await teamBuilder.save();
+                const saved1 = await membersByName();
+                const out = { shown1, saved1, toast1: toasts.slice(), confirm1: confirms.slice() };
+                // 2. Size 2: 6 teams (M, Q, Z, Test Team A, Team 5, Team 6); she empties "Team 5"
+                toasts.length = 0; confirms.length = 0;
+                await teamBuilder.open();
+                document.getElementById('team-builder-size').value = '2';
+                teamBuilder.runSuggest();
+                for (const id of teamBuilder.state.teams[4].slice()) teamBuilder.move(id, 5);
+                const shown2 = panelTeams();
+                await teamBuilder.save();
+                out.shown2 = shown2;
+                out.saved2 = await membersByName();
+                out.toast2 = toasts.slice();
+                out.confirm2 = confirms.slice();
+                ui.showToast = showToast;
+                return out;
+            }, { classId: ids.classId });
+            const check = (shown, saved, tag) => {
+                for (const t of shown) assert(JSON.stringify(saved[t.label]) === JSON.stringify(t.ids), `${tag}: "${t.label}" was saved with other members than the panel showed: ` + JSON.stringify({ shown, saved }));
+            };
+            assert(JSON.stringify(r.shown1.map(t => t.label)) === '["Fake Team M","Fake Team Z"]', 'the panel did not show M and Z after emptying Q: ' + JSON.stringify(r.shown1));
+            check(r.shown1, r.saved1, 'size 4');
+            assert(r.saved1['Fake Team Q'] && r.saved1['Fake Team Q'].length === 0, 'the emptied team was not emptied (or was deleted): ' + JSON.stringify(r.saved1));
+            assert(r.saved1['Test Team A'] && r.saved1['Test Team A'].length === 0, 'the spare team was not emptied (or was deleted): ' + JSON.stringify(r.saved1));
+            assert(r.toast1.some(t => /Emptied, not deleted/.test(t) && /Fake Team Q/.test(t) && /Test Team A/.test(t)), 'the toast does not name the emptied teams: ' + JSON.stringify(r.toast1));
+            assert(r.confirm1.length === 1 && /members of 2 teams in period 1/.test(r.confirm1[0]), 'the confirm does not count the 2 non-empty teams: ' + JSON.stringify(r.confirm1));
+            assert(!r.shown2.some(t => t.label === 'Team 5') && r.shown2.some(t => t.label === 'Team 6'), 'the panel labels after emptying Team 5 are wrong: ' + JSON.stringify(r.shown2));
+            check(r.shown2, r.saved2, 'size 2');
+            assert(!('Team 5' in r.saved2), 'an empty new team was created: ' + JSON.stringify(r.saved2));
+            assert(r.confirm2.length === 1 && /members of 5 teams in period 1/.test(r.confirm2[0]), 'the confirm does not count the 5 non-empty teams: ' + JSON.stringify(r.confirm2));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

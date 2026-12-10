@@ -247,15 +247,8 @@ pages.calendar = {
             const dayEvents = events.filter(e => e.date === dateString);
 
             // Check if this day is non-instructional
-            const dayNonInstructional = nonInstructionalDays.filter(ni => {
-                if (ni.end) {
-                    // Multi-day break
-                    return dateString >= ni.start && dateString <= ni.end;
-                } else {
-                    // Single day
-                    return dateString === ni.start;
-                }
-            });
+            // s730: the one range check (start-end; an older row's date too), every row that day
+            const dayNonInstructional = nonInstructionalDays.filter(ni => nonInstructionalDayOn(dateString, [ni]));
             
             // Cell styling
             let cellStyle = 'border: 1px solid var(--color-border); padding: var(--space-xs); vertical-align: top; min-height: 100px; width: 14%;';
@@ -411,13 +404,13 @@ pages.tasks = {
             if (this.currentFilter === 'today') {
                 tasks = tasks.filter(t => {
                     if (!t.dueDate || t.completed) return false;
-                    const dueDate = new Date(t.dueDate);
+                    const dueDate = parseDateString(t.dueDate);   // s730: 'YYYY-MM-DD' is local, not UTC
                     return dueDate >= todayStart && dueDate < todayEnd;
                 });
             } else if (this.currentFilter === 'overdue') {
                 tasks = tasks.filter(t => {
                     if (!t.dueDate || t.completed) return false;
-                    return new Date(t.dueDate) < now;
+                    return dueMoment(t.dueDate) < now;   // s730: a date-only due date lasts the whole day
                 });
             } else if (this.currentFilter === 'completed') {
                 tasks = tasks.filter(t => t.completed);
@@ -434,7 +427,7 @@ pages.tasks = {
                 // Then sort by due date
                 if (!a.dueDate) return 1;
                 if (!b.dueDate) return -1;
-                return new Date(a.dueDate) - new Date(b.dueDate);
+                return parseDateString(a.dueDate) - parseDateString(b.dueDate);
             });
             
             // Render tasks
@@ -538,7 +531,7 @@ pages.tasks = {
             });
             logAction('task-snooze', 'task', taskId, `Snoozed to ${newDate}`);
             if (typeof driveSync !== 'undefined') driveSync.markDirty();
-            ui.showToast(`Task snoozed to ${new Date(newDate).toLocaleDateString()}`, 'info');
+            ui.showToast(`Task snoozed to ${(parseDateString(newDate) || new Date(newDate)).toLocaleDateString()}`, 'info');
 
             // Refresh whichever surface is visible
             this.loadTasks();
@@ -556,17 +549,15 @@ pages.tasks = {
         const existing = document.querySelector('.snooze-ui');
         if (existing) existing.remove();
 
-        // Calculate tomorrow's date for default and min
-        const tomorrow = new Date();
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        const tomorrowStr = tomorrow.toISOString().split('T')[0];
+        // Calculate tomorrow's date for default and min (s730: on her calendar; toISOString() was UTC,
+        // so after 7 PM "Tomorrow" snoozed to the day after)
+        const todayStr = getTodayString();
+        const tomorrowStr = addDaysToDateString(todayStr, 1);
 
         // Calculate next Monday
-        const nextMonday = new Date();
-        const dayOfWeek = nextMonday.getDay();
+        const dayOfWeek = parseDateString(todayStr).getDay();
         const daysUntilMonday = dayOfWeek === 0 ? 1 : (8 - dayOfWeek);
-        nextMonday.setDate(nextMonday.getDate() + daysUntilMonday);
-        const nextMondayStr = nextMonday.toISOString().split('T')[0];
+        const nextMondayStr = addDaysToDateString(todayStr, daysUntilMonday);
 
         const snoozeDiv = document.createElement('div');
         snoozeDiv.className = 'snooze-ui';

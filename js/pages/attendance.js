@@ -114,8 +114,9 @@ pages.attendance = {
             }
             
             const activeYear = await getActiveSchoolYear();
+            // i430: an enrollment ended on or before the shown date leaves the list (earlier dates keep it)
             const enrollments = (await db.enrollments
-                .filter(e => String(e.period) === String(selectedPeriod) && (e.schoolYear === activeYear || !e.schoolYear))
+                .filter(e => String(e.period) === String(selectedPeriod) && (e.schoolYear === activeYear || !e.schoolYear) && !enrollmentEnded(e, selectedDate))
                 .toArray());
             const enrolledIdSet = new Set();
             let enrolledStudentIds = [];
@@ -424,8 +425,9 @@ pages.attendance = {
         try {
             // 1. Get all currently enrolled students
             const activeYear = await getActiveSchoolYear();
+            // i430: the same rule as the list: an enrollment ended by this date isn't saved as present
             const enrollments = (await db.enrollments
-                .filter(e => String(e.period) === String(period) && (e.schoolYear === activeYear || !e.schoolYear))
+                .filter(e => String(e.period) === String(period) && (e.schoolYear === activeYear || !e.schoolYear) && !enrollmentEnded(e, selectedDate))
                 .toArray());
             const saveIdSet = new Set();
             const enrolledStudentIds = [];
@@ -590,10 +592,9 @@ pages.attendance = {
             const activeYear = await getActiveSchoolYear();
             const niData = await getActiveNonInstructionalDays();
             const niDays = niData || [];
-            const isNonInstructionalDay = (dateStr) => niDays.some(ni => {
-                if (ni.end) return dateStr >= ni.date && dateStr <= ni.end;
-                return ni.date === dateStr;
-            });
+            // i429 (H3): no-school days are stored as a start-end range; this read ni.date, so the
+            // export never left a no-school day out. isNoSchoolDate (js/core/utils.js) checks the range.
+            const isNonInstructionalDay = (dateStr) => isNoSchoolDate(dateStr, niDays);
 
             const selectedPeriod = document.getElementById('attendance-period').value;
             const selectedDate = document.getElementById('attendance-date').value || getTodayString();
@@ -623,6 +624,9 @@ pages.attendance = {
                     const student = studentMap.get(sid);
                     if (!student) return;
                     const record = recordMap.get(String(sid));
+                    // i430: a day on or after every one of the student's enrollments here ended, with no
+                    // record that day, isn't a row (days before the end, and the summary, still count)
+                    if (!record && yearEnrollments.filter(e => e.studentId === sid).every(e => enrollmentEnded(e, selectedDate))) return;
                     const enrollment = yearEnrollments.find(e => e.studentId === sid);
                     rows.push({
                         lastName: student.lastName || '',

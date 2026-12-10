@@ -1100,10 +1100,9 @@ pages.settings = {
             // ========== SETUP LOOKUPS ==========
             const classMap = new Map(allClasses.map(c => [c.id, c]));
             const niDays = niData || [];
-            const isNonInstructionalDay = (dateStr) => niDays.some(ni => {
-                if (ni.end) return dateStr >= ni.date && dateStr <= ni.end;
-                return ni.date === dateStr;
-            });
+            // i429 (H3): no-school days are stored as a start-end range; this read ni.date, so the
+            // export never left a no-school day out. isNoSchoolDate (js/core/utils.js) checks the range.
+            const isNonInstructionalDay = (dateStr) => isNoSchoolDate(dateStr, niDays);
 
             const students = allStudents.filter(s => !s.deletedAt && s.status !== 'archived');
             if (students.length === 0) {
@@ -1978,6 +1977,7 @@ pages.settings = {
             
             // Load non-instructional days
             this.renderNonInstructionalDays();
+            this.renderQuietGradingDays();   // q40 (i448)
             this.loadActiveSchoolYearPicker();
             
         } catch (error) {
@@ -2056,6 +2056,42 @@ pages.settings = {
             console.error('Error rendering non-instructional days:', error);
             container.innerHTML = '<p style="color: var(--color-error); padding: var(--space-lg);">Failed to load days</p>';
         }
+    },
+
+    // q40 (i448): her quiet grading days (quietDays in autoTasks.js; one synced settings row)
+    renderQuietGradingDays: async function() {
+        const list = document.getElementById('quiet-grading-days-list');
+        if (!list) return;
+        const ranges = await quietDays.load();
+        const fmt = d => { const p = d.split('-'); return new Date(p[0], p[1] - 1, p[2]).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }); };
+        this._quietShown = ranges.map(r => ({ start: r.start, end: r.end || null }));
+        if (!ranges.length) {
+            list.innerHTML = '<p class="text-secondary text-sm">No grading days marked.</p>';
+            return;
+        }
+        list.innerHTML = ranges.map((r, i) => `<div class="quiet-grading__row">
+            <span>${escapeHtml(fmt(r.start))}${r.end ? ' to ' + escapeHtml(fmt(r.end)) : ''}</span>
+            <button type="button" class="btn btn--secondary" data-quiet-remove="${i}" onclick="pages.settings.removeQuietGradingDays(${i})">Remove</button>
+        </div>`).join('');
+    },
+
+    addQuietGradingDays: async function() {
+        const start = document.getElementById('quiet-grading-start').value;
+        const end = document.getElementById('quiet-grading-end').value;
+        if (!start) { ui.showToast('Choose the first grading day.', 'error'); return; }
+        if (!(await quietDays.add(start, end))) { ui.showToast('Not added: the last day is before the first.', 'error'); return; }
+        document.getElementById('quiet-grading-start').value = '';
+        document.getElementById('quiet-grading-end').value = '';
+        ui.showToast('Grading days added', 'success');
+        this.renderQuietGradingDays();
+    },
+
+    removeQuietGradingDays: async function(index) {
+        const range = (this._quietShown || [])[index];
+        if (!range) return;
+        await quietDays.remove(range);
+        ui.showToast('Grading days removed', 'success');
+        this.renderQuietGradingDays();
     },
 
     // s370 (i115): a day has no id, so the editor knows its day by the day's own stored contents.
@@ -2260,7 +2296,7 @@ pages.settings = {
             // Update header display
             const year = await getActiveSchoolYear();
             const el = document.getElementById('header-school-year');
-            if (el) el.textContent = `📅 ${year}`;
+            if (el) el.textContent = `School year ${year}`;
 
         } catch (error) {
             console.error('Error saving active school year:', error);
@@ -2626,7 +2662,8 @@ pages.settings = {
             const reader = new FileReader();
             reader.onload = (e) => {
                 try { resolve(JSON.parse(e.target.result)); }
-                catch (err) { reject(new Error('Invalid JSON file')); }
+                // s700: JSON copied from a word processor has curly quotes, which JSON doesn't accept
+                catch (err) { reject(new Error(/[\u201C\u201D]/.test(String(e.target.result)) ? 'Invalid JSON file: it has curly quotes (“ ”), which a word processor puts in. Use straight quotes (") instead' : 'Invalid JSON file')); }
             };
             reader.onerror = () => reject(new Error('Failed to read file'));
             reader.readAsText(file);
@@ -2640,20 +2677,34 @@ pages.settings = {
         try {
             const data = await this._readJsonFile(file);
             if (!Array.isArray(data)) throw new Error('Expected a JSON array');
-            let imported = 0, skipped = 0;
+            let imported = 0, skipped = 0, noName = 0;
             // 3-16: the skills and the category list are imported together, or not at all
             await saveTogether(['skills', 'settings'], async () => {
             const existing = await db.skills.toArray();
-            const existingNames = new Set(existing.map(s => s.name.toLowerCase()));
-            const categories = new Set();
+            // s700: names match as library records do (libraryKey: curly quotes as straight, trimmed, any
+            // capitals). A row with no name is skipped and counted; a name twice in the file is added once.
+            const existingNames = new Set(existing.map(s => libraryKey(s.name)));
+            // s700: the file's categories are added to the list she has; none is dropped
+            const categories = [...await getSkillCategories()];
+            const haveCategory = new Set(categories.map(c => libraryKey(c)));
             for (const item of data) {
-                categories.add(item.category);
-                if (existingNames.has(item.name.toLowerCase())) {
+                const name = item && typeof item.name === 'string' ? item.name.trim() : '';
+                if (!name) {
+                    noName++;
+                    continue;
+                }
+                const category = typeof item.category === 'string' ? item.category.trim() : '';
+                if (category && !haveCategory.has(libraryKey(category))) {
+                    haveCategory.add(libraryKey(category));
+                    categories.push(category);
+                }
+                if (existingNames.has(libraryKey(name))) {
                     skipped++;
                     continue;
                 }
+                existingNames.add(libraryKey(name));
                 await db.skills.add({
-                    name: item.name,
+                    name,
                     category: item.category,
                     description: item.description || '',
                     year: item.year || null,
@@ -2661,12 +2712,12 @@ pages.settings = {
                 });
                 imported++;
             }
-            // Update skill-categories setting
-            await db.settings.put({ key: 'skill-categories', value: [...categories] });
+            // Update skill-categories setting (s700: her list, with the file's new categories added)
+            await db.settings.put({ key: 'skill-categories', value: categories });
             await logAction('import', 'skills', null, `Imported ${imported} skills from library`);
             });
             driveSync.markDirty();
-            ui.showToast(`Imported ${imported} skills (${skipped} skipped as duplicates)`, 'success');
+            ui.showToast(`Imported ${imported} skills (${skipped} skipped as duplicates${noName ? `, ${noName} skipped with no name` : ''})`, 'success');
         } catch (err) {
             console.error('Skills import error:', err);
             ui.showToast('Failed to import skills: ' + err.message, 'error');
@@ -2684,9 +2735,13 @@ pages.settings = {
             // skipped and counted, not a stop part-way. A name listed twice in the file is added
             // once: the later row is skipped as a duplicate, like a name ShopFlow already has.
             const key = n => String(n ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
-            const existing = await db.inventory.toArray();
+            // i415 (b100): only live items count as names ShopFlow already has, as in the newer
+            // "Update existing equipment" importer (s180). A deleted item stays in Deleted Items, and
+            // its name can be imported again as a new item.
+            const existing = (await db.inventory.toArray()).filter(i => !i.deletedAt);
             const existingNames = new Set(existing.map(i => key(i.name)));
-            let imported = 0, skipped = 0, noName = 0;
+            const adds = [];
+            let skipped = 0, noName = 0;
             for (const item of data) {
                 const name = item && item.name != null ? String(item.name).trim() : '';
                 if (!name) {
@@ -2698,24 +2753,38 @@ pages.settings = {
                     continue;
                 }
                 existingNames.add(key(name));
-                await db.inventory.add({
+                adds.push({
                     name,
                     category: item.category || '',
                     quantity: item.quantity || 0,
                     threshold: 0,
                     location: item.location || '',
                     itemNumber: item.itemNumber || '',
-                    notes: item.notes || '',
-                    createdAt: new Date().toISOString()
+                    notes: item.notes || ''
                 });
-                imported++;
             }
+            const skippedText = `${skipped} skipped as duplicates${noName ? `, ${noName} skipped with no name` : ''}`;
+            if (!adds.length) {
+                ui.showToast(`Imported 0 equipment items (${skippedText}). Nothing was changed.`, 'success');
+                return;
+            }
+            // i415 (b100): a safety snapshot first, then every new item in one transaction, so a
+            // failure part-way adds nothing (as applyEquipmentUpdate does)
+            const snapshotId = await autoBackup.saveSafety('Before equipment import');
+            if (!snapshotId) {
+                ui.showToast('Could not save a safety snapshot first, so nothing was imported.', 'error');
+                return;
+            }
+            const now = new Date().toISOString();
+            await db.transaction('rw', db.inventory, async () => {
+                for (const a of adds) await db.inventory.add({ ...a, createdAt: now, updatedAt: now });
+            });
             driveSync.markDirty();
-            await logAction('import', 'inventory', null, `Imported ${imported} equipment items`);
-            ui.showToast(`Imported ${imported} equipment items (${skipped} skipped as duplicates${noName ? `, ${noName} skipped with no name` : ''})`, 'success');
+            await logAction('import', 'inventory', null, `Imported ${adds.length} equipment items`);
+            ui.showToast(`Imported ${adds.length} equipment items (${skippedText}). A "Before equipment import" snapshot is under Auto-Backups.`, 'success', 8000);
         } catch (err) {
             console.error('Equipment import error:', err);
-            ui.showToast('Failed to import equipment: ' + err.message, 'error');
+            ui.showToast('Failed to import equipment, so nothing was imported: ' + err.message, 'error');
         }
     },
 
@@ -3070,6 +3139,8 @@ pages.settings = {
             v.forEach((item, i) => { if (!isText(item)) problems.push(`${where}"${key}" item ${i + 1} must be text (it's ${kind(item)}).`); });
         };
         if (!isText(guide.contractCode) || !guide.contractCode.trim()) problems.push(`"contractCode" must be text (it's ${kind(guide.contractCode)}).`);
+        // i388: the guide's own version label, e.g. "v7" (a plain number is read as text)
+        if (present(guide, 'guideVersion') && !isText(guide.guideVersion) && typeof guide.guideVersion !== 'number') problems.push(`"guideVersion" must be text, like "v7" (it's ${kind(guide.guideVersion)}).`);
         if (present(guide, 'contractBrief')) {
             if (!isObj(guide.contractBrief)) problems.push(`"contractBrief" must be an object (it's ${kind(guide.contractBrief)}).`);
             else for (const key of ['clientName', 'problemStatement']) {
@@ -3116,11 +3187,6 @@ pages.settings = {
         return problems;
     },
 
-    // i313: Step 7 matches checkpoints by position, and completion records follow the checkpoint
-    // record, not its content. So a re-import that would delete a checkpoint with completion records,
-    // or put a differently titled checkpoint in its place, is refused before anything is written.
-    // A title change is allowed when only capitals or spaces differ, or when the guide's checkpoint
-    // carries the same id stored on the record by the last import.
     // i375: the day plan, read the way the student widget's day list reads it (Steps, Roles and Banners
     // reference v3, §3 and §3a). Each step whose "kind" is exactly "endOfDay" (trimmed, capitals
     // included) closes a day; days are numbered 1, 2, 3... in order, whatever the banner's title says, and
@@ -3129,21 +3195,72 @@ pages.settings = {
     // day that holds the n-th checkpoint step. Returns one day number (or null: no checkpoint step for
     // it) per checkpoint, or null when the steps have no endOfDay at all (the widget shows its carousel).
     contractPlanDays: function(steps, checkpointCount) {
-        const kindOf = step => (step && typeof step.kind === 'string') ? step.kind.trim() : '';
-        const list = Array.isArray(steps) ? steps : [];
-        if (!list.some(step => kindOf(step) === 'endOfDay')) return null;
+        const days = pages.settings.contractStepDays(steps);
+        if (!days) return null;
         const cpDays = [];
-        let day = 1;
-        for (const step of list) {
-            const kind = kindOf(step);
-            if (kind === 'checkpoint') cpDays.push(day);
-            else if (kind === 'endOfDay') day++;
-        }
+        days.forEach((day, i) => day.forEach(step => { if (pages.settings.stepKind(step) === 'checkpoint') cpDays.push(i + 1); }));
         return Array.from({ length: checkpointCount }, (_, i) => cpDays[i] || null);
     },
 
-    checkpointReimportProblems: async function(guide, activityId) {
-        const problems = [];
+    // i455: a step's kind as the widget reads it: trimmed, then matched exactly (capitals included).
+    stepKind: function(step) {
+        return (step && typeof step.kind === 'string') ? step.kind.trim() : '';
+    },
+
+    // i455: the steps split into days by the i375 rule above, shared by contractPlanDays and the printable
+    // step packet (stepPacket, activityDetail.js) so the paper and the import plan can't disagree. Each
+    // "endOfDay" step closes a day (and is that day's last step); steps after the last endOfDay make one
+    // more day. Returns a list of days, each a list of steps in order, or null when no step is an endOfDay.
+    contractStepDays: function(steps) {
+        const list = Array.isArray(steps) ? steps : [];
+        if (!list.some(step => pages.settings.stepKind(step) === 'endOfDay')) return null;
+        const days = [];
+        let day = [];
+        for (const step of list) {
+            day.push(step);
+            if (pages.settings.stepKind(step) === 'endOfDay') { days.push(day); day = []; }
+        }
+        if (day.length) days.push(day);
+        return days;
+    },
+
+    // s710: which stored checkpoint each of the guide's checkpoints updates. First by the id the last
+    // import stored (guideCheckpointId, #66), so a checkpoint keeps its record, and its completion
+    // records, wherever it moves in the list and whatever its title becomes. Then, for a guide
+    // checkpoint no stored id matched, by position, as before s710, unless both sides carry ids (then
+    // they are different checkpoints). existingCps: the assignment's checkpoints by number.
+    // Returns { pairs: [stored index or null per guide checkpoint], how: ['id' | 'position' | null],
+    // removed: [stored indexes no guide checkpoint matched] }.
+    checkpointPairs: function(guideCps, existingCps) {
+        const idOf = v => (v === 0 || (v !== undefined && v !== null && v !== '')) ? String(v) : null;
+        const pairs = guideCps.map(() => null);
+        const how = guideCps.map(() => null);
+        const claimed = new Set();
+        const byStored = new Map();
+        existingCps.forEach((e, j) => { const s = idOf(e.guideCheckpointId); if (s !== null && !byStored.has(s)) byStored.set(s, j); });
+        guideCps.forEach((cp, i) => {
+            const g = idOf(cp && cp.id);
+            if (g === null) return;
+            const j = byStored.get(g);
+            if (j === undefined || claimed.has(j)) return;
+            pairs[i] = j; how[i] = 'id'; claimed.add(j);
+        });
+        guideCps.forEach((cp, i) => {
+            if (pairs[i] !== null || i >= existingCps.length || claimed.has(i)) return;
+            if (idOf(cp && cp.id) !== null && idOf(existingCps[i].guideCheckpointId) !== null) return;
+            pairs[i] = i; how[i] = 'position'; claimed.add(i);
+        });
+        const removed = existingCps.map((_, j) => j).filter(j => !claimed.has(j));
+        return { pairs, how, removed };
+    },
+
+    // i313 (#66), matching by id since s710: a re-import that would delete a checkpoint with completion
+    // records, or put a differently titled checkpoint in its place when they are matched by position,
+    // is refused before anything is written. A title change is allowed when only capitals or spaces
+    // differ, or when the checkpoint is matched by the id stored on the record by the last import.
+    // Returns { problems, added: [guide numbers], removed: [{ num, title, records }], reordered }.
+    checkpointReimportPlan: async function(guide, activityId) {
+        const found = [];   // [stored index, problem], listed in the stored checkpoints' order
         const existingCps = (await db.checkpoints.where('activityId').equals(activityId).toArray())
             .sort((a, b) => (a.number || 0) - (b.number || 0));
         const sameTitle = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase()
@@ -3151,25 +3268,48 @@ pages.settings = {
         const named = t => (typeof t === 'string' && t.trim()) ? `"${t}"` : 'untitled';
         const records = n => `${n} completion record${n === 1 ? '' : 's'}`;
         const len = guide.checkpoints.length;
-        for (let i = 0; i < existingCps.length; i++) {
-            const old = existingCps[i];
-            const n = await db.checkpointCompletions.where('checkpointId').equals(old.id).count();
+        const { pairs, how, removed } = this.checkpointPairs(guide.checkpoints, existingCps);
+        const counts = [];
+        for (const old of existingCps) counts.push(await db.checkpointCompletions.where('checkpointId').equals(old.id).count());
+        const storedIdOf = old => (old.guideCheckpointId !== undefined && old.guideCheckpointId !== null && old.guideCheckpointId !== '') ? old.guideCheckpointId : null;
+        const removedList = [];
+        for (const j of removed) {
+            const old = existingCps[j];
+            const n = counts[j];
+            const num = old.number || j + 1;
+            removedList.push({ num, title: old.title, records: n });
+            if (!n) continue;
+            const storedId = storedIdOf(old);
+            if (storedId === null && j >= len) {
+                found.push([j, `Checkpoint ${num} (${named(old.title)}) has ${records(n)}, but the new "checkpoints" list has only ${len}. Re-importing ${guide.contractCode} would delete checkpoint ${num} and its completion records. Keep it in the list, in the same place.`]);
+            } else {
+                found.push([j, `Checkpoint ${num} (${named(old.title)}) has ${records(n)}, but no checkpoint in the guide matches it${storedId !== null ? ` by its id "${storedId}"` : ''}. Re-importing ${guide.contractCode} would delete checkpoint ${num} and its completion records. Keep it in the list${storedId !== null ? ` with the id "${storedId}"` : ', in the same place'}.`]);
+            }
+        }
+        for (let i = 0; i < len; i++) {
+            if (how[i] !== 'position') continue;
+            const old = existingCps[pairs[i]];
+            const n = counts[pairs[i]];
             if (!n) continue;
             const num = old.number || i + 1;
-            if (i >= len) {
-                problems.push(`Checkpoint ${num} (${named(old.title)}) has ${records(n)}, but the new "checkpoints" list has only ${len}. Re-importing ${guide.contractCode} would delete checkpoint ${num} and its completion records. Keep it in the list, in the same place.`);
-                continue;
-            }
             const cp = guide.checkpoints[i];
             if (sameTitle(cp.title, old.title)) continue;
-            const storedId = old.guideCheckpointId;
-            const hasStoredId = storedId !== undefined && storedId !== null && storedId !== '';
-            if (hasStoredId && cp.id !== undefined && cp.id !== null && String(cp.id) === String(storedId)) continue;
-            problems.push(`Checkpoint ${num} (${named(old.title)}) has ${records(n)}, but the guide's checkpoint ${i + 1} is ${named(cp.title)}. Checkpoints are matched by position, so those completion records would move to ${named(cp.title)}. A checkpoint was likely removed, inserted or moved in the list: keep each checkpoint that has completion records in its old place, and add new ones at the end. Rewriting a checkpoint's wording under the same title is still allowed.`
+            const storedId = storedIdOf(old);
+            const hasStoredId = storedId !== null;
+            found.push([pairs[i], `Checkpoint ${num} (${named(old.title)}) has ${records(n)}, but the guide's checkpoint ${i + 1} is ${named(cp.title)}. Checkpoints are matched by position, so those completion records would move to ${named(cp.title)}. A checkpoint was likely removed, inserted or moved in the list: keep each checkpoint that has completion records in its old place, and add new ones at the end. Rewriting a checkpoint's wording under the same title is still allowed.`
                 + (!hasStoredId ? ' (No checkpoint id is stored for it, so only the titles were compared.)'
-                    : ` (Its id from the last import is "${storedId}"; the guide's checkpoint ${i + 1} has ${(cp.id === undefined || cp.id === null) ? 'no id' : `id "${cp.id}"`}.)`));
+                    : ` (Its id from the last import is "${storedId}"; the guide's checkpoint ${i + 1} has ${(cp.id === undefined || cp.id === null) ? 'no id' : `id "${cp.id}"`}.)`)]);
         }
-        return problems;
+        const problems = found.sort((a, b) => a[0] - b[0]).map(x => x[1]);
+        const added = [];
+        guide.checkpoints.forEach((cp, i) => { if (pairs[i] === null) added.push(cp.number || i + 1); });
+        const order = pairs.filter(j => j !== null);
+        const reordered = order.some((j, k) => k > 0 && j < order[k - 1]);
+        return { problems, added, removed: removedList, reordered };
+    },
+
+    checkpointReimportProblems: async function(guide, activityId) {
+        return (await this.checkpointReimportPlan(guide, activityId)).problems;
     },
 
     importContractGuide: async function(mode, event) {
@@ -3193,7 +3333,8 @@ pages.settings = {
             try {
                 guide = JSON.parse(jsonText);
             } catch (e) {
-                ui.showToast('Invalid JSON — check for syntax errors.', 'error');
+                // s700: JSON copied from a word processor has curly quotes, which JSON doesn't accept
+                ui.showToast(/[\u201C\u201D]/.test(jsonText) ? 'Invalid JSON: it has curly quotes (“ ”), which a word processor puts in. Use straight quotes (") around every name and text, then import again.' : 'Invalid JSON — check for syntax errors.', 'error', 10000);
                 return;
             }
 
@@ -3209,6 +3350,7 @@ pages.settings = {
             // i175: the whole guide's shape is checked before anything is written. A problem is
             // refused, naming the checkpoint (or list) and field, and nothing is saved.
             const problems = this.contractGuideProblems(guide);
+            let cpPlan = null;   // s710: how a re-import's checkpoints match the stored ones
             if (!problems.length && Array.isArray(guide.checkpoints)) {
                 const match = excludeDeleted(await db.activities.toArray()).find(a =>
                     typeof a.contractCode === 'string' && a.contractCode.toLowerCase() === guide.contractCode.toLowerCase());
@@ -3219,7 +3361,8 @@ pages.settings = {
                     const n = await db.checkpoints.where('activityId').equals(match.id).count();
                     problems.push(`"checkpoints" is an empty list. Re-importing ${guide.contractCode} with it would delete all ${n} of its checkpoints and their completion records. Leave "checkpoints" out to keep them.`);
                 } else if (match) {
-                    problems.push(...await this.checkpointReimportProblems(guide, match.id));
+                    cpPlan = await this.checkpointReimportPlan(guide, match.id);
+                    problems.push(...cpPlan.problems);
                 }
             }
             if (problems.length) {
@@ -3231,6 +3374,29 @@ pages.settings = {
                 }
                 ui.showToast(`Nothing was imported: ${problems[0]}${problems.length > 1 ? ` (and ${problems.length - 1} more, listed under the import box)` : ''}`, 'error', 10000);
                 return;
+            }
+
+            // s710: a re-import that adds, removes or reorders checkpoints asks first. Checkpoints are
+            // matched by the id the last import stored, so completion records stay with their checkpoint
+            // (a removal that would delete completion records was refused above). A new assignment never asks.
+            let cpChangeNote = null;
+            if (cpPlan && (cpPlan.added.length || cpPlan.removed.length || cpPlan.reordered)) {
+                const few = list => list.length > 10 ? `${list.slice(0, 10).join(', ')} and ${list.length - 10} more` : list.join(', ');
+                const changes = [];
+                if (cpPlan.added.length) changes.push(`${cpPlan.added.length} new checkpoint${cpPlan.added.length === 1 ? '' : 's'} (${few(cpPlan.added)})`);
+                if (cpPlan.removed.length) changes.push(`${cpPlan.removed.length} checkpoint${cpPlan.removed.length === 1 ? '' : 's'} removed (${few(cpPlan.removed.map(r => r.num))}), with no completion records`);
+                if (cpPlan.reordered) changes.push('the checkpoints change order');
+                const what = changes.join('; ');
+                if (!confirm(`Re-importing ${guide.contractCode} changes its checkpoints: ${what}. Completion records stay with their checkpoints. Import anyway?`)) {
+                    if (warningsBox) {
+                        warningsBox.innerHTML = `<div class="import-contract-cancelled" style="padding: var(--space-sm) var(--space-base); border: 1px solid var(--color-border); border-radius: var(--radius-md);">
+                            <strong>Nothing was imported.</strong> ${escapeHtml(guide.contractCode)} keeps its checkpoints as they are.
+                        </div>`;
+                    }
+                    ui.showToast(`Nothing was imported. ${guide.contractCode} keeps its checkpoints as they are.`, 'info', 8000);
+                    return;
+                }
+                cpChangeNote = `checkpoints changed: ${what}`;
             }
 
             const warnings = [];
@@ -3259,12 +3425,17 @@ pages.settings = {
             // ── Step 2: Resolve skill names → skill IDs ──
             // Only visible skills can be linked. An old name that belongs to a retired or merged-away
             // skill gets a warning naming what happened to it, so the guide is fixed (P16 C3).
+            // s700: curly quotes match straight ones (foldQuotes); otherwise names match as before, capitals
+            // ignored and nothing trimmed. Every name that isn't linked is listed in the import summary.
+            const skillKey = n => foldQuotes(n).toLowerCase();
+            const droppedSkills = new Set();
             const allSkills = await db.skills.toArray();
-            const skillNameMap = new Map(allSkills.filter(s => !isSkillHidden(s)).map(s => [s.name.toLowerCase(), s]));
-            const hiddenSkillNameMap = new Map(allSkills.filter(isSkillHidden).map(s => [s.name.toLowerCase(), s]));
+            const skillNameMap = new Map(allSkills.filter(s => !isSkillHidden(s)).map(s => [skillKey(s.name), s]));
+            const hiddenSkillNameMap = new Map(allSkills.filter(isSkillHidden).map(s => [skillKey(s.name), s]));
             const skillByIdForWarn = new Map(allSkills.map(s => [s.id, s]));
             const skillMissingWarning = (name, where) => {
-                const hidden = hiddenSkillNameMap.get(String(name).toLowerCase());
+                droppedSkills.add(String(name));
+                const hidden = hiddenSkillNameMap.get(skillKey(name));
                 const prefix = where ? `${where}: ` : '';
                 if (hidden) {
                     const when = hidden.deletedAt || hidden.retiredAt;
@@ -3283,7 +3454,7 @@ pages.settings = {
 
             if (guide.skillsAssessed && Array.isArray(guide.skillsAssessed)) {
                 for (const sa of guide.skillsAssessed) {
-                    const match = skillNameMap.get(sa.skillName.toLowerCase());
+                    const match = skillNameMap.get(skillKey(sa.skillName));
                     if (match) {
                         resolvedSkillIds.push(match.id);
                         // levelDescriptors keys in any capitals (i176), stored under the names the grading
@@ -3304,12 +3475,31 @@ pages.settings = {
 
             // ── Step 3: Resolve equipment names → tool IDs ──
             const allTools = await db.inventory.toArray();
-            const toolNameMap = new Map(allTools.map(t => [t.name.toLowerCase(), t]));
+            const toolNameMap = new Map(allTools.map(t => [foldQuotes(t.name).toLowerCase(), t]));   // s700: curly quotes match
+
+            // s700: each required tool is checked against the equipment list (Inventory, the names E4 supplies),
+            // the way the Hub finds a tool's location (name trimmed, any capitals). Warnings only.
+            if (Array.isArray(guide.requiredTools)) {
+                const hubKey = n => String(n || '').toLowerCase().trim();
+                const invByHubKey = new Set(allTools.map(t => hubKey(t.name)));
+                const invByLibraryKey = new Map(allTools.filter(t => !t.deletedAt).map(t => [libraryKey(t.name), t]));
+                guide.requiredTools.forEach((tool, i) => {
+                    if (typeof tool === 'string') {
+                        warnings.push(`Required tool ${i + 1} ("${tool}") is plain text, so students would see a blank tool. Each tool needs "name" (and "quantity").`);
+                        return;
+                    }
+                    const name = tool && typeof tool.name === 'string' ? tool.name : '';
+                    if (!name.trim() || invByHubKey.has(hubKey(name))) return;
+                    const near = invByLibraryKey.get(libraryKey(name));
+                    warnings.push(`Tool not in the equipment list: "${name}". Students will see its location as "Unknown".`
+                        + (near ? ` Inventory has "${near.name}": use that spelling.` : ' Use the name as it is in Inventory, or add the item there.'));
+                });
+            }
 
             const resolvedCertsRequired = [];
             if (guide.certificationsRequired && Array.isArray(guide.certificationsRequired)) {
                 for (const certName of guide.certificationsRequired) {
-                    const match = toolNameMap.get(certName.toLowerCase());
+                    const match = toolNameMap.get(foldQuotes(certName).toLowerCase());
                     if (match) {
                         resolvedCertsRequired.push({ name: certName, toolId: match.id });
                     } else {
@@ -3322,7 +3512,7 @@ pages.settings = {
             const resolvedCertsAvailable = [];
             if (guide.certificationsAvailable && Array.isArray(guide.certificationsAvailable)) {
                 for (const certName of guide.certificationsAvailable) {
-                    const match = toolNameMap.get(certName.toLowerCase());
+                    const match = toolNameMap.get(foldQuotes(certName).toLowerCase());
                     if (match) {
                         resolvedCertsAvailable.push({ name: certName, toolId: match.id });
                     } else {
@@ -3357,7 +3547,7 @@ pages.settings = {
                 const where = `Checkpoint "${cp.title}"`;
                 const list = [];
                 for (const entry of cp.skillLevelDescriptors || []) {
-                    const match = skillNameMap.get(entry.skillName.toLowerCase());
+                    const match = skillNameMap.get(skillKey(entry.skillName));
                     if (!match) {
                         const w = skillMissingWarning(entry.skillName, where);
                         warnings.push(w.endsWith('(not linked)') ? w.replace(/\(not linked\)$/, '(its level lines were not imported)') : `${w} (its level lines were not imported)`);
@@ -3376,7 +3566,7 @@ pages.settings = {
                 const kept = list.filter(e => hasLevelLines(e.levels));
                 // Her point 1: lines for a skill this checkpoint doesn't rate are kept, never dropped silently.
                 // "Rates" = its resolved skillsAssessable, exactly the skills Mark Checkpoints lists.
-                const rated = new Set((cp.skillsAssessable || []).map(n => skillNameMap.get(String(n).toLowerCase())).filter(Boolean).map(s => s.id));
+                const rated = new Set((cp.skillsAssessable || []).map(n => skillNameMap.get(skillKey(n))).filter(Boolean).map(s => s.id));
                 for (const e of kept) {
                     if (!rated.has(e.skillId)) warnings.push(`${where}: level lines for "${e.skillName}" are saved, but this checkpoint doesn't rate that skill, so they won't show until "${e.skillName}" is added to its skillsAssessable.`);
                 }
@@ -3384,8 +3574,9 @@ pages.settings = {
             });
 
             // Her point 3: a re-import that would remove a checkpoint's level lines asks first. Each stored
-            // checkpoint is compared with what the guide stores in the same place; changed text isn't a
-            // removal. Checkpoints dropped from the end are i313's (above). A new assignment never asks.
+            // checkpoint is compared with the guide checkpoint it is matched to (s710: by stored id, else by
+            // position); changed text isn't a removal. Removed checkpoints are i313's and s710's (above). A new
+            // assignment never asks.
             let removedLinesNote = null;
             if (Array.isArray(guide.checkpoints)) {
                 const target = excludeDeleted(await db.activities.toArray()).find(a =>
@@ -3393,13 +3584,17 @@ pages.settings = {
                 const storedCps = target ? (await db.checkpoints.where('activityId').equals(target.id).toArray())
                     .sort((a, b) => (a.number || 0) - (b.number || 0)) : [];
                 const losing = [];
-                storedCps.forEach((old, i) => {
-                    if (i >= guide.checkpoints.length) return;
+                // s710: each stored checkpoint is compared with the guide checkpoint it is matched to
+                const { pairs } = this.checkpointPairs(guide.checkpoints, storedCps);
+                pairs.forEach((j, i) => {
+                    if (j === null) return;
+                    const old = storedCps[j];
                     const next = resolvedCpSkillLevels[i];
                     const loses = (Array.isArray(old.skillLevels) ? old.skillLevels : []).some(e => e && hasLevelLines(e.levels)
                         && !next.some(n => n.skillId === e.skillId && hasLevelLines(n.levels)));
-                    if (loses) losing.push(old.number || i + 1);
+                    if (loses) losing.push(old.number || j + 1);
                 });
+                losing.sort((a, b) => a - b);
                 if (losing.length) {
                     const nums = losing.length > 10 ? `${losing.slice(0, 10).join(', ')} and ${losing.length - 10} more` : losing.join(', ');
                     const which = `${losing.length} checkpoint${losing.length === 1 ? '' : 's'} (${nums})`;
@@ -3452,6 +3647,11 @@ pages.settings = {
                 pacingMilestones: guide.pacingMilestones || null,
                 webxamCoverage: guide.webxamCoverage || [],
                 skillsAssessed: resolvedSkillsAssessed,
+                // i388: which guide this is and when it was imported (teacher-only; never in the Hub payload).
+                // Written on every import, a re-import too: a guide with no version clears the stored one,
+                // so the tag never names a version that isn't the one imported (unlike i174's left-out keys).
+                guideVersion: (guide.guideVersion != null && String(guide.guideVersion).trim()) ? String(guide.guideVersion).trim() : null,
+                importedAt: timestamp,
                 updatedAt: timestamp,
             };
             // i174: which guide key each stored field comes from. On an update, a field whose key
@@ -3507,10 +3707,13 @@ pages.settings = {
                     const checkpointIdMap = {}; // Maps "C1-CP1" → database ID for portfolioPrompt linking
 
                 if (guide.checkpoints && Array.isArray(guide.checkpoints)) {
-                    // Match by position and update in place so checkpoint IDs — and the
-                    // completion records pointing at them — survive the import.
+                    // s710: match by the id the last import stored, else by position (checkpointPairs), and
+                    // update in place so checkpoint IDs, and the completion records pointing at them, survive
+                    // the import.
                     const existingCps = (await db.checkpoints.where('activityId').equals(activityId).toArray())
                         .sort((a, b) => (a.number || 0) - (b.number || 0));
+                    const cpMatch = pages.settings.checkpointPairs(guide.checkpoints, existingCps);
+                    const storedFor = i => (cpMatch.pairs[i] === null ? null : existingCps[cpMatch.pairs[i]]);
 
                     // i375: a checkpoint left with no target date gets one from the day plan, counted in
                     // school days from the assignment's start date. Only blanks: a date set in the app or
@@ -3551,7 +3754,7 @@ pages.settings = {
                         const resolvedAssessable = [];
                         if (cp.skillsAssessable && Array.isArray(cp.skillsAssessable)) {
                             for (const skillName of cp.skillsAssessable) {
-                                const match = skillNameMap.get(skillName.toLowerCase());
+                                const match = skillNameMap.get(skillKey(skillName));
                                 if (match) {
                                     resolvedAssessable.push(match.id);
                                 } else {
@@ -3564,7 +3767,7 @@ pages.settings = {
                         const resolvedCertDemos = [];
                         if (cp.certificationDemos && Array.isArray(cp.certificationDemos)) {
                             for (const certName of cp.certificationDemos) {
-                                const match = toolNameMap.get(certName.toLowerCase());
+                                const match = toolNameMap.get(foldQuotes(certName).toLowerCase());
                                 if (match) {
                                     resolvedCertDemos.push(match.id);
                                 } else {
@@ -3598,13 +3801,14 @@ pages.settings = {
                         };
 
                         let newCpId;
-                        if (existingCps[i]) {
-                            newCpId = existingCps[i].id;
+                        const stored = storedFor(i);
+                        if (stored) {
+                            newCpId = stored.id;
                             delete cpData.createdAt;   // keep the original creation timestamp
                             // #35's update rule for target dates: a guide that leaves suggestedDate out keeps the
                             // date set in the app (Full Edit); a guide that has the key, even empty, writes it.
                             if (!Object.prototype.hasOwnProperty.call(cp, 'suggestedDate')) delete cpData.suggestedDate;
-                            await fillFromPlan(i, cpData, existingCps[i].suggestedDate, existingCps[i].id);
+                            await fillFromPlan(i, cpData, stored.suggestedDate, stored.id);
                             await db.checkpoints.update(newCpId, cpData);
                         } else {
                             await fillFromPlan(i, cpData, null, null);
@@ -3619,15 +3823,19 @@ pages.settings = {
                         checkpointIdMap[cp.number] = newCpId;
                     }
 
-                    // Remove checkpoints the new guide no longer defines, and their completions.
-                    for (let x = guide.checkpoints.length; x < existingCps.length; x++) {
-                        const staleId = existingCps[x].id;
+                    // Remove checkpoints the new guide no longer defines, and their completions (one with
+                    // completions was refused before the import; the confirm above asked first).
+                    // s710 fix (R4): completions are never deleted here. One that arrived after the check above
+                    // (a Drive pull during the question) fails the import, and the transaction writes nothing.
+                    for (const x of cpMatch.removed) {
+                        const stale = existingCps[x];
                         const staleCompletions = await db.checkpointCompletions
-                            .where('checkpointId').equals(staleId).toArray();
-                        for (const c of staleCompletions) {
-                            await db.checkpointCompletions.delete(c.id);
+                            .where('checkpointId').equals(stale.id).toArray();
+                        if (staleCompletions.length > 0) {
+                            const n = staleCompletions.length;
+                            throw new Error(`checkpoint ${stale.number || x + 1} ("${stale.title || 'untitled'}") got ${n} completion record${n === 1 ? '' : 's'} while the import was running, so nothing was imported. Import again to see what would change.`);
                         }
-                        await db.checkpoints.delete(staleId);
+                        await db.checkpoints.delete(stale.id);
                     }
                 }
 
@@ -3678,7 +3886,18 @@ pages.settings = {
                 warnings.push(`Checkpoint${planFill.unmatched.length === 1 ? '' : 's'} ${planFill.unmatched.join(', ')}: the day plan has no "checkpoint" step for ${planFill.unmatched.length === 1 ? 'it' : 'them'} (the n-th checkpoint step is checkpoint n's), so the target date was left blank.`);
             }
             if (planFill.noStart) parts.push('target dates not filled: set the start date, then import again to fill them from the day plan');
+            if (cpChangeNote) parts.push(cpChangeNote);
             if (removedLinesNote) parts.push(removedLinesNote);
+            // s700: skill names that weren't linked, in the summary and the activity log, not only the warnings
+            if (droppedSkills.size) {
+                const names = [...droppedSkills].map(n => `"${n}"`);
+                const listed = names.length > 10 ? `${names.slice(0, 10).join(', ')} and ${names.length - 10} more` : names.join(', ');
+                const text = `${droppedSkills.size} skill name${droppedSkills.size === 1 ? '' : 's'} not linked (${listed})`;
+                parts.push(text);
+                await logAction('import', 'activity', activityId, `Contract guide import ${guide.contractCode}: ${text}`);
+            }
+            // i388: the version imported, and that students don't have it until a Hub sync
+            parts.push((activityData.guideVersion ? `guide ${activityData.guideVersion}` : 'no guide version in the file') + ', not synced to students yet');
 
             // Clear the textarea
             const textarea = document.getElementById('import-contract-json');

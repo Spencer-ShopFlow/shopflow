@@ -135,7 +135,8 @@ const identity = {
         alerts: { field: 'alertKey', patterns: [
             [/^cp-behind-(\d+)-(\d+)$/, ['students', 'activities'], i => `cp-behind-${i[0]}-${i[1]}`],
             [/^team-behind-(\d+)-(\d+)$/, ['teams', 'activities'], i => `team-behind-${i[0]}-${i[1]}`],
-            [/^overdue-(\d+)-(\d+)$/, ['students', 'activities'], i => `overdue-${i[0]}-${i[1]}`]
+            [/^overdue-(\d+)-(\d+)$/, ['students', 'activities'], i => `overdue-${i[0]}-${i[1]}`],
+            [/^early-(\d+)-(\d+)$/, ['teams', 'activities'], i => `early-${i[0]}-${i[1]}`]   // s910
         ] }
     },
 
@@ -172,6 +173,21 @@ const identity = {
         enrollments: ['studentId', 'period', 'schoolYear'],
         activityStandards: ['activityId', 'standardId'],
         activitySkills: ['activityId', 'skillId']
+    },
+
+    // s700: natural keys on the library tables. The merge (pull and Merge import) matches a skill or an
+    // inventory item by its name, and a standard by its code (libraryKey: curly quotes as straight, trimmed,
+    // runs of spaces as one, any capitals), so the same library import on both devices can't leave two of
+    // each. Only live rows match on both sides (not deleted, retired or merged away); a match keeps one row
+    // by the survivor rule, as NATURAL_KEYS do, and the other device's references follow it. Never used by
+    // dedupe(): a library row is never deleted for sharing a name, because other records may point at it.
+    // In-memory only: no index and no Dexie version change.
+    LIBRARY_KEYS: { skills: 'name', inventory: 'name', standards: 'code' },
+
+    libraryRowKey: function(tableName, row) {
+        const field = this.LIBRARY_KEYS[tableName];
+        if (!field || !row || typeof row !== 'object' || row.deletedAt || row.retiredAt || row.mergedInto) return null;
+        return libraryKey(row[field]) || null;
     },
 
     // ── Reference slots: every reference position in one row ──
@@ -545,6 +561,15 @@ const identity = {
                 const name = t.name;
                 const byUid = new Map(localRows[name].filter(r => r.uid).map(r => [r.uid, r]));
                 const natFields = this.NATURAL_KEYS[name];
+                // s700: live library rows by name or code
+                let byLib = null;
+                if (this.LIBRARY_KEYS[name]) {
+                    byLib = new Map();
+                    for (const r of localRows[name]) {
+                        const k = this.libraryRowKey(name, r);
+                        if (k && !byLib.has(k)) byLib.set(k, r);
+                    }
+                }
                 let byNat = null;
                 if (natFields) {
                     byNat = new Map();
@@ -581,6 +606,25 @@ const identity = {
                                 local.uidToId[name].set(rec.uid, other.id);
                                 plan.push({ table: name, rec, localId: other.id, kind: 'updated' });
                                 byNat.set(k.key, { ...rec, id: other.id });
+                            } else {
+                                survivorOf.set(rec.uid, other.uid);
+                                s.skipped++;
+                            }
+                            continue;
+                        }
+                    }
+                    if (byLib) {
+                        // s700: the same library record made on each device (one import on both): one survives
+                        const k = this.libraryRowKey(name, rec);
+                        let other = k ? byLib.get(k) : null;
+                        if (other && (fileUids.has(other.uid) || claimed.has(other.id))) other = null;
+                        if (other) {
+                            if (this.survives(rec, other)) {
+                                claimed.add(other.id);
+                                survivorOf.set(other.uid, rec.uid);
+                                local.uidToId[name].set(rec.uid, other.id);
+                                plan.push({ table: name, rec, localId: other.id, kind: 'updated' });
+                                byLib.set(k, { ...rec, id: other.id });
                             } else {
                                 survivorOf.set(rec.uid, other.uid);
                                 s.skipped++;

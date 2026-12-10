@@ -82,9 +82,16 @@ const alertsEngine = {
                         if (studentHighest < teamPace) {
                             const student = studentMap.get(studentId);
                             if (!student) continue;
+                            // s910: "since" = when the team reached its pace (the newest tick on that checkpoint)
+                            const paceCp = checkpoints.find(cp => cp.number === teamPace);
+                            const since = allCompletions
+                                .filter(c => paceCp && c.checkpointId === paceCp.id && c.completed && members.includes(c.studentId))
+                                .map(c => String(c.completedAt || c.updatedAt || c.createdAt || ''))
+                                .sort().pop() || '';
                             freshAlerts.push({
                                 alertKey: `cp-behind-${studentId}-${activity.id}`,
                                 type: 'checkpoint',
+                                since,
                                 title: `${displayName(student)} is behind ${team.name}`,
                                 detail: `At Checkpoint ${studentHighest}, team is at ${teamPace} in ${activity.name}`,
                                 linkedEntityType: 'student',
@@ -104,6 +111,7 @@ const alertsEngine = {
 
                 // Determine highest "expected" checkpoint
                 let highestExpected = 0;
+                let expectedSince = '';
                 for (const cp of checkpoints) {
                     const isPastSuggestedDate = cp.suggestedDate && cp.suggestedDate <= todayStr;
                     let anyTeamCompleted = false;
@@ -116,7 +124,7 @@ const alertsEngine = {
                         ).length;
                         if (doneCount > members.length / 2) { anyTeamCompleted = true; break; }
                     }
-                    if (isPastSuggestedDate && anyTeamCompleted) highestExpected = cp.number;
+                    if (isPastSuggestedDate && anyTeamCompleted) { highestExpected = cp.number; expectedSince = String(cp.suggestedDate).slice(0, 10); }
                 }
                 if (highestExpected === 0) continue;
 
@@ -137,6 +145,7 @@ const alertsEngine = {
                         freshAlerts.push({
                             alertKey: `team-behind-${team.id}-${activity.id}`,
                             type: 'team',
+                            since: expectedSince,
                             title: `${team.name} is behind`,
                             detail: `At Checkpoint ${teamHighest}, should be at ${highestExpected} in ${activity.name}`,
                             linkedEntityType: 'team',
@@ -177,6 +186,7 @@ const alertsEngine = {
                         freshAlerts.push({
                             alertKey: `overdue-${student.id}-${activity.id}`,
                             type: 'overdue',
+                            since: activity.endDate,
                             title: `${displayName(student)} — ${activity.name} overdue`,
                             detail: `${remaining} incomplete checkpoint${remaining > 1 ? 's' : ''} (due ${activity.endDate})`,
                             linkedEntityType: 'student',
@@ -185,6 +195,11 @@ const alertsEngine = {
                     }
                 }
             }
+
+            // --- ALERT TYPE 4 (s910): early warning, two class days before a team misses its next checkpoint ---
+            await this.addEarlyWarnings(freshAlerts, {
+                todayStr, activities, allCheckpoints, allCompletions, allTeamMembers, allTeams, studentMap, hasSubmitted
+            });
 
             // --- SYNC TO DB: Replace all alerts with fresh ones ---
             await db.alerts.clear();
@@ -199,9 +214,224 @@ const alertsEngine = {
         } catch (err) {
             console.error('Alerts refresh failed:', err);
         }
+    },
+
+    // s910 early warning. For each active assignment and team: the team's next checkpoint is the
+    // lowest-numbered one that more than half the team hasn't ticked (the same team rule as the
+    // alerts above). If it has a target date (suggestedDate) that is today or later, and at most
+    // alertOrder.EARLY_WARNING_CLASS_DAYS school days are left before it (school days after today,
+    // up to and including the target day; weekends and no-school days skipped by the app's own
+    // getSchoolDayPosition), the team is flagged. Class days used (day N of the assignment) and
+    // checkpoints done are shown beside it. A missed date is left to the team-behind alert and the
+    // Behind card. Local only, like every alert (i261).
+    async addEarlyWarnings(freshAlerts, d) {
+        const niDays = await getActiveNonInstructionalDays();
+        for (const activity of d.activities) {
+            const checkpoints = d.allCheckpoints.filter(cp => cp.activityId === activity.id).sort((a, b) => a.number - b.number);
+            if (checkpoints.length === 0) continue;
+            if (activity.startDate && activity.startDate > d.todayStr) continue;
+            const teams = d.allTeams.filter(t => t.classId === activity.classId);
+            for (const team of teams) {
+                const members = d.allTeamMembers.filter(tm => tm.teamId === team.id)
+                    .map(tm => tm.studentId).filter(id => d.studentMap.has(id));
+                if (members.length === 0) continue;
+                if (members.every(sid => d.hasSubmitted(sid, activity.id))) continue;
+                const teamDone = cp => members.filter(sid =>
+                    d.allCompletions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed)
+                ).length > members.length / 2;
+                const doneCount = checkpoints.filter(teamDone).length;
+                const next = checkpoints.find(cp => !teamDone(cp));
+                if (!next || !next.suggestedDate) continue;
+                const due = String(next.suggestedDate).slice(0, 10);
+                if (due < d.todayStr) continue;
+                const left = alertOrder.schoolDaysUntil(d.todayStr, due, niDays);
+                if (left > alertOrder.EARLY_WARNING_CLASS_DAYS) continue;
+                const used = alertOrder.classDaysUsed(activity, d.todayStr, niDays);
+                const leftText = left === 0 ? 'due today' : `due in ${left} class day${left === 1 ? '' : 's'}`;
+                freshAlerts.push({
+                    alertKey: `early-${team.id}-${activity.id}`,
+                    type: 'early',
+                    since: due,
+                    title: `${team.name}: Checkpoint ${next.number} ${leftText}`,
+                    detail: `${used ? `Class day ${used.currentDay} of ${used.totalDays}, ` : ''}${doneCount} of ${checkpoints.length} checkpoints done in ${activity.name} (target ${due})`,
+                    linkedEntityType: 'team',
+                    linkedEntityId: team.id
+                });
+            }
+        }
     }
 };
 
+// ============================================
+// s910: HER ALERT ORDER (D16), one comparator for every list that ranks alerts
+// ============================================
+// D16: behind on checkpoints and absence follow-ups first, then missing work, then inventory and
+// checkouts; newest first within each. The early warning (a forecast, nothing missed yet) comes
+// after them. Works on alert rows (db.alerts, device-only) and open auto tasks (db.tasks); it only
+// reads them and never writes. R2's "Needs you today" and K2 use alertOrder.compare, never their own.
+const alertOrder = {
+    EARLY_WARNING_CLASS_DAYS: 2,   // s910: flag a team two class days before it misses a checkpoint date
+    TOP_COUNT: 5,                  // s910: rows shown before "Show n more"
+
+    // kind -> D16 rank (lower comes first)
+    RANK: {
+        'behind-student': 0, 'behind-team': 0, 'absence': 0,
+        'missing-work': 1,
+        'inventory': 2, 'checkout': 2,
+        'early-warning': 3
+    },
+
+    // kind -> priority group (headers on the dashboard)
+    GROUP: {
+        'behind-student': 'critical', 'behind-team': 'critical', 'absence': 'critical',
+        'missing-work': 'today', 'inventory': 'today', 'checkout': 'today',
+        'early-warning': 'upcoming'
+    },
+    GROUPS: [
+        { id: 'critical', label: 'Critical' },
+        { id: 'today', label: 'Today' },
+        { id: 'upcoming', label: 'Upcoming' }
+    ],
+    LABEL: {
+        'behind-student': 'Behind team', 'behind-team': 'Team behind', 'absence': 'Absence follow-up',
+        'missing-work': 'Missing work', 'inventory': 'Low stock', 'checkout': 'Checkout overdue',
+        'early-warning': 'Coming up'
+    },
+
+    kindOfAlert(a) {
+        return ({ checkpoint: 'behind-student', team: 'behind-team', overdue: 'missing-work', early: 'early-warning' })[a && a.type] || null;
+    },
+
+    kindOfTask(t) {
+        if (!t || t.type !== 'auto' || t.completed) return null;
+        if (t.subtype === 'absence-followup') return 'absence';
+        const key = String(t.autoKey || '');
+        if (key.startsWith('low-inv-')) return 'inventory';
+        if (key.startsWith('overdue-co-')) return 'checkout';
+        return null;
+    },
+
+    // One list of plain items from alert rows and task rows. Tasks that aren't in D16 (manual
+    // tasks, grading-needed) stay in the task list only.
+    collect(alerts, tasks) {
+        const items = [];
+        for (const a of alerts || []) {
+            const kind = this.kindOfAlert(a);
+            if (!kind) continue;
+            items.push({ source: 'alert', kind, key: a.alertKey, title: a.title || '', detail: a.detail || '',
+                since: String(a.since || ''), linkedEntityType: a.linkedEntityType, linkedEntityId: a.linkedEntityId, row: a });
+        }
+        for (const t of tasks || []) {
+            const kind = this.kindOfTask(t);
+            if (!kind) continue;
+            const dates = Array.isArray(t.absenceDates) ? t.absenceDates.slice().sort() : [];
+            items.push({ source: 'task', kind, key: t.autoKey, title: t.description || '', detail: '',
+                since: String(dates.length ? dates[dates.length - 1] : (t.createdAt || '')),
+                linkedEntityType: t.linkedEntityType, linkedEntityId: t.linkedEntityId, row: t });
+        }
+        for (const it of items) { it.rank = this.RANK[it.kind]; it.group = this.GROUP[it.kind]; }
+        return items;
+    },
+
+    // The D16 comparator: rank, then newest first (by date, then full time), then title.
+    // Early warnings, which look ahead, put the nearest target date first.
+    compare(a, b) {
+        const ra = alertOrder.RANK[a.kind] ?? 9, rb = alertOrder.RANK[b.kind] ?? 9;
+        if (ra !== rb) return ra - rb;
+        const sa = String(a.since || ''), sb = String(b.since || '');
+        if (sa !== sb) {
+            if (!sa) return 1;
+            if (!sb) return -1;
+            if (a.kind === 'early-warning' && b.kind === 'early-warning') return sa < sb ? -1 : 1;
+            return sa < sb ? 1 : -1;
+        }
+        return String(a.title || '').localeCompare(String(b.title || ''));
+    },
+
+    sort(items) {
+        return (items || []).slice().sort(this.compare);
+    },
+
+    // School days after `today`, up to and including `due` (0 when due is today or earlier)
+    schoolDaysUntil(today, due, niDays) {
+        if (!due || due <= today) return 0;
+        const p = today.split('-');
+        const next = formatDateString(new Date(p[0], p[1] - 1, Number(p[2]) + 1));
+        if (next > due) return 0;
+        const pos = getSchoolDayPosition(due, next, due, niDays || []);
+        return pos ? pos.currentDay : 0;
+    },
+
+    // { currentDay, totalDays } of the assignment's school days, or null
+    classDaysUsed(activity, today, niDays) {
+        if (!activity || !activity.startDate || !activity.endDate) return null;
+        return getSchoolDayPosition(today, activity.startDate, activity.endDate, niDays || []);
+    }
+};
+
+
+// ============================================
+// q40 (i448): QUIET DAYS
+// ============================================
+// A quiet day is a weekend, a no-school day (the calendar's non-instructional days, start/end ranges,
+// counted by s730's isSchoolDate) or a grading day she marks in Settings. On a quiet day the
+// dashboard shows only the urgent group (alertOrder.GROUP 'critical'); the rest is folded under
+// "Held until the next school day", never dismissed, snoozed or deleted. Her grading days are one
+// settings row, 'quiet-grading-days' = [{ start, end }] (end null for one day); it syncs like
+// 'non-instructional-days' (not in syncHooks.DEVICE_SETTINGS). Teacher-only; no email change.
+const quietDays = {
+    KEY: 'quiet-grading-days',
+    URGENT_GROUP: 'critical',
+    _date: /^\d{4}-\d{2}-\d{2}$/,
+
+    isGradingDay(day, ranges) {
+        return (ranges || []).some(r => r && r.start && (r.end ? day >= r.start && day <= r.end : day === r.start));
+    },
+
+    isQuiet(day, niDays, ranges) {
+        return !isSchoolDate(day, niDays || []) || this.isGradingDay(day, ranges);
+    },
+
+    async load() {
+        const row = await db.settings.get(this.KEY);
+        return Array.isArray(row && row.value) ? row.value : [];
+    },
+
+    async isTodayQuiet() {
+        const [niDays, ranges] = await Promise.all([getActiveNonInstructionalDays(), this.load()]);
+        return this.isQuiet(getTodayString(), niDays, ranges);
+    },
+
+    // { shown, held }: on a quiet day only the urgent group is shown
+    split(items, quiet) {
+        if (!quiet) return { shown: items || [], held: [] };
+        return {
+            shown: (items || []).filter(it => it.group === this.URGENT_GROUP),
+            held: (items || []).filter(it => it.group !== this.URGENT_GROUP)
+        };
+    },
+
+    // Adds a day or range (end blank for one day); returns false and changes nothing for a bad date
+    async add(start, end) {
+        start = String(start || ''); end = String(end || '');
+        if (!this._date.test(start) || (end && (!this._date.test(end) || end < start))) return false;
+        const ranges = await this.load();
+        const range = { start, end: end && end !== start ? end : null };
+        if (!ranges.some(r => r.start === range.start && (r.end || null) === range.end)) ranges.push(range);
+        ranges.sort((a, b) => a.start < b.start ? -1 : a.start > b.start ? 1 : 0);
+        await db.settings.put({ key: this.KEY, value: ranges });
+        driveSync.markDirty();
+        return true;
+    },
+
+    // Removes one day or range; the row stays (an empty list), so the removal syncs
+    async remove(range) {
+        const ranges = await this.load();
+        const keep = ranges.filter(r => !(r.start === range.start && (r.end || null) === (range.end || null)));
+        await db.settings.put({ key: this.KEY, value: keep });
+        driveSync.markDirty();
+    }
+};
 
 // ============================================
 // AUTO-TASKS (Actionable items — persist until you act)

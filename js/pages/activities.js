@@ -121,6 +121,7 @@ pages.activities = {
                 <div>
                     <h3 class="card__title">${escapeHtml(activity.name)}</h3>
                     ${escapeHtml(activity.description) ? `<p style="color: var(--color-text-secondary); font-size: var(--font-size-body-small); margin-top: var(--space-xs);">${escapeHtml(activity.description)}</p>` : ''}
+                    ${guideImportTag(activity) ? `<p class="guide-version-tag" id="guide-version-tag-${activity.id}" title="${escapeHtml(guideImportTag(activity).title)}" style="color: var(--color-text-tertiary); font-size: var(--font-size-caption); margin-top: var(--space-xs);">${guideImportTagHtml(activity)}</p>` : ''}
                 </div>
                 <span class="badge" id="class-badge-${activity.id}" style="background-color: var(--color-primary); color: white;">Loading...</span>
             </div>
@@ -517,6 +518,7 @@ pages.activityEdit = {
         this._formFor = null; // EP24: saving is blocked until this render finishes
         this._data = {};
         this._materials = [];
+        showGuideImportTag(document.getElementById('fe-guide-version-tag'), null);   // i388: hidden until edit mode fills it
 
         // Helper: safely set a property on an element by ID (no-op if missing).
         function safeSet(id, prop, val) {
@@ -747,6 +749,9 @@ pages.activityEdit = {
             // WebXam Coverage
             this._webxamCoverage = activity.webxamCoverage || [];
             this.renderWebxamCoverage();
+
+            // i388: the imported guide's version and date, and whether students have it (teacher-only)
+            showGuideImportTag(document.getElementById('fe-guide-version-tag'), activity);
 
             // Hub sync status
             const syncStatusEl = document.getElementById('hub-sync-status');
@@ -2170,6 +2175,8 @@ pages.activityEdit = {
                     }
                 });
                 if (statusEl) statusEl.textContent = 'Last synced: ' + new Date(now).toLocaleString();
+                // i388: "not synced yet" goes (only if this form still shows the synced assignment)
+                if (this._formFor && this._formFor.id === activityId) showGuideImportTag(document.getElementById('fe-guide-version-tag'), await db.activities.get(activityId));
                 ui.showToast('📤 Synced to Student Hub', 'success');
                 pages.activityEdit.updateWidgetUrls();
                 logAction('hub-sync', 'activity', activityId, 'Synced to Student Hub');
@@ -2271,7 +2278,7 @@ pages.activityEdit = {
 
         // Set smart default for publish mode
         const startDate = document.getElementById('fe-start-date').value;
-        const today = new Date().toISOString().split('T')[0];
+        const today = getTodayString();   // s730: not UTC (after 7 PM that was tomorrow)
         const publishMode = startDate && startDate > today ? 'ON_START_DATE' : 'PUBLISHED';
         const publishRadio = document.querySelector(`input[name="fe-publish-mode"][value="${publishMode}"]`);
         if (publishRadio) publishRadio.checked = true;
@@ -2557,7 +2564,9 @@ pages.activityEdit = {
         const maxPoints = parseInt(document.getElementById('fe-classroom-max-points').value) || 100;
         const topicId = document.getElementById('fe-classroom-topic').value || null;
         const publishMode = document.querySelector('input[name="fe-publish-mode"]:checked')?.value || 'PUBLISHED';
-        const scheduledTime = publishMode === 'SCHEDULED' ? document.getElementById('fe-scheduled-time').value : null;
+        // s730: the picker's wall-clock time ('YYYY-MM-DDTHH:MM', no zone) goes to Classroom as a full UTC time;
+        // the webhook passes scheduledTime straight to Classroom, which needs the zone
+        const scheduledTime = publishMode === 'SCHEDULED' ? (localDateTimeToISO(document.getElementById('fe-scheduled-time').value) || null) : null;
         const assigneeMode = document.querySelector('input[name="fe-assignee-mode"]:checked')?.value || 'ALL_STUDENTS';
 
         // Collect selected student emails if assigning individually
@@ -2572,10 +2581,13 @@ pages.activityEdit = {
         if (publishMode === 'ON_START_DATE') {
             const startDate = document.getElementById('fe-start-date').value;
             const now = new Date();
-            const startDateTime = startDate ? new Date(startDate + 'T06:00:00-05:00') : null;
+            // s730: 6:00 AM on the start date on her clock, in standard or daylight time (the hard-coded
+            // -05:00 made it 7:00 AM after the Mar 14 clock change)
+            const startIso = startDate ? localDateTimeToISO(startDate, '06:00') : null;
+            const startDateTime = startIso ? new Date(startIso) : null;
             if (startDate && startDateTime > now) {
                 finalPublishState = 'SCHEDULED';
-                finalScheduledTime = startDateTime.toISOString();
+                finalScheduledTime = startIso;
             } else {
                 // Start date is today or past — publish immediately instead
                 finalPublishState = 'PUBLISHED';
@@ -2631,7 +2643,7 @@ pages.activityEdit = {
                 title: title,
                 maxPoints: maxPoints
             };
-            if (endDate && endDate > new Date().toISOString().split('T')[0]) payload.dueDate = endDate;
+            if (endDate && endDate > getTodayString()) payload.dueDate = endDate;   // s730: today on her calendar, not UTC
             // The same links a new assignment gets. The webhook (P29f) lists the ones not attached yet in
             // the description; it's always sent, even empty, so removing the last link clears that list.
             payload.materials = hubSync.classroomMaterials(this._data?.activity?.sitePageUrl || null, title, this._materials, this._resourceLinks);

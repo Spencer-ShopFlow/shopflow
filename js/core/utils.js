@@ -81,6 +81,22 @@ async function ensureEnrollment(studentId, period, schoolYear) {
     }
 }
 
+// i430: an enrollment she ended has endedOn (YYYY-MM-DD), the first day it no longer counts. It is
+// ended on a day when endedOn is that day or earlier (default today); with no endedOn, or an endedOn
+// still ahead, it is current. Every "who is in this period now" reader leaves ended ones out; history
+// (the student page, past attendance, analytics) keeps them. Not indexed: no Dexie change.
+function enrollmentEnded(e, onDate) {
+    if (!e || !e.endedOn) return false;
+    return String(e.endedOn).slice(0, 10) <= String(onDate || getTodayString()).slice(0, 10);
+}
+
+// i430: "Jan 4, 2027" for a YYYY-MM-DD date (read as a local date, so it never shifts a day)
+function formatEndedOn(d) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || ''));
+    if (!m) return String(d || '');
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 const utils = {
     // Timestamp helper
     timestamp: function() {
@@ -172,14 +188,134 @@ function calculateFinalGrade(activity, studentId, submission, checkpoints, compl
     };
 }
 
+// ---- s730: one set of date helpers ----
+// A school date is a 'YYYY-MM-DD' string on the device's own calendar (her PC and iPad are on New York
+// time). Never take a date from toISOString(): that is UTC, which is already tomorrow after 7 PM (8 PM in
+// summer). And never new Date('YYYY-MM-DD'): that is midnight UTC, the evening before in New York.
+//   today ............ getTodayString()
+//   a Date -> date ... formatDateString(d)            (a 'YYYY-MM-DD…' string comes back as its own date)
+//   date -> a Date ... parseDateString(s)             (local midnight; a date-time string as written)
+//   date + n days .... addDaysToDateString(s, n)
+//   due moment ....... dueMoment(s)                   (a date-only due date lasts to the end of that day)
+//   wall clock -> ISO  localDateTimeToISO(date, time)  (DST-safe: 6:00 AM is 6:00 AM in March too)
+//   no-school day .... isNoSchoolDate(s, niDays)      (holiday, break or no-school, start-end range)
+//   any NI row ....... nonInstructionalDayOn(s, niDays) (also delays and early dismissals)
+//   school day ....... isSchoolDate(s, niDays)        (a weekday that isn't a no-school day)
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+// 'YYYY-MM-DD' -> a Date at local midnight that day. Any other string (a date-time, with or without a
+// zone) is read as written. A Date is copied. Empty or unreadable -> null.
+function parseDateString(value) {
+    if (value == null || value === '') return null;
+    if (value instanceof Date) return isNaN(value) ? null : new Date(value.getTime());
+    const m = DATE_ONLY_RE.exec(String(value));
+    const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(value);
+    return isNaN(d) ? null : d;
+}
+
+// 'YYYY-MM-DD' plus n calendar days (n may be negative), on the local calendar
+function addDaysToDateString(dateStr, n) {
+    const d = parseDateString(String(dateStr || '').slice(0, 10));
+    if (!d) return null;
+    d.setDate(d.getDate() + Number(n || 0));
+    return formatDateString(d);
+}
+
+// When a due date has passed: a date-only due date ('YYYY-MM-DD': tasks, snoozes, checkouts) lasts to the
+// end of that day on the device's calendar; a date-time is that moment. null when empty or unreadable.
+function dueMoment(value) {
+    if (value == null || value === '') return null;
+    const m = DATE_ONLY_RE.exec(String(value));
+    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59, 999);
+    return parseDateString(value);
+}
+
+// The ISO (UTC) moment of a wall-clock date and time on the device: localDateTimeToISO('2027-03-15', '06:00')
+// is 10:00 UTC (daylight time) where a hard-coded -05:00 gave 11:00 UTC, 7 AM. Also takes one
+// datetime-local value ('2027-03-15T06:00'). null when unreadable.
+function localDateTimeToISO(dateStr, timeStr) {
+    let date = String(dateStr || '');
+    let time = timeStr == null ? '' : String(timeStr);
+    if (!time && date.includes('T')) { time = date.slice(11); date = date.slice(0, 10); }
+    const m = DATE_ONLY_RE.exec(date);
+    const t = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(time || '00:00');
+    if (!m || !t) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(t[1]), Number(t[2]), Number(t[3] || 0));
+    return isNaN(d) ? null : d.toISOString();
+}
+
+// s730: the non-instructional row (any type: delays and early dismissals too) whose day or start-end
+// range holds dateStr, or null. Reads start (and end) as Settings saves them; an older row's date too.
+// The calendar's labels, the schedule auto-detect and the next-Wildcat-day finder use it.
+function nonInstructionalDayOn(dateStr, nonInstructionalDays) {
+    if (!dateStr) return null;
+    return (nonInstructionalDays || []).find(ni => {
+        const first = ni && (ni.start || ni.date);
+        if (!first) return false;
+        if (ni.end) return dateStr >= first && dateStr <= ni.end;
+        return dateStr === first;
+    }) || null;
+}
+
+// s730: a school day: Monday to Friday, and not a no-school day (isNoSchoolDate). Delays and early
+// dismissals are school days. The same days getSchoolDayPosition and nthSchoolDayDate count.
+function isSchoolDate(dateStr, nonInstructionalDays) {
+    const d = parseDateString(dateStr);
+    if (!d || !DATE_ONLY_RE.test(String(dateStr))) return false;
+    const dow = d.getDay();
+    return dow !== 0 && dow !== 6 && !isNoSchoolDate(dateStr, nonInstructionalDays);
+}
+
 function formatDateString(d) {
     if (!d) d = new Date();
-    if (typeof d === 'string') d = new Date(d);
+    if (typeof d === 'string') {
+        // s730: a stored date stays its own date (new Date('2026-12-10') is Dec 9 in New York)
+        if (/^\d{4}-\d{2}-\d{2}/.test(d) && !/^\d{4}-\d{2}-\d{2}T.*(Z|[+-]\d{2}:?\d{2})$/.test(d)) return d.slice(0, 10);
+        d = new Date(d);
+    }
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 function getTodayString() {
     return formatDateString(new Date());
+}
+
+// i388 (her request, Nov 10): which guide is imported, when, and whether students have it. Teacher-only.
+// A contract import stores guideVersion (the guide's own label, e.g. "v7"; null when the guide has none)
+// and importedAt on the assignment. "Not synced yet" shows while the last import is later than the last
+// successful Hub sync (lastHubSync, written only on success by Full Edit's and the card's 📤 Sync and by
+// End Class): an import doesn't reach students until a sync. No importedAt (never imported) → no tag.
+// Returns null or { label: "v7 · imported Dec 10", notSynced, text: label plus " · not synced yet", title }.
+function guideImportTag(activity, now) {
+    if (!activity || !activity.importedAt) return null;
+    const at = new Date(activity.importedAt);
+    if (isNaN(at.getTime())) return null;
+    const version = typeof activity.guideVersion === 'string' ? activity.guideVersion.trim() : '';
+    const sameYear = at.getFullYear() === (now || new Date()).getFullYear();
+    const day = at.toLocaleDateString('en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+    const synced = activity.lastHubSync ? Date.parse(activity.lastHubSync) : NaN;
+    const notSynced = isNaN(synced) || synced < at.getTime();
+    const label = (version ? version + ' · ' : '') + 'imported ' + day;
+    const title = (version ? 'Guide ' + version : 'Guide (no version in the file)') + ' imported ' + at.toLocaleString() + '. '
+        + (notSynced ? 'Not synced to the Student Hub since this import, so students don\'t have it yet.'
+            : 'Synced to the Student Hub ' + new Date(synced).toLocaleString() + '.');
+    return { label, notSynced, text: label + (notSynced ? ' · not synced yet' : ''), title };
+}
+
+// The tag's inner HTML (words first; "not synced yet" in the warning colour), or '' for no tag
+function guideImportTagHtml(activity) {
+    const tag = guideImportTag(activity);
+    if (!tag) return '';
+    return escapeHtml(tag.label) + (tag.notSynced ? ' · <strong class="guide-tag-unsynced" style="color: var(--color-warning);">not synced yet</strong>' : '');
+}
+
+// Fills (or hides) one tag element from the stored assignment
+function showGuideImportTag(el, activity) {
+    if (!el) return;
+    const tag = guideImportTag(activity);
+    el.innerHTML = guideImportTagHtml(activity);
+    el.title = tag ? tag.title : '';
+    el.style.display = tag ? '' : 'none';
 }
 
 // One CSV cell (SEC16, 3-08): a value starting with = + - @ (or a tab or return) gets a leading
@@ -229,6 +365,23 @@ function formIdFromUrl(url) {
 
 function excludeDeleted(records) {
     return records.filter(r => !r.deletedAt);
+}
+
+// i429 (H3): true when dateStr is a no-school day: inside a holiday, break or no-school row's range,
+// start to end (one day when end is empty), as Settings saves them (start, end). An older row's
+// date is still read. A delay or an early dismissal is a school day, as in getSchoolDayPosition,
+// so its attendance counts. Used by the attendance rate on the student detail page, the attendance
+// CSV export and the analytics export. i415's date warning (js/ui/modals.js) checks every type.
+const NO_SCHOOL_DAY_TYPES = ['holiday', 'break', 'no-school'];
+function isNoSchoolDate(dateStr, nonInstructionalDays) {
+    if (!dateStr) return false;
+    return (nonInstructionalDays || []).some(ni => {
+        if (!ni || (ni.type && !NO_SCHOOL_DAY_TYPES.includes(ni.type))) return false;
+        const first = ni.start || ni.date;
+        if (!first) return false;
+        if (ni.end) return dateStr >= first && dateStr <= ni.end;
+        return dateStr === first;
+    });
 }
 
 // ============================================
@@ -321,14 +474,9 @@ function gradingSortStudents(students, submissionMap) {
 }
 
 function getSchoolDayPosition(todayStr, activityStartDate, activityEndDate, nonInstructionalDays) {
-    // Only count no-school types (delays and early dismissals are still school days)
-    const noSchoolTypes = ['holiday', 'break', 'no-school'];
-
-    const isNoSchoolDay = (dateStr) => nonInstructionalDays.some(ni => {
-        if (!noSchoolTypes.includes(ni.type)) return false;
-        if (ni.end) return dateStr >= ni.start && dateStr <= ni.end;
-        return ni.start === dateStr;
-    });
+    // Only count no-school types (delays and early dismissals are still school days).
+    // s730: the one no-school check, isNoSchoolDate (start-end range; an older row's date too)
+    const isNoSchoolDay = (dateStr) => isNoSchoolDate(dateStr, nonInstructionalDays);
 
     // Parse dates as local (avoiding timezone issues)
     const startParts = activityStartDate.split('-');
@@ -369,12 +517,7 @@ function getSchoolDayPosition(todayStr, activityStartDate, activityEndDate, nonI
 function nthSchoolDayDate(startDate, dayNumber, nonInstructionalDays) {
     if (typeof startDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return null;
     if (!Number.isInteger(dayNumber) || dayNumber < 1) return null;
-    const noSchoolTypes = ['holiday', 'break', 'no-school'];
-    const isNoSchoolDay = (dateStr) => (nonInstructionalDays || []).some(ni => {
-        if (!noSchoolTypes.includes(ni.type)) return false;
-        if (ni.end) return dateStr >= ni.start && dateStr <= ni.end;
-        return ni.start === dateStr;
-    });
+    const isNoSchoolDay = (dateStr) => isNoSchoolDate(dateStr, nonInstructionalDays);   // s730
     const parts = startDate.split('-');
     const cursor = new Date(parts[0], parts[1] - 1, parts[2]);
     let count = 0;
@@ -390,6 +533,71 @@ function nthSchoolDayDate(startDate, dayNumber, nonInstructionalDays) {
     return null;
 }
 
+// i369 (D-029 A): checkpoint timing "By date", worked out once when a checkpoint is ticked and frozen on the
+// completion row. Teacher-only: the Hub payload and the widget never carry these fields.
+// School days are the ones getSchoolDayPosition counts (weekends and holiday, break and no-school days are
+// skipped; delays and early dismissals count). A day the student was absent (in any period) doesn't count.
+// A target date on a day with no school moves to the next school day; a tick on a day with no school counts
+// as the school day before it. Delta = school days from the target to the tick: negative is early.
+// Strict rule: AHEAD at -1 or less, ON TIME at 0, BEHIND at 1 or more.
+// Returns { timing: 'ahead'|'onTime'|'behind'|'noDate', schoolDaysDelta, targetDateAtCompletion }.
+function checkpointTimingFor(targetDate, completedOn, nonInstructionalDays, absentDates) {
+    const isDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+    const target = targetDate ? String(targetDate).slice(0, 10) : '';
+    const done = completedOn ? String(completedOn).slice(0, 10) : '';
+    if (!isDate(target) || !isDate(done)) return { timing: 'noDate', schoolDaysDelta: null, targetDateAtCompletion: isDate(target) ? target : null };
+    const ni = nonInstructionalDays || [];
+    const absent = new Set((absentDates || []).map(d => String(d).slice(0, 10)));
+    const isSchoolDay = d => isSchoolDate(d, ni);   // s730: the one school-day check
+    const shift = (d, by) => addDaysToDateString(d, by);   // s730
+    let t = target;
+    for (let g = 0; g < 400 && !isSchoolDay(t); g++) t = shift(t, 1);
+    let c = done;
+    for (let g = 0; g < 400 && !isSchoolDay(c); g++) c = shift(c, -1);
+    let delta = 0;
+    if (c > t) {          // late: school days after the target, up to and including the tick day
+        for (let d = shift(t, 1), g = 0; d <= c && g < 3660; d = shift(d, 1), g++) if (isSchoolDay(d) && !absent.has(d)) delta++;
+    } else if (c < t) {   // early: school days from the tick day up to (not including) the target
+        for (let d = c, g = 0; d < t && g < 3660; d = shift(d, 1), g++) if (isSchoolDay(d) && !absent.has(d)) delta--;
+    }
+    return { timing: delta <= -1 ? 'ahead' : (delta === 0 ? 'onTime' : 'behind'), schoolDaysDelta: delta, targetDateAtCompletion: target };
+}
+
+// The stored "By date" result of a completion. A tick made before i369 (no stored timing) reads as NO DATE:
+// there is no backfill (design v4, risk 1).
+function byDateTimingOf(completion) {
+    const t = completion && completion.timing;
+    return ['ahead', 'onTime', 'behind', 'excused', 'noDate'].includes(t) ? t : 'noDate';
+}
+
+// Words, icon and colour together, always labelled "By date" (design v4, §4)
+function byDateBadgeHtml(completion) {
+    const t = byDateTimingOf(completion);
+    const n = Math.abs(Number(completion && completion.schoolDaysDelta) || 0);
+    const words = {
+        ahead: '▲ AHEAD',
+        onTime: '● ON TIME',
+        behind: `▼ BEHIND · ${n} day${n === 1 ? '' : 's'}`,
+        excused: '— EXCUSED',
+        noDate: '○ NO DATE'
+    }[t];
+    const cls = { ahead: 'ahead', onTime: 'ontime', behind: 'behind', excused: 'none', noDate: 'none' }[t];
+    return `<span class="by-date-badge by-date-badge--${cls}" data-by-date="${t}">By date: ${words}</span>`;
+}
+
+// "By date: 1 ahead · 2 on time · 1 behind · 3 no date" over the completed rows given (zero counts left out)
+function byDateCountsText(completions) {
+    const counts = { ahead: 0, onTime: 0, behind: 0, excused: 0, noDate: 0 };
+    (completions || []).filter(c => c && c.completed).forEach(c => { counts[byDateTimingOf(c)]++; });
+    const parts = [];
+    if (counts.ahead) parts.push(`${counts.ahead} ahead`);
+    if (counts.onTime) parts.push(`${counts.onTime} on time`);
+    if (counts.behind) parts.push(`${counts.behind} behind`);
+    if (counts.excused) parts.push(`${counts.excused} excused`);
+    if (counts.noDate) parts.push(`${counts.noDate} no date`);
+    return parts.length ? `By date: ${parts.join(' · ')}` : 'By date: nothing ticked yet';
+}
+
 async function getActiveNonInstructionalDays() {
     const niData = await db.settings.get('non-instructional-days');
     const allDays = niData?.value || [];
@@ -400,6 +608,18 @@ async function getActiveNonInstructionalDays() {
 async function getSkillCategories() {
     const setting = await db.settings.get('skill-categories');
     return setting?.value || ['Safety', 'Fabrication', 'Design', 'Measurement', 'Digital', 'Other'];
+}
+
+// s700: names typed or pasted from a word processor carry curly quotes (‘ ’ “ ”). Matching treats them as
+// the straight ' and ", so "Builder’s Vise" finds "Builder's Vise".
+function foldQuotes(s) {
+    return String(s ?? '').replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'").replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"');
+}
+
+// s700: a library record's natural key (a skill's or an inventory item's name, a standard's code): curly
+// quotes as straight ones, trimmed, runs of spaces as one, any capitals. '' for a blank one.
+function libraryKey(s) {
+    return foldQuotes(s).trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 // This device's name in the Drive sync: 'iPad' or 'PC'
@@ -556,8 +776,10 @@ function renderTaskCard(task, options = {}) {
         refreshAll = null
     } = options;
 
-    const dueDate = task.dueDate ? new Date(task.dueDate) : null;
-    const isOverdue = dueDate && dueDate < new Date() && !task.completed;
+    // s730: a date-only due date ('YYYY-MM-DD') is that day on her calendar, overdue only once the day ends
+    const dueDate = task.dueDate ? parseDateString(task.dueDate) : null;
+    const dueDateOnly = !!task.dueDate && DATE_ONLY_RE.test(String(task.dueDate));
+    const isOverdue = dueDate && dueMoment(task.dueDate) < new Date() && !task.completed;
     const isAbsenceFollowUp = task.subtype === 'absence-followup';
     const isAuto = task.type === 'auto';
 
@@ -601,7 +823,7 @@ function renderTaskCard(task, options = {}) {
             ? '<span style="display:inline-block; background: var(--color-warning); color: white; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600;">Absent</span>'
             : '';
 
-    const labelPrefix = isAbsenceFollowUp ? '🏠 ' : '';
+    const labelPrefix = (isAbsenceFollowUp && !compact) ? '🏠 ' : '';   // R2: no emoji on the dashboard row; the Tasks page keeps it
 
     if (compact) {
         // ── Dashboard compact row ──
@@ -624,7 +846,7 @@ function renderTaskCard(task, options = {}) {
             : '';
 
         const snoozedNote = task.status === 'snoozed' && task.dueDate
-            ? `<div style="font-size: var(--font-size-body-small); color: var(--color-info); font-style: italic; margin-top: 2px;">Snoozed to ${new Date(task.dueDate).toLocaleDateString()}</div>`
+            ? `<div style="font-size: var(--font-size-body-small); color: var(--color-info); font-style: italic; margin-top: 2px;">Snoozed to ${dueDate ? dueDate.toLocaleDateString() : escapeHtml(String(task.dueDate))}</div>`
             : '';
 
         el.className = 'card';
@@ -647,7 +869,7 @@ function renderTaskCard(task, options = {}) {
                     <div style="display: flex; gap: var(--space-base); margin-top: var(--space-xs); font-size: var(--font-size-body-small); color: var(--color-text-secondary);">
                         ${dueDate && task.status !== 'snoozed' ? `
                             <span style="color: ${isOverdue ? 'var(--color-error)' : 'var(--color-text-secondary)'};">
-                                ${dueDate.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                                ${dueDateOnly ? dueDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : dueDate.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
                             </span>
                         ` : ''}
 

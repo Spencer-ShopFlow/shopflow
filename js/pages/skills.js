@@ -362,15 +362,16 @@ pages.skills = {
             'Beginning': 'var(--color-error)',
         };
 
-        let html = '<table style="width: 100%; border-collapse: collapse; font-size: var(--font-size-body-small);">';
-        html += '<thead><tr><th style="text-align: left; padding: var(--space-sm); border-bottom: 2px solid var(--color-border); position: sticky; left: 0; background: var(--color-background); z-index: 1;">Student</th>';
+        // i414 (b097): the grid scrolls both ways in its own box; the header row, the name column and the corner are pinned (css/pages.css)
+        let html = '<table class="skills-matrix__table" style="width: 100%; font-size: var(--font-size-body-small);">';
+        html += '<thead><tr><th class="skills-matrix__corner" style="text-align: left; padding: var(--space-sm); border-bottom: 2px solid var(--color-border);">Student</th>';
         skills.forEach(skill => {
             html += `<th style="text-align: center; padding: var(--space-sm); border-bottom: 2px solid var(--color-border); min-width: 90px;">${escapeHtml(skill.name)}</th>`;
         });
         html += '</tr></thead><tbody>';
 
         students.forEach(student => {
-            html += `<tr><td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); font-weight: 500; position: sticky; left: 0; background: var(--color-background); z-index: 1;">${escapeHtml(displayName(student))}</td>`;
+            html += `<tr><td class="skills-matrix__name" style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); font-weight: 500;">${escapeHtml(displayName(student))}</td>`;
             skills.forEach(skill => {
                 const manualLevel = allLevels.find(l => l.studentId === student.id && l.skillId === skill.id);
                 // Check for calculated level from assignment skill scores
@@ -410,6 +411,25 @@ pages.skills = {
 
         html += '</tbody></table>';
         container.innerHTML = html;
+        this.fitMatrixBox();
+    },
+
+    // i414 (b097): sizes the grid's scroll box to the window below the shell's header, the tabs and the
+    // filter row, so the sideways scrollbar is on screen without scrolling the page. Measured on render
+    // and on resize (the shell has no height variables); the class .skills-matrix reads --skills-matrix-max-h.
+    fitMatrixBox: function() {
+        const box = document.getElementById('skills-matrix');
+        const main = box && box.closest('.main-content');
+        if (!box || !main || !box.offsetParent) return;
+        const mainRect = main.getBoundingClientRect();
+        const bottom = Math.min(mainRect.top + main.clientTop + main.clientHeight, window.innerHeight);
+        const top = box.getBoundingClientRect().top + main.scrollTop;   // where the box sits with the page scrolled to the top
+        const padBottom = parseFloat(getComputedStyle(main).paddingBottom) || 0;
+        box.style.setProperty('--skills-matrix-max-h', Math.max(240, Math.floor(bottom - padBottom - top)) + 'px');
+        if (!this._fitOnResize) {
+            this._fitOnResize = true;
+            window.addEventListener('resize', () => this.fitMatrixBox());
+        }
     },
 
     saveSkillLevel: async function(studentId, skillId, level) {

@@ -206,6 +206,7 @@ pages.activityDetail = {
             <p><strong>Checkpoints:</strong> ${checkpoints.length}</p>
             <p><strong>Students:</strong> ${students.length}</p>
             ${activity.description ? `<p style="grid-column: 1 / -1; margin-top: var(--space-xs);"><strong>Description:</strong> ${escapeHtml(activity.description)}</p>` : ''}
+            ${stepPacket.hasSteps(activity) ? `<p style="grid-column: 1 / -1; margin-top: var(--space-xs);"><button type="button" class="btn btn--secondary" id="activity-print-step-packet" onclick="stepPacket.open(${activity.id})">🖨️ Print step packet</button></p>` : ''}
         </div>`;
 
         // --- Stats Cards ---
@@ -392,11 +393,16 @@ pages.activityDetail = {
             else onTrack.push(teamInfo);
         });
 
+        // i369: these cards say where each team stands today ("Schedule now"); the "By date" line counts when
+        // each finished checkpoint was ticked against its target date (design v4, §4A)
         let statusHtml = '<div style="display: flex; gap: var(--space-base); flex-wrap: wrap; margin-bottom: var(--space-base);">';
-        if (ahead.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid #3b82f6;"><strong style="color: #3b82f6;">Ahead (${ahead.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${ahead.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
-        if (onTrack.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid var(--color-success);"><strong style="color: var(--color-success);">On Track (${onTrack.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${onTrack.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
-        if (behind.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid var(--color-error);"><strong style="color: var(--color-error);">Behind (${behind.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${behind.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
+        if (ahead.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid #3b82f6;"><strong style="color: #3b82f6;">Schedule now: Ahead (${ahead.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${ahead.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
+        if (onTrack.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid var(--color-success);"><strong style="color: var(--color-success);">Schedule now: On Track (${onTrack.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${onTrack.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
+        if (behind.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid var(--color-error);"><strong style="color: var(--color-error);">Schedule now: Behind (${behind.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${behind.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
         statusHtml += '</div>';
+        const teamStudentIds = new Set(teamMembers.filter(tm => teams.some(t => t.id === tm.teamId)).map(tm => tm.studentId));
+        const classByDate = byDateCountsText(completions.filter(c => teamStudentIds.has(c.studentId)));
+        statusHtml += `<p class="by-date-line" id="activity-detail-team-bydate" style="margin-bottom: var(--space-base);">${escapeHtml(classByDate)}</p>`;
         statusContainer.innerHTML = statusHtml;
 
         // Team breakdown cards
@@ -511,6 +517,23 @@ pages.activityDetail = {
             const currentCpText = currentCheckpoint 
                 ? `Working on CP ${currentCheckpoint.number}: ${currentCheckpoint.title}`
                 : '✅ All Checkpoints Complete';
+
+            // i369: one "By date" result per checkpoint the team has ticked (members' saved results)
+            const byDateRows = [];
+            for (const cp of checkpoints) {
+                const done = completions.filter(c => c.checkpointId === cp.id && c.completed && teamStudentIds.includes(c.studentId));
+                if (!done.length) continue;
+                const kinds = [...new Set(done.map(byDateTimingOf))];
+                let shown;
+                if (kinds.length === 1) {
+                    // All alike: one badge (for BEHIND, the most days)
+                    const worst = done.slice().sort((a, b) => (Number(b.schoolDaysDelta) || 0) - (Number(a.schoolDaysDelta) || 0))[0];
+                    shown = byDateBadgeHtml(worst);
+                } else {
+                    shown = `<span class="by-date-badge by-date-badge--none" data-by-date="mixed">${escapeHtml(byDateCountsText(done))}</span>`;
+                }
+                byDateRows.push(`<div class="team-bydate-row" style="display: flex; gap: var(--space-xs); align-items: center; flex-wrap: wrap; margin-top: 4px;"><span style="font-size: var(--font-size-body-small);">CP ${escapeHtml(String(cp.number))}</span>${shown}</div>`);
+            }
             
             const card = document.createElement('div');
             card.className = `card activity-detail__alert ${statusClass}`;
@@ -520,11 +543,12 @@ pages.activityDetail = {
                         <span style="font-size: 24px;">${escapeHtml(statusSymbol)}</span>
                         <div>
                             <strong>${escapeHtml(team.name)}</strong>
-                            <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">${statusText}</p>
+                            <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Schedule now: ${statusText}</p>
                         </div>
                     </div>
                     <p style="font-size: var(--font-size-body-small);">${escapeHtml(currentCpText)}</p>
                     <p style="font-size: var(--font-size-body-small); margin-top: var(--space-xs);">Progress: ${completedCount}/${checkpoints.length} checkpoints</p>
+                    ${byDateRows.length ? `<div class="team-bydate" style="margin-top: var(--space-xs);">${byDateRows.join('')}</div>` : ''}
                 </div>
             `;
             container.appendChild(card);
@@ -1211,9 +1235,11 @@ pages.activityDetail = {
                 if (pacingCounts['on-time'] > 0) pacingParts.push(pacingCounts['on-time'] + ' on time');
                 if (pacingCounts['behind'] > 0) pacingParts.push(pacingCounts['behind'] + ' behind');
                 if (pacingCounts['ahead'] > 0) pacingParts.push(pacingCounts['ahead'] + ' ahead');
+                // i369: her buttons and the computed result, each with its own label (design v4, §4A)
                 const pacingSummary = totalCPs > 0
-                    ? `${completedCPs}/${totalCPs} checkpoints complete` + (pacingParts.length > 0 ? ` • Pacing: ${pacingParts.join(', ')}` : '')
+                    ? `${completedCPs}/${totalCPs} checkpoints complete` + (pacingParts.length > 0 ? ` • Team pacing (your call): ${pacingParts.join(', ')}` : '')
                     : 'No checkpoints';
+                const byDateSummary = totalCPs > 0 && completedCPs > 0 ? byDateCountsText(cpCompletions) : '';
 
                 html += `<div class="mastery-prof-practice" style="margin-top: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-background-secondary);">
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-xs);">
@@ -1227,6 +1253,7 @@ pages.activityDetail = {
                         </select>
                     </div>
                     <div style="font-size: 11px; color: var(--color-text-tertiary); margin-top: 4px;">${pacingSummary}</div>
+                    ${byDateSummary ? `<div class="by-date-summary" style="font-size: 11px; color: var(--color-text-tertiary); margin-top: 2px;">${escapeHtml(byDateSummary)}</div>` : ''}
                 </div>`;
 
                 html += `</div>`; // close .mastery-obs-section
@@ -2171,4 +2198,236 @@ pages.activityDetail = {
         }
     },
     
+};
+
+// ============================================
+// STEP PACKET (q44, item i455, Master Plan v7 B44): the assignment's instructions on paper, by day
+// Built and printed inside #app (window.print with the shared print styles in css/pages.css, "PRINT
+// SHEETS"), so the PIN lock hides it with the rest of the app. READ-ONLY: it reads the assignment and its
+// class name, and writes nothing (no table, no localStorage).
+// It prints only what students already see in the widget's steps (Steps, Roles and Banners reference v3):
+//  - Days: pages.settings.contractStepDays, the rule the import's day plan and the widget's day list use.
+//    Each day starts a new page: "Day n" and the END OF DAY title without its "END OF DAY n" label (a
+//    title that is only the label, or a last day with no endOfDay, gives the day's first step title, as
+//    the widget does). With no endOfDay the steps print as one list.
+//  - Each slide: standard steps numbered 1, 2, 3... ("Step X of Y" counts standard steps only), with their
+//    time and the four role lines when not blank; "checkpoint" slides as CP 1, CP 2... (counted in order,
+//    as the day list counts them); other banners by their label. Banners show no time and no roles.
+//  - The body as the widget draws it: one paragraph per line, "- " / "1. " lists, **bold**; the lists on a
+//    checkpoint slide print as tick boxes. A link prints as words, never as a long address: a link alone on
+//    its line, or "Label: link", prints as its label (or "Show me") plus "(online)"; "Appendix: <title>"
+//    matching an appendix item prints as itself plus "(online)"; a link inside a sentence as "link (online)".
+// Never read: the checkpoints table (lookFor, expectedResponse, milestone, skillLevels), skillsAssessed
+// and its level descriptors, any rating, submission or student. Header: name and code, class, start and due.
+// ============================================
+
+const stepPacket = {
+    BANNERS: { endOfDay: 'END OF DAY', upcomingGoals: 'UPCOMING GOALS', beforeMoving: 'BEFORE MOVING ON', checkpoint: 'CHECKPOINT' },
+    ROLES: [['leader', 'Team Leader'], ['recorder', 'Recorder'], ['materials', 'Materials Manager'], ['timekeeper', 'Timekeeper']],
+    SHOW_ME: /^https:\/\/(drive\.google\.com|docs\.google\.com|(www\.|m\.)?youtube\.com|youtu\.be)\//i,
+
+    // The assignment's steps, or [] when it has none (a string or an object is not a step list)
+    stepsOf: function(activity) {
+        const list = activity && Array.isArray(activity.instructionSteps) ? activity.instructionSteps : [];
+        return list.filter(s => s && typeof s === 'object' && !Array.isArray(s));
+    },
+
+    hasSteps: function(activity) { return this.stepsOf(activity).length > 0; },
+
+    // "2026-12-01" → "Dec 1, 2026"
+    longDate: function(s) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+        if (!m) return '';
+        return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    },
+
+    // The END OF DAY title without its "END OF DAY n" label ('' when nothing is left)
+    daySummaryOf: function(title) {
+        return this.withoutTag(title, this.BANNERS.endOfDay);
+    },
+
+    // META fix (Dec 10): a title without a leading copy of its banner's tag: the tag's words in any
+    // capitals, then an optional number, then any dash, colon or full stop ("END OF DAY 1 — Frame glued"
+    // → "Frame glued"; "Before moving on" → ''), so the paper never prints the tag twice
+    withoutTag: function(title, tag) {
+        const words = String(tag || '').trim().split(/\s+/).filter(Boolean).join('\\s+');
+        if (!words) return String(title || '').trim();
+        return String(title || '').replace(new RegExp('^\\s*' + words + '\\b\\s*\\d*\\s*[—–\\-:.]*\\s*', 'i'), '').trim();
+    },
+
+    // Pure: the packet. d: { activity, className }. { head, days: [{ number, summary, slides }], byDay }
+    build: function(d) {
+        const a = d.activity || {};
+        const steps = this.stepsOf(a);
+        const grouped = pages.settings.contractStepDays(steps);
+        let stepNo = 0, cpNo = 0, slideNo = 0;
+        const slide = step => {
+            slideNo++;
+            const kind = pages.settings.stepKind(step);
+            const banner = this.BANNERS[kind] ? kind : '';
+            const rawTitle = typeof step.title === 'string' && step.title.trim() ? step.title.trim() : '';
+            // a banner with a tag (not a checkpoint, which shows "CP n") drops a leading copy of the tag
+            const title = banner && banner !== 'checkpoint' ? this.withoutTag(rawTitle, this.BANNERS[banner])
+                : (rawTitle || `Step ${slideNo}`);
+            if (!banner) stepNo++;
+            if (banner === 'checkpoint') cpNo++;
+            const roles = banner ? [] : this.ROLES
+                .map(([key, label]) => ({ label, text: step.roles && typeof step.roles === 'object' && typeof step.roles[key] === 'string' ? step.roles[key].replace(/\s+/g, ' ').trim() : '' }))
+                .filter(r => r.text);
+            return {
+                kind: banner || 'standard',
+                label: banner === 'checkpoint' ? `CP ${cpNo}` : banner ? this.BANNERS[banner] : `Step ${stepNo}`,
+                title,
+                time: !banner && typeof step.time === 'string' ? step.time.trim() : (!banner && typeof step.time === 'number' ? String(step.time) : ''),
+                body: typeof step.body === 'string' ? step.body : '',
+                roles
+            };
+        };
+        const days = (grouped || [steps]).map((list, i) => {
+            const slides = list.map(slide);
+            const last = list[list.length - 1];
+            const fromEnd = grouped && pages.settings.stepKind(last) === 'endOfDay' ? this.daySummaryOf(last.title) : '';
+            return { number: i + 1, summary: fromEnd || (slides.length ? slides[0].title : ''), slides };
+        });
+        return {
+            head: {
+                name: a.name || '', code: a.contractCode || '', className: d.className || '',
+                start: this.longDate(a.startDate), due: this.longDate(a.endDate)
+            },
+            byDay: !!grouped,
+            appendixTitles: (Array.isArray(a.appendixItems) ? a.appendixItems : [])
+                .map(x => (x && typeof x.title === 'string' ? x.title : '')).filter(Boolean),
+            days
+        };
+    },
+
+    // ── Drawing: the body as the widget draws it, with links as words ──
+    _norm: t => String(t || '').trim().replace(/\s+/g, ' ').toLowerCase(),
+
+    // One line's text → HTML: escaped, **bold**, every link as "link (online)"
+    inline: function(text) {
+        const parts = [];
+        const re = /https?:\/\/[^\s<>"]+/gi;
+        let at = 0, m;
+        const str = String(text);
+        while ((m = re.exec(str))) {
+            let url = m[0];
+            const trail = /[.,;:!?)\]]+$/.exec(url);
+            if (trail) url = url.slice(0, -trail[0].length);
+            parts.push({ text: str.slice(at, m.index) }, { link: true });
+            at = m.index + url.length;
+            re.lastIndex = at;
+        }
+        parts.push({ text: str.slice(at) });
+        const bold = s => escapeHtml(s).replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>');
+        return parts.map(p => (p.link ? '<span class="step-packet__online">link (online)</span>' : bold(p.text))).join('');
+    },
+
+    // A whole line that is only a link, "Label: link" or an appendix line → its words, or null
+    specialLine: function(line, appendixTitles) {
+        const t = line.trim();
+        const onlyLink = /^(https?:\/\/\S+)$/i.exec(t);
+        if (onlyLink) return `<p class="step-packet__p"><span class="step-packet__online">${this.SHOW_ME.test(onlyLink[1]) ? 'Show me' : 'Link'} (online)</span></p>`;
+        const labelled = /^([^:]{1,59}):\s*(https?:\/\/\S+)$/i.exec(t);
+        if (labelled && !/https?:\/\//i.test(labelled[1])) return `<p class="step-packet__p"><span class="step-packet__online">${escapeHtml(labelled[1].trim())} (online)</span></p>`;
+        const apx = /^(?:see\s+)?appendix:\s*(.+)$/i.exec(t);
+        if (apx) {
+            const hit = appendixTitles.find(x => this._norm(x) === this._norm(apx[1]));
+            if (hit) return `<p class="step-packet__p"><span class="step-packet__online">Appendix: ${escapeHtml(apx[1].trim())} (online)</span></p>`;
+        }
+        return null;
+    },
+
+    // A step body → HTML. ticks: the lists print as tick boxes (a checkpoint slide)
+    bodyHtml: function(body, ticks, appendixTitles) {
+        const out = [];
+        let list = null;   // { tag, items }
+        const flush = () => {
+            if (!list) return;
+            const cls = ticks ? ' class="step-packet__ticks"' : '';
+            out.push(`<${list.tag}${cls}>${list.items.map(i => `<li>${ticks ? '<span class="print-box" aria-hidden="true"></span> ' : ''}${i}</li>`).join('')}</${list.tag}>`);
+            list = null;
+        };
+        for (const raw of String(body || '').split(/\r?\n/)) {
+            const line = raw.trim();
+            if (!line) { flush(); continue; }
+            const bullet = /^[-•*]\s+(.*)$/.exec(line);
+            const numbered = /^\d+[.)]\s+(.*)$/.exec(line);
+            if (bullet || numbered) {
+                const tag = bullet ? 'ul' : 'ol';
+                if (!list || list.tag !== tag) { flush(); list = { tag, items: [] }; }
+                list.items.push(this.inline((bullet || numbered)[1]));
+                continue;
+            }
+            flush();
+            out.push(this.specialLine(line, appendixTitles) || `<p class="step-packet__p">${this.inline(line)}</p>`);
+        }
+        flush();
+        return out.join('');
+    },
+
+    // Pure: the printable sheet
+    html: function(p) {
+        const E = escapeHtml;
+        const meta = [p.head.code, p.head.className, p.head.start ? 'Start ' + p.head.start : '', p.head.due ? 'Due ' + p.head.due : '']
+            .filter(Boolean).map(E).join(' · ');
+        const slideHtml = s => `<div class="step-packet__step print-avoid-break${s.kind !== 'standard' ? ' step-packet__step--banner' : ''}" data-kind="${E(s.kind)}">
+                <div class="step-packet__step-head"><span class="step-packet__num${s.kind !== 'standard' ? ' print-mark' : ''}">${E(s.label)}</span>
+                ${s.title ? `<span class="step-packet__title">${E(s.title)}</span>` : ''}${s.time ? `<span class="step-packet__time print-mark">${E(s.time)}</span>` : ''}</div>
+                ${s.body.trim() ? `<div class="step-packet__body">${this.bodyHtml(s.body, s.kind === 'checkpoint', p.appendixTitles)}</div>` : ''}
+                ${s.roles.length ? `<ul class="step-packet__roles">${s.roles.map(r => `<li class="step-packet__role"><strong>${E(r.label)}:</strong> ${E(r.text)}</li>`).join('')}</ul>` : ''}
+            </div>`;
+        const dayHtml = d => `<section class="step-packet__day print-page">
+                ${p.byDay ? `<h3 class="step-packet__day-head"><span class="step-packet__day-title">Day ${d.number}</span>${d.summary ? ` <span class="step-packet__day-summary">${E(d.summary)}</span>` : ''}</h3>`
+                    : '<h3 class="step-packet__day-head"><span class="step-packet__day-title">Steps</span></h3>'}
+                ${d.slides.map(slideHtml).join('')}
+            </section>`;
+        return `<header class="step-packet__head print-head">
+                <h2 class="step-packet__name">${E(p.head.name)}</h2>
+                <div class="step-packet__meta">${meta}</div>
+            </header>
+            ${p.days.map(dayHtml).join('')}`;
+    },
+
+    // ── The screen (inside #app, so the PIN lock hides it with the rest of the app) ──
+    open: async function(activityId) {
+        try {
+            const activity = await db.activities.get(activityId);
+            if (!activity || !this.hasSteps(activity)) { ui.showToast('This assignment has no steps to print.', 'error'); return; }
+            const cls = activity.classId != null ? await db.classes.get(activity.classId) : null;
+            const packet = this.build({ activity, className: cls ? cls.name : '' });
+            let el = document.getElementById('step-packet-screen');
+            if (!el) {
+                el = document.createElement('div');
+                el.id = 'step-packet-screen';
+                el.className = 'print-screen';
+                el.setAttribute('role', 'dialog');
+                el.setAttribute('aria-modal', 'true');
+                el.setAttribute('aria-label', 'Step packet');
+                (document.getElementById('app') || document.body).appendChild(el);
+            }
+            el.innerHTML = `<div class="print-toolbar">
+                    <div class="print-toolbar__row">
+                        <strong>Step packet</strong>
+                        <span style="flex: 1;"></span>
+                        <button type="button" class="btn btn--primary" id="step-packet-print" onclick="stepPacket.print()">🖨️ Print</button>
+                        <button type="button" class="btn btn--secondary" id="step-packet-close" onclick="stepPacket.close()">Close</button>
+                    </div>
+                    <p class="form-helper" style="margin: 0;">Students may get this paper. It has only the steps students see in the widget, one day per page. Nothing is saved or changed.</p>
+                </div>
+                <div class="print-sheet step-packet" id="step-packet-sheet">${this.html(packet)}</div>`;
+            document.body.classList.add('print-sheet-open');
+        } catch (err) {
+            console.error('Step packet failed', err);
+            ui.showToast('Failed to build the step packet', 'error');
+        }
+    },
+
+    print: function() { window.print(); },
+
+    close: function() {
+        const el = document.getElementById('step-packet-screen');
+        if (el) el.remove();
+        document.body.classList.remove('print-sheet-open');
+    }
 };

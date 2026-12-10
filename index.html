@@ -144,6 +144,7 @@
     <script src="js/features/hubSync.js"></script>
     <script src="js/features/ratingsExport.js"></script>
     <script src="js/features/behindList.js"></script>
+    <script src="js/features/dashKeepers.js"></script>
 
     <!-- Pages -->
     <script src="js/pages/dashboard.js"></script>
@@ -304,7 +305,12 @@
             <i class="ph ph-list" style="font-size: 24px;"></i>
         </button>
         <aside class="sidebar" id="sidebar">
-            
+            <!-- R2: the wordmark and subline (Blueprint 3.5) -->
+            <div class="sidebar__brand">
+                <span class="sidebar__wordmark">ShopFlow</span>
+                <span class="sidebar__subline">Room 118 · 2026–27</span>
+            </div>
+
             <!-- Navigation Menu -->
             <nav class="sidebar__nav">
                 <ul>
@@ -388,9 +394,11 @@
             <!-- ==================================== -->
              <section id="page-dashboard" class="page dashboard">
                 <header class="page-header">
-                    <div>
-                        <h2 class="page-title">Dashboard</h2>
-                        <p class="page-subtitle" id="dashboard-date">Loading date...</p>
+                    <div class="dash-head">
+                        <p class="dash-head__day" id="dashboard-day"></p>
+                        <h1 class="page-title dash-head__date" id="dashboard-date">Loading date...</h1>
+                        <!-- R2: the sync line, from the last upload and download times; tap to retry after a failure -->
+                        <button type="button" id="dashboard-sync-line" class="sync-line" onclick="pages.dashboard.syncLineRetry()"></button>
                     </div>
                     <div style="display: flex; gap: var(--space-sm); align-items: center;">
                         <span style="font-weight: 500;">Schedule:</span>
@@ -402,8 +410,14 @@
                         </select>
                         <span id="current-period-indicator" class="badge badge--primary" style="font-size: var(--font-size-body);">
                             </span>
+                        <!-- s920: privacy mode (counts only), this device only -->
+                        <button type="button" id="privacy-toggle" class="btn btn--secondary privacy-toggle" aria-pressed="false" onclick="pages.dashboard.togglePrivacy()">Privacy mode: off</button>
                     </div>
                 </header>
+                <div id="privacy-banner" class="privacy-banner" role="status" hidden>PRIVACY MODE ON: counts only, no student names</div>
+
+                <!-- i419 (b102): a failed automatic backup, shown until the next one works (pages.dashboard.renderBackupFailure) -->
+                <p id="dashboard-backup-failure" role="alert" style="display: none; margin: 0 0 var(--space-md); padding: var(--space-sm) var(--space-md); border: 1px solid var(--color-error); border-radius: var(--radius-md); font-weight: 600; color: var(--color-error);"></p>
                 
                 <!-- Quick Actions -->
                 <div class="dashboard__quick-actions" id="dashboard-quick-actions-container">
@@ -418,12 +432,14 @@
 
                 <!-- Dashboard Grid -->
                 <div class="dashboard__grid">
+                    <!-- R2: the Now card and the period ruler -->
+                    <section id="dashboard-now-card" class="dashboard__section dashboard__row-full now-card" aria-label="Now"></section>
 
                     <!-- ROW 0: Getting Started (only visible during setup) -->
                     <section id="dashboard-setup-card" class="dashboard__section dashboard__row-full" style="display: none;">
                         <div class="setup-card">
                             <div class="setup-card__header">
-                                <h3 class="setup-card__title">🚀 Getting Started</h3>
+                                <h3 class="setup-card__title">Getting started</h3>
                                 <button id="setup-card-dismiss" class="btn btn--secondary" style="font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm); display: none;" onclick="pages.dashboard.dismissSetupCard()">Dismiss</button>
                             </div>
                             <p class="setup-card__subtitle">Complete these steps to get your classroom up and running:</p>
@@ -434,7 +450,7 @@
                     <!-- i335: who is behind, per class period (counts first; names after "Show names") -->
                     <section id="dashboard-behind-card" class="dashboard__section dashboard__row-full">
                         <h3 class="dashboard__section-title" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-sm);">
-                            <span>⏰ Behind</span>
+                            <span>Behind</span>
                             <button id="behind-names-btn" type="button" class="btn btn--secondary" style="font-size: 0.8em; padding: 4px 12px;" onclick="pages.dashboard.toggleBehindNames()">Show names</button>
                         </h3>
                         <div id="dashboard-behind-list">
@@ -443,49 +459,50 @@
                     </section>
 
                     <!-- ROW 1: Active Assignments (full width) -->
-                    <section class="dashboard__section dashboard__row-full">
-                        <h3 class="dashboard__section-title">📊 Active Assignments</h3>
-                        <div id="dashboard-active-assignments">
-                            <p style="color: var(--color-text-tertiary); font-style: italic;">Loading...</p>
-                        </div>
-                    </section>
 
-                    <!-- ROW 2: Attendance Band (full width, compact) -->
-                    <section class="dashboard__section dashboard__row-full">
-                        <div class="attendance-band">
-                            <div class="attendance-band__stat">
-                                <span class="attendance-band__number attendance-band__number--present" id="stats-present">0%</span>
-                                <span class="attendance-band__label">present</span>
-                            </div>
-                            <div class="attendance-band__divider"></div>
-                            <div class="attendance-band__stat">
-                                <span class="attendance-band__number attendance-band__number--absent" id="stats-absent">0</span>
-                                <span class="attendance-band__label">absent</span>
-                            </div>
-                            <div class="attendance-band__divider"></div>
-                            <div id="dashboard-absent-list" class="attendance-band__names">
-                                <span style="color: var(--color-text-tertiary); font-style: italic;">All students present!</span>
-                            </div>
-                        </div>
-                        <div class="progress-bar" style="margin-top: var(--space-sm);">
-                            <div id="stats-progress" class="progress-bar__fill" style="width: 0%"></div>
-                        </div>
-                    </section>
-
-                    <!-- ROW 3: Two-column layout -->
+                    <!-- R2: three columns -->
                     <div class="dashboard__row-split">
                         
-                        <!-- LEFT: Action Items (Tasks + Alerts) -->
+                        <!-- LEFT: Needs you today (s910's ranked list, then tasks) -->
                         <section class="dashboard__section dashboard__action-panel">
-                            <h3 class="dashboard__section-title">Action Items</h3>
+                            <h3 class="dashboard__section-title">Needs you today</h3>
+                            <div id="dashboard-alerts-accordion"></div>
                             <div id="dashboard-tasks-list">
                                 <p style="color: var(--color-text-tertiary); font-style: italic;">All caught up!</p>
                             </div>
-                            <div id="dashboard-alerts-accordion"></div>
+                        </section>
+                        <!-- MIDDLE: Active assignments -->
+                        <section class="dashboard__section dashboard__assignments-col">
+                            <h3 class="dashboard__section-title">Active assignments</h3>
+                            <div id="dashboard-active-assignments">
+                                <p style="color: var(--color-text-tertiary); font-style: italic;">Loading...</p>
+                            </div>
                         </section>
 
                         <!-- RIGHT: Info panels stacked -->
                         <div class="dashboard__info-stack">
+                        <!-- R2: Attendance, stacked in the right column -->
+                        <section class="dashboard__section dashboard__attendance-card">
+                            <div class="attendance-band">
+                                <div class="attendance-band__stat">
+                                    <span class="attendance-band__number attendance-band__number--present" id="stats-present">0%</span>
+                                    <span class="attendance-band__label">present</span>
+                                </div>
+                                <div class="attendance-band__divider"></div>
+                                <div class="attendance-band__stat">
+                                    <span class="attendance-band__number attendance-band__number--absent" id="stats-absent">0</span>
+                                    <span class="attendance-band__label">absent</span>
+                                </div>
+                                <div class="attendance-band__divider"></div>
+                                <div id="dashboard-absent-list" class="attendance-band__names">
+                                    <span style="color: var(--color-text-tertiary); font-style: italic;">All students present!</span>
+                                </div>
+                            </div>
+                            <div class="progress-bar" style="margin-top: var(--space-sm);">
+                                <div id="stats-progress" class="progress-bar__fill" style="width: 0%"></div>
+                            </div>
+                        </section>
+
                             
                             <section class="dashboard__section">
                                 <h3 class="dashboard__section-title">Today's Events</h3>
@@ -497,8 +514,8 @@
                             <section class="dashboard__section">
                                 <h3 class="dashboard__section-title" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-sm);">
                                     <span data-flex-label>Wildcat</span> Roster
-                                    <button id="btn-send-roster-emails" class="btn btn--primary" onclick="pages.dashboard.sendRosterNotifications()" style="font-size: 0.8em; padding: 4px 12px; display: none;">
-                                        Notify Teachers
+                                    <button id="btn-send-roster-emails" class="btn btn--dark" onclick="pages.dashboard.sendRosterNotifications()" style="font-size: 0.8em; padding: 4px 12px; display: none;">
+                                        Notify teachers
                                     </button>
                                 </h3>
                                 <div id="dashboard-wildcat-noshows">
@@ -518,6 +535,8 @@
 
                         </div>
                     </div>
+                    <!-- R2 keepers K1-K4: "For you", drawn only when privacy mode is off (K0) -->
+                    <div id="dashboard-for-you-slot" class="dashboard__row-full"></div>
             </section>
             
             
@@ -845,6 +864,7 @@
                     </div>
 
                     <h2 id="activity-edit-title" style="margin-bottom: var(--space-lg);">Create Assignment</h2>
+                    <p id="fe-guide-version-tag" class="guide-version-tag" style="display: none; margin: calc(-1 * var(--space-base)) 0 var(--space-lg); color: var(--color-text-tertiary); font-size: var(--font-size-body-small);"></p>
 
                     <!-- ===================== SECTION 1: Basic Info (always expanded) ===================== -->
                     <div class="edit-section" id="edit-section-basic">
@@ -1434,10 +1454,12 @@
                     
                     <!-- Pacing selector -->
                     <div class="checkpoint__pacing" id="checkpoint-pacing">
-                        <span class="checkpoint__pacing-label">Team Pacing:</span>
+                        <span class="checkpoint__pacing-label">Team pacing (your call):</span>
                         <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ahead" data-pacing="ahead" onclick="pages.checkpoint.setPacing('ahead')">Ahead</button>
                         <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ontime" data-pacing="on-time" onclick="pages.checkpoint.setPacing('on-time')">On Time</button>
                         <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--behind" data-pacing="behind" onclick="pages.checkpoint.setPacing('behind')">Behind</button>
+                        <!-- i369: the computed result, worked out from the target date when she ticks; never her buttons' value -->
+                        <span id="checkpoint-bydate" class="checkpoint__bydate"></span>
                     </div>
                     
                     <div style="margin-top: var(--space-sm);">
@@ -1633,6 +1655,24 @@
                                 <button class="btn btn--primary btn--sm" onclick="pages.settings.showAddNonInstructionalDay()">+ Add Day</button>
                             </div>
                             <div id="non-instructional-days-list" style="border: 1px solid var(--color-border); border-radius: var(--radius-md); min-height: 100px; margin-bottom: var(--space-md);"></div>
+
+                            <!-- q40 (i448): her grading days, quiet like weekends and no-school days (one synced settings row) -->
+                            <div class="quiet-grading">
+                                <h4>Quiet grading days</h4>
+                                <p class="text-secondary text-sm">On these days, and on weekends and no-school days, the dashboard shows only critical alerts. Everything else waits, folded, under "Held until the next school day". Nothing is dismissed.</p>
+                                <div class="quiet-grading__add">
+                                    <div class="form-group">
+                                        <label class="form-label" for="quiet-grading-start">From</label>
+                                        <input type="date" id="quiet-grading-start" class="form-input">
+                                    </div>
+                                    <div class="form-group">
+                                        <label class="form-label" for="quiet-grading-end">To (blank for one day)</label>
+                                        <input type="date" id="quiet-grading-end" class="form-input">
+                                    </div>
+                                    <button type="button" id="quiet-grading-add-btn" class="btn btn--secondary" onclick="pages.settings.addQuietGradingDays()">Add grading days</button>
+                                </div>
+                                <div id="quiet-grading-days-list" class="quiet-grading__list"></div>
+                            </div>
                             
                             <div style="margin-bottom: var(--space-md);">
                                 <label class="form-label">Active School Year:</label>
@@ -2199,7 +2239,7 @@
                         <div id="skills-class-filters" style="display: flex; gap: var(--space-sm); flex-wrap: wrap;"></div>
                         <button class="btn btn--secondary" onclick="pages.skills.showBulkUpdateModal()">Bulk Update</button>
                     </div>
-                    <div id="skills-matrix" style="overflow-x: auto;"></div>
+                    <div id="skills-matrix" class="skills-matrix"></div>
                 </div>
 
                 <!-- Certifications Tab -->
@@ -3016,6 +3056,21 @@
                 <button class="modal__close" aria-label="Close" onclick="progressbookExport.close()">&times;</button>
             </div>
             <div class="modal__body" id="progressbook-export-body"></div>
+        </div>
+    </div>
+
+    <!-- i428 (s650): the student CSV import, preview first (nothing changes until Import) -->
+    <div id="modal-roster-import" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="roster-import-title">
+        <div class="modal">
+            <div class="modal__header">
+                <h3 id="roster-import-title">Import students from CSV: preview</h3>
+                <button class="modal__close" aria-label="Close" onclick="pages.students.cancelRosterImport()">&times;</button>
+            </div>
+            <div class="modal__body" id="roster-import-body"></div>
+            <div class="modal__footer">
+                <button class="btn btn--secondary" onclick="pages.students.cancelRosterImport()">Cancel</button>
+                <button class="btn btn--primary" id="roster-import-apply" onclick="pages.students.applyRosterImport()">Import</button>
+            </div>
         </div>
     </div>
 

@@ -1,12 +1,72 @@
 // ----------------------------------------
 // DASHBOARD PAGE
 // ----------------------------------------
+
+// s920: privacy mode, for when her screen is on the projector. Counts only: no student names or
+// emails anywhere on the dashboard (team names are fine). Off by default; remembered on this
+// device only (localStorage, never synced). Every dashboard part that shows a name checks isOn()
+// when it draws, and draws a count instead; parts added later (R2's "For you") must not render.
+const privacyMode = {
+    KEY: 'dashboard-privacy-mode',
+
+    isOn: function() {
+        try { return localStorage.getItem(this.KEY) === 'on'; } catch (e) { return false; }
+    },
+
+    set: function(on) {
+        try {
+            if (on) localStorage.setItem(this.KEY, 'on');
+            else localStorage.removeItem(this.KEY);
+        } catch (e) { /* storage unavailable: stays as it was for this visit */ }
+    },
+
+    // "3 students absent" style line, counts only
+    countHtml: function(text) {
+        return `<p class="privacy-count">${escapeHtml(text)}</p>`;
+    },
+
+    plural: function(n, one, many) {
+        return `${n} ${n === 1 ? one : many}`;
+    }
+};
+
 pages.dashboard = {
+    // i419 (b102): "Last automatic backup failed: <date>" from the failure autoBackup stores in this
+    // device's localStorage. The next automatic backup that works removes it (autoBackup.save).
+    renderBackupFailure: function() {
+        const line = document.getElementById('dashboard-backup-failure');
+        if (!line) return;
+        const stored = localStorage.getItem('auto-backup-last-failure') || '';
+        if (!stored) {
+            line.style.display = 'none';
+            line.textContent = '';
+            return;
+        }
+        const space = stored.indexOf(' ');
+        const iso = space > 0 ? stored.slice(0, space) : stored;
+        const reason = space > 0 ? stored.slice(space + 1).trim() : '';
+        const when = new Date(iso);
+        const date = isNaN(when.getTime()) ? 'date unknown'
+            : when.toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        line.textContent = `Last automatic backup failed: ${date}${reason ? ` (${reason})` : ''}. Export a backup by hand (Settings → Data → Export JSON). This line goes away after the next automatic backup works.`;
+        line.style.display = '';
+    },
+
     render: async function() {
+        // s920: the privacy-mode toggle and banner reflect this device's setting on every render
+        this.renderPrivacyState();
         // Update the date displayed on the dashboard
         const dateElement = document.getElementById('dashboard-date');
         const today = new Date();
-        dateElement.textContent = ui.formatDate(today);
+        // R2 header: the day of the week as a small label, the date as h1, the sync line
+        dateElement.textContent = today.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+        const dayElement = document.getElementById('dashboard-day');
+        if (dayElement) dayElement.textContent = today.toLocaleDateString('en-US', { weekday: 'long' });
+        this.renderSyncLine();
+        this.loadNowCard();
+
+        // i419 (b102): a failed automatic backup stays visible here, even if the PIN screen covered its toast
+        this.renderBackupFailure();
 
         // Sprint 13.3: Render quick action buttons
         await this.renderQuickActions();
@@ -36,6 +96,7 @@ pages.dashboard = {
             const enrollmentSeen = new Set();
             const allEnrollments = rawEnrollments.filter(e => {
                 if (e.schoolYear && e.schoolYear !== activeYear) return false;
+                if (enrollmentEnded(e, todayString)) return false;   // i430
                 if (!activeStudentIds.has(e.studentId)) return false;
                 const key = `${e.studentId}-${e.period}`;
                 if (enrollmentSeen.has(key)) return false;
@@ -88,7 +149,9 @@ pages.dashboard = {
             // Display absent students (deduplicated by student ID)
             const absentListContainer = document.getElementById('dashboard-absent-list');
 
-            if (uniqueAbsentStudentIds.size > 0) {
+            if (uniqueAbsentStudentIds.size > 0 && privacyMode.isOn()) {
+                absentListContainer.innerHTML = privacyMode.countHtml(`${privacyMode.plural(uniqueAbsentStudentIds.size, 'student', 'students')} absent`);
+            } else if (uniqueAbsentStudentIds.size > 0) {
                 absentListContainer.innerHTML = '';
 
                 const absentStudentObjects = await db.students
@@ -133,7 +196,7 @@ pages.dashboard = {
     this.loadActiveAssignments();
     this.loadBehindList();
     this.startAutoCheckTimer();
-    alertsEngine.refresh().then(() => this.loadAlerts());
+    alertsEngine.refresh().then(() => { this.loadAlerts(); this.loadForYou(); });
     this.loadTodaysEvents();
     },
 
@@ -186,7 +249,7 @@ renderSetupCard: async function() {
         checklist.innerHTML = '';
         const banner = document.createElement('div');
         banner.className = 'setup-card__done-banner';
-        banner.textContent = '✅ You\'re all set! Your classroom is configured.';
+        banner.textContent = 'You\'re all set! Your classroom is configured.';
         checklist.appendChild(banner);
         dismissBtn.style.display = '';
         card.style.display = '';
@@ -203,7 +266,7 @@ renderSetupCard: async function() {
 
         const icon = document.createElement('span');
         icon.className = 'setup-card__icon';
-        icon.textContent = step.done ? '☑' : '☐';
+        icon.textContent = step.done ? 'Done' : 'To do';
 
         const label = document.createElement('span');
         label.textContent = step.label;
@@ -398,7 +461,7 @@ loadWildcatTasks: async function() {
                     <div style="font-size: 0.8em; color: var(--color-text-tertiary);">Sign-up Notification · ${escapeHtml(state.flexPeriodName)} on ${escapeHtml(record.targetDate)}</div>
                 </label>
                 <span class="badge badge--warning">Email Needed</span>
-                <button onclick="pages.dashboard.cancelWildcatSignup(${record.id})" style="margin-left: var(--space-xs); background: none; border: 1px solid var(--color-error); color: var(--color-error); border-radius: var(--radius-sm); padding: 2px 8px; cursor: pointer; font-size: 0.8em;">✕ Cancel</button>
+                <button onclick="pages.dashboard.cancelWildcatSignup(${record.id})" style="margin-left: var(--space-xs); background: none; border: 1px solid var(--color-error); color: var(--color-error); border-radius: var(--radius-sm); padding: 2px 8px; cursor: pointer; font-size: 0.8em;">Cancel</button>
             `;
             container.appendChild(div);
         });
@@ -445,6 +508,10 @@ loadWildcatTasks: async function() {
         if (section) section.classList.remove('hidden');
         if (!hasPendingTasks) {
             container.innerHTML = `<p style="color: var(--color-text-tertiary); font-style: italic;">No pending ${escapeHtml(state.flexPeriodName)} emails</p>`;
+        } else if (privacyMode.isOn()) {
+            // s920: counts only (the rows carry names); turn privacy mode off to tick them
+            const n = container.children.length;
+            container.innerHTML = privacyMode.countHtml(`${privacyMode.plural(n, 'email', 'emails')} needed`);
         }
 
     } catch (error) {
@@ -534,7 +601,7 @@ loadStationIssues: async function() {
                     <strong>${escapeHtml(team.name)}</strong>
                     <span style="color: var(--color-text-secondary); margin-left: var(--space-sm);">Period ${escapeHtml(checkout.period)}</span>
                 </div>
-                <button class="badge badge--warning" style="cursor: pointer; border: none;" onclick="pages.dashboard.resolveStationIssue(${checkout.id})">✓ Mark Resolved</button>
+                <button class="badge badge--warning" style="cursor: pointer; border: none;" onclick="pages.dashboard.resolveStationIssue(${checkout.id})">Mark Resolved</button>
             `;
             container.appendChild(div);
         }
@@ -612,7 +679,7 @@ manualScheduleOverride: function() {
 wildcatEnrolledIds: async function() {
     const activeYear = await getActiveSchoolYear();
     const rows = await db.enrollments
-        .filter(e => String(e.period) === 'wildcat' && !e.deletedAt && (e.schoolYear === activeYear || !e.schoolYear))
+        .filter(e => String(e.period) === 'wildcat' && !e.deletedAt && (e.schoolYear === activeYear || !e.schoolYear) && !enrollmentEnded(e))   // i430: not ended
         .toArray();
     return new Set(rows.map(e => String(e.studentId)));
 },
@@ -686,12 +753,12 @@ loadWildcatRoster: async function() {
                 borderColor = '#f59e0b'; 
                 bgColor = 'rgba(245, 158, 11, 0.1)';
             } else if (record.status === 'present' || record.status === 'late') {
-                statusText = '✓ Showed Up';
+                statusText = 'Showed up';
                 badgeClass = 'badge--success';
                 borderColor = 'var(--color-success)';
                 bgColor = 'rgba(22, 163, 74, 0.1)';
             } else {
-                statusText = '✗ No-Show';
+                statusText = 'No-show';
                 badgeClass = 'badge--error';
                 borderColor = 'var(--color-error)';
                 bgColor = 'rgba(220, 38, 38, 0.1)';
@@ -718,10 +785,15 @@ loadWildcatRoster: async function() {
             div.style.cssText = `display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid #f59e0b; border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: rgba(245, 158, 11, 0.1);`;
             div.innerHTML = `
                 <strong>${escapeHtml(displayName(student))}</strong>
-                <span class="badge badge--warning">⏳ Expected (Pending)</span>
+                <span class="badge badge--warning">Expected (pending)</span>
             `;
             container.appendChild(div);
         });
+
+        // s920: counts only
+        if (privacyMode.isOn()) {
+            container.innerHTML = privacyMode.countHtml(`${privacyMode.plural(renderedStudentIds.size, 'drop-in', 'drop-ins')} today`);
+        }
         
     } catch (error) {
         console.error('Error loading Wildcat roster:', error);
@@ -840,20 +912,27 @@ sendRosterNotifications: async function() {
         let summary = alreadyCount > 0
             ? `Send Wildcat emails for ${newCount} new student(s)?\n${alreadyCount} student(s) on today's list were already emailed today and get nothing.\n\n`
             : `Send Wildcat roster emails?\n\n`;
-        groups.forEach(g => {
+        // s920: the confirm is a native dialog, so on the projector too: counts only in privacy mode
+        if (privacyMode.isOn()) {
+            summary = `Send Wildcat emails for ${newCount} student(s) to ${groups.length} teacher(s)?`;
+            if (alreadyCount > 0) summary += `\n${alreadyCount} student(s) on today's list were already emailed today and get nothing.`;
+            if (followUps > 0) summary += `\n${followUps} of the teachers get a short follow-up.`;
+        } else groups.forEach(g => {
             summary += `${g.teacherName} (${g.teacherEmail})${g.followUp ? ' — short follow-up, new students only' : ''}:\n`;
             g.students.forEach(s => { summary += `  • ${s.name}\n`; });
             summary += '\n';
         });
-        summary += `${newCount} new student(s). ${groups.length} teacher(s) will get an email`;
-        summary += followUps > 0 ? ` (${followUps} of them a short follow-up).` : '.';
+        if (!privacyMode.isOn()) {
+            summary += `${newCount} new student(s). ${groups.length} teacher(s) will get an email`;
+            summary += followUps > 0 ? ` (${followUps} of them a short follow-up).` : '.';
+        }
 
         if (!confirm(summary)) return;
 
         // Step 5: Send the grouped data to your webhook
         const btn = document.getElementById('btn-send-roster-emails');
         btn.disabled = true;
-        btn.textContent = '⏳ Sending...';
+        btn.textContent = 'Sending...';
 
         const sentIds = [];
         groups.forEach(g => g.students.forEach(s => { sentIds.push(s.id); delete s.id; }));
@@ -883,18 +962,18 @@ sendRosterNotifications: async function() {
             const note = pages.dashboard.rosterResultText(result);
             if (recorded) ui.showToast(note.text, note.ok ? 'success' : 'warning', note.ok ? 5000 : 10000);
             else ui.showToast(note.text + ' But this device could not note who was emailed. Check Sent mail before pressing Notify Teachers again today.', 'warning', 10000);
-            btn.textContent = '✅ Sent!';
+            btn.textContent = 'Sent';
             btn.style.background = 'var(--color-success)';
             setTimeout(() => {
                 btn.disabled = false;
-                btn.textContent = '📧 Notify Teachers';
+                btn.textContent = 'Notify teachers';
                 btn.style.background = '';
             }, 5000);
         }).catch(err => {
             console.error('Roster notification error:', err);
             ui.showToast('Failed to send roster emails: ' + err.message, 'error');
             btn.disabled = false;
-            btn.textContent = '📧 Notify Teachers';
+            btn.textContent = 'Notify teachers';
         });
 
     } catch (err) {
@@ -902,7 +981,7 @@ sendRosterNotifications: async function() {
         ui.showToast('Failed to send roster emails: ' + err.message, 'error');
         const btn = document.getElementById('btn-send-roster-emails');
         btn.disabled = false;
-        btn.textContent = '📧 Notify Teachers';
+        btn.textContent = 'Notify teachers';
     }
 },
 
@@ -1014,7 +1093,7 @@ updateCurrentPeriod: async function() {
         // Get active year enrollments to see where the students are
         const activeYear = await getActiveSchoolYear();
         const allEnrollments = await db.enrollments.toArray();
-        const enrollments = allEnrollments.filter(e => e.schoolYear === activeYear || !e.schoolYear);
+        const enrollments = allEnrollments.filter(e => (e.schoolYear === activeYear || !e.schoolYear) && !enrollmentEnded(e));   // i430
         const enrolledPeriods = new Set(enrollments.map(e => String(e.period)));
 
         // Pick the first possible period that actually has students enrolled
@@ -1042,6 +1121,7 @@ updateCurrentPeriod: async function() {
         indicator.className = 'badge badge--secondary';
         state.currentPeriod = null;
     }
+    this.loadNowCard();
 },
 
 loadActiveSchedule: async function() {
@@ -1097,19 +1177,12 @@ loadActiveSchedule: async function() {
 
 autoDetectSchedule: async function() {
     try {
-        const today = new Date();
-        const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+        const todayString = getTodayString();
 
         const days = await getActiveNonInstructionalDays();
         if (days.length === 0) return 'normal';
-        const match = days.find(day => {
-            if (day.end) {
-                // Multi-day range (breaks, etc.)
-                return todayString >= day.start && todayString <= day.end;
-            } else {
-                return day.start === todayString;
-            }
-        });
+        // s730: the one range check (start-end; an older row's date too)
+        const match = nonInstructionalDayOn(todayString, days);
 
         if (!match) return 'normal';
 
@@ -1153,7 +1226,9 @@ renderQuickActions: async function() {
     enabledActions.forEach(action => {
         const reg = QUICK_ACTION_REGISTRY.find(r => r.id === action.id);
         if (!reg) return;
-        html += `<button class="btn ${reg.btnClass}" onclick="${reg.onclick}" style="${reg.style || ''}">${escapeHtml(reg.label)}</button>`;
+        // R2: the Now card holds the screen's one red button; quick actions are secondary here
+        const cls = reg.btnClass === 'btn--primary' ? 'btn--secondary' : reg.btnClass;
+        html += `<button class="btn ${cls}" onclick="${reg.onclick}">${escapeHtml(reg.label)}</button>`;
     });
 
     if (html === '') {
@@ -1357,7 +1432,7 @@ _renderAssignmentLevel2: function(teamsData, unaffiliatedProgress, totalCps, act
             </div>
 
             <div id="team-expand-${activityId}-${teamId}" style="display: none; padding-left: 22px;">
-                ${td.memberProgress.map(mp => {
+                ${privacyMode.isOn() ? privacyMode.countHtml(privacyMode.plural(td.memberProgress.length, 'student', 'students')) : td.memberProgress.map(mp => {
                     const pct = totalCps > 0 ? Math.round((mp.completed / totalCps) * 100) : 0;
                     return `
                     <div style="display: flex; align-items: center; gap: var(--space-sm); padding: 2px 0;">
@@ -1372,8 +1447,11 @@ _renderAssignmentLevel2: function(teamsData, unaffiliatedProgress, totalCps, act
         </div>`;
     }
 
-    // Render unaffiliated students
-    if (unaffiliatedProgress.length > 0) {
+    // Render unaffiliated students (s920: a count only in privacy mode)
+    if (unaffiliatedProgress.length > 0 && privacyMode.isOn()) {
+        html += `<div style="margin-top: var(--space-xs); padding-top: var(--space-xs); border-top: 1px solid var(--color-border);">
+            ${privacyMode.countHtml(`Individual students: ${unaffiliatedProgress.length}`)}</div>`;
+    } else if (unaffiliatedProgress.length > 0) {
         html += `<div style="margin-top: var(--space-xs); padding-top: var(--space-xs); border-top: 1px solid var(--color-border);">
             <div style="font-size: var(--font-size-body-small); font-weight: 500; color: var(--color-text-secondary); margin-bottom: 4px;">Individual Students</div>`;
 
@@ -1427,15 +1505,16 @@ loadTasks: async function() {
         // Sort: overdue first, then by due date, then by created date
         const now = new Date();
         pendingTasks.sort((a, b) => {
-            const aOverdue = a.dueDate && new Date(a.dueDate) < now ? 0 : 1;
-            const bOverdue = b.dueDate && new Date(b.dueDate) < now ? 0 : 1;
+            // s730: a date-only due date ('YYYY-MM-DD') is overdue once that day ends on her calendar
+            const aOverdue = a.dueDate && dueMoment(a.dueDate) < now ? 0 : 1;
+            const bOverdue = b.dueDate && dueMoment(b.dueDate) < now ? 0 : 1;
             if (aOverdue !== bOverdue) return aOverdue - bOverdue;
             if (!a.dueDate && !b.dueDate) {
                 return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
             }
             if (!a.dueDate) return 1;
             if (!b.dueDate) return -1;
-            return new Date(a.dueDate) - new Date(b.dueDate);
+            return parseDateString(a.dueDate) - parseDateString(b.dueDate);
         });
         
         if (pendingTasks.length === 0) {
@@ -1455,6 +1534,16 @@ loadTasks: async function() {
         
         container.innerHTML = '';
 
+        // s920: counts only (task text can carry names)
+        if (privacyMode.isOn()) {
+            const lines = [];
+            if (manualTasks.length) lines.push(`Tasks: ${manualTasks.length}`);
+            if (absenceFollowUps.length) lines.push(`Absence follow-ups: ${absenceFollowUps.length}`);
+            if (otherAutoTasks.length) lines.push(`Auto-generated: ${otherAutoTasks.length}`);
+            container.innerHTML = lines.map(l => privacyMode.countHtml(l)).join('');
+            return;
+        }
+
         // Render manual tasks directly (always visible)
         if (manualTasks.length > 0) {
             manualTasks.forEach(task => {
@@ -1467,7 +1556,7 @@ loadTasks: async function() {
             const details = document.createElement('details');
             details.className = 'action-accordion';
             details.open = true;
-            details.innerHTML = `<summary>🏠 Absence Follow-Ups <span class="action-accordion__count action-accordion__count--warning">${absenceFollowUps.length}</span></summary>`;
+            details.innerHTML = `<summary>Absence follow-ups <span class="action-accordion__count action-accordion__count--warning">${absenceFollowUps.length}</span></summary>`;
             const content = document.createElement('div');
             absenceFollowUps.forEach(task => {
                 content.appendChild(this.renderTaskRow(task));
@@ -1480,7 +1569,7 @@ loadTasks: async function() {
         if (otherAutoTasks.length > 0) {
             const details = document.createElement('details');
             details.className = 'action-accordion';
-            details.innerHTML = `<summary>⚡ Auto-Generated <span class="action-accordion__count">${otherAutoTasks.length}</span></summary>`;
+            details.innerHTML = `<summary>Auto-generated <span class="action-accordion__count">${otherAutoTasks.length}</span></summary>`;
             const content = document.createElement('div');
             otherAutoTasks.forEach(task => {
                 content.appendChild(this.renderTaskRow(task));
@@ -1577,7 +1666,7 @@ checkAllFormSubmissions: async function(btn) {
 
     for (let i = 0; i < activities.length; i++) {
         const activity = activities[i];
-        btn.textContent = `⏳ Checking ${i + 1} of ${activities.length}...`;
+        btn.textContent = `Checking ${i + 1} of ${activities.length}...`;
 
         try {
             // One import for both Check Submissions buttons (plan row 3-02)
@@ -1658,7 +1747,7 @@ startAutoCheckTimer: function() {
                 const fakeBtn = { 
                     textContent: '', 
                     disabled: false, 
-                    _original: '📋 Check Submissions' 
+                    _original: 'Check Submissions' 
                 };
                 this.checkAllFormSubmissions(fakeBtn).then(() => {
                     ui.showToast('⏰ Scheduled submission check complete!', 'success', 5000);
@@ -1673,86 +1762,349 @@ loadAlerts: async function() {
     if (!container) return;
 
     try {
-        const alerts = await db.alerts.toArray();
+        // s910: alerts and the D16 auto tasks in one list, in her order (alertOrder.compare)
+        const all = alertOrder.sort(alertOrder.collect(await db.alerts.toArray(), await db.tasks.toArray()));
+        // q40 (i448): on a quiet day only the urgent group shows (and counts); the rest is held, folded
+        const { shown: items, held } = quietDays.split(all, await quietDays.isTodayQuiet());
+        this.updateNavBadge(items.length);
 
-        if (alerts.length === 0) {
+        if (items.length === 0 && held.length === 0) {
             container.innerHTML = '';
             return;
         }
 
-        // Build accordion
-        const details = document.createElement('details');
-        details.className = 'action-accordion';
-        details.innerHTML = `<summary>📡 Live Alerts <span class="action-accordion__count${alerts.length > 10 ? ' action-accordion__count--urgent' : ''}">${alerts.length}</span></summary>`;
+        // s920: counts only, by kind (alert titles name students)
+        if (privacyMode.isOn()) {
+            container.innerHTML = this.privacyAlertCounts(items, held.length);
+            return;
+        }
 
-        // Sort alerts by type
-        const typeOrder = ['overdue', 'team', 'checkpoint'];
-        const typeLabels = { checkpoint: '⚠️', team: '🏁', overdue: '🔴' };
-
-        alerts.sort((a, b) => {
-            const ai = typeOrder.indexOf(a.type);
-            const bi = typeOrder.indexOf(b.type);
-            if (ai !== bi) return ai - bi;
-            return (a.title || '').localeCompare(b.title || '');
-        });
+        const board = document.createElement('div');
+        board.className = 'alert-board';
+        board.innerHTML = `<h4 class="alert-board__title">Needs you <span class="action-accordion__count${items.length > 10 ? ' action-accordion__count--urgent' : ''}">${items.length}</span></h4>`;
 
         const content = document.createElement('div');
+        content.className = 'alert-board__list';
+        const top = alertOrder.TOP_COUNT;
+        const groupCounts = {};
+        items.forEach(it => { groupCounts[it.group] = (groupCounts[it.group] || 0) + 1; });
+        const groupLabel = Object.fromEntries(alertOrder.GROUPS.map(g => [g.id, g.label]));
 
-        // Show first 8, collapse the rest
-        const visibleCount = 8;
-        alerts.forEach((alert, i) => {
-            const hasLink = (alert.linkedEntityType === 'student' || alert.linkedEntityType === 'team') && alert.linkedEntityId;
+        let lastGroup = null;
+        let header = null;
+        const makeRow = (it) => {
+            const hasLink = it.source === 'task'
+                ? !!it.linkedEntityType
+                : (it.linkedEntityType === 'student' || it.linkedEntityType === 'team') && it.linkedEntityId;
             const row = document.createElement(hasLink ? 'button' : 'div');
-            row.className = 'alert-row';
-            if (i >= visibleCount) row.style.display = 'none';
-            row.classList.add('alert-board-row');
+            row.className = 'alert-row alert-board-row';
+            row.dataset.kind = it.kind;
+            row.dataset.group = it.group;
 
             if (hasLink) {
                 row.type = 'button';
-                row.setAttribute('aria-label', alert.title);
+                row.setAttribute('aria-label', it.title);
                 row.style.cssText = 'cursor: pointer; background: none; border: none; width: 100%; text-align: left; font: inherit;';
                 row.onclick = () => {
-                    if (alert.linkedEntityType === 'student') {
-                        router.navigate('student-detail', alert.linkedEntityId);
-                    } else if (alert.linkedEntityType === 'team') {
-                        router.navigate('team-detail', alert.linkedEntityId);
+                    if (it.source === 'task') {
+                        this.navigateToTask(it.row.id);
+                    } else if (it.linkedEntityType === 'student') {
+                        router.navigate('student-detail', it.linkedEntityId);
+                    } else if (it.linkedEntityType === 'team') {
+                        router.navigate('team-detail', it.linkedEntityId);
                     }
                 };
             }
 
-            const iconEmoji = typeLabels[alert.type] || '⚠️';
-
             row.innerHTML = `
-                <div class="alert-row__icon">${iconEmoji}</div>
+                <div class="alert-row__kind">${escapeHtml(alertOrder.LABEL[it.kind] || '')}</div>
                 <div class="alert-row__body">
-                    <div class="alert-row__title">${escapeHtml(alert.title)}</div>
-                    <div class="alert-row__detail">${escapeHtml(alert.detail || '')}</div>
+                    <div class="alert-row__title">${escapeHtml(it.title)}</div>
+                    <div class="alert-row__detail">${escapeHtml(it.detail || '')}</div>
                 </div>
             `;
+            return row;
+        };
+        items.forEach((it, i) => {
+            if (it.group !== lastGroup) {
+                lastGroup = it.group;
+                header = document.createElement('div');
+                header.className = `alert-group-header alert-group-header--${it.group}`;
+                header.dataset.group = it.group;
+                header.textContent = `${groupLabel[it.group] || it.group} (${groupCounts[it.group]})`;
+                // A group whose rows are all past the top N starts hidden with them
+                if (i >= top) header.hidden = true;
+                content.appendChild(header);
+            }
 
+            const row = makeRow(it);
+            if (i >= top) row.hidden = true;
             content.appendChild(row);
         });
 
-        if (alerts.length > visibleCount) {
+        if (items.length > top) {
             const showMore = document.createElement('button');
-            showMore.className = 'btn btn--secondary';
-            showMore.style.cssText = 'font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm); margin: var(--space-sm) 0;';
-            showMore.textContent = `Show All ${alerts.length} Alerts`;
+            showMore.type = 'button';
+            showMore.className = 'btn btn--secondary alert-board__more';
+            showMore.textContent = `Show ${items.length - top} more`;
             showMore.onclick = () => {
-                content.querySelectorAll('.alert-board-row').forEach(r => r.style.display = '');
+                content.querySelectorAll('[hidden]').forEach(r => { r.hidden = false; });
                 showMore.remove();
             };
             content.appendChild(showMore);
         }
 
-        details.appendChild(content);
+        board.appendChild(content);
+
+        // q40 (i448): a quiet day's non-urgent rows, in her order, in one closed section she can open
+        if (held.length) {
+            const box = document.createElement('details');
+            box.className = 'alert-board__held';
+            const summary = document.createElement('summary');
+            summary.className = 'alert-board__held-summary';
+            summary.textContent = `Held until the next school day (${held.length})`;
+            box.appendChild(summary);
+            held.forEach(it => box.appendChild(makeRow(it)));
+            board.appendChild(box);
+        }
+
         container.innerHTML = '';
-        container.appendChild(details);
+        container.appendChild(board);
 
     } catch (error) {
         console.error('Error loading alerts:', error);
         container.innerHTML = '';
     }
+},
+
+// s910: the alert count on the sidebar's Dashboard link (a count only, no names). Hidden at 0.
+updateNavBadge: function(count) {
+    const link = document.querySelector('.sidebar__nav a[data-page="dashboard"]');
+    if (!link) return;
+    let badge = link.querySelector('.nav-badge');
+    if (!badge) {
+        badge = document.createElement('b');
+        badge.className = 'nav-badge';
+        badge.id = 'nav-dashboard-badge';
+        link.appendChild(badge);
+    }
+    const n = Number(count) || 0;
+    badge.textContent = n > 99 ? '99+' : String(n);
+    badge.hidden = n === 0;
+    badge.setAttribute('aria-label', `${n} alert${n === 1 ? '' : 's'}`);
+},
+
+// s920: the alert list as counts by kind (alerts name students). items: alertOrder.collect() rows
+privacyAlertCounts: function(items, heldCount) {
+    const counts = {};
+    items.forEach(it => { counts[it.kind] = (counts[it.kind] || 0) + 1; });
+    const lines = Object.keys(alertOrder.RANK).filter(k => counts[k]).map(k => `${alertOrder.LABEL[k]}: ${counts[k]}`);
+    if (heldCount) lines.push(`Held until the next school day: ${heldCount}`);   // q40 (i448)
+    return `<div class="alert-board privacy-alerts"><div class="privacy-alerts__title">Needs you: ${items.length}</div>${lines.map(l => privacyMode.countHtml(l)).join('')}</div>`;
+},
+
+// s920: the toggle and the banner
+renderPrivacyState: function() {
+    const on = privacyMode.isOn();
+    const btn = document.getElementById('privacy-toggle');
+    if (btn) {
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.textContent = on ? 'Privacy mode: ON' : 'Privacy mode: off';
+        btn.classList.toggle('privacy-toggle--on', on);
+    }
+    const banner = document.getElementById('privacy-banner');
+    if (banner) banner.hidden = !on;
+    const page = document.getElementById('page-dashboard');
+    if (page) page.classList.toggle('dashboard--private', on);
+},
+
+togglePrivacy: async function() {
+    privacyMode.set(!privacyMode.isOn());
+    this.renderPrivacyState();
+    if (privacyMode.isOn()) { const slot = document.getElementById('dashboard-for-you-slot'); if (slot) slot.innerHTML = ''; }
+    // Hide the open pop-up's names at once, then draw everything again
+    if (this._behindPopup) this.renderBehindPopup();
+    await this.render();
+},
+
+// ---- R2 header: the sync line (Blueprint 3.5), from the existing last upload / download times ----
+syncLineState: function() {
+    const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+    const fmt = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    if (get('drive-sync-enabled') !== 'true') return { kind: 'off', text: 'Sync is off on this device' };
+    const push = get('last-drive-sync-push');
+    const pull = get('last-drive-sync-received');
+    const last = [push, pull].filter(Boolean).sort().pop();
+    if (get('drive-sync-paused') || get('drive-sync-format-refused')) {
+        return { kind: 'failed', text: last ? `Last synced ${fmt(last)} · tap to retry` : 'Not synced yet · tap to retry' };
+    }
+    if (!last) return { kind: 'never', text: 'Not synced yet' };
+    const other = syncThisDevice() === 'iPad' ? 'PC' : 'iPad';
+    return { kind: 'ok', text: pull && pull === last ? `Synced ${fmt(last)} from ${other}` : `Synced ${fmt(last)}` };
+},
+
+renderSyncLine: function() {
+    const el = document.getElementById('dashboard-sync-line');
+    if (!el) return;
+    const st = this.syncLineState();
+    el.className = `sync-line sync-line--${st.kind}`;
+    el.innerHTML = `${st.kind === 'ok' ? '<span class="sync-line__dot" aria-hidden="true"></span>' : ''}${escapeHtml(st.text)}`;
+    el.disabled = st.kind !== 'failed';
+},
+
+syncLineRetry: async function() {
+    if (this.syncLineState().kind !== 'failed') return;
+    try { await driveSyncNow(); } catch (e) { console.error('Sync retry failed:', e); }
+    this.renderSyncLine();
+},
+
+// ---- R2: the Now card and the day's period ruler ----
+loadNowCard: async function() {
+    const card = document.getElementById('dashboard-now-card');
+    if (!card) return;
+    try {
+        const scheduleSelector = document.getElementById('schedule-selector');
+        const scheduleName = scheduleSelector ? scheduleSelector.value : 'normal';
+        const bell = await db.settings.get('bell-schedules');
+        const times = (bell && bell.value && bell.value[scheduleName]) || {};
+        const now = new Date();
+        const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const current = state.currentPeriod ? String(state.currentPeriod) : null;
+        const flex = state.flexPeriodName || 'Wildcat';
+        const label = p => (p === 'wildcat' ? flex : `P${p}`);
+        const periods = Object.entries(times).filter(([p, t]) => p !== 'activePeriods' && t && t.start && t.end);
+        const ruler = periods.map(([p, t]) => {
+            const st = String(p) === current ? 'now' : (hm > t.end ? 'done' : 'ahead');
+            return `<div class="ruler__seg ruler__seg--${st}" data-period="${escapeHtml(p)}" data-state="${st}"><span class="ruler__bar"></span><span class="ruler__label">${escapeHtml(label(p))}${st === 'now' ? ' · now' : ''}</span></div>`;
+        }).join('');
+
+        let red = 'Between periods';
+        let hero = 'No class right now';
+        let line = '';
+        if (current) {
+            red = current === 'wildcat' ? `Now · ${flex}` : `Now · Period ${current}`;
+            const mapRow = await db.settings.get('period-year-map');
+            const classId = mapRow && mapRow.value ? mapRow.value[current] : null;
+            const cls = classId != null ? await db.classes.get(Number(classId)) : null;
+            hero = cls ? cls.name : (current === 'wildcat' ? flex : `Period ${current}`);
+            if (cls) {
+                const today = getTodayString();
+                const act = excludeDeleted(await db.activities.toArray())
+                    .filter(a => String(a.classId) === String(cls.id) && a.startDate && a.endDate && a.startDate <= today && today <= a.endDate)
+                    .sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)))[0];
+                if (act) {
+                    const pos = getSchoolDayPosition(today, act.startDate, act.endDate, await getActiveNonInstructionalDays());
+                    line = [act.contractCode, act.name, pos ? `Day ${pos.currentDay} of ${pos.totalDays}` : ''].filter(Boolean).join(' · ');
+                }
+            }
+        }
+        card.innerHTML = `
+            <p class="now-card__label">${escapeHtml(red)}</p>
+            <h2 class="now-card__hero">${escapeHtml(hero)}</h2>
+            ${line ? `<p class="now-card__line">${escapeHtml(line)}</p>` : ''}
+            <div class="now-card__actions">
+                <button type="button" class="btn btn--primary" onclick="router.navigate('attendance')">Take attendance</button>
+                <button type="button" class="btn btn--secondary" onclick="state.updateCurrentPage('checkpoint')">Checkpoints</button>
+                <button type="button" class="btn btn--secondary" onclick="modals.showEndClass()">End class</button>
+            </div>
+            ${ruler ? `<div class="ruler now-card__ruler" style="grid-template-columns: repeat(${periods.length}, 1fr);" aria-label="Today's periods">${ruler}</div>` : ''}`;
+    } catch (error) {
+        console.error('Error loading the Now card:', error);
+    }
+},
+
+// ---- R2 keepers K1-K4: "For you" (teacher view only). Never drawn in privacy mode (K0): the
+// section is removed from the DOM, not hidden, so no name in it can reach the projector. ----
+loadForYou: async function() {
+    const slot = document.getElementById('dashboard-for-you-slot');
+    if (!slot) return;
+    if (privacyMode.isOn()) { slot.innerHTML = ''; this._forYou = null; return; }
+    try {
+        const data = await dashKeepers.load();
+        if (privacyMode.isOn()) { slot.innerHTML = ''; return; }   // turned on while loading
+        this._forYou = data;
+        this._forYouSnoozedOpen = !!this._forYouSnoozedOpen;
+        this.renderForYou();
+    } catch (error) {
+        console.error('Error loading For you:', error);
+        slot.innerHTML = '';
+    }
+},
+
+renderForYou: function() {
+    const slot = document.getElementById('dashboard-for-you-slot');
+    const d = this._forYou;
+    if (!slot || !d || privacyMode.isOn()) { if (slot) slot.innerHTML = ''; return; }
+    const esc = escapeHtml;
+    const name = s => esc(s ? displayName(s) : 'Unknown');
+    const link = s => s ? `<button type="button" class="btn btn--ghost for-you__link" onclick="router.navigate('student-detail', ${Number(s.id)})">${name(s)}</button>` : name(s);
+    const count = (n, one, many) => `<p class="for-you__count">${n} ${n === 1 ? one : many}</p>`;
+
+    // K1
+    const k1 = `<div class="for-you__card" data-keeper="k1"><h4 class="for-you__title">Absent 2+ of last ${dashKeepers.ABSENCE_WINDOW} days</h4>
+        ${count(d.absences.length, 'student', 'students')}
+        ${d.absences.map(a => `<div class="for-you__row">${link(a.student)}<span class="for-you__status">${a.count} of ${a.of}</span></div>`).join('')}</div>`;
+
+    // K2
+    const canSnooze = d.missingUid === 0;
+    const k2rows = d.top.filter(p => p.top.length).map(p => `<div class="for-you__period" data-period="${esc(p.period)}"><div class="for-you__sub">Period ${esc(p.period)}</div>
+        ${p.top.map(r => {
+            const s = d.live.get(r.studentId);
+            return `<div class="for-you__row" data-student="${esc(r.studentId)}">${link(s)}<span class="for-you__status">${esc(alertOrder.LABEL[r.item.kind] || '')}</span>
+                ${canSnooze ? `<button type="button" class="btn btn--secondary for-you__btn" onclick="pages.dashboard.forYouCheckIn('${esc(r.studentId)}')">Checked in</button>` : ''}</div>`;
+        }).join('')}</div>`).join('');
+    const snoozedList = this._forYouSnoozedOpen ? d.snoozedStudents.map(s => `<div class="for-you__row" data-snoozed="${Number(s.id)}">${name(s)}<button type="button" class="btn btn--ghost for-you__btn" onclick="pages.dashboard.forYouUndo('${Number(s.id)}')">Undo</button></div>`).join('') : '';
+    const k2 = `<div class="for-you__card" data-keeper="k2"><h4 class="for-you__title">Top ${dashKeepers.TOP_PER_PERIOD} per period</h4>
+        ${canSnooze ? '' : `<p class="for-you__count">Checked in is off: ${d.missingUid} student${d.missingUid === 1 ? ' has' : 's have'} no uid yet.</p>`}
+        ${k2rows || '<p class="for-you__count">Nobody needs a check-in.</p>'}
+        ${d.snoozedStudents.length ? `<button type="button" class="btn btn--ghost for-you__btn" id="for-you-snoozed-btn" onclick="pages.dashboard.forYouToggleSnoozed()">Snoozed (${d.snoozedStudents.length})</button>${snoozedList}` : ''}</div>`;
+
+    // K3
+    const k3 = `<div class="for-you__card" data-keeper="k3"><h4 class="for-you__title">Skill drops</h4>
+        ${count(d.regressions.length, 'flag', 'flags')}
+        ${d.regressions.map(r => `<div class="for-you__row">${link(r.student)}<span>${esc(r.skill.name || '')}: <strong>${esc(r.label)}</strong> (${r.before.toFixed(1)} to ${r.after.toFixed(1)})</span></div>`).join('')}</div>`;
+
+    // K4
+    const opts = [5, 10, 15, 20].concat([d.days]).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b);
+    const k4 = `<div class="for-you__card" data-keeper="k4"><h4 class="for-you__title">Mirror</h4>
+        <label class="for-you__sub" for="for-you-mirror-days">Students I haven't rated or noted in
+            <select id="for-you-mirror-days" class="form-select for-you__select" onchange="pages.dashboard.forYouSetDays(this.value)">${opts.map(v => `<option value="${v}"${v === d.days ? ' selected' : ''}>${v}</option>`).join('')}</select> school days</label>
+        <div data-mirror="students">${count(d.mirrorStudents.length, 'student', 'students')}
+        ${d.mirrorStudents.map(m => `<div class="for-you__row">${link(m.student)}<span class="for-you__status">${m.last ? 'last ' + esc(m.last) : 'never'}</span></div>`).join('')}</div>
+        <div class="for-you__sub">Skills I've never rated this semester</div>
+        <div data-mirror="skills">${count(d.mirrorSkills.length, 'skill', 'skills')}
+        ${d.mirrorSkills.map(k => `<div class="for-you__row"><span>${esc(k.category || 'Other')}: ${esc(k.name || '')}</span></div>`).join('')}</div></div>`;
+
+    slot.innerHTML = `<section id="dashboard-for-you" class="dashboard__section for-you"><h3 class="dashboard__section-title for-you__label">For you</h3><div class="for-you__grid">${k1}${k2}${k3}${k4}</div></section>`;
+},
+
+forYouCheckIn: async function(studentId) {
+    const d = this._forYou;
+    if (!d) return;
+    const s = d.live.get(String(studentId));
+    try {
+        await dashKeepers.checkIn(s, d.today, d.niDays);
+    } catch (e) {
+        ui.showToast('Could not check in: ' + e.message, 'error');
+    }
+    await this.loadForYou();
+},
+
+forYouUndo: async function(studentId) {
+    const d = this._forYou;
+    if (!d) return;
+    await dashKeepers.undoCheckIn(d.live.get(String(studentId)));
+    await this.loadForYou();
+},
+
+forYouToggleSnoozed: function() {
+    this._forYouSnoozedOpen = !this._forYouSnoozedOpen;
+    this.renderForYou();
+},
+
+forYouSetDays: async function(value) {
+    await dashKeepers.setMirrorDays(value);
+    await this.loadForYou();
 },
 
 // ---- i335: who is behind, per class period (reads only; adds no alerts) ----
@@ -1777,8 +2129,9 @@ renderBehindList: function() {
     if (!container || !this._behind) return;
     const { today, periods } = this._behind;
     const anyBehind = periods.some(p => p.missing.length || p.teams.length);
+    if (privacyMode.isOn()) this._behindNames = false;   // s920: never names in privacy mode
     if (btn) {
-        btn.style.display = anyBehind ? '' : 'none';
+        btn.style.display = (anyBehind && !privacyMode.isOn()) ? '' : 'none';
         btn.textContent = this._behindNames ? 'Hide names' : 'Show names';
     }
     if (!periods.length) {
@@ -1793,6 +2146,7 @@ renderBehindList: function() {
 },
 
 toggleBehindNames: function() {
+    if (privacyMode.isOn()) return;
     this._behindNames = !this._behindNames;
     this.renderBehindList();
 },
@@ -1810,6 +2164,7 @@ maybeShowBehindPopup: async function(period) {
     try {
         const data = await behindList.load(today);
         if (!behindList.isSchoolDay(today, data.niDays)) return;
+        if (quietDays.isGradingDay(today, await quietDays.load())) return;   // q40 (i448): not on her grading days
         behindList.markPopupShown(today, period);
         const entry = data.periods.find(p => p.period === String(period));
         if (!entry || (!entry.missing.length && !entry.teams.length)) return;
@@ -1828,13 +2183,14 @@ renderBehindPopup: function() {
     const body = document.getElementById('behind-popup-body');
     if (!pop || !body) return;
     document.getElementById('behind-popup-title').textContent = `Period ${pop.entry.period}: who is behind`;
+    if (privacyMode.isOn()) pop.names = false;   // s920
     body.innerHTML = behindList.periodHtml(pop.entry, pop.today, pop.names);
     const btn = document.getElementById('behind-popup-names-btn');
-    if (btn) btn.style.display = pop.names ? 'none' : '';
+    if (btn) btn.style.display = (pop.names || privacyMode.isOn()) ? 'none' : '';
 },
 
 showBehindPopupNames: function() {
-    if (!this._behindPopup) return;
+    if (!this._behindPopup || privacyMode.isOn()) return;
     this._behindPopup.names = true;
     this.renderBehindPopup();
 },
@@ -1882,7 +2238,7 @@ loadTodaysEvents: async function() {
             div.onclick = () => modals.showEditEvent(event.id);
             div.innerHTML = `
                 <div style="font-weight: 600;">${escapeHtml(event.title)}</div>
-                ${escapeHtml(event.description) ? `<div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs);">${escapeHtml(event.description)}</div>` : ''}
+                ${escapeHtml(event.description) && !privacyMode.isOn() ? `<div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs);">${escapeHtml(event.description)}</div>` : ''}
             `;
             container.appendChild(div);
         });

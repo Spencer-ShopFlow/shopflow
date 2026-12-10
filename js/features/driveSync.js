@@ -155,14 +155,42 @@ const autoBackup = {
 
             console.log(`✅ Auto-backup saved: ${label}`);
             localStorage.removeItem('auto-backup-last-failure');
+            this.refreshFailureLine();   // i419: the next success clears the dashboard line
             return true;
         } catch (err) {
             console.error('Auto-backup failed:', err);
             // 3-18: say so, instead of failing silently
-            const msg = err && err.message ? err.message : String(err);
-            localStorage.setItem('auto-backup-last-failure', `${new Date().toISOString()} ${msg}`.slice(0, 300));
+            const msg = this.recordFailure(err);
             if (typeof ui !== 'undefined') ui.showToast(`⚠️ The ${slot === 'noon' ? '12:00' : '4:00'} Auto-Backup failed: ${msg}. Export a backup by hand today (Settings → Data → Export JSON).`, 'warning', 10000);
             return false;
+        }
+    },
+
+    // i419 (b102): the failure is kept in this device's localStorage and shown on the dashboard,
+    // because at start-up the PIN screen can cover the toast. Returns the message.
+    recordFailure(err) {
+        const msg = err && err.message ? err.message : String(err);
+        try { localStorage.setItem('auto-backup-last-failure', `${new Date().toISOString()} ${msg}`.slice(0, 300)); } catch (e) { /* storage full: the toast still shows */ }
+        this.refreshFailureLine();
+        return msg;
+    },
+
+    // i419 (b102): "Last automatic backup failed: <date>" on the dashboard, from the stored failure.
+    refreshFailureLine() {
+        try {
+            if (typeof pages !== 'undefined' && pages.dashboard && pages.dashboard.renderBackupFailure) pages.dashboard.renderBackupFailure();
+        } catch (e) { console.error('Backup failure line:', e); }
+    },
+
+    // i419 (b101): the backup check for start-up and the one-minute timer. It never throws, so
+    // nothing after it is skipped; an error before save() (reading the stored snapshots) is
+    // stored and shown like a failed save.
+    async checkSafely() {
+        try {
+            await this.runIfDue();
+        } catch (err) {
+            console.error('Auto-backup check failed:', err);
+            this.recordFailure(err);
         }
     },
 

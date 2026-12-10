@@ -202,3 +202,66 @@
         background-color: unset;
     }
 }
+
+/* ========================================== */
+/* R2: SIDEBAR (Workshop Blueprint 3.5)       */
+/* ========================================== */
+.sidebar {
+    background-color: var(--bp-ink);
+    border-right: none;
+}
+.sidebar__brand { padding: 0 var(--space-lg) var(--space-lg); }
+.sidebar__wordmark {
+    display: block;
+    font-family: var(--font-family-display);
+    font-weight: 700;
+    font-size: 28px;
+    line-height: 1;
+    color: var(--bp-sidebar-text);
+}
+.sidebar__subline {
+    display: block;
+    margin-top: 6px;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--bp-sidebar-muted);
+}
+.sidebar__nav-item a {
+    min-height: 44px;
+    padding: 0 var(--space-md);
+    margin: 0 var(--space-sm);
+    border-radius: 3px;
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--bp-sidebar-text);
+}
+.sidebar__nav-item a:hover {
+    background-color: rgba(232, 227, 216, 0.12);
+    color: var(--bp-sidebar-text);
+}
+.sidebar__nav-item--active a {
+    background-color: var(--bp-paper);
+    color: var(--bp-ink);
+    font-weight: 600;
+}
+.sidebar__nav-item--active a:hover {
+    background-color: var(--bp-paper);
+    color: var(--bp-ink);
+}
+@media (min-width: 1024px) {
+    body .app-container { grid-template-columns: 200px 1fr; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+    .sidebar__subline { display: none; }
+    .sidebar__wordmark { font-size: 16px; text-align: center; }
+    .sidebar__brand { padding: 0 var(--space-xs) var(--space-md); }
+}
+
+/* R2: search (3.5) */
+#global-search {
+    min-height: 44px;
+    border: 1px solid var(--bp-rule-strong);
+    background-color: var(--bp-card-tint);
+    border-radius: 3px;
+}

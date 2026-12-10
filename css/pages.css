@@ -648,6 +648,37 @@
     color: white;
 }
 
+/* i369: checkpoint timing "By date" (teacher-only). Word and icon carry the meaning; colour only adds to it */
+.checkpoint__bydate {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    flex-wrap: wrap;
+    font-size: var(--font-size-body-small);
+    color: var(--color-text-secondary);
+}
+
+.by-date-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border: 1px solid currentColor;
+    border-radius: var(--radius-sm);
+    font-size: var(--font-size-body-small);
+    font-weight: 600;
+    white-space: nowrap;
+    background: var(--color-background);
+}
+.by-date-badge--ahead { color: var(--color-success); }
+.by-date-badge--ontime { color: var(--color-info); }      /* R1 maps it to --bp-blue */
+.by-date-badge--behind { color: var(--color-warning); }   /* R1 maps it to --bp-caution */
+.by-date-badge--none { color: var(--color-text-tertiary); }
+
+.by-date-line {
+    font-size: var(--font-size-body-small);
+    color: var(--color-text-secondary);
+    margin-top: var(--space-xs);
+}
+
 /* Enhanced student item — needs to wrap content vertically now */
 .checkpoint__student-wrapper {
     border: 1px solid var(--color-border);
@@ -1191,3 +1222,223 @@
     /* i410: a skill's row and its Now / Next lines stay on one page */
     .progress-report__block { break-inside: avoid; page-break-inside: avoid; }
 }
+
+/* R1 fix 2 (i357): a <select> does not inherit the page font; the condensed face fits "Developing" in the matrix's 85 px box */
+#skills-matrix select { font-family: var(--font-family-display); }
+
+/* i414 (b097, B20): the Skills grid scrolls both ways in its own box, sized to the window by
+   pages.skills.fitMatrixBox (--skills-matrix-max-h); the skill-name row (top), the student-name
+   column (left) and the corner (both) stay pinned on opaque card backgrounds. "separate" borders,
+   because collapsed borders stay behind when a sticky cell moves. Safari 13+ needs no prefix. */
+.skills-matrix {
+    overflow: auto;
+    max-height: calc(100vh - 300px);
+    max-height: var(--skills-matrix-max-h, calc(100dvh - 300px));
+    overscroll-behavior: contain;
+}
+.skills-matrix__table { border-collapse: separate; border-spacing: 0; }
+.skills-matrix__table thead th { position: sticky; top: 0; z-index: 2; background: var(--color-background); }
+.skills-matrix__table td.skills-matrix__name { position: sticky; left: 0; z-index: 1; background: var(--color-background); }
+.skills-matrix__table thead th.skills-matrix__corner { left: 0; z-index: 3; }
+#skills-matrix select { min-height: var(--touch-target-min); }
+
+/* R2 keepers K1-K4: "For you" (teacher view only; never drawn in privacy mode) */
+.for-you__label { font-family: var(--font-family-display); text-transform: uppercase; letter-spacing: 0.04em; }
+.for-you__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--space-md); }
+.for-you__card { border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm) var(--space-md); }
+.for-you__title { margin: 0 0 var(--space-xs); font-size: var(--font-size-body); font-weight: 700; }
+.for-you__sub { display: block; margin: var(--space-sm) 0 var(--space-xs); font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); }
+.for-you__count { margin: 0 0 var(--space-xs); font-size: var(--font-size-body-small); color: var(--color-text-secondary); }
+.for-you__row { display: flex; align-items: center; gap: var(--space-sm); min-height: 44px; border-bottom: 1px solid var(--color-border); }
+.for-you__row:last-child { border-bottom: none; }
+.for-you__status { margin-left: auto; font-size: var(--font-size-body-small); font-weight: 600; }
+.for-you__btn, .for-you__link, .for-you__select { min-height: 44px; }
+.for-you__link { padding-left: 0; text-align: left; }
+
+/* ========================================== */
+/* R2: DASHBOARD SHELL (Workshop Blueprint 3.6) */
+/* ========================================== */
+.dash-head__day {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--bp-muted);
+}
+.dash-head__date {
+    margin: 2px 0 4px;
+    font-family: var(--font-family-display);
+    font-size: 38px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--bp-ink);
+}
+.sync-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0;
+    background: none;
+    border: none;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--bp-muted);
+}
+.sync-line:disabled { cursor: default; opacity: 1; }
+.sync-line--ok, .sync-line--failed { padding: 0 10px; border-radius: 3px; }
+.sync-line--ok { color: var(--bp-good); background: var(--bp-good-tint); }      /* good on good-tint: 5.5 (3.2) */
+.sync-line--failed { color: var(--bp-caution); background: var(--bp-caution-tint); cursor: pointer; text-decoration: underline; }   /* caution on caution-tint: 5.2 */
+.sync-line__dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bp-good-dot); }
+
+.now-card { border: 1px solid var(--bp-rule); border-radius: 4px; background: var(--bp-card); }
+.now-card__label {
+    margin: 0;
+    font-family: var(--font-family-display);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--bp-red);
+}
+.now-card__hero {
+    margin: 4px 0;
+    font-family: var(--font-family-display);
+    font-size: 34px;
+    font-weight: 700;
+    line-height: 1.05;
+    color: var(--bp-ink);
+}
+.now-card__line { margin: 0 0 var(--space-sm); font-size: 15px; color: var(--bp-muted); }
+.now-card__actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin: var(--space-sm) 0; }
+.now-card__actions .btn { min-height: 44px; }
+.ruler { display: grid; gap: 4px; margin-top: var(--space-sm); }
+.ruler__seg { display: flex; flex-direction: column; gap: 4px; }
+.ruler__bar { display: block; height: 6px; border-radius: 0; }
+.ruler__seg--done .ruler__bar { background: var(--bp-ink); }
+.ruler__seg--now .ruler__bar { background: var(--bp-red); }
+.ruler__seg--ahead .ruler__bar { background: var(--bp-card); outline: 1px solid var(--bp-rule-strong); outline-offset: -1px; }
+.ruler__label { font-size: 12px; font-weight: 700; color: var(--bp-muted); }
+.ruler__seg--now .ruler__label { color: var(--bp-red); }
+
+/* Three columns: Needs you today, Active assignments, Attendance / Wildcat / Events */
+@media (min-width: 1024px) {
+    .dashboard .dashboard__row-split { grid-template-columns: 1fr 1fr 1fr; }
+}
+
+/* q40 (i448): quiet days: the held section on the dashboard and her grading days in Settings */
+.alert-board__held { margin-top: var(--space-sm); border-top: 1px solid var(--color-border); }
+.alert-board__held-summary {
+    min-height: var(--touch-target-min);
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+}
+.quiet-grading { margin-bottom: var(--space-md); }
+.quiet-grading__add { display: flex; flex-wrap: wrap; gap: var(--space-sm); align-items: flex-end; margin: var(--space-sm) 0; }
+.quiet-grading__add .form-group { margin-bottom: 0; }
+.quiet-grading__add .form-input, .quiet-grading__add .btn, .quiet-grading__row .btn { min-height: var(--touch-target-min); }
+.quiet-grading__row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-sm); padding: var(--space-xs) 0; border-bottom: 1px solid var(--color-border); }
+
+/* ============================================
+   PRINT SHEETS (q44, i455): shared rules for every paper the app prints from a full-screen sheet
+   inside #app with window.print(): the step packet now; the sub packet (q07) and the weekly paper kit
+   later. A paper uses: .print-screen (the full-screen layer, appended to #app so the PIN lock hides it),
+   .print-toolbar / .print-toolbar__row (its buttons, never printed), .print-sheet (the white page),
+   .print-head (the paper's header), .print-page (a section that starts a new printed page, after the
+   first), .print-avoid-break (a block never split across pages), .print-mark (a black-and-white label
+   box, in place of a coloured badge) and .print-box (an empty tick box). While a sheet is open, body has
+   .print-sheet-open: on paper only the sheet shows. Margins: the same 14 mm as the progress report.
+   ============================================ */
+.print-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 1500;
+    overflow-y: auto;
+    background: var(--color-background-secondary);
+    padding: var(--space-base, 16px);
+}
+.print-toolbar {
+    max-width: 800px;
+    margin: 0 auto var(--space-base, 16px);
+    background: var(--color-background);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    padding: var(--space-sm, 8px) var(--space-base, 16px);
+}
+.print-toolbar__row { display: flex; gap: var(--space-sm, 8px); align-items: center; flex-wrap: wrap; margin-bottom: var(--space-sm, 8px); }
+.print-sheet {
+    max-width: 800px;
+    margin: 0 auto;
+    background: #fff;
+    color: #111;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    padding: 24px 32px;
+    font-size: 13px;
+    line-height: 1.4;
+}
+.print-head { border-bottom: 2px solid #111; padding-bottom: 6px; margin-bottom: 12px; }
+.print-page + .print-page { margin-top: 24px; border-top: 1px dashed #999; padding-top: 16px; }
+.print-mark {
+    display: inline-block;
+    border: 1.5px solid #111;
+    border-radius: 3px;
+    padding: 0 5px;
+    color: #111;
+    background: #fff;
+    font-weight: 700;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    line-height: 1.5;
+    white-space: nowrap;
+}
+.print-box {
+    display: inline-block;
+    width: 0.95em;
+    height: 0.95em;
+    border: 1.5px solid #111;
+    border-radius: 2px;
+    vertical-align: -0.15em;
+    margin-right: 0.35em;
+    background: #fff;
+}
+
+@media print {
+    @page { margin: 14mm; }
+    body.print-sheet-open { background: #fff; }
+    body.print-sheet-open > :not(#app) { display: none !important; }
+    /* no !important on display: the PIN lock's inline display:none on #app still wins */
+    body.print-sheet-open #app { display: block; height: auto; overflow: visible; }
+    body.print-sheet-open #app > :not(.print-screen) { display: none !important; }
+    body.print-sheet-open .print-screen { position: static; overflow: visible; padding: 0; background: #fff; }
+    body.print-sheet-open .print-toolbar { display: none !important; }
+    body.print-sheet-open .print-sheet { max-width: none; border: none; border-radius: 0; padding: 0; }
+    .print-page + .print-page { break-before: page; page-break-before: always; margin-top: 0; border-top: none; padding-top: 0; }
+    .print-avoid-break { break-inside: avoid; page-break-inside: avoid; }
+    .print-mark, .print-box { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
+/* The step packet (q44, i455) on the shared print sheet */
+.step-packet__name { margin: 0; font-size: 22px; color: #111; }
+.step-packet__meta { color: #444; font-size: 13px; }
+.step-packet__day-head { font-size: 17px; margin: 4px 0 8px; color: #111; border-bottom: 1px solid #666; padding-bottom: 3px; }
+.step-packet__day-summary { font-weight: 400; }
+.step-packet__day-summary::before { content: "— "; }
+.step-packet__step { padding: 6px 0 8px; border-bottom: 1px solid #ccc; }
+.step-packet__step-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.step-packet__num { font-weight: 700; white-space: nowrap; }
+.step-packet__title { font-weight: 600; font-size: 14px; flex: 1; }
+.step-packet__time { font-weight: 400; }
+.step-packet__body { margin: 4px 0 0; }
+.step-packet__p { margin: 2px 0; }
+.step-packet__body ul, .step-packet__body ol { margin: 2px 0 2px 1.4em; padding: 0; }
+.step-packet__body ul.step-packet__ticks { list-style: none; margin-left: 0.4em; }
+.step-packet__ticks li { margin: 3px 0; }
+.step-packet__online { font-style: italic; }
+.step-packet__roles { list-style: none; margin: 4px 0 0; padding: 4px 8px; border-left: 3px solid #111; }
+.step-packet__roles li { margin: 1px 0; }

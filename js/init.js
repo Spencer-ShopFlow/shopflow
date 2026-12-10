@@ -131,6 +131,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // 1-16 (s390): nothing but the PIN screen shows until pinLock starts (index.html, html.pin-pending).
     // The PIN screen starts even if a step before it fails, so the app never stays blank.
+    // i419 (b101): a step that fails here used to skip the automatic backup check too, with no
+    // message, and the one-minute backup timer below was never started. The error is now held
+    // while the PIN screen starts and the backup check runs, then thrown as before.
+    let startupError = null;
     try {
         // Load configurable flex period name
         const flexSetting = await db.settings.get('flex-period-name');
@@ -145,10 +149,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         await initializePeriodYearMap();
         await migrateLastExportTimestamp();
         await requestStoragePersistence();
-        await autoBackup.runIfDue();
-    } finally {
-        await pinLock.init();
+    } catch (err) {
+        console.error('Start-up step failed:', err);
+        startupError = err;
     }
+    try {
+        await pinLock.init();
+    } catch (err) {
+        console.error('PIN lock failed to start:', err);
+        if (!startupError) startupError = err;
+    }
+    // i419 (b101, b102): the backup check runs after the PIN screen is up, whatever failed above.
+    // checkSafely never throws. A failure is stored and shown on the dashboard, because the PIN
+    // screen can cover the toast.
+    await autoBackup.checkSafely();
     // i412: the noon and 4 PM auto-backups also run while the app stays open. Until now
     // runIfDue ran only when the page loaded, so a page opened before noon and left open
     // all day made none. Each slot is checked at most once a day here, because runIfDue
@@ -163,21 +177,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (autoBackupChecked[key]) return;
         autoBackupBusy = true;
         try {
-            await autoBackup.runIfDue();
-        } catch (err) {
-            console.error('Auto-backup check failed:', err);
+            await autoBackup.checkSafely();
         } finally {
             autoBackupChecked[key] = true;
             autoBackupBusy = false;
         }
     }, 60 * 1000);
+    if (startupError) throw startupError;   // i419: the rest of start-up stops where it did before
     await exportReminder.check();
     driveSyncPull.checkOnLoad();
     router.navigate('dashboard');
 
     getActiveSchoolYear().then(year => {
         const el = document.getElementById('header-school-year');
-        if (el) el.textContent = `📅 ${year}`;
+        if (el) el.textContent = `School year ${year}`;
     });
 });
 

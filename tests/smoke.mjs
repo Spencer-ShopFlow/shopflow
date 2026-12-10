@@ -8803,6 +8803,353 @@ const tests = [
             for (const X of [A, B, C]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
             await A.context.close(); await B.context.close(); await C.context.close();
         }
+    },
+    // ---- i460 (q08, B49): team builder. Teacher-only; fake data only ----
+    {
+        name: 'i460 team builder: suggest() on 12 fake students, size 4: no pair from the last 3 assignments repeats, team level means within 0.5 of the mean, 3 frequent absentees on 3 teams, the same input gives the same teams',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            const r = await page.evaluate(() => {
+                const ids = Array.from({ length: 12 }, (_, i) => 101 + i);
+                // A fake "last 3 assignments" history: teams of 3, then two rounds of pairs
+                const hist = [[[101, 102, 103], [104, 105, 106], [107, 108, 109], [110, 111, 112]],
+                    [[101, 104], [102, 107], [103, 110], [105, 108], [106, 111], [109, 112]],
+                    [[101, 107], [102, 110], [103, 104], [105, 111], [106, 109], [108, 112]]];
+                const recentPairs = [];
+                for (const a of hist) for (const t of a) for (let i = 0; i < t.length; i++) for (let j = i + 1; j < t.length; j++) recentPairs.push([t[i], t[j]]);
+                const levels = {};
+                [4, 4, 4, 3, 3, 3, 2, 2, 2, 1, 1, 1].forEach((v, i) => { levels[101 + i] = v; });
+                const absentees = [101, 106, 111];
+                const input = { studentIds: ids, levels, absentees, recentPairs };
+                const one = teamBuilder.suggest(input, { size: 4, seed: 1 });
+                const two = teamBuilder.suggest({ ...input, studentIds: ids.slice().reverse() }, { size: 4, seed: 1 });
+                const three = teamBuilder.suggest(input, { size: 4, seed: 1 });
+                const pairSet = new Set(recentPairs.map(([a, b]) => a + '|' + b));
+                let repeats = 0;
+                for (const t of one.teams) for (let i = 0; i < t.length; i++) for (let j = i + 1; j < t.length; j++) {
+                    const [a, b] = [t[i], t[j]].sort((x, y) => x - y);
+                    if (pairSet.has(a + '|' + b)) repeats++;
+                }
+                const mean = 2.5;
+                return {
+                    sizes: one.teams.map(t => t.length),
+                    everyone: one.teams.flat().sort((a, b) => a - b).join(',') === ids.join(','),
+                    repeats, listed: one.repeats.length, summary: one.summary,
+                    means: one.teams.map(t => t.reduce((s, id) => s + levels[id], 0) / t.length),
+                    meanOk: one.teams.every(t => Math.abs(t.reduce((s, id) => s + levels[id], 0) / t.length - mean) <= 0.5),
+                    absTeams: absentees.map(id => one.teams.findIndex(t => t.includes(id))),
+                    same: JSON.stringify(one.teams) === JSON.stringify(two.teams) && JSON.stringify(one.teams) === JSON.stringify(three.teams),
+                    words: one.perTeam.map(c => teamBuilder.teamCheckWords(c).join(' · '))
+                };
+            });
+            assert(JSON.stringify(r.sizes) === '[4,4,4]' && r.everyone, 'not 3 teams of 4 with every student once: ' + JSON.stringify(r));
+            assert(r.repeats === 0 && r.listed === 0 && r.summary === 'No pair repeats from the last 3 assignments', 'a pair from the last 3 assignments repeats: ' + JSON.stringify(r));
+            assert(r.meanOk, 'a team level mean is more than 0.5 from the period mean: ' + JSON.stringify(r));
+            assert(new Set(r.absTeams).size === 3 && !r.absTeams.includes(-1), 'the 3 frequent absentees are not on 3 different teams: ' + JSON.stringify(r));
+            assert(r.same, 'the same input gave different teams: ' + JSON.stringify(r));
+            assert(r.words.every(w => w === 'No repeated pairs · Absences spread · Levels mixed'), 'the checks in words are wrong: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i460 team builder: an impossible case uses the fewest repeats and lists them by student id (5 students, size 4, everyone paired before; 6 students, size 3)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            const r = await page.evaluate(() => {
+                const five = [5, 3, 1, 4, 2];
+                const all = [];
+                for (let i = 1; i <= 5; i++) for (let j = i + 1; j <= 5; j++) all.push([j, i]);
+                const a = teamBuilder.suggest({ studentIds: five, levels: {}, absentees: [], recentPairs: all }, { size: 4, seed: 1 });
+                // 6 students in 2 teams of 3: the fewest possible repeats, by trying every split
+                const six = [1, 2, 3, 4, 5, 6];
+                const pairs = [[1, 2], [1, 3], [1, 4], [2, 3], [2, 5], [3, 6], [4, 5], [4, 6], [5, 6]];
+                const set = new Set(pairs.map(([x, y]) => x + '|' + y));
+                const count = t => { let n = 0; for (let i = 0; i < t.length; i++) for (let j = i + 1; j < t.length; j++) if (set.has(Math.min(t[i], t[j]) + '|' + Math.max(t[i], t[j]))) n++; return n; };
+                let min = Infinity;
+                for (let x = 1; x < 6; x++) for (let y = x + 1; y < 6; y++) {
+                    const t1 = [six[0], six[x], six[y]], t2 = six.filter(id => !t1.includes(id));
+                    min = Math.min(min, count(t1) + count(t2));
+                }
+                const b = teamBuilder.suggest({ studentIds: six, levels: {}, absentees: [], recentPairs: pairs }, { size: 3, seed: 1 });
+                return { aTeams: a.teams, aRepeats: a.repeats, aSummary: a.summary, min, bRepeats: b.repeats, bSummary: b.summary,
+                    bCount: b.teams.reduce((s, t) => s + count(t), 0) };
+            });
+            assert(JSON.stringify(r.aTeams) === '[[1,2,3,4,5]]', 'five students at size 4 are not one team of 5: ' + JSON.stringify(r));
+            assert(JSON.stringify(r.aRepeats) === '[[1,2],[1,3],[1,4],[1,5],[2,3],[2,4],[2,5],[3,4],[3,5],[4,5]]', 'the repeats are not listed by student id: ' + JSON.stringify(r));
+            assert(r.aSummary === '10 pairs repeat from recent assignments', 'wrong summary: ' + JSON.stringify(r));
+            assert(r.min === 2 && r.bCount === 2 && r.bRepeats.length === 2 && r.bSummary === '2 pairs repeat from recent assignments', 'not the fewest repeats: ' + JSON.stringify(r));
+            assert(r.bRepeats.every(([x, y]) => x < y), 'a repeat is not listed as [lower id, higher id]: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i460 team builder: pairings come from teamHistory and teamMembers in the last 3 assignments\' windows; older history, a deleted or another class\'s assignment and a future one are ignored; joined then left mid-assignment counts',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            const r = await page.evaluate(() => {
+                const act = (id, startDate, endDate, extra) => ({ id, name: 'Fake Activity ' + id, classId: 7, startDate, endDate, ...(extra || {}) });
+                const activities = [
+                    act(1, '2026-10-01', '2026-10-10'),                       // 4th newest: outside the last 3
+                    act(2, '2026-10-20', '2026-10-30'),
+                    act(3, '2026-11-02', '2026-11-13'),
+                    act(4, '2026-11-30', '2026-12-18'),                       // running now
+                    act(5, '2026-12-14', '2026-12-20'),                       // starts after today
+                    act(6, '2026-11-16', '2026-11-25', { deletedAt: '2026-11-26T12:00:00Z' }),
+                    act(7, '2026-11-16', '2026-11-25', { classId: 8 })        // another class
+                ];
+                const h = (teamId, studentId, action, timestamp) => ({ teamId, studentId, action, timestamp, performedBy: 'manual' });
+                const teamHistory = [
+                    h(1, 1, 'joined', '2026-10-02T14:00:00Z'), h(1, 2, 'joined', '2026-10-02T14:00:00Z'),
+                    h(1, 1, 'left', '2026-10-09T14:00:00Z'), h(1, 2, 'left', '2026-10-09T14:00:00Z'),
+                    h(2, 3, 'joined', '2026-11-01T14:00:00Z'),
+                    h(2, 4, 'joined', '2026-11-05T14:00:00Z'), h(2, 4, 'left', '2026-11-06T14:00:00Z'),
+                    h(2, 3, 'left', '2026-11-20T14:00:00Z'),
+                    h(4, 7, 'joined', '2026-11-17T14:00:00Z'), h(4, 8, 'joined', '2026-11-17T14:00:00Z'),
+                    h(4, 7, 'left', '2026-11-24T14:00:00Z'), h(4, 8, 'left', '2026-11-24T14:00:00Z'),
+                    h(5, 9, 'joined', '2026-11-03T14:00:00Z'), h(5, 9, 'left', '2026-11-05T12:00:00Z'),
+                    h(5, 10, 'joined', '2026-11-05T13:00:00Z')
+                ];
+                const teamMembers = [
+                    { teamId: 3, studentId: 5, createdAt: '2026-09-01T12:00:00Z' }, { teamId: 3, studentId: 6, createdAt: '2026-09-01T12:00:00Z' },
+                    { teamId: 5, studentId: 10, createdAt: '2026-11-05T13:00:00Z' },
+                    { teamId: 6, studentId: 11, createdAt: '2026-12-09T14:00:00Z' }, { teamId: 6, studentId: 12, createdAt: '2026-12-09T14:00:00Z' }
+                ];
+                const out = teamBuilder.recentPairs({ activities, classId: 7, today: '2026-12-10', nowMs: Date.parse('2026-12-10T15:00:00Z'),
+                    teamMembers, teamHistory, rosterIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] });
+                const outside = teamBuilder.recentPairs({ activities, classId: 7, today: '2026-12-10', nowMs: Date.parse('2026-12-10T15:00:00Z'),
+                    teamMembers, teamHistory, rosterIds: [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12] });
+                return { assignments: out.assignments, pairs: out.pairs, outsidePairs: outside.pairs };
+            });
+            assert(JSON.stringify(r.assignments) === '[4,3,2]', 'the last 3 assignments are wrong: ' + JSON.stringify(r));
+            assert(JSON.stringify(r.pairs) === '[[3,4],[5,6],[11,12]]', 'the recent pairs are wrong: ' + JSON.stringify(r));
+            assert(JSON.stringify(r.outsidePairs) === '[[5,6],[11,12]]', 'a student off the roster was paired: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i460 team builder: the period roster leaves out a deleted student, a last-year enrollment and a deleted enrollment; 3 absences in the last 20 school days make a frequent absentee; levels come from the recent assignments\' skills',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, sids, activityId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const add = async (first, extra, enr) => {
+                    const id = await db.students.add({ firstName: first, lastName: 'Rosterson', name: first + ' Rosterson', email: first.toLowerCase() + '@example.test',
+                        classId, status: 'active', createdAt: now, updatedAt: now, ...(extra || {}) });
+                    await db.enrollments.add({ studentId: id, period: '1', schoolYear: year, createdAt: now, ...(enr || {}) });
+                    return id;
+                };
+                const gone = await add('Fake Gone', { deletedAt: now });
+                const marked = await add('Fake Marked', { status: 'deleted' });
+                const lastYear = await add('Fake Lastyear', {}, { schoolYear: '2025-2026' });
+                const endedRow = await add('Fake Endedrow', {}, { deletedAt: now });
+                const absent = (sid, date, period) => db.attendance.add({ studentId: String(sid), date, period: period || '1', status: 'absent', createdAt: now, updatedAt: now });
+                // Dec 10 back 20 school days is Nov 13 (no no-school days set)
+                for (const d of ['2026-11-13', '2026-12-01', '2026-12-09']) await absent(sids[0], d);
+                for (const d of ['2026-12-01', '2026-12-02']) await absent(sids[1], d);
+                for (const d of ['2026-11-12', '2026-12-01', '2026-12-02']) await absent(sids[2], d);     // one is 21 school days back
+                for (const d of ['2026-12-03', '2026-12-04']) await absent(sids[3], d);
+                await absent(sids[3], '2026-12-07', '2');                                               // another period
+                await db.attendance.add({ studentId: String(sids[3]), date: '2026-12-08', period: '1', status: 'present', createdAt: now });
+                const k1 = await db.skills.add({ name: 'Fake Skill Linked', category: 'Technical', createdAt: now });
+                const k2 = await db.skills.add({ name: 'Fake Skill Other', category: 'Technical', createdAt: now });
+                await db.activitySkills.add({ activityId, skillId: k1 });
+                await db.skillLevels.add({ studentId: sids[0], skillId: k1, level: 'Advanced', createdAt: now });
+                await db.skillLevels.add({ studentId: sids[0], skillId: k2, level: 'Beginning', createdAt: now });
+                await db.skillLevels.add({ studentId: sids[1], skillId: k2, level: 'Developing', createdAt: now });
+                await db.skillLevels.add({ studentId: sids[3], skillId: k1, level: 'Proficient', createdAt: now, deletedAt: now });
+                const g = await teamBuilder.gather('1');
+                return { roster: g.input.studentIds, absentees: g.input.absentees, levels: g.input.levels, classId: g.classId,
+                    left: [gone, marked, lastYear, endedRow], days: teamBuilder.lastSchoolDays('2026-12-10', 20, []) };
+            }, { classId: ids.classId, sids: ids.studentIds, activityId: ids.activityId });
+            const sids = ids.studentIds;
+            assert(JSON.stringify(r.roster) === JSON.stringify(sids.slice().sort((a, b) => a - b)), 'the roster is not the 4 live students of this year: ' + JSON.stringify(r));
+            assert(r.left.every(id => !r.roster.includes(id)), 'a deleted student, last-year or deleted enrollment is on the roster: ' + JSON.stringify(r));
+            assert(r.classId === ids.classId, 'the period\'s class is wrong: ' + JSON.stringify(r));
+            assert(r.days.length === 20 && r.days[0] === '2026-12-10' && r.days[19] === '2026-11-13', 'the last 20 school days are wrong: ' + JSON.stringify(r.days));
+            assert(JSON.stringify(r.absentees) === JSON.stringify([sids[0]]), 'the frequent absentees are wrong: ' + JSON.stringify(r));
+            assert(r.levels[sids[0]] === 4 && r.levels[sids[1]] === 2 && r.levels[sids[2]] === 3 && r.levels[sids[3]] === 3, 'the level numbers are wrong: ' + JSON.stringify(r.levels));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i460 team builder: Save reuses the period\'s teams in name order, creates "Team n" for more, empties a spare team without deleting it, writes history as team-builder, all in one transaction',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, seedTeam }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const first = ['Iris', 'Owen', 'Zara', 'Eli', 'Nora', 'Theo', 'Lena', 'Jude'];
+                for (let i = 0; i < first.length; i++) {
+                    const id = await db.students.add({ firstName: first[i], lastName: 'Mockley', name: first[i] + ' Mockley', email: first[i].toLowerCase() + '.mockley@example.test',
+                        classId, status: 'active', createdAt: now, updatedAt: now });
+                    await db.enrollments.add({ studentId: id, period: '1', schoolYear: year, createdAt: now });
+                }
+                const q = await db.teams.add({ name: 'Fake Team Q', classId, period: '1', createdAt: now });
+                const m = await db.teams.add({ name: 'Fake Team M', classId, period: '1', createdAt: now });
+                const z = await db.teams.add({ name: 'Fake Team Z', classId, period: '1', createdAt: now });
+                const other = await db.teams.add({ name: 'Fake Team Other Period', classId, period: '2', createdAt: now });
+                const toasts = [];
+                const showToast = ui.showToast;
+                ui.showToast = (msg, type) => { toasts.push(String(msg)); return showToast.call(ui, msg, type); };
+                const out = {};
+                // The Teams page button
+                const sel = document.getElementById('period-select');
+                sel.value = '';
+                router.navigate('teams');
+                await pages.teams.render();
+                const btn = document.getElementById('suggest-teams-btn');
+                out.noPeriod = { text: btn.textContent.trim(), disabled: btn.disabled };
+                sel.value = '1';
+                await pages.teams.render();
+                out.withPeriod = { text: btn.textContent.trim(), disabled: btn.disabled };
+                // Size 4: 3 teams; the period's 4 teams are reused in name order, the 4th emptied
+                await teamBuilder.open();
+                out.context = document.getElementById('team-builder-context').textContent;
+                teamBuilder.runSuggest();
+                const planned = teamBuilder.state.teams.map(t => t.slice().sort((a, b) => a - b));
+                const histBefore = await db.teamHistory.count();
+                const seedMembersBefore = (await db.teamMembers.where('teamId').equals(seedTeam).toArray()).map(x => x.studentId).sort((a, b) => a - b);
+                await teamBuilder.save();
+                const membersOf = async id => (await db.teamMembers.where('teamId').equals(id).toArray()).map(x => x.studentId).sort((a, b) => a - b);
+                out.first = {
+                    M: JSON.stringify(await membersOf(m)) === JSON.stringify(planned[0]),
+                    Q: JSON.stringify(await membersOf(q)) === JSON.stringify(planned[1]),
+                    Z: JSON.stringify(await membersOf(z)) === JSON.stringify(planned[2]),
+                    seedTeam: await db.teams.get(seedTeam), seedMembers: await membersOf(seedTeam), seedMembersBefore,
+                    otherSame: (await membersOf(other)).length === 0 && !(await db.teams.get(other)).deletedAt,
+                    liveTeams: excludeDeleted(await db.teams.toArray()).length,
+                    newHistory: (await db.teamHistory.toArray()).slice(histBefore),
+                    toast: toasts.join(' | ')
+                };
+                // Size 2: 6 teams; two are created as "Team 5" and "Team 6"
+                await teamBuilder.open();
+                document.getElementById('team-builder-size').value = '2';
+                teamBuilder.runSuggest();
+                const planned2 = teamBuilder.state.teams.map(t => t.slice().sort((a, b) => a - b));
+                await teamBuilder.save();
+                const created = (await db.teams.toArray()).filter(t => t.name === 'Team 5' || t.name === 'Team 6');
+                out.second = {
+                    created: created.map(t => ({ name: t.name, classId: t.classId, period: t.period })),
+                    match: JSON.stringify(await Promise.all(created.map(t => membersOf(t.id)))) === JSON.stringify(planned2.slice(4)),
+                    seedNow: await membersOf(seedTeam),
+                    liveTeams: excludeDeleted(await db.teams.toArray()).length
+                };
+                // A forced error in the middle of the save leaves every table unchanged
+                const snap = async () => { const o = {}; for (const t of db.tables) if (t.name !== 'activityLog') o[t.name] = await t.toArray(); return JSON.stringify(o); };
+                const before = await snap();
+                let n = 0;
+                const fail = function () { if (++n >= 3) throw new Error('Fake failure (i460 test)'); };
+                db.teamHistory.hook('creating', fail);
+                let threw = false;
+                try { await teamBuilder.writeTeams('1', classId, [planned2[1].concat(planned2[0]), planned2[3].concat(planned2[2]), planned2[5].concat(planned2[4])]); } catch (e) { threw = true; }
+                db.teamHistory.hook('creating').unsubscribe(fail);
+                out.tx = { threw, hits: n, unchanged: before === await snap() };
+                ui.showToast = showToast;
+                return out;
+            }, { classId: ids.classId, seedTeam: ids.teamId });
+            assert(r.noPeriod.text === 'Choose a period first' && r.noPeriod.disabled, 'with no period the button is not "Choose a period first": ' + JSON.stringify(r.noPeriod));
+            assert(r.withPeriod.text === 'Suggest teams' && !r.withPeriod.disabled, 'with a period the button is not "Suggest teams": ' + JSON.stringify(r.withPeriod));
+            assert(/Period 1/.test(r.context) && /Test Engineering 1/.test(r.context) && /12 students/.test(r.context), 'the panel does not name the period, class and roster count: ' + r.context);
+            assert(r.first.M && r.first.Q && r.first.Z, 'the period\'s teams were not reused in name order: ' + JSON.stringify(r.first));
+            assert(r.first.seedTeam && !r.first.seedTeam.deletedAt && r.first.seedMembers.length === 0, 'the spare team was deleted or not emptied: ' + JSON.stringify(r.first));
+            assert(r.first.otherSame && r.first.liveTeams === 5, 'a team was deleted or another period\'s team changed: ' + JSON.stringify(r.first));
+            assert(r.first.newHistory.length > 0 && r.first.newHistory.every(h => h.performedBy === 'team-builder'), 'history rows are not performedBy team-builder: ' + JSON.stringify(r.first.newHistory));
+            const leftSeed = r.first.newHistory.filter(h => h.teamId === ids.teamId && h.action === 'left').map(h => h.studentId).sort((a, b) => a - b);
+            assert(JSON.stringify(leftSeed) === JSON.stringify(r.first.seedMembersBefore), 'the spare team\'s members have no "left" rows: ' + JSON.stringify(r.first));
+            assert(/Emptied, not deleted/.test(r.first.toast) && /Test Team A/.test(r.first.toast), 'the toast does not list the emptied team: ' + r.first.toast);
+            assert(JSON.stringify(r.second.created) === JSON.stringify([{ name: 'Team 5', classId: ids.classId, period: '1' }, { name: 'Team 6', classId: ids.classId, period: '1' }]), 'Team 5 and Team 6 were not created for the class and period: ' + JSON.stringify(r.second));
+            assert(r.second.match && r.second.seedNow.length === 2 && r.second.liveTeams === 7, 'the 6 teams were not saved as suggested: ' + JSON.stringify(r.second));
+            assert(r.tx.threw && r.tx.hits >= 3 && r.tx.unchanged, 'a failed save changed the database: ' + JSON.stringify(r.tx));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i460 team builder: the panel shows names only (no level or absence number), 44 px move controls with live checks; privacy mode hides names; the Hub payload changes only in team names',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, sids, activityId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                for (const f of ['Rosa', 'Milo', 'Ivy', 'Cole']) {
+                    const id = await db.students.add({ firstName: f, lastName: 'Stubbs', name: f + ' Stubbs', email: f.toLowerCase() + '.stubbs@example.test', classId, status: 'active', createdAt: now, updatedAt: now });
+                    await db.enrollments.add({ studentId: id, period: '1', schoolYear: year, createdAt: now });
+                }
+                // Sentinels: 17 absences in the last 20 school days, a level mean of 2.67
+                const days = teamBuilder.lastSchoolDays('2026-12-10', 20, []);
+                for (const d of days.slice(0, 17)) await db.attendance.add({ studentId: String(sids[0]), date: d, period: '1', status: 'absent', createdAt: now, updatedAt: now });
+                const k = [];
+                for (const n of ['A', 'B', 'C']) { const s = await db.skills.add({ name: 'Fake Sentinel ' + n, category: 'Technical', createdAt: now }); k.push(s); await db.activitySkills.add({ activityId, skillId: s }); }
+                await db.skillLevels.add({ studentId: sids[1], skillId: k[0], level: 'Advanced', createdAt: now });
+                await db.skillLevels.add({ studentId: sids[1], skillId: k[1], level: 'Developing', createdAt: now });
+                await db.skillLevels.add({ studentId: sids[1], skillId: k[2], level: 'Developing', createdAt: now });
+                const activity = await db.activities.get(activityId);
+                const hubBefore = await hubSync.buildPayload(activity, 'fake-token', {});
+                const teamKeysBefore = new Set((await db.teams.toArray()).flatMap(t => Object.keys(t)));
+                document.getElementById('period-select').value = '1';
+                router.navigate('teams');
+                await pages.teams.render();
+                await teamBuilder.open();
+                teamBuilder.runSuggest();
+                const panel = document.getElementById('modal-team-builder');
+                const html = panel.innerHTML, text = panel.textContent;
+                const moves = [...panel.querySelectorAll('.team-builder__move')];
+                const heights = moves.map(s => s.getBoundingClientRect().height);
+                const names = [...panel.querySelectorAll('.team-builder__name')].map(n => n.textContent.trim());
+                const checks = [...panel.querySelectorAll('.team-builder__checks')].map(n => n.textContent.trim());
+                // She moves one student: the checks re-run at once
+                const firstTeamBefore = teamBuilder.state.teams[0].slice();
+                const mover = moves[0];
+                mover.value = '1';
+                mover.dispatchEvent(new Event('change'));
+                const afterMove = { first: teamBuilder.state.teams[0].slice(), second: teamBuilder.state.teams[1].slice(),
+                    checks: [...panel.querySelectorAll('.team-builder__checks')].map(n => n.textContent.trim()) };
+                // Privacy mode (#123's flag): no names, no Save
+                window.privacyMode = { isOn: () => true };
+                teamBuilder.renderPanel();
+                const privText = panel.textContent;
+                const privSaveDisabled = document.getElementById('team-builder-save').disabled;
+                delete window.privacyMode;
+                teamBuilder.renderPanel();
+                await teamBuilder.save();
+                const hubAfter = await hubSync.buildPayload(activity, 'fake-token', {});
+                const strip = p => JSON.stringify({ ...p, students: (p.students || []).map(s => ({ ...s, teamName: '' })) });
+                const rowsOf = p => p.students || (p.activities && p.activities[0] && p.activities[0].students) || [];
+                const teamKeysAfter = [...new Set((await db.teams.toArray()).flatMap(t => Object.keys(t)))].filter(x => !teamKeysBefore.has(x));
+                return {
+                    html, text, heights, names, checks, firstTeamBefore, afterMove, privText, privSaveDisabled,
+                    allNames: (await db.students.toArray()).map(s => s.firstName + ' ' + s.lastName),
+                    hubKeys: Object.keys(hubBefore).join(','), sameShape: Object.keys(hubBefore).join(',') === Object.keys(hubAfter).join(','),
+                    hubEqual: strip(hubBefore) === strip(hubAfter) || JSON.stringify(hubBefore).replace(/"teamName":"[^"]*"/g, '') === JSON.stringify(hubAfter).replace(/"teamName":"[^"]*"/g, ''),
+                    hubTeamsChanged: JSON.stringify(hubBefore) !== JSON.stringify(hubAfter),
+                    hubAfterText: JSON.stringify(hubAfter), rows: rowsOf(hubAfter).length,
+                    teamKeysAfter
+                };
+            }, { classId: ids.classId, sids: ids.studentIds, activityId: ids.activityId });
+            for (const bad of [/\b17\b/, /2\.6/, /\b(Beginning|Developing|Proficient|Advanced)\b/, /absent/i, /frequent/i, /level\s*\d/i]) {
+                assert(!bad.test(r.text) && !bad.test(r.html), `the panel shows ${bad}: ` + r.text);
+            }
+            assert(r.names.length === 8 && r.names.every(n => r.allNames.includes(n)), 'the panel does not list the 8 students by name: ' + JSON.stringify(r.names));
+            assert(r.heights.length === 8 && r.heights.every(h => h >= 44), 'a move control is under 44 px: ' + JSON.stringify(r.heights));
+            assert(r.checks.length === 2 && r.checks.every(c => /(No repeated pairs|pair repeats|pairs repeat) · Absences (not )?spread · Levels (mixed|uneven)/.test(c)), 'the checks are not in words per team: ' + JSON.stringify(r.checks));
+            assert(r.afterMove.first.length === r.firstTeamBefore.length - 1 && r.afterMove.second.length === 5 && r.afterMove.checks.length === 2, 'moving a student did not re-run the checks: ' + JSON.stringify(r.afterMove));
+            assert(r.allNames.every(n => !r.privText.includes(n)) && r.privSaveDisabled && /Privacy mode is on/.test(r.privText), 'privacy mode shows names or allows Save: ' + r.privText);
+            assert(r.sameShape && r.hubEqual, 'the Hub payload changed beyond team names: ' + r.hubKeys);
+            for (const bad of [/2\.6/, /\b(Beginning|Developing|Proficient|Advanced)\b/, /absen/i, /"level/i]) {
+                assert(!bad.test(r.hubAfterText), `the Hub payload carries ${bad}`);
+            }
+            assert(r.teamKeysAfter.every(k => ['updatedAt'].includes(k)), 'a team row gained a field: ' + JSON.stringify(r.teamKeysAfter));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

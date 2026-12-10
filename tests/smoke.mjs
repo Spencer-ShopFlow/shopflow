@@ -9407,6 +9407,51 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    {
+        name: 'R2 K2c/K2f/K2g sync: the PC snoozes one fake student and the iPad another before either syncs; after PC, iPad, PC syncs both devices show both snoozed in two dashSnooze:<uid> rows; an Undo on the iPad reaches the PC as a cleared row (no row deleted)',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const a = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(a.page);
+            const push = page => page.evaluate(async () => { driveSync._dirty = true; await driveSync.push(); });
+            const pull = page => page.evaluate(async () => { await driveSyncPull.checkOnLoad(); if (driveSyncPull.applyPending) await driveSyncPull.applyPending(); });
+            await push(a.page);
+            const b = await openApp(browser, base, { stub, localStorageInit: ls });
+            await b.page.evaluate(() => { Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)' }); });
+            await pull(b.page);
+            await b.page.waitForTimeout(500);
+            const uidOf = (page, i) => page.evaluate(async ({ id }) => (await db.students.get(id) || {}).uid, { id: ids.studentIds[i] });
+            const ux = await uidOf(a.page, 0), uy = await uidOf(a.page, 1);
+            assert(ux && uy && ux === await uidOf(b.page, 0) && uy === await uidOf(b.page, 1), 'set-up: the same uids on both devices: ' + JSON.stringify([ux, uy, await uidOf(b.page, 0), await uidOf(b.page, 1)]));
+            const checkIn = (page, uid) => page.evaluate(async uid => {
+                const s = await db.students.where('uid').equals(uid).first();
+                await dashKeepers.checkIn(s, getTodayString(), await getActiveNonInstructionalDays());
+            }, uid);
+            await checkIn(a.page, ux);    // X on the PC
+            await checkIn(b.page, uy);    // Y on the iPad, before either syncs
+            await push(a.page); await pull(b.page);
+            await push(b.page); await pull(a.page);
+            const state = page => page.evaluate(async () => {
+                const today = getTodayString();
+                const rows = (await db.settings.toArray()).filter(r => String(r.key).startsWith('dashSnooze:'));
+                return { n: rows.length, snoozed: rows.filter(r => dashKeepers.isSnoozed(r.value, today)).map(r => r.key.slice(11)).sort() };
+            });
+            const both = [ux, uy].sort();
+            let sa = await state(a.page), sb = await state(b.page);
+            assert(sa.n === 2 && JSON.stringify(sa.snoozed) === JSON.stringify(both), 'PC after sync: ' + JSON.stringify(sa));
+            assert(sb.n === 2 && JSON.stringify(sb.snoozed) === JSON.stringify(both), 'iPad after sync: ' + JSON.stringify(sb));
+            // Undo X on the iPad: a cleared value reaches the PC; both rows stay on both devices
+            await b.page.evaluate(async uid => { await dashKeepers.undoCheckIn(await db.students.where('uid').equals(uid).first()); }, ux);
+            await push(b.page); await pull(a.page);
+            await push(a.page); await pull(b.page);
+            sa = await state(a.page); sb = await state(b.page);
+            assert(sa.n === 2 && JSON.stringify(sa.snoozed) === JSON.stringify([uy]), 'PC after the Undo: ' + JSON.stringify(sa));
+            assert(sb.n === 2 && JSON.stringify(sb.snoozed) === JSON.stringify([uy]), 'iPad after the Undo: ' + JSON.stringify(sb));
+            assert(real(a.errors).length === 0 && real(b.errors).length === 0, 'page errors: ' + real(a.errors).concat(real(b.errors)).join(' | '));
+            await a.context.close(); await b.context.close();
+        }
     }
 ];
 

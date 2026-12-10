@@ -669,7 +669,11 @@
             <section id="page-teams" class="page teams-page hidden">
                 <header class="page-header">
                     <h2 class="page-title">Teams</h2>
-                    <button class="btn btn--primary" onclick="modals.showAddTeam()">+ Create Team</button>
+                    <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap;">
+                        <!-- i460 (q08): teacher-only team builder; needs one period chosen in the header -->
+                        <button class="btn btn--secondary" id="suggest-teams-btn" onclick="teamBuilder.open()" disabled>Choose a period first</button>
+                        <button class="btn btn--primary" onclick="modals.showAddTeam()">+ Create Team</button>
+                    </div>
                 </header>
                 
                 <!-- Teams Grid -->
@@ -2531,6 +2535,40 @@
         </div>
     </div>
     
+    <!-- i460 (q08): Suggest teams (teacher-only). Names only: no level or absence number is shown -->
+    <div id="modal-team-builder" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="team-builder-title">
+        <div class="modal">
+            <div class="modal__header">
+                <h3 id="team-builder-title">Suggest teams</h3>
+                <button class="modal__close" onclick="teamBuilder.close()" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p id="team-builder-context" style="color: var(--color-text-secondary);"></p>
+                <div class="form-group">
+                    <label class="form-label" for="team-builder-size">Team size</label>
+                    <select id="team-builder-size" class="form-select" style="min-height: 44px;">
+                        <option value="2">2</option>
+                        <option value="3">3</option>
+                        <option value="4" selected>4</option>
+                        <option value="5">5</option>
+                        <option value="6">6</option>
+                    </select>
+                    <p class="form-helper">When the class doesn't divide evenly, some teams get one more student. Teams mix levels, repeat no pair from the last 3 assignments, and spread absences out.</p>
+                </div>
+                <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap;">
+                    <button class="btn btn--primary" id="team-builder-suggest" onclick="teamBuilder.runSuggest()">Suggest</button>
+                    <button class="btn btn--secondary" id="team-builder-shuffle" onclick="teamBuilder.shuffle()" disabled>Shuffle</button>
+                </div>
+                <p id="team-builder-summary" role="status" style="margin-top: var(--space-sm);"></p>
+                <div id="team-builder-teams"></div>
+            </div>
+            <div class="modal__footer">
+                <button class="btn btn--secondary" onclick="teamBuilder.close()">Cancel</button>
+                <button class="btn btn--primary" id="team-builder-save" onclick="teamBuilder.save()" disabled>Save these teams</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Add/Edit Activity Modal -->
     <div id="modal-activity" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="modal">

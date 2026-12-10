@@ -7068,7 +7068,7 @@ const tests = [
             const row = r.summary.find(x => x[0] === 'STU-TEST-1');
             assert(row, 'no summary row for the fake student: ' + JSON.stringify(r));
             const col = h => row[r.summary[0].indexOf(h)];
-            assert(col('Total Days') === '3' && col('Days Absent') === '0' && col('% Present') === '100', 'no-school days were counted in the summary export (or a delay day was dropped): ' + row.join(','));
+            assert(col('Total Days') === '3' && col('Days Absent') === '0' && col('% Present') === '100%', 'no-school days were counted in the summary export (or a delay day was dropped): ' + row.join(','));
             const daily = r.daily.find(x => x[0] === 'STU-TEST-1');
             assert(daily && daily[3] === 'present', 'a delay day\'s attendance should still export in the daily CSV: ' + JSON.stringify(r.daily));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));

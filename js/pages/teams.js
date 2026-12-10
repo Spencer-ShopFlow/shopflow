@@ -877,9 +877,10 @@ const teamBuilder = {
         }).join('');
     },
 
-    // Writes the teams through the normal team save's member helper, in one transaction: the
-    // period's live teams are reused in name order, "Team n" is created for any more, and a spare
-    // team is emptied (never deleted). History rows say performedBy: 'team-builder'.
+    // Writes the teams through the normal team save's member helper, in one transaction, by the
+    // same positions the panel labelled (R9): list i goes to the period's live team i in name order
+    // (an empty list empties it), "Team n" is created only for a non-empty list past them, and a
+    // spare team is emptied (never deleted). History rows say performedBy: 'team-builder'.
     writeTeams: async function(period, classId, teams) {
         const p = String(period);
         const out = { reused: [], created: [], emptied: [] };
@@ -895,8 +896,9 @@ const teamBuilder = {
                 if (i < existing.length) {
                     teamId = existing[i].id;
                     await db.teams.update(teamId, { updatedAt: now });
-                    out.reused.push(existing[i].name);
+                    (teams[i].length ? out.reused : out.emptied).push(existing[i].name);
                 } else {
+                    if (!teams[i].length) continue;   // R9: an empty new team isn't created
                     const name = planned[i];
                     teamId = await db.teams.add({ name, classId, period: p, createdAt: now });
                     out.created.push(name);
@@ -920,14 +922,16 @@ const teamBuilder = {
             ui.showToast('Turn privacy mode off to review names before saving', 'warning');
             return;
         }
-        const teams = s.teams.filter(t => t.length);
-        if (!teams.length || !s.classId) return;
-        if (!confirm(`This sets the members of ${teams.length} ${teams.length === 1 ? 'team' : 'teams'} in period ${s.period}. Save?`)) return;
+        // R9: saved by the panel's positions (empty teams included), so each team keeps the name
+        // the panel showed; the count is of the non-empty ones
+        const count = s.teams.filter(t => t.length).length;
+        if (!count || !s.classId) return;
+        if (!confirm(`This sets the members of ${count} ${count === 1 ? 'team' : 'teams'} in period ${s.period}. Save?`)) return;
         this._saving = true;
         try {
-            const out = await this.writeTeams(s.period, s.classId, teams);
+            const out = await this.writeTeams(s.period, s.classId, s.teams);
             driveSync.markDirty();
-            let msg = `Saved ${teams.length} ${teams.length === 1 ? 'team' : 'teams'} for period ${s.period}`;
+            let msg = `Saved ${count} ${count === 1 ? 'team' : 'teams'} for period ${s.period}`;
             if (out.created.length) msg += `; created ${out.created.join(', ')}`;
             if (out.emptied.length) msg += `. Emptied, not deleted (delete or keep): ${out.emptied.join(', ')}`;
             ui.showToast(msg, 'success');

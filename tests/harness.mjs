@@ -105,7 +105,8 @@ async function routeExternals(context, stub) {
 }
 
 // Opens the app with a fresh, empty database. Returns { page, errors, logs, stub }.
-export async function openApp(browser, base, { stub = new WebhookStub(), localStorageInit = {}, clockTime = null } = {}) {
+// initScript (optional): a function run in the page before the app's scripts, e.g. to make a start-up step fail (i419)
+export async function openApp(browser, base, { stub = new WebhookStub(), localStorageInit = {}, clockTime = null, initScript = null } = {}) {
     const context = await browser.newContext({ serviceWorkers: 'block', timezoneId: 'America/New_York' });
     await routeExternals(context, stub);
     await context.addInitScript(init => {
@@ -115,6 +116,7 @@ export async function openApp(browser, base, { stub = new WebhookStub(), localSt
         window.prompt = () => 'test-pass-1234';
         window.alert = () => {};
     }, localStorageInit);
+    if (initScript) await context.addInitScript(initScript);
     const page = await context.newPage();
     // Optional fixed wall-clock time (e.g. an evening in New York) for date tests
     if (clockTime) await page.clock.install({ time: new Date(clockTime) });

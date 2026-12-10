@@ -42,8 +42,8 @@ pages.students = {
                 students = students.filter(s => (s.status || 'active') === this.currentFilter);
             }
             
-            // Load all enrollments
-            const enrollments = await db.enrollments.toArray();
+            // Load all enrollments (i430: not ended ones; the student page keeps those as history)
+            const enrollments = (await db.enrollments.toArray()).filter(e => !enrollmentEnded(e));
             
             // Create a map of studentId to periods array
             const studentPeriods = {};
@@ -332,7 +332,10 @@ pages.students = {
             .filter(e => !e.deletedAt && (!e.schoolYear || e.schoolYear === data.activeYear))
             .map(e => `${e.studentId}|${String(e.period)}`));
 
-        const plan = { adds: [], updates: [], unchanged: [], skipped: [], notes: [], classNames: Object.fromEntries(data.classes.map(c => [c.id, c.name])) };
+        const plan = { adds: [], updates: [], unchanged: [], skipped: [], notes: [], endCandidates: [], classNames: Object.fromEntries(data.classes.map(c => [c.id, c.name])) };
+        // i430: the classes the file holds, and which (student, class, period) its rows name
+        const fileClassIds = new Set();
+        const named = new Set();
         const groups = new Map();          // student id → its group (one student, any number of rows)
         const newByEmail = new Map(), newByName = new Map();
         const label = r => `${r.firstName} ${r.lastName}`.trim();
@@ -345,6 +348,7 @@ pages.students = {
                     .sort((a, b) => (a.status === 'archived') - (b.status === 'archived'))[0] || null)
                 : null;
             if (r.className && !matchedClass) { plan.skipped.push({ line: r.line, who, reason: `no class named "${r.className}"` }); continue; }
+            if (matchedClass) fileClassIds.add(String(matchedClass.id));
 
             const em = normEmail(r.email);
             const nameKeys = [normName(`${r.firstName} ${r.lastName}`), normName(r.fullName)].filter(Boolean);
@@ -388,6 +392,13 @@ pages.students = {
                 for (const k of nameKeys) if (!newByName.has(k)) newByName.set(k, group);
             }
             group.lines.push(r.line);
+            if (student && matchedClass) {
+                named.add(`${student.id}|${matchedClass.id}|${r.period ? String(r.period) : '*'}`);
+                // i430: a row for an enrollment she ended: the import leaves it ended
+                const endedRow = r.period && data.enrollments.find(e => e.studentId === student.id && String(e.period) === String(r.period)
+                    && !e.deletedAt && (!e.schoolYear || e.schoolYear === data.activeYear) && e.endedOn);
+                if (endedRow) plan.notes.push(`Row ${r.line} (${who}): their enrollment in period ${r.period} ended ${formatEndedOn(endedRow.endedOn)}; the import leaves it ended (Undo end on their page brings it back)`);
+            }
 
             // The fields this row sets (a blank cell changes nothing)
             const set = {};
@@ -432,6 +443,26 @@ pages.students = {
             if (Object.keys(g.changes).length || g.enroll.length) plan.updates.push(g);
             else plan.unchanged.push(g);
         }
+
+        // i430: for each class in the file, this year's current enrollments (not ended, not deleted, of
+        // students who aren't deleted) that no row names: "Not in this file". Only listed: she ticks the
+        // ones to end. An enrollment's class is its own classId, else the period map's class for its period.
+        const periodMap = data.periodMap || {};
+        const classOfEnrollment = e => String(e.classId || periodMap[String(e.period)] || '');
+        const liveById = new Map(live.map(s => [s.id, s]));
+        for (const e of data.enrollments) {
+            if (e.deletedAt || e.endedOn || (e.schoolYear && e.schoolYear !== data.activeYear)) continue;
+            const cid = classOfEnrollment(e);
+            if (!cid || !fileClassIds.has(cid)) continue;
+            const s = liveById.get(e.studentId);
+            if (!s) continue;
+            if (named.has(`${s.id}|${cid}|${String(e.period)}`) || named.has(`${s.id}|${cid}|*`)) continue;
+            const eid = e.id;   // the preview's own list (never stored)
+            plan.endCandidates.push({ eid, studentId: s.id, classId: cid, period: String(e.period),
+                who: `${s.firstName || ''} ${s.lastName || ''}`.trim() || s.name || '(no name)', archived: s.status === 'archived' });
+        }
+        const sortName = (a, b) => String(a.who).localeCompare(String(b.who));
+        plan.endCandidates.sort((a, b) => String(plan.classNames[a.classId] || '').localeCompare(String(plan.classNames[b.classId] || '')) || sortName(a, b) || a.period.localeCompare(b.period));
         return plan;
     },
 
@@ -441,15 +472,17 @@ pages.students = {
             adds: plan.adds.map(g => [g.record, g.enroll]),
             updates: plan.updates.map(g => [g.student.id, g.changes, g.enroll]),
             unchanged: plan.unchanged.map(g => g.student.id),
-            skipped: plan.skipped
+            skipped: plan.skipped,
+            ends: (plan.endCandidates || []).map(c => c.eid)
         });
     },
 
     _rosterData: async function() {
-        const [students, enrollments, classes, teachers, activeYear] = await Promise.all([
-            db.students.toArray(), db.enrollments.toArray(), db.classes.toArray(), db.teachers.toArray(), getActiveSchoolYear()
+        const [students, enrollments, classes, teachers, activeYear, periodMapRow] = await Promise.all([
+            db.students.toArray(), db.enrollments.toArray(), db.classes.toArray(), db.teachers.toArray(), getActiveSchoolYear(),
+            db.settings.get('period-year-map')   // i430: which class a period is, for enrollments with no classId
         ]);
-        return { students, enrollments, classes, teachers, activeYear };
+        return { students, enrollments, classes, teachers, activeYear, periodMap: (periodMapRow && periodMapRow.value) || {} };
     },
 
     importFromCSV: async function(event) {
@@ -491,13 +524,59 @@ pages.students = {
         const total = plan.adds.length + plan.updates.length;
         document.getElementById('roster-import-body').innerHTML = `
             <p id="roster-import-counts"><strong>${plan.adds.length}</strong> will add · <strong>${plan.updates.length}</strong> will update · <strong>${plan.unchanged.length}</strong> unchanged · <strong>${plan.skipped.length}</strong> skipped</p>
-            <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Students are matched by school email first, then by name; deleted students are never matched. Nothing is deleted: students not in the file, and their enrollments, stay as they are. ${teacherEmailColumn ? `Wildcat teacher emails come from the "${escapeHtml(teacherEmailColumn)}" column.` : 'This file has no "Wildcat Teacher Email" column, so Wildcat teacher emails come from your teacher list by name.'} Nothing has been changed yet.</p>
+            <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Students are matched by school email first, then by name; deleted students are never matched. Nothing is deleted: students not in the file, and their enrollments, stay as they are${(plan.endCandidates || []).length ? ', unless you tick them under "Not in this file" below (that only ends the enrollment, on the date you choose)' : ''}. ${teacherEmailColumn ? `Wildcat teacher emails come from the "${escapeHtml(teacherEmailColumn)}" column.` : 'This file has no "Wildcat Teacher Email" column, so Wildcat teacher emails come from your teacher list by name.'} Nothing has been changed yet.</p>
             ${list('Will add', adds, 'roster-add-list')}
             ${list('Will update', updates, 'roster-update-list')}
             ${list('Skipped', skipped, 'roster-skip-list')}
-            ${list('Notes', plan.notes, 'roster-note-list')}`;
+            ${list('Notes', plan.notes, 'roster-note-list')}
+            ${this._rosterEndSection(plan)}`;
         document.getElementById('roster-import-apply').disabled = total === 0;
+        this.updateRosterEnds();
         ui.showModal('modal-roster-import');
+    },
+
+    // i430: "Not in this file": per class in the file, the students enrolled in it now whom no row names.
+    // Each has a tick box, unchecked; one end date for all (default the import date). Only ticked ones
+    // are ended, by Import, in the same transaction.
+    _rosterEndSection: function(plan) {
+        const list = plan.endCandidates || [];
+        if (!list.length) return '';
+        const byClass = new Map();
+        for (const c of list) { if (!byClass.has(c.classId)) byClass.set(c.classId, []); byClass.get(c.classId).push(c); }
+        const today = getTodayString();
+        let html = `<div id="roster-end-section" style="margin-top: var(--space-base); padding-top: var(--space-sm); border-top: 1px solid var(--color-border);">
+            <div style="display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap;">
+                <label for="roster-end-date"><strong>End date for the ticked students:</strong></label>
+                <input type="date" id="roster-end-date" class="form-input" value="${today}" style="min-height: 44px; max-width: 12em;" onchange="pages.students.updateRosterEnds()" oninput="pages.students.updateRosterEnds()">
+            </div>`;
+        for (const [classId, items] of byClass) {
+            html += `<p style="margin: var(--space-sm) 0 0;"><strong>Not in this file: end their enrollment in ${escapeHtml(plan.classNames[classId] || 'this class')} on <span class="roster-end-date-text">${escapeHtml(formatEndedOn(today))}</span>?</strong></p>
+                <ul id="roster-end-list-${escapeHtml(classId)}" style="margin: 0; padding-left: 0; list-style: none; max-height: 200px; overflow: auto;">${items.map(c => `<li><label style="display: flex; align-items: center; gap: var(--space-sm); min-height: 44px; cursor: pointer;"><input type="checkbox" class="roster-end-check" id="roster-end-check-${c.eid}" value="${c.eid}" data-student-id="${c.studentId}" style="width: 22px; height: 22px;" onchange="pages.students.updateRosterEnds()"> ${escapeHtml(c.who)} (period ${escapeHtml(c.period)})${c.archived ? ' · archived' : ''}</label></li>`).join('')}</ul>`;
+        }
+        html += `<p id="roster-end-count" style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs);"></p>`;
+        if (plan.skipped.length) html += `<p style="font-size: var(--font-size-body-small); color: var(--color-warning);">Some rows were skipped, so a student in a skipped row may be listed here. Check before ticking.</p>`;
+        return html + '</div>';
+    },
+
+    // The ticked enrollments and the end date, as the preview shows them now
+    _rosterEndChoice: function() {
+        const ids = [...document.querySelectorAll('#roster-end-section .roster-end-check')].filter(c => c.checked).map(c => Number(c.value));
+        const input = document.getElementById('roster-end-date');
+        const date = input ? input.value : '';
+        return { ids, date, valid: /^\d{4}-\d{2}-\d{2}$/.test(date) };
+    },
+
+    updateRosterEnds: function() {
+        const held = this._rosterPlan;
+        const choice = this._rosterEndChoice();
+        document.querySelectorAll('#roster-end-section .roster-end-date-text').forEach(el => { el.textContent = choice.valid ? formatEndedOn(choice.date) : '(choose a date)'; });
+        const count = document.getElementById('roster-end-count');
+        if (count) count.textContent = `${choice.ids.length} will end${choice.ids.length && !choice.valid ? ': choose an end date first' : ''}. Nothing is ended unless you tick it; nothing is deleted, and Undo end on the student's page brings an enrollment back.`;
+        const apply = document.getElementById('roster-import-apply');
+        if (apply && held) {
+            const total = held.plan.adds.length + held.plan.updates.length;
+            apply.disabled = (total === 0 && choice.ids.length === 0) || (choice.ids.length > 0 && !choice.valid);
+        }
     },
 
     cancelRosterImport: function() {
@@ -507,13 +586,15 @@ pages.students = {
 
     applyRosterImport: async function() {
         const held = this._rosterPlan;
-        if (!held || !(held.plan.adds.length || held.plan.updates.length)) return;
+        const ends = this._rosterEndChoice();   // i430: the ticked "Not in this file" enrollments
+        if (!held || !(held.plan.adds.length || held.plan.updates.length || ends.ids.length)) return;
+        if (ends.ids.length && !ends.valid) { ui.showToast('Choose an end date for the ticked students first. Nothing was changed.', 'warning'); return; }
         const snapshotId = await autoBackup.saveSafety('Before roster import');
         if (!snapshotId) {
             ui.showToast('Could not save a safety snapshot first, so nothing was imported.', 'error');
             return;
         }
-        let plan;
+        let plan, ended = 0;
         try {
             // 3-16: the whole file's students and enrollments are imported together, or not at all
             // (classes and teachers are only read, so the check below sees the same data as the preview)
@@ -537,7 +618,16 @@ pages.students = {
                     if (Object.keys(g.changes).length) await db.students.update(g.student.id, { ...g.changes, updatedAt: now });
                     await enroll(g.student.id, g.enroll);
                 }
-                await logAction('import', 'student', null, `CSV roster import: ${plan.adds.length} added, ${plan.updates.length} updated, ${plan.unchanged.length} unchanged, ${plan.skipped.length} skipped`);
+                // i430: only the ticked enrollments, and only ones the preview listed
+                const listed = new Set(plan.endCandidates.map(c => c.eid));
+                ended = 0;
+                for (const id of ends.ids) {
+                    if (!listed.has(id)) throw new Error('the list of students not in the file changed since the preview');
+                    await db.enrollments.update(id, { endedOn: ends.date, updatedAt: now });
+                    ended++;
+                }
+                await logAction('import', 'student', null, `CSV roster import: ${plan.adds.length} added, ${plan.updates.length} updated, ${plan.unchanged.length} unchanged, ${plan.skipped.length} skipped` +
+                    (ended ? `, ${ended} enrollment${ended === 1 ? '' : 's'} ended on ${ends.date}` : ''));
             });
         } catch (error) {
             console.error('Roster import failed:', error);
@@ -548,7 +638,7 @@ pages.students = {
         this._rosterPlan = null;
         ui.hideModal('modal-roster-import');
         driveSync.markDirty();
-        ui.showToast(`Roster import: ${plan.adds.length} added, ${plan.updates.length} updated, ${plan.unchanged.length} unchanged, ${plan.skipped.length} skipped. A "Before roster import" snapshot is under Auto-Backups.`, 'success', 8000);
+        ui.showToast(`Roster import: ${plan.adds.length} added, ${plan.updates.length} updated, ${plan.unchanged.length} unchanged, ${plan.skipped.length} skipped${ended ? `, ${ended} enrollment${ended === 1 ? '' : 's'} ended on ${formatEndedOn(ends.date)}` : ''}. A "Before roster import" snapshot is under Auto-Backups.`, 'success', 8000);
         this.render(); // Re-render the page
     },
 
@@ -865,8 +955,9 @@ pages.studentDetail = {
         const present = total - absent - late;
         const pct = total > 0 ? Math.round((present/total)*100) : 0;
 
+        // This year's enrollments, ended ones included (i430: the overview shows them as "ended <date>")
         const enrollments = allEnrollments.filter(e =>
-            e.studentId === student.id &&
+            e.studentId === student.id && !e.deletedAt &&
             (e.schoolYear === activeYear || !e.schoolYear)
         );
         const classMap = new Map(allClasses.map(c => [c.id, c]));
@@ -950,16 +1041,44 @@ pages.studentDetail = {
                     </div>
 
                     <h4 style="margin: var(--space-lg) 0 var(--space-sm) 0;">Current Enrollments</h4>
-                    ${enrollments.length > 0 ? (() => {
+                    ${(() => {
+                        // i430: each current enrollment has End enrollment (a date, default today, then
+                        // confirm); an ended one stays here as "ended <date>" with Undo end
                         const periodMap = this._data.periodYearMap || {};
-                        return enrollments.map(e => {
+                        const clsOf = e => {
                             const classIdFromPeriod = periodMap[String(e.period)];
-                            const cls = classMap.get(Number(classIdFromPeriod)) || classMap.get(classIdFromPeriod) || classMap.get(e.classId) || classMap.get(student.classId);
-                            return `<div class="card" style="padding: var(--space-sm) var(--space-base); margin-bottom: var(--space-sm);">
-                                ${cls ? escapeHtml(cls.name) : 'Unknown Class'} — Period ${e.period || '?'}
-                            </div>`;
-                        }).join('');
-                    })() : '<p style="color: var(--color-text-tertiary);">No current enrollments.</p>'}
+                            return classMap.get(Number(classIdFromPeriod)) || classMap.get(classIdFromPeriod) || classMap.get(e.classId) || classMap.get(student.classId);
+                        };
+                        const nameOf = e => { const cls = clsOf(e); return `${cls ? escapeHtml(cls.name) : 'Unknown Class'} — Period ${escapeHtml(e.period || '?')}`; };
+                        const current = enrollments.filter(e => !enrollmentEnded(e));
+                        const ended = enrollments.filter(e => enrollmentEnded(e));
+                        const today = getTodayString();
+                        const btn = 'min-height: 44px; padding: var(--space-xs) var(--space-sm);';
+                        let out = current.length ? current.map(e => `<div class="card" id="enrollment-card-${e.id}" style="padding: var(--space-sm) var(--space-base); margin-bottom: var(--space-sm);">
+                                <div style="display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); flex-wrap: wrap;">
+                                    <span>${nameOf(e)}${e.endedOn ? ` <span style="color: var(--color-warning);">· ends ${escapeHtml(formatEndedOn(e.endedOn))}</span>` : ''}</span>
+                                    ${e.endedOn
+                                        ? `<button type="button" class="btn btn--secondary" style="${btn}" id="undo-end-enrollment-${e.id}" onclick="pages.studentDetail.undoEndEnrollment(${e.id})">Undo end</button>`
+                                        : `<button type="button" class="btn btn--secondary" style="${btn}" id="end-enrollment-btn-${e.id}" onclick="pages.studentDetail.showEndEnrollment(${e.id})">End enrollment</button>`}
+                                </div>
+                                <div id="end-enrollment-form-${e.id}" style="display: none; margin-top: var(--space-sm);">
+                                    <label for="end-enrollment-date-${e.id}" style="display: block; font-size: var(--font-size-body-small); color: var(--color-text-secondary);">From this date on, the student is off this period's attendance, End Class and Wildcat lists. Earlier days stay as they are, and nothing is deleted.</label>
+                                    <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap; align-items: center; margin-top: var(--space-xs);">
+                                        <input type="date" class="form-input" id="end-enrollment-date-${e.id}" value="${today}" style="min-height: 44px; max-width: 12em;">
+                                        <button type="button" class="btn btn--danger" style="${btn}" id="end-enrollment-confirm-${e.id}" onclick="pages.studentDetail.confirmEndEnrollment(${e.id})">End on this date</button>
+                                        <button type="button" class="btn btn--secondary" style="${btn}" onclick="pages.studentDetail.hideEndEnrollment(${e.id})">Cancel</button>
+                                    </div>
+                                </div>
+                            </div>`).join('') : '<p style="color: var(--color-text-tertiary);">No current enrollments.</p>';
+                        if (ended.length) {
+                            out += `<p style="margin: var(--space-sm) 0 var(--space-xs); font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Ended this year</p>` +
+                                ended.map(e => `<div class="card" id="enrollment-card-${e.id}" style="padding: var(--space-sm) var(--space-base); margin-bottom: var(--space-sm); display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); flex-wrap: wrap;">
+                                    <span>${nameOf(e)} <span style="color: var(--color-text-secondary);">· ended ${escapeHtml(formatEndedOn(e.endedOn))}</span></span>
+                                    <button type="button" class="btn btn--secondary" style="${btn}" id="undo-end-enrollment-${e.id}" onclick="pages.studentDetail.undoEndEnrollment(${e.id})">Undo end</button>
+                                </div>`).join('');
+                        }
+                        return out;
+                    })()}
 
                     ${team ? `
                     <h4 style="margin: var(--space-lg) 0 var(--space-sm) 0;">Team</h4>
@@ -975,7 +1094,7 @@ pages.studentDetail = {
                         ${pastEnrollments.map(e => {
                             const cls = classMap.get(e.classId);
                             return `<div class="card" style="padding: var(--space-sm) var(--space-base); margin-bottom: var(--space-sm);">
-                                ${cls ? escapeHtml(cls.name) : 'Unknown'} — Period ${e.period || '?'} (${e.schoolYear || 'Unknown Year'})
+                                ${cls ? escapeHtml(cls.name) : 'Unknown'} — Period ${e.period || '?'} (${e.schoolYear || 'Unknown Year'})${e.endedOn ? ' · ended ' + escapeHtml(formatEndedOn(e.endedOn)) : ''}
                             </div>`;
                         }).join('')}
                     </details>
@@ -1012,6 +1131,65 @@ pages.studentDetail = {
         } catch (err) {
             console.error('Error loading student team history:', err);
         }
+    },
+
+    // ── i430: ending an enrollment (her own action; nothing is deleted) ──
+    showEndEnrollment: function(enrollmentId) {
+        const form = document.getElementById('end-enrollment-form-' + enrollmentId);
+        if (form) form.style.display = 'block';
+        const input = document.getElementById('end-enrollment-date-' + enrollmentId);
+        if (input) { if (!input.value) input.value = getTodayString(); input.focus(); }
+    },
+
+    hideEndEnrollment: function(enrollmentId) {
+        const form = document.getElementById('end-enrollment-form-' + enrollmentId);
+        if (form) form.style.display = 'none';
+    },
+
+    // Sets (a YYYY-MM-DD date) or removes (null) an enrollment's end date, with updatedAt, so the
+    // change syncs like any edit (newer wins). endedOn is a plain field: no index, no Dexie change.
+    setEnrollmentEnd: async function(enrollmentId, endedOn) {
+        if (endedOn !== null && !/^\d{4}-\d{2}-\d{2}$/.test(String(endedOn || ''))) throw new Error('Choose an end date.');
+        let period = '';
+        await saveTogether(['enrollments'], async () => {
+            const e = await db.enrollments.get(enrollmentId);
+            if (!e || e.deletedAt) throw new Error('That enrollment is no longer here.');
+            period = e.period;
+            // undefined removes the field (Dexie), so Undo end leaves no endedOn behind
+            await db.enrollments.update(enrollmentId, { endedOn: endedOn || undefined, updatedAt: new Date().toISOString() });
+            await logAction('update', 'enrollment', enrollmentId, endedOn
+                ? `Ended enrollment in period ${e.period} on ${endedOn}`
+                : `Undid the end of the enrollment in period ${e.period}`);
+        });
+        if (typeof driveSync !== 'undefined') driveSync.markDirty();
+        return period;
+    },
+
+    confirmEndEnrollment: async function(enrollmentId) {
+        const input = document.getElementById('end-enrollment-date-' + enrollmentId);
+        const date = input ? input.value : '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { ui.showToast('Choose an end date first.', 'warning'); return; }
+        try {
+            const period = await this.setEnrollmentEnd(enrollmentId, date);
+            ui.showToast(`Enrollment in period ${period} ends ${formatEndedOn(date)}. Undo end brings it back.`, 'success');
+        } catch (error) {
+            console.error('End enrollment failed:', error);
+            ui.showToast('Could not end the enrollment, so nothing was changed: ' + error.message, 'error');
+            return;
+        }
+        if (this._data && this._data.student) await this.render(this._data.student.id);
+    },
+
+    undoEndEnrollment: async function(enrollmentId) {
+        try {
+            const period = await this.setEnrollmentEnd(enrollmentId, null);
+            ui.showToast(`Enrollment in period ${period} is current again.`, 'success');
+        } catch (error) {
+            console.error('Undo end failed:', error);
+            ui.showToast('Could not undo the end, so nothing was changed: ' + error.message, 'error');
+            return;
+        }
+        if (this._data && this._data.student) await this.render(this._data.student.id);
     },
 
     renderAttendanceTab: function() {

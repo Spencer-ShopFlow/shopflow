@@ -110,6 +110,7 @@ const behindList = {
             const roster = [];
             for (const e of (d.enrollments || [])) {
                 if (!live(e) || S(e.period) !== S(period) || (e.schoolYear && d.activeYear && e.schoolYear !== d.activeYear)) continue;
+                if (e.endedOn && S(e.endedOn).slice(0, 10) <= today) continue;   // i430: ended (the enrollmentEnded rule, kept pure)
                 const s = studentById.get(S(e.studentId));
                 if (!s || seen.has(S(s.id))) continue;
                 seen.add(S(s.id));

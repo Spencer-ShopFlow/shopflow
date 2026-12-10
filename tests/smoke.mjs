@@ -11590,6 +11590,177 @@ const tests = [
             assert(real(a.errors).length === 0 && real(b.errors).length === 0, 'page errors: ' + real(a.errors).concat(real(b.errors)).join(' | '));
             await a.context.close(); await b.context.close();
         }
+    },
+    {
+        name: 'i455: step packet by day: 3 days (2 endOfDay) print 3 day sections, each later day from a new page, "Day n" with the END OF DAY title as its summary; steps numbered with time, body and roles; Show me and appendix links print as their label plus "(online)"; a guide with no endOfDay prints one list',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i455Seed(page);
+            await i455Open(page, ids.threeDays);
+            await page.waitForSelector('#activity-print-step-packet', { timeout: 8000 });
+            await page.click('#activity-print-step-packet');
+            await page.waitForSelector('#step-packet-sheet .step-packet__day', { timeout: 8000 });
+            const read = () => page.evaluate(() => ({
+                head: document.querySelector('#step-packet-sheet .step-packet__head').textContent.replace(/\s+/g, ' ').trim(),
+                days: [...document.querySelectorAll('#step-packet-sheet .step-packet__day')].map(d => ({
+                    title: (d.querySelector('.step-packet__day-title') || { textContent: '' }).textContent.replace(/\s+/g, ' ').trim(),
+                    summary: (d.querySelector('.step-packet__day-summary') || { textContent: '' }).textContent.replace(/\s+/g, ' ').trim(),
+                    steps: [...d.querySelectorAll('.step-packet__step')].map(s => ({
+                        kind: s.dataset.kind,
+                        num: (s.querySelector('.step-packet__num') || { textContent: '' }).textContent.trim(),
+                        title: (s.querySelector('.step-packet__title') || { textContent: '' }).textContent.trim(),
+                        time: (s.querySelector('.step-packet__time') || { textContent: '' }).textContent.trim(),
+                        roles: [...s.querySelectorAll('.step-packet__role')].map(r => r.textContent.replace(/\s+/g, ' ').trim()),
+                        body: (s.querySelector('.step-packet__body') || { textContent: '' }).textContent.replace(/\s+/g, ' ').trim(),
+                        boxes: s.querySelectorAll('.print-box').length, bold: s.querySelectorAll('.step-packet__body strong').length
+                    }))
+                })),
+                sheetText: document.getElementById('step-packet-sheet').textContent
+            }));
+            const r = await read();
+            assert(/Fake Bridge Packet/.test(r.head) && /E9-FAKE-455/.test(r.head) && /Test Engineering 1/.test(r.head), 'header: ' + r.head);
+            assert(/Start/.test(r.head) && /Due/.test(r.head) && /2026/.test(r.head), 'header dates: ' + r.head);
+            assert(r.days.length === 3, 'expected 3 day sections, got ' + r.days.length);
+            assert(JSON.stringify(r.days.map(d => d.title)) === JSON.stringify(['Day 1', 'Day 2', 'Day 3']), 'day titles: ' + r.days.map(d => d.title));
+            // The END OF DAY title without its label; a title that is only the label, or no endOfDay (the last day), gives the day's first step title
+            assert(JSON.stringify(r.days.map(d => d.summary)) === JSON.stringify(['Fake parts cut', 'Fake Glue Frame', 'Fake Test Bridge']), 'day summaries: ' + r.days.map(d => d.summary));
+            assert(JSON.stringify(r.days.map(d => d.steps.length)) === JSON.stringify([4, 5, 2]), 'steps per day: ' + r.days.map(d => d.steps.length));
+            const all = r.days.flatMap(d => d.steps);
+            // Standard steps are numbered 1, 2, 3... across the packet (as "Step X of Y" counts them); checkpoint slides are CP 1, CP 2
+            assert(JSON.stringify(all.map(s => s.num)) === JSON.stringify(['Step 1', 'Step 2', 'CP 1', 'END OF DAY', 'Step 3', 'UPCOMING GOALS', 'BEFORE MOVING ON', 'BEFORE MOVING ON', 'END OF DAY', 'Step 4', 'CP 2']), 'numbers: ' + all.map(s => s.num));
+            const s1 = all[0];
+            assert(s1.title === 'Fake Get Ready' && s1.time === '5 min', 'step 1: ' + JSON.stringify(s1));
+            assert(JSON.stringify(s1.roles) === JSON.stringify(['Team Leader: Fake lead task', 'Materials Manager: Fake materials task']), 'roles (blank ones hidden): ' + JSON.stringify(s1.roles));
+            assert(/Open your notebook\./.test(s1.body) && /Date the page/.test(s1.body) && s1.bold === 1 && s1.boxes === 0, 'step 1 body: ' + JSON.stringify(s1));
+            const s2 = all[1];
+            assert(!/https?:|example\.test|drive\.google|youtube/.test(s2.body), 'a long address printed: ' + s2.body);
+            assert(/Read the safety rules at link \(online\)/.test(s2.body), 'inline link: ' + s2.body);
+            assert(/Fake cutting video \(online\)/.test(s2.body) && /Show me \(online\)/.test(s2.body) && /Appendix: Fake Key Terms \(online\)/.test(s2.body), 'Show me and appendix lines: ' + s2.body);
+            assert(/Appendix: Fake Missing Title/.test(s2.body) && !/Fake Missing Title \(online\)/.test(s2.body), 'an appendix line that matches no item stays plain text: ' + s2.body);
+            const cp1 = all[2];
+            assert(cp1.kind === 'checkpoint' && cp1.title === 'Fake Parts Check' && cp1.boxes === 2 && cp1.roles.length === 0 && cp1.time === '', 'checkpoint slide: ' + JSON.stringify(cp1));
+            assert(all[3].title === 'Fake parts cut' && all[3].roles.length === 0, 'END OF DAY banner: ' + JSON.stringify(all[3]));
+            // META fix (Dec 10): a banner's title never repeats its tag ("END OF DAY n —", "BEFORE MOVING ON", any capitals, any dash)
+            assert(all[5].title === 'Fake Goals Banner', 'a title without the tag is kept: ' + JSON.stringify(all[5]));
+            assert(all[6].title === 'Fake frame dry' && all[7].title === '', 'BEFORE MOVING ON titles: ' + JSON.stringify([all[6], all[7]]));
+            assert(all[8].title === '' && all[8].num === 'END OF DAY', 'a title that is only "END OF DAY 2" prints the tag alone: ' + JSON.stringify(all[8]));
+            assert(!r.days.flatMap(d => d.steps).some(s => /^(end of day|before moving on|upcoming goals)\b/i.test(s.title)), 'a banner title repeats its tag: ' + JSON.stringify(all.map(s => s.title)));
+            assert(!/SENTINEL/.test(r.sheetText), 'a teacher-only field printed');
+
+            // Print: only the sheet shows, and every day after the first starts a new page
+            await page.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
+            await page.click('#step-packet-print');
+            assert(await page.evaluate(() => window.__printed) === 1, 'Print did not call window.print');
+            await page.emulateMedia({ media: 'print' });
+            const vis = await page.evaluate(() => {
+                const shown = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+                const days = [...document.querySelectorAll('#step-packet-sheet .step-packet__day')];
+                return {
+                    header: shown(document.querySelector('header.header')), sidebar: shown(document.getElementById('sidebar')),
+                    page: shown(document.getElementById('page-activity-detail')), toolbar: shown(document.querySelector('#step-packet-screen .print-toolbar')),
+                    toasts: shown(document.getElementById('toast-container')), sheet: shown(document.getElementById('step-packet-sheet')),
+                    breaks: days.map(d => getComputedStyle(d).breakBefore)
+                };
+            });
+            assert(!vis.header && !vis.sidebar && !vis.page && !vis.toolbar && !vis.toasts && vis.sheet, 'print view: ' + JSON.stringify(vis));
+            assert(JSON.stringify(vis.breaks) === JSON.stringify(['auto', 'page', 'page']), 'page breaks: ' + vis.breaks);
+            await page.emulateMedia({ media: 'screen' });
+            await page.click('#step-packet-close');
+            assert(await page.evaluate(() => !document.getElementById('step-packet-screen') && !document.body.classList.contains('print-sheet-open')), 'Close left the packet open');
+
+            // No endOfDay: one list, no "Day n"
+            await i455Open(page, ids.oneList);
+            await page.waitForSelector('#activity-print-step-packet', { timeout: 8000 });
+            await page.click('#activity-print-step-packet');
+            await page.waitForSelector('#step-packet-sheet .step-packet__day', { timeout: 8000 });
+            const one = await read();
+            assert(one.days.length === 1 && one.days[0].steps.length === 3, 'one list: ' + JSON.stringify(one.days.map(d => d.steps.length)));
+            assert(!/^Day \d/.test(one.days[0].title) && !/\bDay 1\b/.test(one.sheetText), 'a guide with no endOfDay should not print days: ' + one.days[0].title);
+            assert(JSON.stringify(one.days[0].steps.map(s => s.num)) === JSON.stringify(['Step 1', 'Step 2', 'Step 3']), 'one list numbers: ' + one.days[0].steps.map(s => s.num));
+            // The PIN lock hides it with the rest of the app
+            await page.evaluate(() => pinLock.showPanel('unlock'));
+            assert(await page.evaluate(() => document.getElementById('step-packet-screen').getClientRects().length === 0), 'the PIN lock did not hide the packet');
+            await page.evaluate(() => pinLock.unlock());
+            await page.click('#step-packet-close');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i455: step packet sentinels: checkpoint lookFor, milestone, expectedResponse, skillLevels, skillsAssessable and certificationDemos; skillsAssessed level descriptors, webxamCoverage and pacingMilestones; a rating, a checkpoint completion, a note, a submission, a step\'s own extra keys and every seeded student (names and emails) never reach the print DOM',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i455Seed(page);
+            await i455Open(page, ids.threeDays);
+            await page.waitForSelector('#activity-print-step-packet', { timeout: 8000 });
+            await page.click('#activity-print-step-packet');
+            await page.waitForSelector('#step-packet-sheet .step-packet__day', { timeout: 8000 });
+            const dom = await page.evaluate(() => document.getElementById('step-packet-screen').outerHTML);
+            const text = await page.evaluate(() => document.getElementById('step-packet-screen').textContent);
+            const SENTINELS = ['SENTINEL-LOOKFOR-455', 'SENTINEL-EXPECTED-455', 'SENTINEL-CPLEVEL-455', 'SENTINEL-SKILLDESC-455', 'SENTINEL-SKILLLEVELS-455', 'SENTINEL-STEPKEY-455', 'SENTINEL-FEEDBACK-455', 'SENTINEL-MILESTONE-455', 'SENTINEL-OBSERVATION-455', 'SENTINEL-COMPLETION-455', 'SENTINEL-NOTE-455', 'SENTINEL-WEBXAM-455', 'SENTINEL-PACING-455', 'SENTINEL-ASSESSABLE-455', 'SENTINEL-CERTDEMO-455'];
+            for (const s of SENTINELS) {
+                assert(!dom.includes(s) && !text.includes(s), s + ' reached the print DOM');
+            }
+            // R9: every seeded student's first name, last name, full name and email, read from the database
+            const people = await page.evaluate(async () => (await db.students.toArray()).flatMap(st => [st.firstName, st.lastName,
+                `${st.firstName || ''} ${st.lastName || ''}`.trim(), st.name, st.email, typeof displayName === 'function' ? displayName(st) : ''].filter(Boolean)));
+            assert(people.length >= 16, 'expected the seeded students in the database, got ' + people.length + ' values');
+            const esc = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+            for (const n of people) assert(!text.includes(n) && !dom.includes(n) && !dom.includes(esc(n)), 'student data in the print DOM: ' + n);
+            for (const n of ['example.test']) assert(!dom.includes(n), 'student data in the print DOM: ' + n);
+            // The seed really holds the sentinels (so the test can fail)
+            const seeded = await page.evaluate(async () => JSON.stringify([await db.activities.toArray(), await db.checkpoints.toArray(), await db.submissions.toArray(),
+                await db.skillObservations.toArray(), await db.checkpointCompletions.toArray(), await db.notes.toArray()]));
+            for (const s of SENTINELS) assert(seeded.includes(s), 'seed lacks ' + s);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i455: opening, printing and closing the step packet writes nothing (every table and localStorage identical)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i455Seed(page);
+            await i455Open(page, ids.threeDays);
+            await page.waitForSelector('#activity-print-step-packet', { timeout: 8000 });
+            await page.waitForTimeout(500);   // let the page's own start-up reads settle
+            const dump = () => page.evaluate(async () => {
+                const out = {};
+                for (const t of db.tables) out[t.name] = await t.toArray();
+                return JSON.stringify(out);
+            });
+            const ls = () => page.evaluate(() => JSON.stringify(Object.keys(localStorage).sort().map(k => [k, localStorage.getItem(k)])));
+            const before = await dump(), lsBefore = await ls();
+            await page.evaluate(() => { window.print = () => {}; });
+            await page.click('#activity-print-step-packet');
+            await page.waitForSelector('#step-packet-sheet .step-packet__day', { timeout: 8000 });
+            await page.click('#step-packet-print');
+            await page.click('#step-packet-close');
+            await page.waitForTimeout(300);
+            assert(await dump() === before, 'the database changed');
+            assert(await ls() === lsBefore, 'localStorage changed');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i455: the "Print step packet" button shows for an assignment with steps, and is absent for one with no steps (empty list or none)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i455Seed(page);
+            const has = async id => {
+                await i455Open(page, id);
+                await page.waitForTimeout(300);
+                return page.evaluate(() => !!document.getElementById('activity-print-step-packet'));
+            };
+            assert(await has(ids.threeDays) === true, 'no Print step packet button for an assignment with steps');
+            assert(await has(ids.noSteps) === false, 'a Print step packet button for an assignment with an empty step list');
+            assert(await has(ids.noKey) === false, 'a Print step packet button for an assignment with no step list');
+            const h = await (async () => { await has(ids.threeDays); return page.evaluate(() => document.getElementById('activity-print-step-packet').getBoundingClientRect().height); })();
+            assert(h >= 44, 'the button is under 44 px: ' + h);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 
@@ -11832,4 +12003,61 @@ async function i422Rubric(page, ids, index, which) {
             text: rubric ? rubric.textContent.replace(/\s+/g, ' ').trim() : null,
             levels: rubric ? [...rubric.querySelectorAll('.checkpoint__rubric-label')].map(x => x.textContent.trim()) : [] };
     }, { ids, index, skillId });
+}
+
+// i455: fake assignments for the step packet. threeDays: 9 slides in 3 days (2 endOfDay; the last day has none),
+// with every teacher-only field seeded with a unique SENTINEL string; oneList: no endOfDay; noSteps / noKey: no steps.
+async function i455Seed(page) {
+    const base = await seedFakeData(page);
+    return page.evaluate(async ({ classId, studentIds }) => {
+        const now = new Date().toISOString();
+        const steps = [
+            { title: 'Fake Get Ready', time: '5 min', body: 'Open your notebook.\n- Date the page\n- Fake **bold** word',
+                roles: { leader: 'Fake lead task', recorder: '   ', materials: 'Fake materials task', timekeeper: '' }, lookFor: 'SENTINEL-STEPKEY-455' },
+            { kind: 'standard', title: 'Fake Cut Parts', time: '20 min',
+                body: 'Read the safety rules at https://example.test/fake-rules/a/very/long/address.\nFake cutting video: https://drive.google.com/file/d/FAKE-FILE-ID-000/view\nhttps://www.youtube.com/watch?v=FAKEVID0000\nAppendix: Fake Key Terms\nAppendix: Fake Missing Title',
+                roles: { leader: 'Fake lead two', recorder: 'Fake record two', materials: '', timekeeper: 'Fake time two' }, expectedResponse: 'SENTINEL-STEPKEY-455' },
+            { kind: 'checkpoint', title: 'Fake Parts Check', body: 'Bring these:\n- Fake part A\n- Fake part B', roles: { leader: 'Fake banner role' }, time: '9 min' },
+            { kind: ' endOfDay ', title: 'END OF DAY 1 — Fake parts cut', body: 'Fake clean up.' },
+            { title: 'Fake Glue Frame', time: '30 min', body: 'Fake glue it.' },
+            { kind: 'upcomingGoals', title: 'Fake Goals Banner', body: 'Fake goal text.' },
+            { kind: 'beforeMoving', title: 'before moving on – Fake frame dry', body: 'Fake check it.' },
+            { kind: 'beforeMoving', title: 'Before moving on', body: 'Fake check again.' },
+            { kind: 'endOfDay', title: 'END OF DAY 2', body: '' },
+            { title: 'Fake Test Bridge', time: '15 min', body: 'Fake test it.' },
+            { kind: 'checkpoint', title: 'Fake Final Check', body: 'Fake show the bridge.' }
+        ];
+        const threeDays = await db.activities.add({
+            name: 'Fake Bridge Packet', contractCode: 'E9-FAKE-455', classId, startDate: '2026-12-01', endDate: '2026-12-18', status: 'active',
+            scoringType: 'complete-incomplete', instructionSteps: steps, appendixItems: [{ title: 'fake key  terms', content: 'Fake appendix content' }],
+            skillsAssessed: [{ skillId: 1, skillName: 'Fake Skill', levels: { Advanced: 'SENTINEL-SKILLDESC-455' }, levelDescriptors: { Advanced: 'SENTINEL-SKILLDESC-455' } }],
+            webxamCoverage: [{ code: 'SENTINEL-WEBXAM-455', note: 'SENTINEL-WEBXAM-455' }], pacingMilestones: [{ day: 1, text: 'SENTINEL-PACING-455' }],
+            skillsAssessable: ['SENTINEL-ASSESSABLE-455'], certificationDemos: ['SENTINEL-CERTDEMO-455'],
+            createdAt: now, updatedAt: now
+        });
+        const cpId = await db.checkpoints.add({ activityId: threeDays, number: 1, title: 'Fake Parts Check', description: 'Fake description', milestone: 'SENTINEL-MILESTONE-455',
+            lookFor: 'SENTINEL-LOOKFOR-455', questions: [{ question: 'Fake question?', expectedResponse: 'SENTINEL-EXPECTED-455' }],
+            skillLevels: [{ skillId: 1, skillName: 'Fake Skill', levels: { Advanced: 'SENTINEL-CPLEVEL-455' } }], skillLevelDescriptors: [{ skillName: 'Fake Skill', levelDescriptors: { Advanced: 'SENTINEL-SKILLLEVELS-455' } }],
+            skillsAssessable: ['SENTINEL-ASSESSABLE-455'], certificationDemos: ['SENTINEL-CERTDEMO-455'],
+            createdAt: now });
+        // R9: teacher-only rows about this assignment: a rating, a checkpoint completion and a note
+        await db.skillObservations.add({ studentId: studentIds[0], skillId: 1, activityId: threeDays, rating: 'Advanced', note: 'SENTINEL-OBSERVATION-455', comment: 'SENTINEL-OBSERVATION-455', createdAt: now });
+        await db.checkpointCompletions.add({ checkpointId: cpId, studentId: studentIds[0], completed: true, completedAt: now, note: 'SENTINEL-COMPLETION-455', notes: 'SENTINEL-COMPLETION-455', createdAt: now });
+        await db.notes.add({ entityType: 'activity', entityId: threeDays, content: 'SENTINEL-NOTE-455', text: 'SENTINEL-NOTE-455', createdAt: now });
+        await db.notes.add({ entityType: 'student', entityId: studentIds[0], content: 'SENTINEL-NOTE-455', text: 'SENTINEL-NOTE-455', createdAt: now });
+        await db.submissions.add({ activityId: threeDays, studentId: studentIds[0], status: 'graded', score: 9, feedback: 'SENTINEL-FEEDBACK-455', createdAt: now });
+        const oneList = await db.activities.add({ name: 'Fake One List', classId, startDate: '2026-12-01', endDate: '2026-12-04', status: 'active', scoringType: 'complete-incomplete',
+            instructionSteps: [{ title: 'Fake A', time: '5 min', body: 'Fake a.' }, { kind: 'endofday', title: 'Fake not a day end (wrong capitals)', body: '' }, { title: 'Fake C', body: 'Fake c.' }],
+            createdAt: now, updatedAt: now });
+        const noSteps = await db.activities.add({ name: 'Fake No Steps', classId, startDate: '2026-12-01', endDate: '2026-12-04', status: 'active', scoringType: 'complete-incomplete', instructionSteps: [], createdAt: now, updatedAt: now });
+        const noKey = await db.activities.add({ name: 'Fake No Key', classId, startDate: '2026-12-01', endDate: '2026-12-04', status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
+        return { classId, threeDays, oneList, noSteps, noKey };
+    }, base);
+}
+
+// i455: opens an assignment's page and waits until its Overview card is drawn again (it is cleared first,
+// so the previous assignment's card can't satisfy the wait)
+async function i455Open(page, id) {
+    await page.evaluate(id => { const i = document.getElementById('activity-detail-info'); if (i) i.innerHTML = ''; pages.activityDetail.open(id); }, id);
+    await page.waitForFunction(() => /Class:/.test((document.getElementById('activity-detail-info') || {}).textContent || ''), null, { timeout: 8000 });
 }

@@ -2199,9 +2199,10 @@ pages.activityDetail = {
     // skills in the class's opportunity set (the engine's §6, today), plus the professional skills
     // the activity itself lists. Retired and merged skills, and skills closed for the student, are left out.
     // THE ONE PLACE that decides which PP skills a rating reaches. Amendment 6's rule (a) would put all 11 PP
-    // skills in the opportunity set all year, so one rating would set all 11; its rule (d) (her decision,
-    // row 21: only the professional skills the activity names) is a change here only: return just the
-    // activitySkillIds part. s810 must not ship with (a) unless (d) ships too.
+    // skills in the opportunity set all year, so one rating would set all 11. Rule (d) (her decision, row 21)
+    // = drop the res.opportunity line below and keep only the activity-named set (its skillsAssessed, its
+    // live skill links and its checkpoints' skillsAssessable; A6 v2 §5 step 6). s810 must not ship with (a)
+    // unless (d) ships too.
     professionalPracticeSkillsFor: async function(activity, studentId) {
         const [snap, config, overrides] = await Promise.all([
             masteryEngine.snapshot(activity.classId), masteryEngine.configFor(activity.classId), masteryEngine.overridesFor(activity.classId)
@@ -2209,8 +2210,14 @@ pages.activityDetail = {
         snap.studentIds = [studentId];
         const res = masteryEngine.compute(snap, activity.classId, { today: getTodayString(), config, mode: 'weighted-average', overrides });
         const skillById = new Map(snap.skills.filter(s => !isSkillHidden(s)).map(s => [String(s.id), s]));
-        const ids = new Set(res.opportunity);
-        for (const id of masteryEngine.activitySkillIds(snap, activity)) ids.add(id);
+        // The activity-named set: its skillsAssessed, its live skill links, and the skillsAssessable of its live checkpoints
+        const named = masteryEngine.activitySkillIds(snap, activity);
+        for (const c of snap.checkpoints) {
+            if (c.deletedAt || String(c.activityId) !== String(activity.id)) continue;
+            for (const id of (Array.isArray(c.skillsAssessable) ? c.skillsAssessable : [])) named.add(String(id));
+        }
+        const ids = new Set(res.opportunity);   // rule (d): drop this line (start from an empty set)
+        for (const id of named) ids.add(id);
         const so = (overrides.students && overrides.students[String(studentId)]) || {};
         for (const id of [...(overrides.closed || []), ...(so.closed || [])]) ids.delete(String(id));
         return [...ids].filter(id => masteryEngine.isProfessional(skillById.get(id), config))
@@ -2221,11 +2228,13 @@ pages.activityDetail = {
     // One observation per skill for this student and activity, evidence 'professional-practice'.
     // A new rating updates those observations (their createdAt stays, and so does their uid);
     // clearing the rating removes them (deletedAt, never revived: rating again adds new ones).
+    // Two live ones on one skill (two devices rated before syncing; R6): the oldest is kept, the rest removed.
     // Call inside a transaction over skillObservations. Returns the number of observations written.
     writeProfessionalPracticeObservations: async function(activityId, studentId, level, skillIds, now) {
         const S = x => String(x);
         const mine = (await db.skillObservations.where('activityId').equals(activityId).toArray())
-            .filter(o => o.evidenceType === 'professional-practice' && S(o.studentId) === S(studentId) && !o.deletedAt);
+            .filter(o => o.evidenceType === 'professional-practice' && S(o.studentId) === S(studentId) && !o.deletedAt)
+            .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')) || S(a.id).localeCompare(S(b.id), undefined, { numeric: true }));
         let n = 0;
         if (!level) {
             for (const o of mine) { await db.skillObservations.update(o.id, { deletedAt: now, updatedAt: now }); n++; }
@@ -2236,7 +2245,9 @@ pages.activityDetail = {
             if (!wanted.has(S(o.skillId))) { await db.skillObservations.update(o.id, { deletedAt: now, updatedAt: now }); n++; }
         }
         for (const skillId of skillIds) {
-            const o = mine.find(x => S(x.skillId) === S(skillId));
+            const matches = mine.filter(x => S(x.skillId) === S(skillId));
+            const o = matches[0];   // the oldest
+            for (const extra of matches.slice(1)) { await db.skillObservations.update(extra.id, { deletedAt: now, updatedAt: now }); n++; }
             if (o) {
                 if (o.rating !== level) { await db.skillObservations.update(o.id, { rating: level, updatedAt: now }); n++; }
             } else {

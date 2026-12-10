@@ -1226,6 +1226,143 @@ const tests = [
         }
     },
     {
+        name: 'professional practice: one rating gives one observation per Professional Practice skill with opportunity; re-rating updates them, clearing removes them (s810, 3-07)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, activityId, s0, cp1 }) => {
+                const now = new Date().toISOString();
+                const yesterday = formatDateString(new Date(Date.now() - 86400000));
+                const add = (name, category, extra = {}) => db.skills.add({ name, category, createdAt: now, ...extra });
+                const p1 = await add('Fake Prof A', 'Professional'), p2 = await add('Fake Prof B', 'Professional');
+                const p3 = await add('Fake Prof Always', 'Professional'); await add('Fake Prof Not Yet', 'Professional');
+                const p5 = await add('Fake Prof Retired', 'Professional', { retiredAt: now });
+                const t1 = await add('Fake Tech', 'Design');
+                // R6 fix 1: a PP skill named only on this activity's own checkpoint (not yet due) is activity-named too
+                const p6 = await add('Fake Prof On Checkpoint', 'Professional');
+                await db.checkpoints.update(cp1, { skillsAssessable: [p6] });
+                // Another activity of the class, due yesterday, lists p1 (so p1 is open for the class); this one lists p2 and t1
+                await db.activities.add({ name: 'Fake Earlier Contract', classId, startDate: yesterday, endDate: yesterday, status: 'active', skillsAssessed: [{ skillId: p1 }], createdAt: now, updatedAt: now });
+                await db.activities.update(activityId, { skillsAssessed: [{ skillId: p2 }, { skillId: t1 }, { skillId: p5 }] });
+                await db.settings.put({ key: 'mastery-config-' + classId, value: { alwaysOpenSkillIds: [p3] }, updatedAt: now });
+                await setClassMasteryMode(classId, 'weighted-average');
+                const pp = () => db.skillObservations.toArray().then(all => all.filter(o => o.evidenceType === 'professional-practice'));
+                const out = { want: [p1, p2, p3, p6].sort((a, b) => a - b), p6 };
+                await pages.activityDetail.saveProfessionalPractice(activityId, s0, 'Proficient');
+                let o = await pp();
+                out.first = { skills: o.map(x => x.skillId).sort((a, b) => a - b), ratings: [...new Set(o.map(x => x.rating))], acts: [...new Set(o.map(x => x.activityId))], created: o.map(x => x.createdAt), uids: o.filter(x => x.uid).length };
+                out.sub = (await db.submissions.where('activityId').equals(activityId).toArray()).find(s => s.studentId === s0).professionalPractice;
+                await new Promise(res => setTimeout(res, 5));
+                await pages.activityDetail.saveProfessionalPractice(activityId, s0, 'Advanced');
+                o = await pp();
+                out.second = { n: o.length, ratings: [...new Set(o.map(x => x.rating))], sameCreated: JSON.stringify(o.map(x => x.createdAt)) === JSON.stringify(out.first.created) };
+                // The engine reads them: student 0's professional mean rises to Advanced over the three
+                out.engine = (await masteryEngine.recomputeAll(classId)).students.find(s => String(s.studentId) === String(s0)).professional;
+                await pages.activityDetail.saveProfessionalPractice(activityId, s0, '');
+                o = await pp();
+                out.cleared = { n: o.length, removed: o.filter(x => x.deletedAt).length };
+                await pages.activityDetail.saveProfessionalPractice(activityId, s0, 'Developing');
+                o = await pp();
+                out.again = { n: o.length, live: o.filter(x => !x.deletedAt).length, liveRating: [...new Set(o.filter(x => !x.deletedAt).map(x => x.rating))] };
+                out.others = (await db.skillObservations.toArray()).filter(x => x.studentId !== s0).length;
+                out.levels = (await db.skillLevels.toArray()).length;
+                return out;
+            }, { classId: ids.classId, activityId: ids.activityId, s0: ids.studentIds[0], cp1: ids.checkpointIds[0] });
+            assert(r.first.skills.includes(r.p6), 'a PP skill named only on this activity\'s not-yet-due checkpoint got no observation (R6 fix 1): ' + JSON.stringify(r.first.skills));
+            assert(JSON.stringify(r.first.skills) === JSON.stringify(r.want), `observations on ${JSON.stringify(r.first.skills)}, expected the open and activity-named professional skills ${JSON.stringify(r.want)} (not the not-yet-open, retired or technical ones)`);
+            assert(r.first.ratings.join() === 'Proficient' && r.first.acts.length === 1 && r.sub === 'Proficient', 'first rating: ' + JSON.stringify(r.first) + ' ' + r.sub);
+            assert(r.first.uids === 4, 'the new observations carry no uid (they would not sync): ' + r.first.uids);
+            assert(r.second.n === 4 && r.second.ratings.join() === 'Advanced' && r.second.sameCreated, 're-rating did not update in place: ' + JSON.stringify(r.second));
+            assert(r.engine.count === 4 && r.engine.grade === 100, 'engine professional mean: ' + JSON.stringify({ count: r.engine.count, grade: r.engine.grade }));
+            assert(r.cleared.n === 4 && r.cleared.removed === 4, 'clearing: ' + JSON.stringify(r.cleared));
+            assert(r.again.n === 8 && r.again.live === 4 && r.again.liveRating.join() === 'Developing', 'rating again: ' + JSON.stringify(r.again));
+            assert(r.others === 0, 'other students got observations');
+            assert(r.levels === 0, 'skillLevels was written (the engine reads the observations; 3-07 leaves skillLevels alone)');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'professional practice: two live ratings on one skill (two devices rated before syncing) become one when she rates again, keeping the oldest (s810, R6 fix 2)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, aid, s0, s1 }) => {
+                const now = new Date().toISOString();
+                const p1 = await db.skills.add({ name: 'Fake Prof Dup', category: 'Professional', createdAt: now });
+                await db.activities.update(aid, { skillsAssessed: [{ skillId: p1 }] });
+                await setClassMasteryMode(classId, 'weighted-average');
+                const obs = (studentId, createdAt) => db.skillObservations.add({ studentId, skillId: p1, activityId: aid, checkpointId: null, rating: 'Developing', originalRating: 'Developing',
+                    evidenceType: 'professional-practice', note: 'From the Professional Practice rating', createdAt, updatedAt: createdAt });
+                const older = await obs(s0, '2026-12-01T15:00:00.000Z');   // the PC's
+                const newer = await obs(s0, '2026-12-01T15:05:00.000Z');   // the iPad's, before either synced
+                const other = await obs(s1, '2026-12-01T15:00:00.000Z');   // another student's: never touched
+                await pages.activityDetail.saveProfessionalPractice(aid, s0, 'Proficient');
+                const all = await db.skillObservations.toArray();
+                const live = all.filter(o => o.studentId === s0 && o.skillId === p1 && o.evidenceType === 'professional-practice' && !o.deletedAt);
+                return { live: live.map(o => ({ id: o.id, rating: o.rating })), older, newerGone: !!(all.find(o => o.id === newer) || {}).deletedAt,
+                    other: (({ rating, deletedAt }) => ({ rating, deletedAt: deletedAt || null }))(all.find(o => o.id === other)),
+                    engine: (await masteryEngine.recomputeAll(classId)).students.find(s => String(s.studentId) === String(s0)).professional.grade };
+            }, { classId: ids.classId, aid: ids.activityId, s0: ids.studentIds[0], s1: ids.studentIds[1] });
+            assert(r.live.length === 1 && r.live[0].rating === 'Proficient', 'live ratings after re-rating: ' + JSON.stringify(r.live));
+            assert(r.live[0].id === r.older && r.newerGone, 'the oldest was not the one kept: ' + JSON.stringify(r));
+            assert(r.other.rating === 'Developing' && r.other.deletedAt === null, 'another student\'s rating changed: ' + JSON.stringify(r.other));
+            assert(r.engine === 85, 'engine professional grade: ' + r.engine);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'professional practice: a skills-graded activity with no skill links still has the Professional Practice dropdown, for every scoring type; a class not graded by skills has none (s810, i118 gap)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, aid, s0 }) => {
+                const now = new Date().toISOString();
+                const yesterday = formatDateString(new Date(Date.now() - 86400000));
+                const p1 = await db.skills.add({ name: 'Fake Prof Open', category: 'Professional', createdAt: now });
+                await db.activities.add({ name: 'Fake Earlier Contract', classId, startDate: yesterday, endDate: yesterday, status: 'active', skillsAssessed: [{ skillId: p1 }], createdAt: now, updatedAt: now });
+                state.selectedActivity = aid;
+                const students = excludeDeleted(await db.students.toArray());
+                const look = async () => {
+                    await pages.activityDetail.renderSubmissions(await db.activities.get(aid), students);
+                    const c = document.getElementById('activity-submissions');
+                    return { pp: c.querySelectorAll('.mastery-prof-practice select').length, noRubric: /No rubric or skills defined/.test(c.textContent) };
+                };
+                const out = {};
+                out.offCI = await look();
+                await setClassMasteryMode(classId, 'weighted-average');
+                out.ci = await look();
+                await db.activities.update(aid, { scoringType: 'points', defaultPoints: 10 });
+                out.points = await look();
+                await db.activities.update(aid, { scoringType: 'rubric', rubric: { levels: ['Got it', 'Not yet'], criteria: [{ name: 'Fake criterion' }] } });
+                out.rubric = await look();
+                // Her pick in the dropdown saves the rating and its observation on the open professional skill
+                await db.activities.update(aid, { scoringType: 'complete-incomplete', rubric: null });
+                await look();
+                const sel = document.querySelector(`#activity-submissions .mastery-prof-practice[data-student-id="${s0}"] select`)
+                    || [...document.querySelectorAll('#activity-submissions .mastery-prof-practice select')][0];
+                if (sel) { sel.value = 'Proficient'; sel.dispatchEvent(new Event('change')); }
+                await new Promise(res => setTimeout(res, 600));
+                out.sub = ((await db.submissions.where('activityId').equals(aid).toArray()).find(s => s.studentId === s0) || {}).professionalPractice || null;
+                out.obs = (await db.skillObservations.toArray()).filter(o => o.evidenceType === 'professional-practice' && !o.deletedAt).map(o => ({ skillId: o.skillId, rating: o.rating, studentId: o.studentId }));
+                out.p1 = p1;
+                await setClassMasteryMode(classId, 'off');
+                out.offAgain = await look();
+                return out;
+            }, { classId: ids.classId, aid: ids.activityId, s0: ids.studentIds[0] });
+            assert(r.offCI.pp === 0, 'a class not graded by skills shows a Professional Practice dropdown: ' + JSON.stringify(r.offCI));
+            assert(r.ci.pp === 4 && !r.ci.noRubric, 'complete/incomplete, no skill links: ' + JSON.stringify(r.ci));
+            assert(r.points.pp === 4, 'points, no skill links: ' + JSON.stringify(r.points));
+            assert(r.rubric.pp === 4, 'rubric, no skill links: ' + JSON.stringify(r.rubric));
+            assert(r.sub === 'Proficient', 'the dropdown did not save the rating: ' + r.sub);
+            assert(r.obs.length === 1 && r.obs[0].skillId === r.p1 && r.obs[0].rating === 'Proficient' && r.obs[0].studentId === ids.studentIds[0], 'observations: ' + JSON.stringify(r.obs));
+            assert(r.offAgain.pp === 0, 'switch off again: ' + JSON.stringify(r.offAgain));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 'skills grading switch: off shows a note, on shows both panels, and it survives a reload and a sync (3-01, i152)',
         fn: async ({ browser, base }) => {
             const stub = new WebhookStub();

@@ -1777,6 +1777,159 @@ const tests = [
             await context.close();
         }
     },
+    // ---- s730: one set of date helpers, and Classroom after the clock change (Plan key B14) ----
+    {
+        name: 's730: one set of date helpers (New York time, the Mar 14 clock change, start-end no-school ranges)',
+        fn: async ({ browser, base }) => {
+            // 8:30 PM in New York on Thu Dec 10 is already Dec 11 in UTC
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T20:30:00-05:00' });
+            const r = await page.evaluate(() => {
+                const ni = [
+                    { name: 'Fake break', type: 'break', start: '2026-12-21', end: '2027-01-01' },
+                    { name: 'Fake delay', type: 'delay-2hr', start: '2027-01-05' },
+                    { name: 'Fake older row', type: 'no-school', date: '2027-01-08' }
+                ];
+                return {
+                    today: getTodayString(),
+                    keepsDate: formatDateString('2026-12-10'),
+                    utcEvening: formatDateString('2026-12-11T01:30:00.000Z'),
+                    parsed: parseDateString('2026-12-10').getDate(),
+                    plusOne: addDaysToDateString('2027-03-13', 1) + ' ' + addDaysToDateString('2027-03-14', 1) + ' ' + addDaysToDateString('2026-12-31', 1),
+                    sixBefore: localDateTimeToISO('2027-03-12', '06:00'),
+                    sixAfter: localDateTimeToISO('2027-03-15', '06:00'),
+                    picker: localDateTimeToISO('2027-03-15T07:30'),
+                    dueEnds: dueMoment('2026-12-10') > new Date(),
+                    inBreak: isNoSchoolDate('2026-12-23', ni),
+                    delayIsSchool: isNoSchoolDate('2027-01-05', ni) === false && isSchoolDate('2027-01-05', ni),
+                    olderRow: isNoSchoolDate('2027-01-08', ni) && !isSchoolDate('2027-01-08', ni),
+                    anyType: (nonInstructionalDayOn('2027-01-05', ni) || {}).name,
+                    saturday: isSchoolDate('2027-01-09', ni),
+                    nth: nthSchoolDayDate('2027-01-07', 2, ni),
+                    pos: getSchoolDayPosition('2027-01-11', '2027-01-07', '2027-01-12', ni)
+                };
+            });
+            assert(r.today === '2026-12-10', `today after 8 PM: ${r.today}`);
+            assert(r.keepsDate === '2026-12-10', `formatDateString('2026-12-10') gave ${r.keepsDate} (UTC midnight is the evening before)`);
+            assert(r.utcEvening === '2026-12-10', `a UTC time at 8:30 PM New York reads as ${r.utcEvening}`);
+            assert(r.parsed === 10, `parseDateString('2026-12-10') is day ${r.parsed}`);
+            assert(r.plusOne === '2027-03-14 2027-03-15 2027-01-01', `addDaysToDateString across the clock change / the year: ${r.plusOne}`);
+            assert(r.sixBefore === '2027-03-12T11:00:00.000Z', `6:00 AM on Fri Mar 12 (standard time): ${r.sixBefore}`);
+            assert(r.sixAfter === '2027-03-15T10:00:00.000Z', `6:00 AM on Mon Mar 15 (daylight time): ${r.sixAfter}`);
+            assert(r.picker === '2027-03-15T11:30:00.000Z', `a datetime-local 7:30 AM on Mar 15: ${r.picker}`);
+            assert(r.dueEnds, 'a task due today (date only) is already overdue at 8:30 PM');
+            assert(r.inBreak, 'a day inside a start-end break is not a no-school day');
+            assert(r.delayIsSchool, 'a 2-hour delay must stay a school day');
+            assert(r.olderRow, 'an older no-school row stored as date (no start) is not read');
+            assert(r.anyType === 'Fake delay', `nonInstructionalDayOn finds any type: ${r.anyType}`);
+            assert(r.saturday === false, 'a Saturday counts as a school day');
+            assert(r.nth === '2027-01-11', `school day 2 from Thu Jan 7 skips the older no-school row and the weekend: ${r.nth}`);
+            assert(r.pos && r.pos.currentDay === 2 && r.pos.totalDays === 3, `getSchoolDayPosition: ${JSON.stringify(r.pos)}`);
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's730: Classroom "On start date" and "Scheduled" are 6:00 AM / the picked time after the Mar 14 clock change',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2027-03-10T09:00:00-05:00' });
+            const pick = async (mode, start, scheduled) => page.evaluate(async ([mode, start, scheduled]) => {
+                const course = document.getElementById('fe-classroom-course');
+                course.innerHTML = '<option value="FAKE-COURSE">Fake course</option>';
+                course.value = 'FAKE-COURSE';
+                document.getElementById('fe-start-date').value = start;
+                document.getElementById('fe-scheduled-time').value = scheduled || '';
+                document.querySelectorAll('input[name="fe-publish-mode"]').forEach(r => { r.checked = r.value === mode; });
+                state._classroomPendingCreate = {};
+                pages.activityEdit.createCoursework();
+                const p = state._classroomPendingCreate['FAKE-COURSE'] || {};
+                return { publishState: p.publishState, scheduledTime: p.scheduledTime };
+            }, [mode, start, scheduled]);
+            const onStart = await pick('ON_START_DATE', '2027-03-16');
+            assert(onStart.publishState === 'SCHEDULED', `On start date: ${JSON.stringify(onStart)}`);
+            assert(onStart.scheduledTime === '2027-03-16T10:00:00.000Z', `6:00 AM EDT on Tue Mar 16 is 10:00 UTC; got ${onStart.scheduledTime} (the hard-coded -05:00 gives 11:00 UTC, 7 AM)`);
+            const before = await pick('ON_START_DATE', '2027-03-12');
+            assert(before.scheduledTime === '2027-03-12T11:00:00.000Z', `6:00 AM EST on Fri Mar 12 is 11:00 UTC; got ${before.scheduledTime}`);
+            const sched = await pick('SCHEDULED', '2027-03-16', '2027-03-16T07:30');
+            assert(sched.scheduledTime === '2027-03-16T11:30:00.000Z', `Scheduled 7:30 AM on Mar 16 goes to Classroom as 11:30 UTC; got ${sched.scheduledTime}`);
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's730: after 8 PM, today is still today (Snooze Tomorrow, Classroom due date, tasks due today, checkouts due today)',
+        fn: async ({ browser, base }) => {
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
+            const { page, errors, stub, context } = await openApp(browser, base, { localStorageInit: ls, clockTime: '2026-12-10T20:30:00-05:00' });
+            const { studentIds } = await seedFakeData(page);
+
+            // Snooze: "Tomorrow" is Fri Dec 11, and "Mon" is Dec 14
+            const snooze = await page.evaluate(() => {
+                const host = document.createElement('div'); const row = document.createElement('div'); host.appendChild(row); document.body.appendChild(host);
+                pages.tasks.showSnoozeUI(1, row);
+                const ui = host.querySelector('.snooze-ui');
+                const out = { value: ui.querySelector('input').value, html: ui.innerHTML };
+                host.remove();
+                return out;
+            });
+            assert(snooze.value === '2026-12-11', `Snooze's Tomorrow at 8:30 PM Thu Dec 10: ${snooze.value}`);
+            assert(/'2026-12-14'/.test(snooze.html), 'Snooze\'s Mon is not Mon Dec 14');
+
+            // Classroom update: an end date of tomorrow is still in the future, so the due date is sent
+            await page.evaluate(async () => {
+                const course = document.getElementById('fe-classroom-course');
+                course.innerHTML = '<option value="FAKE-COURSE">Fake course</option>'; course.value = 'FAKE-COURSE';
+                const cw = document.getElementById('fe-classroom-cw');
+                cw.innerHTML = '<option value="FAKE-CW">Fake work</option>'; cw.value = 'FAKE-CW';
+                document.getElementById('fe-name').value = 'Fake assignment';
+                document.getElementById('fe-end-date').value = '2026-12-11';
+                await pages.activityEdit.updateCoursework();
+            });
+            const upd = stub.callsFor('update_classroom_coursework');
+            assert(upd.length === 1, `expected one Classroom update call, got ${upd.length}`);
+            assert(upd[0].body.dueDate === '2026-12-11', `the Classroom due date was not sent for tomorrow's end date: ${upd[0].body.dueDate}`);
+
+            // A task due today (date only): listed under Today, not under Overdue, and shown as Dec 10
+            const tasks = await page.evaluate(async () => {
+                await db.tasks.add({ description: 'Fake task due today', dueDate: '2026-12-10', status: 'pending', priority: 'medium', type: 'manual', completed: false, createdAt: new Date().toISOString() });
+                const read = async f => { pages.tasks.currentFilter = f; await pages.tasks.loadTasks(); return document.querySelector('.tasks-list').textContent; };
+                return { today: await read('today'), overdue: await read('overdue'), all: await read('all') };
+            });
+            assert(/Fake task due today/.test(tasks.today), 'a task due today is missing from Today after 8 PM');
+            assert(!/Fake task due today/.test(tasks.overdue), 'a task due today shows as Overdue before the day ends');
+            assert(/Dec 10/.test(tasks.all) && !/Dec 9/.test(tasks.all), 'the task\'s due date is not shown as Dec 10');
+
+            // A checkout due today: shown as Dec 10, not overdue yet
+            const co = await page.evaluate(async sid => {
+                await db.checkouts.add({ itemId: 9901, studentId: sid, checkedOutAt: new Date().toISOString(), dueDate: '2026-12-10' });
+                await modals.loadActiveCheckouts(9901);
+                const c = document.getElementById('checkouts-container');
+                const card = c.firstElementChild;
+                return { text: c.textContent, border: card ? card.style.borderColor : '' };
+            }, studentIds[0]);
+            assert(/Due Dec 10/.test(co.text), `the checkout's due date is not Dec 10: ${co.text.replace(/\s+/g, ' ').trim().slice(0, 120)}`);
+            assert(!/color-error/.test(co.border), 'a checkout due today shows as overdue at 8:30 PM');
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's730: an older non-instructional row stored as date (no start) sets the schedule and the calendar',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T08:00:00-05:00' });
+            const r = await page.evaluate(async () => {
+                await db.settings.put({ key: 'non-instructional-days', value: [{ id: 1, name: 'Fake delay', type: 'delay-2hr', date: '2026-12-10' }] });
+                const schedule = await pages.dashboard.autoDetectSchedule();
+                pages.calendar.currentYear = 2026; pages.calendar.currentMonth = 11;
+                await pages.calendar.render();
+                const cal = (document.getElementById('page-calendar') || document.body).textContent;
+                return { schedule, calendar: /Fake delay/.test(cal) };
+            });
+            assert(r.schedule === '2-hour-delay', `the schedule auto-detect missed the delay row: ${r.schedule}`);
+            assert(r.calendar, 'the calendar does not label the older delay row');
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
     {
         name: 'dashboard: Wildcat Emails lists pending tasks instead of "Error loading tasks" (punch-list i148)',
         fn: async ({ browser, base }) => {
@@ -8802,159 +8955,6 @@ const tests = [
             await check(C, 'after the Merge import');
             for (const X of [A, B, C]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
             await A.context.close(); await B.context.close(); await C.context.close();
-        }
-    },
-    // ---- s730: one set of date helpers, and Classroom after the clock change (Plan key B14) ----
-    {
-        name: 's730: one set of date helpers (New York time, the Mar 14 clock change, start-end no-school ranges)',
-        fn: async ({ browser, base }) => {
-            // 8:30 PM in New York on Thu Dec 10 is already Dec 11 in UTC
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T20:30:00-05:00' });
-            const r = await page.evaluate(() => {
-                const ni = [
-                    { name: 'Fake break', type: 'break', start: '2026-12-21', end: '2027-01-01' },
-                    { name: 'Fake delay', type: 'delay-2hr', start: '2027-01-05' },
-                    { name: 'Fake older row', type: 'no-school', date: '2027-01-08' }
-                ];
-                return {
-                    today: getTodayString(),
-                    keepsDate: formatDateString('2026-12-10'),
-                    utcEvening: formatDateString('2026-12-11T01:30:00.000Z'),
-                    parsed: parseDateString('2026-12-10').getDate(),
-                    plusOne: addDaysToDateString('2027-03-13', 1) + ' ' + addDaysToDateString('2027-03-14', 1) + ' ' + addDaysToDateString('2026-12-31', 1),
-                    sixBefore: localDateTimeToISO('2027-03-12', '06:00'),
-                    sixAfter: localDateTimeToISO('2027-03-15', '06:00'),
-                    picker: localDateTimeToISO('2027-03-15T07:30'),
-                    dueEnds: dueMoment('2026-12-10') > new Date(),
-                    inBreak: isNoSchoolDate('2026-12-23', ni),
-                    delayIsSchool: isNoSchoolDate('2027-01-05', ni) === false && isSchoolDate('2027-01-05', ni),
-                    olderRow: isNoSchoolDate('2027-01-08', ni) && !isSchoolDate('2027-01-08', ni),
-                    anyType: (nonInstructionalDayOn('2027-01-05', ni) || {}).name,
-                    saturday: isSchoolDate('2027-01-09', ni),
-                    nth: nthSchoolDayDate('2027-01-07', 2, ni),
-                    pos: getSchoolDayPosition('2027-01-11', '2027-01-07', '2027-01-12', ni)
-                };
-            });
-            assert(r.today === '2026-12-10', `today after 8 PM: ${r.today}`);
-            assert(r.keepsDate === '2026-12-10', `formatDateString('2026-12-10') gave ${r.keepsDate} (UTC midnight is the evening before)`);
-            assert(r.utcEvening === '2026-12-10', `a UTC time at 8:30 PM New York reads as ${r.utcEvening}`);
-            assert(r.parsed === 10, `parseDateString('2026-12-10') is day ${r.parsed}`);
-            assert(r.plusOne === '2027-03-14 2027-03-15 2027-01-01', `addDaysToDateString across the clock change / the year: ${r.plusOne}`);
-            assert(r.sixBefore === '2027-03-12T11:00:00.000Z', `6:00 AM on Fri Mar 12 (standard time): ${r.sixBefore}`);
-            assert(r.sixAfter === '2027-03-15T10:00:00.000Z', `6:00 AM on Mon Mar 15 (daylight time): ${r.sixAfter}`);
-            assert(r.picker === '2027-03-15T11:30:00.000Z', `a datetime-local 7:30 AM on Mar 15: ${r.picker}`);
-            assert(r.dueEnds, 'a task due today (date only) is already overdue at 8:30 PM');
-            assert(r.inBreak, 'a day inside a start-end break is not a no-school day');
-            assert(r.delayIsSchool, 'a 2-hour delay must stay a school day');
-            assert(r.olderRow, 'an older no-school row stored as date (no start) is not read');
-            assert(r.anyType === 'Fake delay', `nonInstructionalDayOn finds any type: ${r.anyType}`);
-            assert(r.saturday === false, 'a Saturday counts as a school day');
-            assert(r.nth === '2027-01-11', `school day 2 from Thu Jan 7 skips the older no-school row and the weekend: ${r.nth}`);
-            assert(r.pos && r.pos.currentDay === 2 && r.pos.totalDays === 3, `getSchoolDayPosition: ${JSON.stringify(r.pos)}`);
-            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
-            await context.close();
-        }
-    },
-    {
-        name: 's730: Classroom "On start date" and "Scheduled" are 6:00 AM / the picked time after the Mar 14 clock change',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2027-03-10T09:00:00-05:00' });
-            const pick = async (mode, start, scheduled) => page.evaluate(async ([mode, start, scheduled]) => {
-                const course = document.getElementById('fe-classroom-course');
-                course.innerHTML = '<option value="FAKE-COURSE">Fake course</option>';
-                course.value = 'FAKE-COURSE';
-                document.getElementById('fe-start-date').value = start;
-                document.getElementById('fe-scheduled-time').value = scheduled || '';
-                document.querySelectorAll('input[name="fe-publish-mode"]').forEach(r => { r.checked = r.value === mode; });
-                state._classroomPendingCreate = {};
-                pages.activityEdit.createCoursework();
-                const p = state._classroomPendingCreate['FAKE-COURSE'] || {};
-                return { publishState: p.publishState, scheduledTime: p.scheduledTime };
-            }, [mode, start, scheduled]);
-            const onStart = await pick('ON_START_DATE', '2027-03-16');
-            assert(onStart.publishState === 'SCHEDULED', `On start date: ${JSON.stringify(onStart)}`);
-            assert(onStart.scheduledTime === '2027-03-16T10:00:00.000Z', `6:00 AM EDT on Tue Mar 16 is 10:00 UTC; got ${onStart.scheduledTime} (the hard-coded -05:00 gives 11:00 UTC, 7 AM)`);
-            const before = await pick('ON_START_DATE', '2027-03-12');
-            assert(before.scheduledTime === '2027-03-12T11:00:00.000Z', `6:00 AM EST on Fri Mar 12 is 11:00 UTC; got ${before.scheduledTime}`);
-            const sched = await pick('SCHEDULED', '2027-03-16', '2027-03-16T07:30');
-            assert(sched.scheduledTime === '2027-03-16T11:30:00.000Z', `Scheduled 7:30 AM on Mar 16 goes to Classroom as 11:30 UTC; got ${sched.scheduledTime}`);
-            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
-            await context.close();
-        }
-    },
-    {
-        name: 's730: after 8 PM, today is still today (Snooze Tomorrow, Classroom due date, tasks due today, checkouts due today)',
-        fn: async ({ browser, base }) => {
-            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
-            const { page, errors, stub, context } = await openApp(browser, base, { localStorageInit: ls, clockTime: '2026-12-10T20:30:00-05:00' });
-            const { studentIds } = await seedFakeData(page);
-
-            // Snooze: "Tomorrow" is Fri Dec 11, and "Mon" is Dec 14
-            const snooze = await page.evaluate(() => {
-                const host = document.createElement('div'); const row = document.createElement('div'); host.appendChild(row); document.body.appendChild(host);
-                pages.tasks.showSnoozeUI(1, row);
-                const ui = host.querySelector('.snooze-ui');
-                const out = { value: ui.querySelector('input').value, html: ui.innerHTML };
-                host.remove();
-                return out;
-            });
-            assert(snooze.value === '2026-12-11', `Snooze's Tomorrow at 8:30 PM Thu Dec 10: ${snooze.value}`);
-            assert(/'2026-12-14'/.test(snooze.html), 'Snooze\'s Mon is not Mon Dec 14');
-
-            // Classroom update: an end date of tomorrow is still in the future, so the due date is sent
-            await page.evaluate(async () => {
-                const course = document.getElementById('fe-classroom-course');
-                course.innerHTML = '<option value="FAKE-COURSE">Fake course</option>'; course.value = 'FAKE-COURSE';
-                const cw = document.getElementById('fe-classroom-cw');
-                cw.innerHTML = '<option value="FAKE-CW">Fake work</option>'; cw.value = 'FAKE-CW';
-                document.getElementById('fe-name').value = 'Fake assignment';
-                document.getElementById('fe-end-date').value = '2026-12-11';
-                await pages.activityEdit.updateCoursework();
-            });
-            const upd = stub.callsFor('update_classroom_coursework');
-            assert(upd.length === 1, `expected one Classroom update call, got ${upd.length}`);
-            assert(upd[0].body.dueDate === '2026-12-11', `the Classroom due date was not sent for tomorrow's end date: ${upd[0].body.dueDate}`);
-
-            // A task due today (date only): listed under Today, not under Overdue, and shown as Dec 10
-            const tasks = await page.evaluate(async () => {
-                await db.tasks.add({ description: 'Fake task due today', dueDate: '2026-12-10', status: 'pending', priority: 'medium', type: 'manual', completed: false, createdAt: new Date().toISOString() });
-                const read = async f => { pages.tasks.currentFilter = f; await pages.tasks.loadTasks(); return document.querySelector('.tasks-list').textContent; };
-                return { today: await read('today'), overdue: await read('overdue'), all: await read('all') };
-            });
-            assert(/Fake task due today/.test(tasks.today), 'a task due today is missing from Today after 8 PM');
-            assert(!/Fake task due today/.test(tasks.overdue), 'a task due today shows as Overdue before the day ends');
-            assert(/Dec 10/.test(tasks.all) && !/Dec 9/.test(tasks.all), 'the task\'s due date is not shown as Dec 10');
-
-            // A checkout due today: shown as Dec 10, not overdue yet
-            const co = await page.evaluate(async sid => {
-                await db.checkouts.add({ itemId: 9901, studentId: sid, checkedOutAt: new Date().toISOString(), dueDate: '2026-12-10' });
-                await modals.loadActiveCheckouts(9901);
-                const c = document.getElementById('checkouts-container');
-                const card = c.firstElementChild;
-                return { text: c.textContent, border: card ? card.style.borderColor : '' };
-            }, studentIds[0]);
-            assert(/Due Dec 10/.test(co.text), `the checkout's due date is not Dec 10: ${co.text.replace(/\s+/g, ' ').trim().slice(0, 120)}`);
-            assert(!/color-error/.test(co.border), 'a checkout due today shows as overdue at 8:30 PM');
-            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
-            await context.close();
-        }
-    },
-    {
-        name: 's730: an older non-instructional row stored as date (no start) sets the schedule and the calendar',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T08:00:00-05:00' });
-            const r = await page.evaluate(async () => {
-                await db.settings.put({ key: 'non-instructional-days', value: [{ id: 1, name: 'Fake delay', type: 'delay-2hr', date: '2026-12-10' }] });
-                const schedule = await pages.dashboard.autoDetectSchedule();
-                pages.calendar.currentYear = 2026; pages.calendar.currentMonth = 11;
-                await pages.calendar.render();
-                const cal = (document.getElementById('page-calendar') || document.body).textContent;
-                return { schedule, calendar: /Fake delay/.test(cal) };
-            });
-            assert(r.schedule === '2-hour-delay', `the schedule auto-detect missed the delay row: ${r.schedule}`);
-            assert(r.calendar, 'the calendar does not label the older delay row');
-            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
-            await context.close();
         }
     }
 ];

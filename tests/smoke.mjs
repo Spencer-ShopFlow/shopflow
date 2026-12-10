@@ -8934,7 +8934,7 @@ const tests = [
         }
     },
     {
-        name: 's620 (i233): Full Edit removing a checkpoint removes its completions too (no orphans), on both devices',
+        name: 's620 (i233): Full Edit removing a checkpoint with completions keeps it unless the removal was confirmed; once confirmed it goes with its completions (no orphans), on both devices (R5 fix 3)',
         fn: async ({ browser, base }) => {
             const T = p20Helpers, D = s620Helpers;
             const A = await openApp(browser, base);
@@ -8955,14 +8955,23 @@ const tests = [
                 box.innerHTML = '<div class="fe-checkpoint-row" data-cp-id="CPID"><input class="fe-cp-title" value="Test CP 1"><textarea class="fe-cp-desc"></textarea><input class="fe-cp-date" value=""></div>';
                 document.body.appendChild(box);
             });
-            await A.page.evaluate(async ({ ids }) => {
+            const saveWith = (confirmed) => A.page.evaluate(async ({ ids, cp2, confirmed }) => {
                 const row = document.querySelector('#s620-fake-cps .fe-checkpoint-row');
                 row.dataset.cpId = String(ids.checkpointIds[0]);
+                // #136's ✕ question, answered OK, reports the confirmed removal here
+                if (confirmed) pages.activityEdit.noteCheckpointRemovalConfirmed(cp2);
                 await pages.activityEdit._saveCheckpoints(ids.activityId);
-                document.getElementById('s620-fake-cps').remove();
-            }, { ids });
+            }, { ids, cp2, confirmed });
+            const count = () => A.page.evaluate(async cp2 => ({ cp: (await db.checkpoints.get(cp2)) ? 1 : 0, done: await db.checkpointCompletions.where('checkpointId').equals(cp2).count() }), cp2);
+            // Not confirmed: the checkpoint and its 3 completion records stay
+            await saveWith(false);
+            const kept = await count();
+            assert(kept.cp === 1 && kept.done === 3, 'an unconfirmed removal deleted completion records: ' + JSON.stringify(kept));
+            // Confirmed: both go
+            await saveWith(true);
+            await A.page.evaluate(() => document.getElementById('s620-fake-cps').remove());
             await D.settle(A.page);
-            const onA = await A.page.evaluate(async cp2 => ({ cp: (await db.checkpoints.get(cp2)) ? 1 : 0, done: await db.checkpointCompletions.where('checkpointId').equals(cp2).count() }), cp2);
+            const onA = await count();
             assert(onA.cp === 0 && onA.done === 0, 'removing the checkpoint left completions behind on A: ' + JSON.stringify(onA));
             await T.pull(A.page, await T.syncFile(B.page));
             await T.pull(B.page, await T.syncFile(A.page));
@@ -8999,18 +9008,27 @@ const tests = [
                 await db.skillObservations.add({ studentId: sid, skillId: skill, activityId: ids.activityId, rating: 'Developing' });
                 await db.skillLevels.add({ studentId: sid, skillId: skill, level: 'Developing' });
                 await db.submissions.add({ activityId: ids.activityId, studentId: sid, status: 'submitted' });
+                await logAction('update', 'student', sid, 'Updated student Ada Fakepermdel');   // the app's own log line, with the name
                 await autoBackup.saveSafety('Fake snapshot with the student');
             }, { ids, sid });
             const B = await openApp(browser, base);
             await T.asIPad(B.page);
             await T.reseed(B.page, await T.exportFile(A.page));
-            await B.page.evaluate(() => autoBackup.saveSafety('Fake snapshot on B'));
+            // B's own rows for the student (made before it hears of the delete), its own log line, then its snapshot
+            await B.page.evaluate(async sid => {
+                await db.notes.add({ entityType: 'email-log', entityId: sid, content: 'Fake B email log' });
+                await db.attendance.add({ studentId: String(sid), date: '2026-12-04', period: '1', status: 'absent' });
+                await logAction('update', 'students', sid, 'Restored student Ada Fakepermdel');
+                await autoBackup.saveSafety('Fake snapshot on B');
+            }, sid);
             const uid = await A.page.evaluate(async sid => (await db.students.get(sid)).uid, sid);
             await A.page.evaluate(async sid => {
                 await db.students.update(sid, { deletedAt: new Date().toISOString(), status: 'deleted' });
                 window.confirm = () => true;
                 await pages.settings.permanentlyDelete('students', sid);
             }, sid);
+            // B soft-deletes its named copy after A's permanent delete (a newer timestamp): the tombstone must still win
+            await B.page.evaluate(async sid => { await new Promise(r => setTimeout(r, 20)); await db.students.update(sid, { deletedAt: new Date().toISOString(), status: 'deleted' }); }, sid);
             await D.settle(A.page);
             await T.pull(B.page, await T.syncFile(A.page));
             await D.settle(B.page);
@@ -9030,13 +9048,16 @@ const tests = [
                     }
                     const notes = (await db.notes.toArray()).filter(n => id !== null && n.entityType === 'student' && String(n.entityId) === id).length;
                     const snaps = await backupDb.backups.toArray();
+                    const logWithName = (await db.activityLog.toArray()).filter(l => /Fakepermdel/i.test(JSON.stringify(l))).length;
+                    const emailLogs = (await db.notes.toArray()).filter(n => id !== null && ['email-log', 'student'].includes(n.entityType) && String(n.entityId) === id).length;
                     return { kept: !!st, perm: st && st.permanentlyDeleted, named: st ? ['firstName', 'lastName', 'name', 'email', 'anonId'].filter(k => st[k]) : [],
-                        refs, notes, backupsWithName: snaps.filter(b => String(b.data).includes('Fakepermdel')).length, backups: snaps.length };
+                        refs, notes: notes + emailLogs, logWithName, backupsWithName: snaps.filter(b => /Fakepermdel/i.test(String(b.data))).length, backups: snaps.length };
                 }, uid);
                 assert(r.kept && r.perm === true, `the tombstone on ${who}: ` + JSON.stringify(r));
                 assert(r.named.length === 0, `the tombstone on ${who} still holds ` + r.named.join(', '));
                 assert(r.refs.length === 0 && r.notes === 0, `rows still point at the student on ${who}: ` + JSON.stringify(r));
                 assert(r.backups >= 1 && r.backupsWithName === 0, `a stored backup on ${who} still holds the student: ` + JSON.stringify(r));
+                assert(r.logWithName === 0, `the activity log on ${who} still names the student: ` + JSON.stringify(r));
             }
             for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
             await A.context.close(); await B.context.close();
@@ -9084,7 +9105,7 @@ const tests = [
         }
     },
     {
-        name: 's620 (i233): an inventory item with an open checkout can\'t be deleted (Inventory and Permanently Delete); once returned it can',
+        name: 's620 (i233): an inventory item with an open checkout can\'t be deleted (Inventory and Permanently Delete); once returned it can; a student holding an item can\'t be permanently deleted',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
             const ids = await seedFakeData(page);
@@ -9101,8 +9122,16 @@ const tests = [
                 await db.checkouts.update(co, { returnedAt: new Date().toISOString() });
                 await pages.inventory.deleteItem(item);
                 const softAfter = !!(await db.inventory.get(item)).deletedAt;
-                return { softWhileOut, permWhileOut, softAfter };
+                // A student who holds an item can't be permanently deleted either
+                const item2 = await db.inventory.add({ name: 'Fake Saw', category: 'Fake', quantity: 1 });
+                await db.checkouts.add({ itemId: item2, studentId: sid, checkedOutAt: new Date().toISOString() });
+                await db.students.update(sid, { deletedAt: new Date().toISOString(), status: 'deleted' });
+                await pages.settings.permanentlyDelete('students', sid);
+                const st = await db.students.get(sid);
+                const studentWhileHolding = !!(st && st.permanentlyDeleted) || !(st && st.lastName);
+                return { softWhileOut, permWhileOut, softAfter, studentWhileHolding };
             }, ids.studentIds[0]);
+            assert(!r.studentWhileHolding, 'a student holding an item was permanently deleted: ' + JSON.stringify(r));
             assert(!r.softWhileOut && !r.permWhileOut, 'an item with an open checkout was deleted: ' + JSON.stringify(r));
             assert(r.softAfter, 'a returned item could not be deleted: ' + JSON.stringify(r));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
@@ -9110,7 +9139,7 @@ const tests = [
         }
     },
     {
-        name: 's620 (i233): restoring an Auto-Backup reaches every table on the other device: rows made later go, rows deleted later come back',
+        name: 's620 (i233): restoring an Auto-Backup brings back on both devices what it has, and deletes nothing on the other device (D-046 B, R5 fixes 6-8)',
         fn: async ({ browser, base }) => {
             const T = p20Helpers, D = s620Helpers;
             const A = await openApp(browser, base);
@@ -9138,7 +9167,133 @@ const tests = [
             await T.pull(A.page, await T.syncFile(B.page));
             for (const [X, who] of [[A, 'A'], [B, 'B']]) {
                 const n = await X.page.evaluate(async () => ({ att: (await db.attendance.toArray()).filter(a => a.date === '2026-12-03').length, note: (await db.notes.toArray()).filter(n => /before the snapshot/.test(n.content)).length }));
-                assert(n.att === 0 && n.note === 1, `after the restore, on ${who}: ` + JSON.stringify(n));
+                assert(n.att === 1 && n.note === 1, `after the restore, on ${who} (the note back; the later attendance kept, as before s620): ` + JSON.stringify(n));
+            }
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 's620 (i233) R5 fix 1: the receiving device keeps a skill or class it still uses (ratings, levels, students): kept, counted, and back on both devices',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const made = await A.page.evaluate(async () => ({
+                skill: await db.skills.add({ name: 'Fake Guarded Skill', category: 'Fake' }),
+                cls: await db.classes.add({ name: 'Fake Guarded Class', color: '#336699' })
+            }));
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // A deletes both (unused on A); B, before it syncs, rates a student on the skill, gives a level, and adds a student to the class
+            await A.page.evaluate(async m => {
+                window.confirm = () => true;
+                pages.skills.editingSkillId = m.skill;
+                await pages.skills.deleteSkill();
+                state.editingClassId = m.cls;
+                await pages.settings.deleteClass();
+            }, made);
+            await B.page.evaluate(async ({ m, ids }) => {
+                await db.skillObservations.add({ studentId: ids.studentIds[0], skillId: m.skill, activityId: ids.activityId, rating: 'Developing' });
+                await db.skillLevels.add({ studentId: ids.studentIds[0], skillId: m.skill, level: 'Developing' });
+                await db.students.add({ firstName: 'Fake', lastName: 'Guarded', classId: m.cls, status: 'active' });
+            }, { m: made, ids });
+            await D.settle(A.page);
+            const onAfirst = await A.page.evaluate(async m => ({ skill: !!(await db.skills.get(m.skill)), cls: !!(await db.classes.get(m.cls)) }), made);
+            assert(!onAfirst.skill && !onAfirst.cls, 'A did not delete them: ' + JSON.stringify(onAfirst));
+            const s = await B.page.evaluate(f => identity.merge(f, { mode: 'pull' }), await T.syncFile(A.page));
+            assert(s.deletionsRefused === 2, 'refused count on B: ' + JSON.stringify(s));
+            await D.settle(B.page);
+            await T.pull(A.page, await T.syncFile(B.page));
+            await T.pull(B.page, await T.syncFile(A.page));
+            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
+                const n = await X.page.evaluate(async () => {
+                    const skill = (await db.skills.toArray()).find(x => x.name === 'Fake Guarded Skill');
+                    const cls = (await db.classes.toArray()).find(x => x.name === 'Fake Guarded Class');
+                    const st = (await db.students.toArray()).find(x => x.lastName === 'Guarded');
+                    return { skill: !!skill, cls: !!cls,
+                        ratings: skill ? (await db.skillObservations.toArray()).filter(o => String(o.skillId) === String(skill.id)).length : 0,
+                        levels: skill ? (await db.skillLevels.toArray()).filter(l => String(l.skillId) === String(skill.id)).length : 0,
+                        student: !!st && !!cls && String(st.classId) === String(cls.id) };
+                });
+                assert(n.skill && n.cls && n.ratings === 1 && n.levels === 1 && n.student, `the guarded skill and class on ${who}: ` + JSON.stringify(n));
+            }
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 's620 (i233) R5 fix 4: a restore on a device whose clock runs 10 minutes behind still brings the row back on both devices',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            await A.page.evaluate(async sid => db.notes.add({ entityType: 'student', entityId: sid, content: 'Fake clock note' }), ids.studentIds[0]);
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            const snap = await B.page.evaluate(() => autoBackup.saveSafety('Fake restore point on B'));
+            await A.page.evaluate(async () => { const n = (await db.notes.toArray()).find(x => x.content === 'Fake clock note'); await db.notes.delete(n.id); });
+            await D.settle(A.page);
+            await T.pull(B.page, await T.syncFile(A.page));
+            const mid = await B.page.evaluate(async () => (await db.notes.toArray()).filter(n => n.content === 'Fake clock note').length);
+            assert(mid === 0, 'the delete did not reach B first: ' + mid);
+            // B's clock 10 minutes behind A's, for the restore
+            await B.page.evaluate(async id => {
+                const Real = Date;
+                class Behind extends Real { constructor(...a) { if (a.length) super(...a); else super(Real.now() - 600000); } static now() { return Real.now() - 600000; } }
+                window.Date = Behind;
+                try { await autoBackup.restoreData(await backupDb.backups.get(id)); } finally { window.Date = Real; }
+            }, snap);
+            await D.settle(B.page);
+            await T.pull(A.page, await T.syncFile(B.page));
+            await T.pull(B.page, await T.syncFile(A.page));
+            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
+                const n = await X.page.evaluate(async () => (await db.notes.toArray()).filter(x => x.content === 'Fake clock note').length);
+                assert(n === 1, `the restored note on ${who}: ${n}`);
+            }
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 's620 (i233) R5 fix 5: Replace All from an export made before a delete brings the rows back on both devices',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const cp = await A.page.evaluate(async ids => {
+                const cp = await db.checkpoints.add({ activityId: ids.activityId, number: 7, title: 'Fake Replace CP' });
+                await db.checkpointCompletions.add({ checkpointId: cp, studentId: ids.studentIds[0], completed: true });
+                return cp;
+            }, ids);
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            const before = await T.exportFile(A.page);
+            await T.reseed(B.page, before);
+            await A.page.evaluate(async cp => {
+                await db.checkpointCompletions.where('checkpointId').equals(cp).delete();
+                await db.checkpoints.delete(cp);
+            }, cp);
+            await D.settle(A.page);
+            await T.pull(B.page, await T.syncFile(A.page));
+            const mid = await B.page.evaluate(async () => (await db.checkpoints.toArray()).filter(c => c.title === 'Fake Replace CP').length);
+            assert(mid === 0, 'the delete did not reach B first: ' + mid);
+            await T.reseed(A.page, before);   // Replace All on A from the earlier export
+            await D.settle(A.page);
+            await T.pull(A.page, await T.syncFile(B.page));
+            await T.pull(B.page, await T.syncFile(A.page));
+            await T.pull(A.page, await T.syncFile(B.page));
+            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
+                const n = await X.page.evaluate(async () => {
+                    const c = (await db.checkpoints.toArray()).find(x => x.title === 'Fake Replace CP');
+                    return { cp: !!c, done: c ? (await db.checkpointCompletions.toArray()).filter(x => String(x.checkpointId) === String(c.id)).length : 0 };
+                });
+                assert(n.cp && n.done === 1, `after Replace All, on ${who}: ` + JSON.stringify(n));
             }
             for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
             await A.context.close(); await B.context.close();

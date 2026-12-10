@@ -9129,7 +9129,133 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
-    }
+    },
+    {
+        name: 's1070 part 6 (i473): an old SHA-256 PIN and phrase still unlock, then are stored as salted PBKDF2 (v2, 16-byte salt, 210,000 rounds); a wrong PIN fails before and after and changes nothing; the phrase still opens the reset before and after',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const PIN = '1357', PHRASE = 'Fake Phrase One';
+            const old = await page.evaluate(async ({ PIN, PHRASE }) => {
+                const sha = async t => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t.toLowerCase().trim())))).map(b => b.toString(16).padStart(2, '0')).join('');
+                const o = { pin: await sha(PIN), phrase: await sha(PHRASE) };
+                localStorage.setItem('pin-hash', o.pin);
+                localStorage.setItem('pin-recovery-hash', o.phrase);
+                pinLock.showPanel('unlock');
+                return o;
+            }, { PIN, PHRASE });
+            const st = () => page.evaluate(() => ({ pin: localStorage.getItem('pin-hash'), phrase: localStorage.getItem('pin-recovery-hash'),
+                locked: document.getElementById('pin-lock-screen').style.display !== 'none',
+                reset: (document.getElementById('pin-panel-reset') || {}).style ? document.getElementById('pin-panel-reset').style.display !== 'none' : false }));
+            const tryPin = p => page.evaluate(async p => { document.getElementById('pin-input').value = p; await pinLock.attemptUnlock(); }, p);
+            const tryPhrase = p => page.evaluate(async p => { pinLock.showPanel('forgot'); document.getElementById('pin-recovery-input').value = p; await pinLock.verifyRecovery(); }, p);
+            const isV2 = (stored, label) => {
+                let r = null; try { r = JSON.parse(stored); } catch (e) { /* not JSON */ }
+                assert(r && r.v === 2 && r.iterations >= 210000 && /^[0-9a-f]{64}$/.test(r.hash), label + ' is not v2: ' + stored);
+                assert(Buffer.from(r.salt, 'base64').length === 16, label + ' salt is not 16 bytes: ' + r.salt);
+                return r;
+            };
+            // A wrong PIN against the old hash: refused, nothing rewritten
+            await tryPin('0000');
+            let s = await st();
+            assert(s.locked && s.pin === old.pin && s.phrase === old.phrase, 'a wrong PIN changed something: ' + JSON.stringify(s));
+            // The right PIN: unlocks, and the old hash becomes v2
+            await tryPin(PIN);
+            s = await st();
+            assert(!s.locked, 'the right PIN did not unlock against the old hash');
+            const v2 = isV2(s.pin, 'pin-hash');
+            assert(!s.pin.includes(old.pin) && s.phrase === old.phrase, 'after the PIN: ' + JSON.stringify(s));
+            // Against v2: a wrong PIN fails, the right one unlocks, and v2 is not rewritten
+            await page.evaluate(() => pinLock.showPanel('unlock'));
+            await tryPin('2468');
+            s = await st();
+            assert(s.locked && s.pin === JSON.stringify(v2), 'a wrong PIN against v2: ' + JSON.stringify(s));
+            await page.evaluate(() => pinLock.clearFailures('pin'));
+            await tryPin(PIN);
+            s = await st();
+            assert(!s.locked && s.pin === JSON.stringify(v2), 'the right PIN against v2: ' + JSON.stringify(s));
+            // The recovery phrase: works against the old hash (any capitals and spaces, as before), becomes v2, works again
+            await page.evaluate(() => pinLock.showPanel('unlock'));
+            await tryPhrase('fake phrase two');
+            s = await st();
+            assert(!s.reset && s.phrase === old.phrase, 'a wrong phrase: ' + JSON.stringify(s));
+            await tryPhrase('  fake PHRASE one ');
+            s = await st();
+            assert(s.reset, 'the right phrase did not open the reset against the old hash');
+            const pv2 = isV2(s.phrase, 'pin-recovery-hash');
+            await tryPhrase(PHRASE);
+            s = await st();
+            assert(s.reset && s.phrase === JSON.stringify(pv2), 'the phrase against v2: ' + JSON.stringify(s));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 part 6 (i473): the old "simple-" PIN form still unlocks and becomes v2; if the salted hash can\'t be made, the right PIN still unlocks and the old hash stays; set, reset and change write v2 with a new salt each time',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const r = await page.evaluate(async () => {
+                const simple = t => { const input = t.toLowerCase().trim(); let h = 0; for (let i = 0; i < input.length; i++) { h = ((h << 5) - h) + input.charCodeAt(i); h = h & h; } return 'simple-' + Math.abs(h).toString(16).padStart(8, '0'); };
+                const locked = () => document.getElementById('pin-lock-screen').style.display !== 'none';
+                const tryPin = async p => { pinLock.showPanel('unlock'); document.getElementById('pin-input').value = p; await pinLock.attemptUnlock(); return !locked(); };
+                const out = {};
+                // 1. the 'simple-' form
+                localStorage.setItem('pin-hash', simple('2468'));
+                out.simpleUnlock = await tryPin('2468');
+                out.simpleAfter = localStorage.getItem('pin-hash');
+                // 2. a failed upgrade keeps the old hash and still unlocks
+                const sha = async t => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))).map(b => b.toString(16).padStart(2, '0')).join('');
+                const oldHex = await sha('1357');
+                localStorage.setItem('pin-hash', oldHex);
+                const keep = crypto.subtle.deriveBits;
+                crypto.subtle.deriveBits = () => Promise.reject(new Error('fake: no PBKDF2 here'));
+                out.failUnlock = await tryPin('1357');
+                out.failAfter = localStorage.getItem('pin-hash') === oldHex;
+                out.failWrong = await tryPin('0000');
+                pinLock.clearFailures('pin');
+                // ... and a new PIN set where v2 can't be made is stored in the old form and unlocks next time
+                pinLock.showPanel('setup');
+                document.getElementById('pin-setup-pin').value = '9753';
+                document.getElementById('pin-setup-confirm').value = '9753';
+                document.getElementById('pin-setup-recovery').value = 'fake phrase three';
+                await pinLock.saveNewPin();
+                out.setupFallback = localStorage.getItem('pin-hash');
+                out.setupFallbackUnlock = await tryPin('9753');
+                crypto.subtle.deriveBits = keep;
+                // 3. set, reset and change write v2, each with its own salt
+                pinLock.showPanel('setup');
+                document.getElementById('pin-setup-pin').value = '1111';
+                document.getElementById('pin-setup-confirm').value = '1111';
+                document.getElementById('pin-setup-recovery').value = 'fake phrase four';
+                await pinLock.saveNewPin();
+                out.set = [localStorage.getItem('pin-hash'), localStorage.getItem('pin-recovery-hash')];
+                pinLock.showPanel('reset');
+                document.getElementById('pin-reset-new').value = '1111';
+                document.getElementById('pin-reset-confirm').value = '1111';
+                document.getElementById('pin-reset-recovery').value = 'fake phrase four';
+                await pinLock.saveResetPin();
+                out.reset = [localStorage.getItem('pin-hash'), localStorage.getItem('pin-recovery-hash')];
+                document.getElementById('settings-pin-current').value = '1111';
+                document.getElementById('settings-pin-new').value = '2222';
+                document.getElementById('settings-pin-confirm').value = '2222';
+                document.getElementById('settings-pin-recovery').value = 'fake phrase five';
+                await pinLock.changePin();
+                out.change = [localStorage.getItem('pin-hash'), localStorage.getItem('pin-recovery-hash')];
+                out.changeUnlock = await tryPin('2222');
+                out.changeOldRefused = !(await tryPin('1111'));
+                return out;
+            });
+            const v2 = (x, label) => { let o = null; try { o = JSON.parse(x); } catch (e) { /* no */ } assert(o && o.v === 2 && o.iterations >= 210000 && Buffer.from(o.salt, 'base64').length === 16, label + ': ' + x); return o; };
+            assert(r.simpleUnlock, 'the simple- form did not unlock');
+            v2(r.simpleAfter, 'simple- after unlock');
+            assert(r.failUnlock && r.failAfter && !r.failWrong, 'failed upgrade: ' + JSON.stringify({ u: r.failUnlock, kept: r.failAfter, wrong: r.failWrong }));
+            assert(/^[0-9a-f]{64}$/.test(r.setupFallback) && r.setupFallbackUnlock, 'set without PBKDF2: ' + r.setupFallback + ' ' + r.setupFallbackUnlock);
+            const salts = [...r.set, ...r.reset, ...r.change].map((x, i) => v2(x, 'write ' + i).salt);
+            assert(new Set(salts).size === salts.length, 'a salt was reused: ' + JSON.stringify(salts));
+            assert(r.changeUnlock && r.changeOldRefused, 'after Change PIN: ' + JSON.stringify({ u: r.changeUnlock, oldRefused: r.changeOldRefused }));
+            assert(real(errors).filter(e => !/fake: no PBKDF2/.test(e)).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
 ];
 
 run(tests);

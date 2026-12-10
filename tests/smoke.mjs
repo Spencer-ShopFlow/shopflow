@@ -7005,6 +7005,40 @@ const tests = [
         }
     },
     {
+        name: "student detail (i429 H3): the attendance rate leaves out days inside a no-school range (stored as start and end); a delay day still counts",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ sid }) => {
+                const year = await getActiveSchoolYear();
+                const y0 = Number(year.slice(0, 4));
+                const d = n => `${y0}-11-${String(n).padStart(2, '0')}`;
+                // Stored the way Settings saves them: start, and end (null for one day)
+                await db.settings.put({ key: 'non-instructional-days', value: [
+                    { name: 'Fake Break', type: 'break', start: d(3), end: d(5), schoolYear: year },
+                    { name: 'Fake Day Off', type: 'no-school', start: d(10), end: null, schoolYear: year },
+                    { name: 'Fake Delay', type: 'delay-2hr', start: d(9), end: null, schoolYear: year },
+                    { name: 'Fake Old Row', type: 'holiday', date: d(11), schoolYear: year }
+                ] });
+                const att = (day, status) => db.attendance.add({ studentId: sid, date: d(day), period: '1', status });
+                await att(2, 'present');
+                await att(4, 'absent');     // inside the break (not its first day)
+                await att(6, 'present');
+                await att(9, 'present');    // 2-hour delay: a school day
+                await att(10, 'absent');    // single no-school day (start only)
+                await att(11, 'absent');    // an older row stored with date
+                await pages.studentDetail.render(sid);
+                const stats = pages.studentDetail._data.attendanceStats;
+                const text = document.getElementById('student-detail-content').textContent.replace(/\s+/g, ' ');
+                return { stats, text };
+            }, { sid: ids.studentIds[0] });
+            assert(r.stats.total === 3 && r.stats.absent === 0 && r.stats.pct === 100, 'no-school days were counted in the rate (or a delay day was dropped): ' + JSON.stringify(r.stats));
+            assert(/100%/.test(r.text), 'the Rate tile should show 100%: ' + r.text.slice(0, 200));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 'non-instructional days: Edit, Save and Delete find the day the list showed by its contents, not its list position, when a sync changes the list; a day changed underneath is not overwritten (s370)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);

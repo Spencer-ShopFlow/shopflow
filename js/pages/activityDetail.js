@@ -2042,103 +2042,6 @@ pages.activityDetail = {
         }
     },
     
-    saveSkillObservation: async function(activityId, studentId, skillId) {
-        try {
-            // Read selected rating from the button group
-            const selectedBtn = document.querySelector(`.mastery-rating-btn.selected[data-obs-group="${studentId}-${skillId}"]`);
-            if (!selectedBtn) {
-                ui.showToast('Select a rating level first', 'warning');
-                return;
-            }
-            const rating = selectedBtn.dataset.selectedLevel;
-
-            const evidenceEl = document.getElementById('obs-evidence-' + studentId + '-' + skillId);
-            const noteEl = document.getElementById('obs-note-' + studentId + '-' + skillId);
-            const evidenceType = evidenceEl?.value || '';
-            const note = noteEl?.value?.trim() || '';
-
-            if (!evidenceType) {
-                ui.showToast('Select an evidence type', 'warning');
-                return;
-            }
-
-            const now = new Date().toISOString();
-
-            // 3-16 with i202 option 3 (i296): the observation and the level are saved together. The
-            // observation is written first and the level is read inside the transaction, so the engine's
-            // level counts this rating too (as in Release 8) and a sync can't change the level in between.
-            // The engine reads only settings and skillObservations (Dexie only, nothing on the network).
-            const classId = (await db.activities.get(activityId) || {}).classId;
-
-            await saveTogether(['skillObservations', 'skillLevels', 'settings'], async () => {
-            // Save the observation record
-            await db.skillObservations.add({
-                studentId: studentId,
-                skillId: skillId,
-                activityId: activityId,
-                checkpointId: null,
-                rating: rating,
-                evidenceType: evidenceType,
-                note: note,
-                originalRating: rating,
-                createdAt: now,
-                updatedAt: now
-            });
-
-            // Check current skill level
-            const currentLevel = await db.skillLevels
-                .where('studentId').equals(studentId)
-                .filter(sl => sl.skillId === skillId && isLevelLive(sl))
-                .first();
-
-            const levelRank = { 'Beginning': 1, 'Developing': 2, 'Proficient': 3, 'Advanced': 4 };
-            const newRank = levelRank[rating] || 0;
-            const currentRank = currentLevel ? (levelRank[currentLevel.level] || 0) : 0;
-
-            // Same or higher (or no level yet): the level becomes the rating, as before.
-            // Lower (i202 option 3, i296): no question; the level becomes the engine's level for this
-            // student's replayed ratings on this skill, this one included, as the Progressbook preview shows it.
-            let level = rating;
-            let updateLevel = true;
-            if (currentLevel && newRank < currentRank) {
-                level = (await masteryEngine.recomputeSkillScore(studentId, skillId, classId)).level;
-                updateLevel = !!level && level !== currentLevel.level;
-            }
-
-            if (updateLevel) {
-                const levelData = {
-                    studentId: studentId,
-                    skillId: skillId,
-                    level: level,
-                    demonstratedIn: activityId,
-                    demonstratedAt: now,
-                    updatedAt: now
-                };
-                if (currentLevel) {
-                    await db.skillLevels.update(currentLevel.id, levelData);
-                } else {
-                    levelData.createdAt = now;
-                    await db.skillLevels.add(levelData);
-                }
-            }
-            });
-
-            driveSync.markDirty();
-            logAction('skill-observation', 'skill', skillId, rating + ' observation for student ' + studentId);
-
-            ui.showToast('Observation saved', 'success');
-
-            // Re-render
-            const activity = await db.activities.get(activityId);
-            const allStudents = this._data?.allStudents || [];
-            this.renderSubmissions(activity, allStudents);
-
-        } catch (err) {
-            console.error('Error saving skill observation:', err);
-            ui.showToast('Failed to save observation', 'error');
-        }
-    },
-
     // ── s840 (spec §7): conclusion questions → skill ratings ──
     // A panel on the grading tab of a skills-graded activity whose assessment questions carry skill tags:
     // per student with a Form response, each tagged skill's score and the suggested level, which she can
@@ -2257,6 +2160,103 @@ pages.activityDetail = {
         } catch (err) {
             console.error('Error saving Form ratings:', err);
             ui.showToast('Failed to save Form ratings', 'error');
+        }
+    },
+
+    saveSkillObservation: async function(activityId, studentId, skillId) {
+        try {
+            // Read selected rating from the button group
+            const selectedBtn = document.querySelector(`.mastery-rating-btn.selected[data-obs-group="${studentId}-${skillId}"]`);
+            if (!selectedBtn) {
+                ui.showToast('Select a rating level first', 'warning');
+                return;
+            }
+            const rating = selectedBtn.dataset.selectedLevel;
+
+            const evidenceEl = document.getElementById('obs-evidence-' + studentId + '-' + skillId);
+            const noteEl = document.getElementById('obs-note-' + studentId + '-' + skillId);
+            const evidenceType = evidenceEl?.value || '';
+            const note = noteEl?.value?.trim() || '';
+
+            if (!evidenceType) {
+                ui.showToast('Select an evidence type', 'warning');
+                return;
+            }
+
+            const now = new Date().toISOString();
+
+            // 3-16 with i202 option 3 (i296): the observation and the level are saved together. The
+            // observation is written first and the level is read inside the transaction, so the engine's
+            // level counts this rating too (as in Release 8) and a sync can't change the level in between.
+            // The engine reads only settings and skillObservations (Dexie only, nothing on the network).
+            const classId = (await db.activities.get(activityId) || {}).classId;
+
+            await saveTogether(['skillObservations', 'skillLevels', 'settings'], async () => {
+            // Save the observation record
+            await db.skillObservations.add({
+                studentId: studentId,
+                skillId: skillId,
+                activityId: activityId,
+                checkpointId: null,
+                rating: rating,
+                evidenceType: evidenceType,
+                note: note,
+                originalRating: rating,
+                createdAt: now,
+                updatedAt: now
+            });
+
+            // Check current skill level
+            const currentLevel = await db.skillLevels
+                .where('studentId').equals(studentId)
+                .filter(sl => sl.skillId === skillId && isLevelLive(sl))
+                .first();
+
+            const levelRank = { 'Beginning': 1, 'Developing': 2, 'Proficient': 3, 'Advanced': 4 };
+            const newRank = levelRank[rating] || 0;
+            const currentRank = currentLevel ? (levelRank[currentLevel.level] || 0) : 0;
+
+            // Same or higher (or no level yet): the level becomes the rating, as before.
+            // Lower (i202 option 3, i296): no question; the level becomes the engine's level for this
+            // student's replayed ratings on this skill, this one included, as the Progressbook preview shows it.
+            let level = rating;
+            let updateLevel = true;
+            if (currentLevel && newRank < currentRank) {
+                level = (await masteryEngine.recomputeSkillScore(studentId, skillId, classId)).level;
+                updateLevel = !!level && level !== currentLevel.level;
+            }
+
+            if (updateLevel) {
+                const levelData = {
+                    studentId: studentId,
+                    skillId: skillId,
+                    level: level,
+                    demonstratedIn: activityId,
+                    demonstratedAt: now,
+                    updatedAt: now
+                };
+                if (currentLevel) {
+                    await db.skillLevels.update(currentLevel.id, levelData);
+                } else {
+                    levelData.createdAt = now;
+                    await db.skillLevels.add(levelData);
+                }
+            }
+            });
+
+            driveSync.markDirty();
+            logAction('skill-observation', 'skill', skillId, rating + ' observation for student ' + studentId);
+
+            ui.showToast('Observation saved', 'success');
+
+            // Re-render
+            const activity = await db.activities.get(activityId);
+            const allStudents = this._data?.allStudents || [];
+            this.renderSubmissions(activity, allStudents);
+
+        } catch (err) {
+            console.error('Error saving skill observation:', err);
+            ui.showToast('Failed to save observation', 'error');
         }
     },
 

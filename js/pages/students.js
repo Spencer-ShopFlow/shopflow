@@ -42,16 +42,22 @@ pages.students = {
                 students = students.filter(s => (s.status || 'active') === this.currentFilter);
             }
             
-            // Load all enrollments
-            const enrollments = await db.enrollments.toArray();
+            // i402: the period chips (and the period filter) read only this school year's
+            // enrollments that aren't deleted (no school year counts as this year), the
+            // same rule End Class uses (i392). The student detail page keeps full history.
+            const activeYear = await getActiveSchoolYear();
+            const enrollments = (await db.enrollments.toArray())
+                .filter(e => !e.deletedAt && (!e.schoolYear || e.schoolYear === activeYear));
             
-            // Create a map of studentId to periods array
+            // Create a map of studentId to periods array (each period once)
             const studentPeriods = {};
             enrollments.forEach(enroll => {
                 if (!studentPeriods[enroll.studentId]) {
                     studentPeriods[enroll.studentId] = [];
                 }
-                studentPeriods[enroll.studentId].push(enroll.period);
+                if (!studentPeriods[enroll.studentId].includes(enroll.period)) {
+                    studentPeriods[enroll.studentId].push(enroll.period);
+                }
             });
             
             // Add periods to each student

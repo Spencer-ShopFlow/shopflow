@@ -7227,6 +7227,9 @@ const tests = [
             // The harness answers confirm() yes; here it records each question and answers window.__answer
             await page.evaluate(() => { window.__asked = []; window.__answer = false; window.confirm = m => { window.__asked.push(String(m)); return window.__answer; }; });
             const asked = () => page.evaluate(() => window.__asked.slice());
+            // R8: after OK on a saved checkpoint with records, Full Edit tells #135's deletion sync (its hook, stubbed here)
+            await page.evaluate(() => { window.__noted = []; pages.activityEdit.noteCheckpointRemovalConfirmed = id => { window.__noted.push(String(id)); }; });
+            const noted = () => page.evaluate(() => window.__noted.slice());
             await page.evaluate(id => modals.openFullEdit(id), activityId);
             await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
             await page.waitForTimeout(200);
@@ -7238,6 +7241,7 @@ const tests = [
             let dialogs = await asked();
             assert(dialogs.length === 1 && /Remove checkpoint 1 \("Test CP 1"\)/.test(dialogs[0]) && /Removing this checkpoint deletes its 1 completion record on both devices\. This can't be undone\./.test(dialogs[0]), 'no question, or the wrong one: ' + JSON.stringify(dialogs));
             assert(JSON.stringify(await titles()) === JSON.stringify(['Test CP 1', 'Test CP 2']), 'Cancel removed it: ' + JSON.stringify(await titles()));
+            assert(JSON.stringify(await noted()) === '[]', 'Cancel told the deletion sync: ' + JSON.stringify(await noted()));
             // + Add Checkpoint, then ✕ on the new row: no question, no page error
             const addErr = await page.evaluate(() => { try { pages.activityEdit.addCheckpoint(); return null; } catch (e) { return String(e); } });
             assert(addErr === null, '+ Add Checkpoint threw: ' + addErr);
@@ -7252,12 +7256,20 @@ const tests = [
             dialogs = await asked();
             assert(dialogs.length === 2 && /No students have completion records on it/.test(dialogs[1]), 'second question: ' + JSON.stringify(dialogs));
             assert(JSON.stringify(await titles()) === JSON.stringify(['Test CP 1']), 'OK did not remove it: ' + JSON.stringify(await titles()));
+            assert(JSON.stringify(await noted()) === '[]', 'a checkpoint with no records told the deletion sync: ' + JSON.stringify(await noted()));
             const summary = await page.evaluate(() => document.getElementById('edit-summary-checkpoints').textContent);
             assert(summary === '1 checkpoint', 'summary: ' + summary);
+            // ✕ on checkpoint 1 (1 record), OK: it goes, and the deletion sync is told its id, once
+            await xOf(0);
+            await page.waitForTimeout(200);
+            dialogs = await asked();
+            assert(dialogs.length === 3 && /deletes its 1 completion record on both devices/.test(dialogs[2]), 'third question: ' + JSON.stringify(dialogs));
+            assert(JSON.stringify(await titles()) === '[]', 'OK did not remove checkpoint 1: ' + JSON.stringify(await titles()));
+            assert(JSON.stringify(await noted()) === JSON.stringify([String(checkpointIds[0])]), 'the deletion sync was not told (exactly once): ' + JSON.stringify(await noted()));
             await page.evaluate(() => pages.activityEdit.save());
             await page.waitForTimeout(500);
             const left = await page.evaluate(id => db.checkpoints.where('activityId').equals(id).toArray().then(cps => cps.map(c => c.id)), activityId);
-            assert(JSON.stringify(left) === JSON.stringify([checkpointIds[0]]) && !left.includes(cp2), 'after Save: ' + JSON.stringify(left));
+            assert(left.length === 0 && !left.includes(cp2), 'after Save: ' + JSON.stringify(left));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }

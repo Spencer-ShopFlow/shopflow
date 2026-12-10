@@ -882,13 +882,20 @@ sendRosterNotifications: async function() {
         let summary = alreadyCount > 0
             ? `Send Wildcat emails for ${newCount} new student(s)?\n${alreadyCount} student(s) on today's list were already emailed today and get nothing.\n\n`
             : `Send Wildcat roster emails?\n\n`;
-        groups.forEach(g => {
+        // s920: the confirm is a native dialog, so on the projector too: counts only in privacy mode
+        if (privacyMode.isOn()) {
+            summary = `Send Wildcat emails for ${newCount} student(s) to ${groups.length} teacher(s)?`;
+            if (alreadyCount > 0) summary += `\n${alreadyCount} student(s) on today's list were already emailed today and get nothing.`;
+            if (followUps > 0) summary += `\n${followUps} of the teachers get a short follow-up.`;
+        } else groups.forEach(g => {
             summary += `${g.teacherName} (${g.teacherEmail})${g.followUp ? ' — short follow-up, new students only' : ''}:\n`;
             g.students.forEach(s => { summary += `  • ${s.name}\n`; });
             summary += '\n';
         });
-        summary += `${newCount} new student(s). ${groups.length} teacher(s) will get an email`;
-        summary += followUps > 0 ? ` (${followUps} of them a short follow-up).` : '.';
+        if (!privacyMode.isOn()) {
+            summary += `${newCount} new student(s). ${groups.length} teacher(s) will get an email`;
+            summary += followUps > 0 ? ` (${followUps} of them a short follow-up).` : '.';
+        }
 
         if (!confirm(summary)) return;
 

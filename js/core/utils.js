@@ -81,6 +81,22 @@ async function ensureEnrollment(studentId, period, schoolYear) {
     }
 }
 
+// i430: an enrollment she ended has endedOn (YYYY-MM-DD), the first day it no longer counts. It is
+// ended on a day when endedOn is that day or earlier (default today); with no endedOn, or an endedOn
+// still ahead, it is current. Every "who is in this period now" reader leaves ended ones out; history
+// (the student page, past attendance, analytics) keeps them. Not indexed: no Dexie change.
+function enrollmentEnded(e, onDate) {
+    if (!e || !e.endedOn) return false;
+    return String(e.endedOn).slice(0, 10) <= String(onDate || getTodayString()).slice(0, 10);
+}
+
+// i430: "Jan 4, 2027" for a YYYY-MM-DD date (read as a local date, so it never shifts a day)
+function formatEndedOn(d) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || ''));
+    if (!m) return String(d || '');
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 const utils = {
     // Timestamp helper
     timestamp: function() {

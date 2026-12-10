@@ -96,6 +96,7 @@ pages.dashboard = {
             const enrollmentSeen = new Set();
             const allEnrollments = rawEnrollments.filter(e => {
                 if (e.schoolYear && e.schoolYear !== activeYear) return false;
+                if (enrollmentEnded(e, todayString)) return false;   // i430
                 if (!activeStudentIds.has(e.studentId)) return false;
                 const key = `${e.studentId}-${e.period}`;
                 if (enrollmentSeen.has(key)) return false;
@@ -678,7 +679,7 @@ manualScheduleOverride: function() {
 wildcatEnrolledIds: async function() {
     const activeYear = await getActiveSchoolYear();
     const rows = await db.enrollments
-        .filter(e => String(e.period) === 'wildcat' && !e.deletedAt && (e.schoolYear === activeYear || !e.schoolYear))
+        .filter(e => String(e.period) === 'wildcat' && !e.deletedAt && (e.schoolYear === activeYear || !e.schoolYear) && !enrollmentEnded(e))   // i430: not ended
         .toArray();
     return new Set(rows.map(e => String(e.studentId)));
 },
@@ -1092,7 +1093,7 @@ updateCurrentPeriod: async function() {
         // Get active year enrollments to see where the students are
         const activeYear = await getActiveSchoolYear();
         const allEnrollments = await db.enrollments.toArray();
-        const enrollments = allEnrollments.filter(e => e.schoolYear === activeYear || !e.schoolYear);
+        const enrollments = allEnrollments.filter(e => (e.schoolYear === activeYear || !e.schoolYear) && !enrollmentEnded(e));   // i430
         const enrolledPeriods = new Set(enrollments.map(e => String(e.period)));
 
         // Pick the first possible period that actually has students enrolled

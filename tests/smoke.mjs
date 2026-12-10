@@ -9174,7 +9174,19 @@ const tests = [
                 const pageEl = document.getElementById('page-dashboard');
                 const banner = document.getElementById('privacy-banner');
                 const btn = document.getElementById('privacy-toggle');
+                // Attribute values too (title, alt, placeholder, value, aria-*, data-*), under the dashboard, the header and the sidebar
+                const attrs = [];
+                for (const root of [pageEl, document.querySelector('header.header'), document.getElementById('sidebar')]) {
+                    if (!root) continue;
+                    for (const el of [root, ...root.querySelectorAll('*')]) {
+                        for (const a of el.attributes) {
+                            if (['title', 'alt', 'placeholder', 'value'].includes(a.name) || a.name.startsWith('aria-') || a.name.startsWith('data-')) attrs.push(a.value);
+                        }
+                        if ((el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && el.value) attrs.push(el.value);
+                    }
+                }
                 return {
+                    attrs: attrs.join(' | '),
                     text: pageEl.textContent + ' ' + document.getElementById('modal-behind-period').textContent,
                     banner: banner ? { shown: !banner.hidden && banner.offsetParent !== null, text: banner.textContent.trim() } : null,
                     pressed: btn ? btn.getAttribute('aria-pressed') : null,
@@ -9199,6 +9211,8 @@ const tests = [
             assert(v.pressed === 'true' && v.btnText === 'Privacy mode: ON' && v.banner.shown && /PRIVACY MODE ON/.test(v.banner.text) && v.cls && v.stored === 'on', 'on: ' + JSON.stringify({ ...v, text: undefined }));
             const leak = v.text.match(names);
             assert(!leak, 'a name or email on the dashboard in privacy mode: "' + (leak && leak[0]) + '" in ' + v.text.replace(/\s+/g, ' ').slice(0, 1500));
+            const attrLeak = v.attrs.match(names);
+            assert(!attrLeak, 'a name or email in an attribute in privacy mode: "' + (attrLeak && attrLeak[0]) + '" in ' + v.attrs.slice(0, 1500));
             assert(/1 student absent/.test(v.text) && /\b[12] drop-ins? today/.test(v.text) && /Needs you: \d+/.test(v.text) && /Missing work: \d+/.test(v.text) && /Absence follow-ups: 1/.test(v.text), 'counts: ' + v.text.replace(/\s+/g, ' ').slice(0, 1500));
             assert(!v.showNames, 'the Behind card offers Show names in privacy mode');
             await page.evaluate(() => pages.dashboard.toggleBehindNames());
@@ -9217,6 +9231,43 @@ const tests = [
             // Nothing synced was written by the toggle
             const keys = await page.evaluate(async () => (await db.settings.toArray()).map(x => x.key));
             assert(!keys.some(k => /privacy/i.test(k)), 'privacy mode went into synced settings: ' + keys.join());
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's920: in privacy mode, Notify teachers asks with counts only (no student or teacher name, no email address); off, it still lists them',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true', 'dashboard-privacy-mode': 'on' };
+            const { context, page, errors } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            await page.evaluate(async ({ ids }) => {
+                const now = new Date().toISOString();
+                const today = getTodayString();
+                const s = ids.studentIds;
+                await db.students.update(s[1], { wildcatTeacher: 'Mx Faketeacher', wildcatTeacherEmail: 'faketeacher@example.test' });
+                for (const id of [s[1], s[2]]) await db.attendance.add({ studentId: String(id), date: today, period: 'wildcat', status: 'present', createdAt: now });
+            }, { ids });
+            await page.evaluate(() => router.navigate('dashboard'));
+            await page.waitForTimeout(2000);
+            const ask = () => page.evaluate(async () => {
+                const asked = [];
+                const keep = window.confirm;
+                window.confirm = t => { asked.push(String(t)); return false; };
+                try { await pages.dashboard.sendRosterNotifications(); } finally { window.confirm = keep; }
+                return asked;
+            });
+            const names = /\b(Ada|Liam|Maya|Noah|Tester|Sample|Fixture|Faketeacher)\b|O'Brien|@/;
+            let asked = await ask();
+            assert(asked.length === 1, 'expected one confirm: ' + JSON.stringify(asked));
+            assert(!names.test(asked[0]), 'the confirm shows a name or an email in privacy mode: ' + asked[0]);
+            assert(/Send Wildcat emails for 2 student\(s\) to 2 teacher\(s\)\?/.test(asked[0]), 'counts-only confirm: ' + asked[0]);
+            // Privacy mode off: the full review list is back (names and addresses)
+            await page.evaluate(() => localStorage.removeItem('dashboard-privacy-mode'));
+            asked = await ask();
+            assert(asked.length === 1 && /Liam/.test(asked[0]) && /faketeacher@example\.test/.test(asked[0]), 'privacy off should list names: ' + asked[0]);
+            assert(stub.callsFor('send_roster_notifications').length === 0, 'nothing should be sent after Cancel');
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }

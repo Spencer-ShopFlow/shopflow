@@ -2198,11 +2198,12 @@ pages.activityDetail = {
     // s810: the Professional Practice skills a rating on this activity applies to: the professional
     // skills in the class's opportunity set (the engine's §6, today), plus the professional skills
     // the activity itself lists. Retired and merged skills, and skills closed for the student, are left out.
-    // THE ONE PLACE that decides which PP skills a rating reaches. Amendment 6's rule (a) would put all 11 PP
-    // skills in the opportunity set all year, so one rating would set all 11. Rule (d) (her decision, row 21)
-    // = drop the res.opportunity line below and keep only the activity-named set (its skillsAssessed, its
-    // live skill links and its checkpoints' skillsAssessable; A6 v2 §5 step 6). s810 must not ship with (a)
-    // unless (d) ships too.
+    // THE ONE PLACE that decides which PP skills a rating reaches. As built: res.opportunity (the class's
+    // opportunity set today) plus the activity-named set (its skillsAssessed, its live skill links and its
+    // checkpoints' skillsAssessable). Under Amendment 6 (her answer D-044 B: a contract's holistic PP rating
+    // rates all 11 PP skills), s820 replaces this target with all 11 PP skills of the class's course when a
+    // course is set; with no course set, it stays as built. (Her D-043: a PP skill counts for a student only
+    // from its first rating in the school year, never as an unrated Beginning; that is s820's engine change.)
     professionalPracticeSkillsFor: async function(activity, studentId) {
         const [snap, config, overrides] = await Promise.all([
             masteryEngine.snapshot(activity.classId), masteryEngine.configFor(activity.classId), masteryEngine.overridesFor(activity.classId)
@@ -2216,7 +2217,7 @@ pages.activityDetail = {
             if (c.deletedAt || String(c.activityId) !== String(activity.id)) continue;
             for (const id of (Array.isArray(c.skillsAssessable) ? c.skillsAssessable : [])) named.add(String(id));
         }
-        const ids = new Set(res.opportunity);   // rule (d): drop this line (start from an empty set)
+        const ids = new Set(res.opportunity);
         for (const id of named) ids.add(id);
         const so = (overrides.students && overrides.students[String(studentId)]) || {};
         for (const id of [...(overrides.closed || []), ...(so.closed || [])]) ids.delete(String(id));

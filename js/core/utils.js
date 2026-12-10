@@ -182,6 +182,44 @@ function getTodayString() {
     return formatDateString(new Date());
 }
 
+// i388 (her request, Nov 10): which guide is imported, when, and whether students have it. Teacher-only.
+// A contract import stores guideVersion (the guide's own label, e.g. "v7"; null when the guide has none)
+// and importedAt on the assignment. "Not synced yet" shows while the last import is later than the last
+// successful Hub sync (lastHubSync, written only on success by Full Edit's and the card's 📤 Sync and by
+// End Class): an import doesn't reach students until a sync. No importedAt (never imported) → no tag.
+// Returns null or { label: "v7 · imported Dec 10", notSynced, text: label plus " · not synced yet", title }.
+function guideImportTag(activity, now) {
+    if (!activity || !activity.importedAt) return null;
+    const at = new Date(activity.importedAt);
+    if (isNaN(at.getTime())) return null;
+    const version = typeof activity.guideVersion === 'string' ? activity.guideVersion.trim() : '';
+    const sameYear = at.getFullYear() === (now || new Date()).getFullYear();
+    const day = at.toLocaleDateString('en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+    const synced = activity.lastHubSync ? Date.parse(activity.lastHubSync) : NaN;
+    const notSynced = isNaN(synced) || synced < at.getTime();
+    const label = (version ? version + ' · ' : '') + 'imported ' + day;
+    const title = (version ? 'Guide ' + version : 'Guide (no version in the file)') + ' imported ' + at.toLocaleString() + '. '
+        + (notSynced ? 'Not synced to the Student Hub since this import, so students don\'t have it yet.'
+            : 'Synced to the Student Hub ' + new Date(synced).toLocaleString() + '.');
+    return { label, notSynced, text: label + (notSynced ? ' · not synced yet' : ''), title };
+}
+
+// The tag's inner HTML (words first; "not synced yet" in the warning colour), or '' for no tag
+function guideImportTagHtml(activity) {
+    const tag = guideImportTag(activity);
+    if (!tag) return '';
+    return escapeHtml(tag.label) + (tag.notSynced ? ' · <strong class="guide-tag-unsynced" style="color: var(--color-warning);">not synced yet</strong>' : '');
+}
+
+// Fills (or hides) one tag element from the stored assignment
+function showGuideImportTag(el, activity) {
+    if (!el) return;
+    const tag = guideImportTag(activity);
+    el.innerHTML = guideImportTagHtml(activity);
+    el.title = tag ? tag.title : '';
+    el.style.display = tag ? '' : 'none';
+}
+
 // One CSV cell (SEC16, 3-08): a value starting with = + - @ (or a tab or return) gets a leading
 // apostrophe so a spreadsheet shows it as text instead of running it as a formula; a value with a
 // comma, quote or line break is quoted, with its quotes doubled.

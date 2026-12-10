@@ -1133,7 +1133,7 @@ const modals = {
                 title: title,
                 maxPoints: maxPoints
             };
-            if (endDate && endDate > new Date().toISOString().split('T')[0]) payload.dueDate = endDate;
+            if (endDate && endDate > getTodayString()) payload.dueDate = endDate;   // s730: today on her calendar, not UTC
 
             const resp = await webhookFetch(webhook, {
                 method: 'POST',
@@ -1353,7 +1353,7 @@ const modals = {
                                 maxPoints: pendingCreates[courseId].maxPoints
                             };
                             if (description) payload.description = description;
-                            if (endDate && endDate > new Date().toISOString().split('T')[0]) payload.dueDate = endDate;
+                            if (endDate && endDate > getTodayString()) payload.dueDate = endDate;   // s730: today on her calendar, not UTC
                             // Her links request (1 Oct): the assignment's links, as Full Edit's create sends them
                             let linksLeft = 0;
                             if (storedForLinks) {
@@ -1984,8 +1984,8 @@ const modals = {
             return;
         }
 
-        // Local date helper — avoids UTC offset bug
-        const localDateStr = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        // Local date helper — avoids UTC offset bug (s730: the one helper, formatDateString)
+        const localDateStr = (d) => formatDateString(d);
 
         const now = new Date();
         const todayStr = localDateStr(now);
@@ -2010,10 +2010,8 @@ const modals = {
         const findNextWildcatDay = async (fromDate) => {
             const niDays = await getActiveNonInstructionalDays();
 
-            const isNonInstructional = (dateStr) => niDays.some(ni => {
-                if (ni.end) return dateStr >= ni.start && dateStr <= ni.end;
-                return ni.start === dateStr;
-            });
+            // s730: the one range check; any type (no Wildcat on a delay or early-dismissal day either)
+            const isNonInstructional = (dateStr) => !!nonInstructionalDayOn(dateStr, niDays);
 
             const candidate = new Date(fromDate);
             candidate.setDate(candidate.getDate() + 1);
@@ -2536,7 +2534,8 @@ const modals = {
                 if (!student) continue;
                 
                 const checkedOutDate = new Date(checkout.checkedOutAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                const isOverdue = checkout.dueDate && new Date(checkout.dueDate) < new Date();
+                // s730: the due date is a date ('YYYY-MM-DD'): overdue once that day ends, shown as that day
+                const isOverdue = checkout.dueDate && dueMoment(checkout.dueDate) < new Date();
                 
                 const div = document.createElement('div');
                 div.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs);';
@@ -2545,7 +2544,7 @@ const modals = {
                         <strong>${escapeHtml(displayName(student))}</strong>
                         <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">
                             Checked out ${checkedOutDate}
-                            ${checkout.dueDate ? ` • Due ${new Date(checkout.dueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}
+                            ${checkout.dueDate ? ` • Due ${(parseDateString(checkout.dueDate) || new Date(checkout.dueDate)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}
                         </p>
                         ${checkout.notes ? `<p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">${escapeHtml(checkout.notes)}</p>` : ''}
                     </div>

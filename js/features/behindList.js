@@ -69,14 +69,14 @@ const behindList = {
     schoolDaysLate: function(due, today, niDays) {
         if (!due || String(due) >= today) return 0;
         const p = String(due).slice(0, 10).split('-');
-        const next = formatDateString(new Date(p[0], p[1] - 1, Number(p[2]) + 1));
+        const next = addDaysToDateString(p.join('-'), 1);   // s730: the one date helper
         if (next > today) return 0;
         const pos = getSchoolDayPosition(today, next, today, niDays || []);
         return pos ? pos.currentDay : 0;
     },
 
     isSchoolDay: function(day, niDays) {
-        return !!getSchoolDayPosition(day, day, day, niDays || []);
+        return isSchoolDate(day, niDays || []);   // s730: the one school-day check
     },
 
     // Pure. d: { periodYearMap, classes, students, enrollments, activities, checkpoints, completions,

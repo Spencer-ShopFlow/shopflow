@@ -720,10 +720,9 @@ pages.studentDetail = {
                 console.warn('Could not load period-year-map', e);
             }
         const niDays = niData || [];
-        const isNonInstructionalDay = (dateStr) => niDays.some(ni => {
-            if (ni.end) return dateStr >= ni.date && dateStr <= ni.end;
-            return ni.date === dateStr;
-        });
+        // i429 (H3): no-school days are stored as a start-end range; this read ni.date, so no day was
+        // ever left out of the rate. isNoSchoolDate (js/core/utils.js) checks the range.
+        const isNonInstructionalDay = (dateStr) => isNoSchoolDate(dateStr, niDays);
 
         const studentAttendance = allAttendance.filter(r =>
             String(r.studentId) === String(student.id) &&

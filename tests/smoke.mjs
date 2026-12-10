@@ -7005,6 +7005,111 @@ const tests = [
         }
     },
     {
+        name: "student detail (i429 H3): the attendance rate leaves out days inside a no-school range (stored as start and end); a delay day still counts",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ sid }) => {
+                const year = await getActiveSchoolYear();
+                const y0 = Number(year.slice(0, 4));
+                const d = n => `${y0}-11-${String(n).padStart(2, '0')}`;
+                // Stored the way Settings saves them: start, and end (null for one day)
+                await db.settings.put({ key: 'non-instructional-days', value: [
+                    { name: 'Fake Break', type: 'break', start: d(3), end: d(5), schoolYear: year },
+                    { name: 'Fake Day Off', type: 'no-school', start: d(10), end: null, schoolYear: year },
+                    { name: 'Fake Delay', type: 'delay-2hr', start: d(9), end: null, schoolYear: year },
+                    { name: 'Fake Old Row', type: 'holiday', date: d(11), schoolYear: year }
+                ] });
+                const att = (day, status) => db.attendance.add({ studentId: sid, date: d(day), period: '1', status });
+                await att(2, 'present');
+                await att(4, 'absent');     // inside the break (not its first day)
+                await att(6, 'present');
+                await att(9, 'present');    // 2-hour delay: a school day
+                await att(10, 'absent');    // single no-school day (start only)
+                await att(11, 'absent');    // an older row stored with date
+                await pages.studentDetail.render(sid);
+                const stats = pages.studentDetail._data.attendanceStats;
+                const text = document.getElementById('student-detail-content').textContent.replace(/\s+/g, ' ');
+                return { stats, text };
+            }, { sid: ids.studentIds[0] });
+            assert(r.stats.total === 3 && r.stats.absent === 0 && r.stats.pct === 100, 'no-school days were counted in the rate (or a delay day was dropped): ' + JSON.stringify(r.stats));
+            assert(/100%/.test(r.text), 'the Rate tile should show 100%: ' + r.text.slice(0, 200));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: "attendance export (i429 H3): the summary CSV leaves out days inside a no-school range (stored as start and end); a delay day still counts",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ sid }) => {
+                const year = await getActiveSchoolYear();
+                const y0 = Number(year.slice(0, 4));
+                const d = n => `${y0}-11-${String(n).padStart(2, '0')}`;
+                await db.settings.put({ key: 'non-instructional-days', value: [
+                    { name: 'Fake Break', type: 'break', start: d(3), end: d(5), schoolYear: year },
+                    { name: 'Fake Day Off', type: 'no-school', start: d(10), end: null, schoolYear: year },
+                    { name: 'Fake Delay', type: 'delay-2hr', start: d(9), end: null, schoolYear: year }
+                ] });
+                const att = (day, status) => db.attendance.add({ studentId: sid, date: d(day), period: '1', status });
+                await att(2, 'present'); await att(4, 'absent'); await att(6, 'present'); await att(9, 'present'); await att(10, 'absent');
+                const sel = document.getElementById('attendance-period');
+                if (![...sel.options].some(o => o.value === '')) { const o = document.createElement('option'); o.value = ''; o.textContent = 'All'; sel.appendChild(o); }
+                sel.value = '';
+                document.getElementById('attendance-date').value = d(9);
+                const got = []; const orig = window.downloadCSV; window.downloadCSV = (c, f) => got.push({ c, f });
+                await pages.attendance.exportAttendanceCSV('summary', true);   // the anonymous (FERPA) export: ids only
+                await pages.attendance.exportAttendanceCSV('daily', true);
+                window.downloadCSV = orig;
+                const lines = f => (got.find(g => g.f.includes(f)) || { c: '' }).c.split('\n').filter(Boolean).map(l => l.split(','));
+                return { summary: lines('Summary'), daily: lines('Daily'), files: got.map(g => g.f) };
+            }, { sid: ids.studentIds[0] });
+            const row = r.summary.find(x => x[0] === 'STU-TEST-1');
+            assert(row, 'no summary row for the fake student: ' + JSON.stringify(r));
+            const col = h => row[r.summary[0].indexOf(h)];
+            assert(col('Total Days') === '3' && col('Days Absent') === '0' && col('% Present') === '100%', 'no-school days were counted in the summary export (or a delay day was dropped): ' + row.join(','));
+            const daily = r.daily.find(x => x[0] === 'STU-TEST-1');
+            assert(daily && daily[3] === 'present', 'a delay day\'s attendance should still export in the daily CSV: ' + JSON.stringify(r.daily));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: "analytics export (i429 H3): the Attend columns leave out days inside a no-school range (stored as start and end); a delay day still counts",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ sid }) => {
+                const year = await getActiveSchoolYear();
+                const y0 = Number(year.slice(0, 4));
+                const d = n => `${y0}-11-${String(n).padStart(2, '0')}`;
+                await db.settings.put({ key: 'non-instructional-days', value: [
+                    { name: 'Fake Break', type: 'break', start: d(3), end: d(5), schoolYear: year },
+                    { name: 'Fake Day Off', type: 'no-school', start: d(10), end: null, schoolYear: year },
+                    { name: 'Fake Delay', type: 'delay-2hr', start: d(9), end: null, schoolYear: year }
+                ] });
+                const att = (day, status) => db.attendance.add({ studentId: sid, date: d(day), period: '1', status });
+                await att(2, 'present'); await att(4, 'absent'); await att(6, 'present'); await att(9, 'present'); await att(10, 'absent');
+                let out = ''; const orig = window.downloadCSV; window.downloadCSV = c => { out = c; };
+                await pages.settings.exportStudentAnalytics(); window.downloadCSV = orig;
+                const parse = line => { const res = []; let cur = '', q = false;
+                    for (let i = 0; i < line.length; i++) { const ch = line[i];
+                        if (q) { if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+                        else if (ch === '"') q = true; else if (ch === ',') { res.push(cur); cur = ''; } else cur += ch; }
+                    res.push(cur); return res; };
+                const lines = out.split('\n').filter(Boolean).map(parse);
+                const head = lines[0] || [];
+                const row = lines.find(l => l[head.indexOf('Student ID')] === 'STU-TEST-1');
+                const pick = h => row ? row[head.indexOf(h)] : null;
+                return { tracked: pick('Attend: Days Tracked'), absent: pick('Attend: Absent'), pct: pick('Attend: % Present'), head: head.slice(0, 6) };
+            }, { sid: ids.studentIds[0] });
+            assert(r.tracked === '3' && r.absent === '0' && r.pct === '100%', 'no-school days were counted in the analytics export (or a delay day was dropped): ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 'non-instructional days: Edit, Save and Delete find the day the list showed by its contents, not its list position, when a sync changes the list; a day changed underneath is not overwritten (s370)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);

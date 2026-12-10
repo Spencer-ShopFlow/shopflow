@@ -8956,6 +8956,9 @@ const tests = [
             await page.evaluate(id => modals.showEditInventoryItem(id), ids.kept);
             await page.waitForSelector('#modal-inventory:not(.hidden)');
             assert(await page.inputValue('#inventory-source') === 'Fake Supplier B', 'the editor did not load the source');
+            // The threshold's helper line states the real rule (META, Dec 10)
+            const helper = await page.evaluate(() => (document.querySelector('#inventory-threshold + .form-helper') || {}).textContent || '');
+            assert(helper.trim() === 'Low stock at or below this (checked-out items count as used)', 'threshold helper: ' + helper);
             await page.fill('#inventory-source', '  Fake Supplier D  ');
             await page.evaluate(() => modals.saveInventoryItem());
             await page.waitForSelector('#modal-inventory', { state: 'hidden' });

@@ -1043,8 +1043,9 @@ pages.activityEdit = {
             const num = rows.indexOf(row) + 1;
             const title = (row.querySelector('.fe-cp-title')?.value || '').trim();
             const n = ((this._data && this._data.cpCompletionCounts) || {})[cpId] || 0;
+            // META, Dec 10 (with i233's deletion sync, #135): the records go too, on both devices
             const records = n === 0 ? 'No students have completion records on it.'
-                : `${n} completion record${n === 1 ? '' : 's'} ${n === 1 ? 'is' : 'are'} attached to it, and won't show on any checkpoint once it's deleted.`;
+                : `Removing this checkpoint deletes its ${n} completion record${n === 1 ? '' : 's'} on both devices. This can't be undone.`;
             if (!confirm(`Remove checkpoint ${num}${title ? ` ("${title}")` : ''}?\n\n${records}\n\nOK takes it off this form; it's deleted when you Save. Cancel keeps it.`)) return;
         }
         row.remove();

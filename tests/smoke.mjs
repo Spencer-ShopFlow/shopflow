@@ -7236,7 +7236,7 @@ const tests = [
             await xOf(0);
             await page.waitForTimeout(200);
             let dialogs = await asked();
-            assert(dialogs.length === 1 && /Remove checkpoint 1 \("Test CP 1"\)/.test(dialogs[0]) && /1 completion record is attached/.test(dialogs[0]), 'no question, or the wrong one: ' + JSON.stringify(dialogs));
+            assert(dialogs.length === 1 && /Remove checkpoint 1 \("Test CP 1"\)/.test(dialogs[0]) && /Removing this checkpoint deletes its 1 completion record on both devices\. This can't be undone\./.test(dialogs[0]), 'no question, or the wrong one: ' + JSON.stringify(dialogs));
             assert(JSON.stringify(await titles()) === JSON.stringify(['Test CP 1', 'Test CP 2']), 'Cancel removed it: ' + JSON.stringify(await titles()));
             // + Add Checkpoint, then ✕ on the new row: no question, no page error
             const addErr = await page.evaluate(() => { try { pages.activityEdit.addCheckpoint(); return null; } catch (e) { return String(e); } });

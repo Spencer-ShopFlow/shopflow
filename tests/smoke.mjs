@@ -8803,6 +8803,78 @@ const tests = [
             for (const X of [A, B, C]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
             await A.context.close(); await B.context.close(); await C.context.close();
         }
+    },
+    {
+        name: 's920: privacy mode: off by default; on, the dashboard shows counts only (no student names or emails anywhere on it, alerts included), with a banner; remembered on this device; off brings the names back',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            await page.evaluate(async ({ ids }) => {
+                const now = new Date().toISOString();
+                const today = getTodayString();
+                const s = ids.studentIds;
+                // Absent today (absent list, absence follow-up task)
+                await db.attendance.add({ studentId: String(s[0]), date: today, period: '1', status: 'absent', createdAt: now });
+                // A Wildcat drop-in and a pending Wildcat sign-up (roster and emails)
+                await db.attendance.add({ studentId: String(s[3]), date: today, period: 'wildcat', status: 'present', createdAt: now });
+                await db.wildcatSchedule.add({ studentId: s[2], targetDate: today, status: 'pending', createdAt: now });
+                // An assignment that ended in January, nobody done: overdue alerts name every fake student
+                const old = await db.activities.add({ name: 'Fake Old Lab', classId: ids.classId, startDate: '2026-01-01', endDate: '2026-01-02', status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
+                await db.checkpoints.add({ activityId: old, number: 1, title: 'Fake Old CP', createdAt: now });
+                await db.tasks.add({ description: 'Call home for Ada Tester', type: 'manual', completed: false, status: 'pending', createdAt: now });
+                await db.events.add({ date: today, title: 'Fake assembly', description: 'Liam O\'Brien reads the notice', category: 'assembly', createdAt: now });
+            }, { ids });
+            const names = /\b(Ada|Liam|Maya|Noah|Tester|Sample|Fixture)\b|O'Brien|example\.test/;
+            const snap = () => page.evaluate(() => {
+                const pageEl = document.getElementById('page-dashboard');
+                const banner = document.getElementById('privacy-banner');
+                const btn = document.getElementById('privacy-toggle');
+                return {
+                    text: pageEl.textContent + ' ' + document.getElementById('modal-behind-period').textContent,
+                    banner: banner ? { shown: !banner.hidden && banner.offsetParent !== null, text: banner.textContent.trim() } : null,
+                    pressed: btn ? btn.getAttribute('aria-pressed') : null,
+                    btnText: btn ? btn.textContent.trim() : null,
+                    btnH: btn ? btn.getBoundingClientRect().height : 0,
+                    cls: pageEl.classList.contains('dashboard--private'),
+                    showNames: (() => { const b = document.getElementById('behind-names-btn'); return !!b && b.style.display !== 'none'; })(),
+                    stored: localStorage.getItem('dashboard-privacy-mode')
+                };
+            });
+            const draw = async () => { await page.evaluate(() => router.navigate('dashboard')); await page.waitForTimeout(2500); };
+            await draw();
+            let v = await snap();
+            // Off by default, and the fake set does put names on the dashboard
+            assert(v.pressed === 'false' && v.banner && !v.banner.shown && !v.cls && v.stored === null, 'off by default: ' + JSON.stringify({ ...v, text: undefined }));
+            assert(/\bAda\b/.test(v.text) && /\bNoah\b/.test(v.text) && /\bMaya\b/.test(v.text), 'the fake set should show names with privacy mode off');
+            assert(v.btnH >= 44, 'toggle height ' + v.btnH);
+            // On
+            await page.click('#privacy-toggle');
+            await page.waitForTimeout(2500);
+            v = await snap();
+            assert(v.pressed === 'true' && v.btnText === 'Privacy mode: ON' && v.banner.shown && /PRIVACY MODE ON/.test(v.banner.text) && v.cls && v.stored === 'on', 'on: ' + JSON.stringify({ ...v, text: undefined }));
+            const leak = v.text.match(names);
+            assert(!leak, 'a name or email on the dashboard in privacy mode: "' + (leak && leak[0]) + '" in ' + v.text.replace(/\s+/g, ' ').slice(0, 1500));
+            assert(/1 student absent/.test(v.text) && /\b[12] drop-ins? today/.test(v.text) && /Live alerts: \d+/.test(v.text) && /missing work: \d+/.test(v.text) && /Absence follow-ups: 1/.test(v.text), 'counts: ' + v.text.replace(/\s+/g, ' ').slice(0, 1500));
+            assert(!v.showNames, 'the Behind card offers Show names in privacy mode');
+            await page.evaluate(() => pages.dashboard.toggleBehindNames());
+            assert(!names.test((await snap()).text), 'Show names worked in privacy mode');
+            // Remembered on this device (a reload keeps it on)
+            await page.reload({ waitUntil: 'load' });
+            await waitForStartup(page);
+            await draw();
+            v = await snap();
+            assert(v.pressed === 'true' && v.banner.shown && !names.test(v.text), 'after a reload: ' + JSON.stringify({ ...v, text: v.text.slice(0, 300) }));
+            // Off again: names back
+            await page.click('#privacy-toggle');
+            await page.waitForTimeout(2500);
+            v = await snap();
+            assert(v.pressed === 'false' && !v.banner.shown && !v.cls && v.stored === null && /\bAda\b/.test(v.text), 'off again: ' + JSON.stringify({ ...v, text: v.text.slice(0, 300) }));
+            // Nothing synced was written by the toggle
+            const keys = await page.evaluate(async () => (await db.settings.toArray()).map(x => x.key));
+            assert(!keys.some(k => /privacy/i.test(k)), 'privacy mode went into synced settings: ' + keys.join());
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

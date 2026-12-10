@@ -1,8 +1,39 @@
 // ----------------------------------------
 // DASHBOARD PAGE
 // ----------------------------------------
+
+// s920: privacy mode, for when her screen is on the projector. Counts only: no student names or
+// emails anywhere on the dashboard (team names are fine). Off by default; remembered on this
+// device only (localStorage, never synced). Every dashboard part that shows a name checks isOn()
+// when it draws, and draws a count instead; parts added later (R2's "For you") must not render.
+const privacyMode = {
+    KEY: 'dashboard-privacy-mode',
+
+    isOn: function() {
+        try { return localStorage.getItem(this.KEY) === 'on'; } catch (e) { return false; }
+    },
+
+    set: function(on) {
+        try {
+            if (on) localStorage.setItem(this.KEY, 'on');
+            else localStorage.removeItem(this.KEY);
+        } catch (e) { /* storage unavailable: stays as it was for this visit */ }
+    },
+
+    // "3 students absent" style line, counts only
+    countHtml: function(text) {
+        return `<p class="privacy-count">${escapeHtml(text)}</p>`;
+    },
+
+    plural: function(n, one, many) {
+        return `${n} ${n === 1 ? one : many}`;
+    }
+};
+
 pages.dashboard = {
     render: async function() {
+        // s920: the privacy-mode toggle and banner reflect this device's setting on every render
+        this.renderPrivacyState();
         // Update the date displayed on the dashboard
         const dateElement = document.getElementById('dashboard-date');
         const today = new Date();
@@ -88,7 +119,9 @@ pages.dashboard = {
             // Display absent students (deduplicated by student ID)
             const absentListContainer = document.getElementById('dashboard-absent-list');
 
-            if (uniqueAbsentStudentIds.size > 0) {
+            if (uniqueAbsentStudentIds.size > 0 && privacyMode.isOn()) {
+                absentListContainer.innerHTML = privacyMode.countHtml(`${privacyMode.plural(uniqueAbsentStudentIds.size, 'student', 'students')} absent`);
+            } else if (uniqueAbsentStudentIds.size > 0) {
                 absentListContainer.innerHTML = '';
 
                 const absentStudentObjects = await db.students
@@ -445,6 +478,10 @@ loadWildcatTasks: async function() {
         if (section) section.classList.remove('hidden');
         if (!hasPendingTasks) {
             container.innerHTML = `<p style="color: var(--color-text-tertiary); font-style: italic;">No pending ${escapeHtml(state.flexPeriodName)} emails</p>`;
+        } else if (privacyMode.isOn()) {
+            // s920: counts only (the rows carry names); turn privacy mode off to tick them
+            const n = container.children.length;
+            container.innerHTML = privacyMode.countHtml(`${privacyMode.plural(n, 'email', 'emails')} needed`);
         }
 
     } catch (error) {
@@ -722,6 +759,11 @@ loadWildcatRoster: async function() {
             `;
             container.appendChild(div);
         });
+
+        // s920: counts only
+        if (privacyMode.isOn()) {
+            container.innerHTML = privacyMode.countHtml(`${privacyMode.plural(renderedStudentIds.size, 'drop-in', 'drop-ins')} today`);
+        }
         
     } catch (error) {
         console.error('Error loading Wildcat roster:', error);
@@ -1357,7 +1399,7 @@ _renderAssignmentLevel2: function(teamsData, unaffiliatedProgress, totalCps, act
             </div>
 
             <div id="team-expand-${activityId}-${teamId}" style="display: none; padding-left: 22px;">
-                ${td.memberProgress.map(mp => {
+                ${privacyMode.isOn() ? privacyMode.countHtml(privacyMode.plural(td.memberProgress.length, 'student', 'students')) : td.memberProgress.map(mp => {
                     const pct = totalCps > 0 ? Math.round((mp.completed / totalCps) * 100) : 0;
                     return `
                     <div style="display: flex; align-items: center; gap: var(--space-sm); padding: 2px 0;">
@@ -1372,8 +1414,11 @@ _renderAssignmentLevel2: function(teamsData, unaffiliatedProgress, totalCps, act
         </div>`;
     }
 
-    // Render unaffiliated students
-    if (unaffiliatedProgress.length > 0) {
+    // Render unaffiliated students (s920: a count only in privacy mode)
+    if (unaffiliatedProgress.length > 0 && privacyMode.isOn()) {
+        html += `<div style="margin-top: var(--space-xs); padding-top: var(--space-xs); border-top: 1px solid var(--color-border);">
+            ${privacyMode.countHtml(`Individual students: ${unaffiliatedProgress.length}`)}</div>`;
+    } else if (unaffiliatedProgress.length > 0) {
         html += `<div style="margin-top: var(--space-xs); padding-top: var(--space-xs); border-top: 1px solid var(--color-border);">
             <div style="font-size: var(--font-size-body-small); font-weight: 500; color: var(--color-text-secondary); margin-bottom: 4px;">Individual Students</div>`;
 
@@ -1454,6 +1499,16 @@ loadTasks: async function() {
         const otherAutoTasks = pendingTasks.filter(t => t.type === 'auto' && t.subtype !== 'absence-followup');
         
         container.innerHTML = '';
+
+        // s920: counts only (task text can carry names)
+        if (privacyMode.isOn()) {
+            const lines = [];
+            if (manualTasks.length) lines.push(`Tasks: ${manualTasks.length}`);
+            if (absenceFollowUps.length) lines.push(`Absence follow-ups: ${absenceFollowUps.length}`);
+            if (otherAutoTasks.length) lines.push(`Auto-generated: ${otherAutoTasks.length}`);
+            container.innerHTML = lines.map(l => privacyMode.countHtml(l)).join('');
+            return;
+        }
 
         // Render manual tasks directly (always visible)
         if (manualTasks.length > 0) {
@@ -1680,6 +1735,12 @@ loadAlerts: async function() {
             return;
         }
 
+        // s920: counts only, by kind
+        if (privacyMode.isOn()) {
+            container.innerHTML = this.privacyAlertCounts(alerts);
+            return;
+        }
+
         // Build accordion
         const details = document.createElement('details');
         details.className = 'action-accordion';
@@ -1755,6 +1816,44 @@ loadAlerts: async function() {
     }
 },
 
+// s920: the alert list as counts by kind (alerts name students)
+privacyAlertCounts: function(alerts) {
+    const kinds = [
+        ['checkpoint', 'students behind their team'],
+        ['team', 'teams behind'],
+        ['overdue', 'missing work'],
+        ['early', 'teams near a checkpoint date']
+    ];
+    const lines = kinds.map(([type, label]) => [alerts.filter(a => a.type === type).length, label])
+        .filter(([n]) => n > 0).map(([n, label]) => `${label}: ${n}`);
+    const other = alerts.filter(a => !kinds.some(([t]) => t === a.type)).length;
+    if (other) lines.push(`other alerts: ${other}`);
+    return `<div class="action-accordion privacy-alerts"><div class="privacy-alerts__title">Live alerts: ${alerts.length}</div>${lines.map(l => privacyMode.countHtml(l)).join('')}</div>`;
+},
+
+// s920: the toggle and the banner
+renderPrivacyState: function() {
+    const on = privacyMode.isOn();
+    const btn = document.getElementById('privacy-toggle');
+    if (btn) {
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.textContent = on ? 'Privacy mode: ON' : 'Privacy mode: off';
+        btn.classList.toggle('privacy-toggle--on', on);
+    }
+    const banner = document.getElementById('privacy-banner');
+    if (banner) banner.hidden = !on;
+    const page = document.getElementById('page-dashboard');
+    if (page) page.classList.toggle('dashboard--private', on);
+},
+
+togglePrivacy: async function() {
+    privacyMode.set(!privacyMode.isOn());
+    this.renderPrivacyState();
+    // Hide the open pop-up's names at once, then draw everything again
+    if (this._behindPopup) this.renderBehindPopup();
+    await this.render();
+},
+
 // ---- i335: who is behind, per class period (reads only; adds no alerts) ----
 // The card and the pop-up open with counts only; names appear after "Show names", since her
 // screen may be projected. Every render starts hidden again.
@@ -1777,8 +1876,9 @@ renderBehindList: function() {
     if (!container || !this._behind) return;
     const { today, periods } = this._behind;
     const anyBehind = periods.some(p => p.missing.length || p.teams.length);
+    if (privacyMode.isOn()) this._behindNames = false;   // s920: never names in privacy mode
     if (btn) {
-        btn.style.display = anyBehind ? '' : 'none';
+        btn.style.display = (anyBehind && !privacyMode.isOn()) ? '' : 'none';
         btn.textContent = this._behindNames ? 'Hide names' : 'Show names';
     }
     if (!periods.length) {
@@ -1793,6 +1893,7 @@ renderBehindList: function() {
 },
 
 toggleBehindNames: function() {
+    if (privacyMode.isOn()) return;
     this._behindNames = !this._behindNames;
     this.renderBehindList();
 },
@@ -1828,13 +1929,14 @@ renderBehindPopup: function() {
     const body = document.getElementById('behind-popup-body');
     if (!pop || !body) return;
     document.getElementById('behind-popup-title').textContent = `Period ${pop.entry.period}: who is behind`;
+    if (privacyMode.isOn()) pop.names = false;   // s920
     body.innerHTML = behindList.periodHtml(pop.entry, pop.today, pop.names);
     const btn = document.getElementById('behind-popup-names-btn');
-    if (btn) btn.style.display = pop.names ? 'none' : '';
+    if (btn) btn.style.display = (pop.names || privacyMode.isOn()) ? 'none' : '';
 },
 
 showBehindPopupNames: function() {
-    if (!this._behindPopup) return;
+    if (!this._behindPopup || privacyMode.isOn()) return;
     this._behindPopup.names = true;
     this.renderBehindPopup();
 },
@@ -1882,7 +1984,7 @@ loadTodaysEvents: async function() {
             div.onclick = () => modals.showEditEvent(event.id);
             div.innerHTML = `
                 <div style="font-weight: 600;">${escapeHtml(event.title)}</div>
-                ${escapeHtml(event.description) ? `<div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs);">${escapeHtml(event.description)}</div>` : ''}
+                ${escapeHtml(event.description) && !privacyMode.isOn() ? `<div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs);">${escapeHtml(event.description)}</div>` : ''}
             `;
             container.appendChild(div);
         });

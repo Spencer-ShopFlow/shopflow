@@ -9220,6 +9220,193 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    {
+        name: 'R2 K3: regression flag from the engine scores: crossing 85 ("below Proficient"), crossing 70 ("below Developing"), two drops in a row; not for one drop, rising or never above; a removed rating recomputes; labels follow REGRESSION_TIER_LABELS',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base);
+            const r = await page.evaluate(() => {
+                const cfg = masteryEngine.mergeConfig(null);
+                const L = { B: 'Beginning', D: 'Developing', P: 'Proficient', A: 'Advanced' };
+                const obs = seq => seq.split(',').map((x, i) => ({ id: i + 1, rating: L[x], createdAt: `2026-11-${String(i + 10).padStart(2, '0')}T12:00:00.000Z` }));
+                const f = seq => dashKeepers.regressionFlag(obs(seq), cfg, 'weighted-average');
+                const out = { lines: REGRESSION_TIER_LINES.slice(), a: f('P,P,A,B'), b: f('A,P,P'), c: f('A,A,P'), d: f('D,P,P'), e: f('D,P,D'), g: f('D,B') };
+                // K3f: remove the last rating of P,P,A,B (deletedAt): the history is P,P,A again, no flag
+                const pf = obs('P,P,A,B'); pf[3].deletedAt = '2026-11-20T00:00:00.000Z';
+                out.f = dashKeepers.regressionFlag(pf, cfg, 'weighted-average');
+                const keep = REGRESSION_TIER_LABELS[70];
+                REGRESSION_TIER_LABELS[70] = 'FAKE LABEL 70';
+                out.h = f('D,B');
+                REGRESSION_TIER_LABELS[70] = keep;
+                return out;
+            });
+            assert(JSON.stringify(r.lines) === '[70,85]', 'tier lines: ' + JSON.stringify(r.lines));
+            assert(r.a && r.a.label === 'below Proficient' && r.a.before === 94.8 && r.a.after === 76.9, 'K3a: ' + JSON.stringify(r.a));
+            assert(r.b && r.b.label === 'two drops in a row' && r.b.before === 94 && r.b.after === 90.4, 'K3b: ' + JSON.stringify(r.b));
+            assert(r.c === null && r.d === null && r.e === null, 'K3c/d/e should not flag: ' + JSON.stringify([r.c, r.d, r.e]));
+            assert(r.g && r.g.label === 'below Developing' && r.g.before === 70 && r.g.after === 62, 'K3g: ' + JSON.stringify(r.g));
+            assert(r.f === null, 'K3f: a removed rating should recompute: ' + JSON.stringify(r.f));
+            assert(r.h && r.h.label === 'FAKE LABEL 70', 'K3h: ' + JSON.stringify(r.h));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R2 K1: 2+ absences in the last 10 school days (no-school days skipped, today once attendance is taken, late and Wildcat not counted, deleted and archived students never listed)',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base);
+            const r = await page.evaluate(() => {
+                const today = '2026-12-10';   // a Thursday
+                const ni = [{ start: '2026-12-07', type: 'no-school' }];   // Monday off
+                const S = (id, extra) => ({ id, firstName: 'Fake' + id, lastName: 'Student', status: 'active', ...extra });
+                const students = [S(1), S(2), S(3), S(4), S(5, { status: 'archived' })];
+                const A = (studentId, date, status = 'absent', period = '1') => ({ studentId: String(studentId), date, status, period });
+                // The 10 school days before today: Dec 9, 8, 4, 3, 2, 1, Nov 30, 27, 26, 25 (Dec 7 off)
+                const att = [
+                    A(1, '2026-12-09'), A(1, '2026-11-25'),                 // 2 in the window
+                    A(2, '2026-12-08'),                                      // once
+                    A(3, '2026-11-24'), A(3, '2026-11-23'),                  // 11 and 12 school days ago
+                    A(4, '2026-12-09', 'late'), A(4, '2026-12-08', 'late'), A(4, '2026-12-04', 'absent', 'wildcat'), A(4, '2026-12-03', 'absent', 'wildcat'),
+                    A(5, '2026-12-09'), A(5, '2026-12-08')
+                ];
+                const run = (a) => dashKeepers.absenceFlags({ today, niDays: ni, students: students.filter(s => s.status === 'active'), attendance: a })
+                    .map(x => `${x.student.id}:${x.count} of ${x.of}`);
+                const before = run(att);
+                // Attendance taken today: today joins the window and Nov 25 drops out
+                const after = run(att.concat([A(2, today), A(9, today, 'present')]));
+                return { before, after, window: dashKeepers.lastSchoolDays('2026-12-09', 10, ni) };
+            });
+            assert(r.window.length === 10 && r.window[9] === '2026-11-25' && !r.window.includes('2026-12-07'), 'window: ' + JSON.stringify(r.window));
+            assert(JSON.stringify(r.before) === JSON.stringify(['1:2 of 10']), 'K1a-d: ' + JSON.stringify(r.before));
+            assert(JSON.stringify(r.after) === JSON.stringify(['2:2 of 10']), 'with today taken: ' + JSON.stringify(r.after));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R2 K0, K2, K4: "For you" renders four cards; top 3 per period in the s910 order; Checked in snoozes the check-in day plus 3 school days in a dashSnooze:<uid> settings row, Undo writes a cleared value (never a delete); mirror lists and mirrorDays; privacy mode removes the whole section',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const seeded = await page.evaluate(async ({ ids }) => {
+                const now = new Date().toISOString();
+                const today = getTodayString();
+                const s = ids.studentIds;
+                // Two more fake students in period 1 (6 in all)
+                const year = await getActiveSchoolYear();
+                for (const [f, l] of [['Zed', 'Extra'], ['Una', 'Spare']]) {
+                    const id = await db.students.add({ firstName: f, lastName: l, name: f + ' ' + l, email: f.toLowerCase() + '@example.test', classId: ids.classId, status: 'active', createdAt: now });
+                    await db.enrollments.add({ studentId: id, period: '1', schoolYear: year, createdAt: now });
+                    s.push(id);
+                }
+                await db.settings.put({ key: 'mastery-mode-' + ids.classId, value: 'weighted-average' });
+                const weld = await db.skills.add({ name: 'Fake Welding', category: 'Fabrication', createdAt: now });
+                const paint = await db.skills.add({ name: 'Fake Painting', category: 'Fabrication', createdAt: now });
+                const sketch = await db.skills.add({ name: 'Fake Sketching', category: 'Design', createdAt: now });
+                await db.skills.add({ name: 'Fake Unused', category: 'Design', createdAt: now });
+                await db.activities.update(ids.activityId, { skillsAssessed: [{ skillId: weld }, { skillId: paint }, { skillId: sketch }] });
+                // K3 data: Ada P,P,A,B on welding (recent)
+                const L = ['Proficient', 'Proficient', 'Advanced', 'Beginning'];
+                for (let i = 0; i < L.length; i++) await db.skillObservations.add({ studentId: s[0], skillId: weld, activityId: ids.activityId, rating: L[i], createdAt: new Date(Date.now() - (4 - i) * 3600e3).toISOString() });
+                // Sketching rated only before the school year (K4c): never this semester
+                await db.skillObservations.add({ studentId: s[1], skillId: sketch, activityId: ids.activityId, rating: 'Proficient', observedAt: '2020-01-06T12:00:00.000Z', createdAt: '2020-01-06T12:00:00.000Z' });
+                // A note 0 days ago for Liam (not listed in the mirror)
+                await db.notes.add({ entityType: 'student', entityId: s[1], content: 'fake note', createdAt: now });
+                // Alerts of different D16 ranks, all period 1
+                await db.alerts.clear(); await db.tasks.clear();
+                const al = (k, type, since, sid) => ({ alertKey: k, type, since, title: 'T ' + k, detail: '', linkedEntityType: 'student', linkedEntityId: sid });
+                await db.alerts.bulkAdd([al('overdue-a', 'overdue', '2026-12-01', s[0]), al('cp-behind-b', 'checkpoint', '2026-12-02', s[1]), al('overdue-c', 'overdue', '2026-12-05', s[2]),
+                    al('cp-behind-d', 'checkpoint', '2026-12-04', s[3]), al('overdue-e', 'overdue', '2026-12-03', s[4])]);
+                return { s, today, uids: Object.fromEntries((await db.students.toArray()).map(x => [x.id, x.uid])) };
+            }, { ids });
+            assert(Object.values(seeded.uids).every(Boolean), 'every fake student should have a uid: ' + JSON.stringify(seeded.uids));
+            // Draw only the keepers (the dashboard's own refresh would rebuild the fake alerts)
+            const draw = () => page.evaluate(async () => { await pages.dashboard.loadForYou(); });
+            const read = () => page.evaluate(() => {
+                const root = document.getElementById('dashboard-for-you');
+                if (!root) return null;
+                const k = id => root.querySelector(`[data-keeper="${id}"]`);
+                return {
+                    cards: [...root.querySelectorAll('[data-keeper]')].map(c => c.dataset.keeper),
+                    top: [...k('k2').querySelectorAll('[data-period="1"] .for-you__row')].map(r => r.dataset.student),
+                    snoozedBtn: (k('k2').querySelector('#for-you-snoozed-btn') || {}).textContent || '',
+                    k3: k('k3').textContent.replace(/\s+/g, ' '),
+                    k4students: k('k4').querySelector('[data-mirror="students"]').textContent.replace(/\s+/g, ' '),
+                    k4skills: k('k4').querySelector('[data-mirror="skills"]').textContent.replace(/\s+/g, ' '),
+                    btnH: Math.min(...[...root.querySelectorAll('button, select')].map(b => b.getBoundingClientRect().height))
+                };
+            });
+            await page.evaluate(() => router.navigate('dashboard'));
+            await page.waitForTimeout(1500);
+            await page.evaluate(async () => { await db.alerts.clear(); });
+            await page.evaluate(async ({ s }) => {
+                const al = (k, type, since, sid) => ({ alertKey: k, type, since, title: 'T ' + k, detail: '', linkedEntityType: 'student', linkedEntityId: sid });
+                await db.alerts.bulkAdd([al('overdue-a', 'overdue', '2026-12-01', s[0]), al('cp-behind-b', 'checkpoint', '2026-12-02', s[1]), al('overdue-c', 'overdue', '2026-12-05', s[2]),
+                    al('cp-behind-d', 'checkpoint', '2026-12-04', s[3]), al('overdue-e', 'overdue', '2026-12-03', s[4])]);
+            }, { s: seeded.s });
+            await draw();
+            let v = await read();
+            assert(v && JSON.stringify(v.cards) === '["k1","k2","k3","k4"]', 'four cards: ' + JSON.stringify(v));
+            const S = seeded.s.map(String);
+            // K2a: D16: behind (d 12-04, b 12-02) then missing work (c 12-05, e 12-03, a 12-01): top 3 = d, b, c
+            assert(JSON.stringify(v.top) === JSON.stringify([S[3], S[1], S[2]]), 'K2a top 3: ' + JSON.stringify(v.top));
+            const shared = await page.evaluate(async () => alertOrder.sort(alertOrder.collect(await db.alerts.toArray(), [])).map(i => String(i.linkedEntityId)));
+            assert(JSON.stringify(shared.slice(0, 3)) === JSON.stringify(v.top), 'K2 matches s910 order: ' + JSON.stringify(shared));
+            assert(v.btnH >= 44, 'controls under 44 px: ' + v.btnH);
+            // K3 shows Ada's welding drop
+            assert(/Fake Welding: below Proficient \(94\.8 to 76\.9\)/.test(v.k3), 'K3 card: ' + v.k3);
+            // K4: Liam has a note today, Ada was rated today; the 4 others never: listed. Sketching/Painting never rated this semester; Unused not assessable
+            assert(/^ ?4 students/.test(v.k4students) && !/Liam|Ada/.test(v.k4students) && /Maya/.test(v.k4students), 'K4a: ' + v.k4students);
+            assert(/2 skills/.test(v.k4skills) && /Design: Fake Sketching/.test(v.k4skills) && /Fabrication: Fake Painting/.test(v.k4skills) && !/Welding|Unused/.test(v.k4skills), 'K4c: ' + v.k4skills);
+            // K2b: Checked in on #1: #4 moves up; the row is dashSnooze:<uid>, until = the 3rd school day after today
+            await page.click(`#dashboard-for-you [data-student="${S[3]}"] button.for-you__btn`);
+            await page.waitForTimeout(300);
+            v = await read();
+            assert(JSON.stringify(v.top) === JSON.stringify([S[1], S[2], S[4]]) && /Snoozed \(1\)/.test(v.snoozedBtn), 'after Checked in: ' + JSON.stringify(v));
+            const row = await page.evaluate(async uid => db.settings.get('dashSnooze:' + uid), seeded.uids[seeded.s[3]]);
+            const expectUntil = await page.evaluate(async today => { const ni = await getActiveNonInstructionalDays(); return nthSchoolDayDate(dashKeepers.addDays(today, 1), 3, ni); }, seeded.today);
+            assert(row && row.value.until === expectUntil && row.value.setAt && row.updatedAt, 'snooze row: ' + JSON.stringify(row));
+            // The days: snoozed through until, back the school day after; the constant drives it
+            const days = await page.evaluate(() => {
+                const ni = [{ start: '2026-12-15', type: 'no-school' }];
+                const until = dashKeepers.snoozeUntil('2026-12-10', ni);          // Thu; Fri, Mon, (Tue off), Wed
+                const until2 = dashKeepers.snoozeUntil('2026-12-10', ni, 2);
+                const v = { until };
+                return { until, until2, on: ['2026-12-10', '2026-12-11', '2026-12-14', '2026-12-16'].map(d => dashKeepers.isSnoozed(v, d)), back: dashKeepers.isSnoozed(v, '2026-12-17') };
+            });
+            assert(days.until === '2026-12-16' && days.until2 === '2026-12-14' && days.on.every(Boolean) && days.back === false, 'K2b days: ' + JSON.stringify(days));
+            // K2g: Undo writes a cleared value; the row stays; no settings delete
+            await page.evaluate(() => { window.__settingsDeletes = 0; db.settings.hook('deleting', () => { window.__settingsDeletes++; }); });
+            await page.click('#for-you-snoozed-btn');
+            await page.click(`#dashboard-for-you [data-snoozed="${S[3]}"] button`);
+            await page.waitForTimeout(300);
+            v = await read();
+            const cleared = await page.evaluate(async uid => db.settings.get('dashSnooze:' + uid), seeded.uids[seeded.s[3]]);
+            assert(JSON.stringify(v.top) === JSON.stringify([S[3], S[1], S[2]]) && !v.snoozedBtn, 'after Undo: ' + JSON.stringify(v));
+            assert(cleared && cleared.value.until === null && cleared.value.clearedAt, 'cleared row: ' + JSON.stringify(cleared));
+            assert(await page.evaluate(() => window.__settingsDeletes) === 0, 'a settings row was deleted');
+            // K4d: X = 5 is stored in settings, survives a reload
+            await page.selectOption('#for-you-mirror-days', '5');
+            await page.waitForTimeout(300);
+            assert((await page.evaluate(() => db.settings.get('mirrorDays'))).value === 5, 'mirrorDays not stored');
+            await page.reload({ waitUntil: 'load' });
+            await waitForStartup(page);
+            await page.evaluate(() => router.navigate('dashboard'));
+            await page.waitForTimeout(1500);
+            assert(await page.evaluate(() => document.getElementById('for-you-mirror-days').value) === '5', 'mirrorDays after reload');
+            // K0: privacy mode removes the section from the DOM; no fake name on the dashboard
+            await page.click('#privacy-toggle');
+            await page.waitForTimeout(2500);
+            const k0 = await page.evaluate(() => ({ root: !!document.getElementById('dashboard-for-you'), text: document.getElementById('page-dashboard').textContent }));
+            assert(!k0.root, 'K0: the For you section is still in the DOM');
+            assert(!/\b(Ada|Liam|Maya|Noah|Zed|Una)\b/.test(k0.text), 'K0: a fake name on the dashboard in privacy mode');
+            await page.click('#privacy-toggle');
+            await page.waitForTimeout(2500);
+            v = await read();
+            assert(v && v.cards.length === 4, 'K0: off again, four cards: ' + JSON.stringify(v));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

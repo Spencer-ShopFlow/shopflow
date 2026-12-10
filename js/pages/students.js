@@ -978,8 +978,14 @@ pages.studentDetail = {
         allActivitySkills = allActivitySkills.filter(l => !l.deletedAt && !hiddenSkillIds.has(l.skillId));
         allSkillObservations = allSkillObservations.filter(o => !hiddenSkillIds.has(o.skillId));
 
+        // i429 (H2): every year's enrollments of this student, for the Past Enrollments section
+        // (renderOverviewTab reads this._data.allEnrollments; it was never stored, so the section
+        // never showed). Deleted rows are left out: the section has no way to mark them.
+        const studentAllEnrollments = allEnrollments.filter(e => e.studentId === student.id && !e.deletedAt);
+
         this._data = {
             student, enrollments, classMap, allAttendance,
+            allEnrollments: studentAllEnrollments,
             allActivities, allSubmissions, allCheckpoints,
             allCompletions, allSkillLevels, allCertifications,
             allInventory, allSkills, allStandards,
@@ -1027,11 +1033,11 @@ pages.studentDetail = {
         const container = document.getElementById('student-detail-content');
         if (!container) return;
 
-        const allEnrollments = this._data.allEnrollments || enrollments;
+        // Past Enrollments: this student's rows from other school years, newest year first (i429 H2)
         const pastEnrollments = (this._data.allEnrollments || []).filter(e =>
-            e.studentId === student.id &&
+            e.studentId === student.id && !e.deletedAt &&
             e.schoolYear && e.schoolYear !== this._data.activeYear
-        );
+        ).sort((a, b) => String(b.schoolYear).localeCompare(String(a.schoolYear)));
 
         let html = `
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--space-lg);">

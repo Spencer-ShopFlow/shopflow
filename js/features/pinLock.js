@@ -47,7 +47,11 @@
 
             tooManyWords(kind) {
                 const count = parseInt(localStorage.getItem(this.THROTTLES[kind].count), 10) || this.MAX_TRIES;
-                return `Too many tries. Wait ${this.waitWords(this.waitSecondsFor(Math.max(count, this.MAX_TRIES)))}.`;
+                let seconds = this.waitSecondsFor(Math.max(count, this.MAX_TRIES));
+                // R9: a wait longer than the count's (one stored too far ahead, now capped) is named as it is
+                const left = Math.ceil(this.waitLeft(kind) / 1000);
+                if (left > seconds) seconds = left;
+                return `Too many tries. Wait ${this.waitWords(seconds)}.`;
             },
 
             // A wrong entry: count it; from the MAX_TRIES-th on, start a wait. Returns true when waiting.
@@ -206,6 +210,7 @@
                 if (inputHash === storedHash) {
                     errorEl.textContent = '';
                     this.clearFailures('pin');
+                    this.clearFailures('recovery');   // R9: the right PIN also clears old wrong-phrase counts
                     this.unlock();
                 } else {
                     document.getElementById('pin-input').value = '';

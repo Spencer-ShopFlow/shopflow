@@ -105,6 +105,8 @@ const secureStorage = {
     // salt, iv or data that is missing or the wrong length, or doesn't hold a plain object; in uid
     // mode, also one without syncFormat 2. Returns the parsed object. A refusal throws an error whose
     // syncRefusal is the words to show. Backup import keeps decrypt (old unencrypted exports import).
+    // R9: the format check is only for a copy whose own epoch is a uid epoch; a copy from before the
+    // cutover goes on to the pull's epoch check (the "Sync paused" words) and Look still shows it.
     SALT_BYTES: 16,
     IV_BYTES: 12,
     GCM_TAG_BYTES: 16,
@@ -142,7 +144,7 @@ const secureStorage = {
         let data;
         try { data = JSON.parse(text); } catch (e) { throw refuse("doesn't hold ShopFlow data"); }
         if (!data || typeof data !== 'object' || Array.isArray(data)) throw refuse("doesn't hold ShopFlow data");
-        if (typeof identity !== 'undefined' && await identity.uidMode() && data.syncFormat !== identity.FORMAT) {
+        if (typeof identity !== 'undefined' && await identity.uidMode() && identity.isUidEpoch(syncEpochOf(data)) && data.syncFormat !== identity.FORMAT) {
             throw refuse(`isn't in this device's sync format (format ${identity.FORMAT})`);
         }
         return data;

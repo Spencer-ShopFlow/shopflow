@@ -166,7 +166,7 @@ pages.dashboard = {
     this.loadActiveAssignments();
     this.loadBehindList();
     this.startAutoCheckTimer();
-    alertsEngine.refresh().then(() => this.loadAlerts());
+    alertsEngine.refresh().then(() => { this.loadAlerts(); this.loadForYou(); });
     this.loadTodaysEvents();
     },
 
@@ -1875,9 +1875,104 @@ renderPrivacyState: function() {
 togglePrivacy: async function() {
     privacyMode.set(!privacyMode.isOn());
     this.renderPrivacyState();
+    if (privacyMode.isOn()) { const slot = document.getElementById('dashboard-for-you-slot'); if (slot) slot.innerHTML = ''; }
     // Hide the open pop-up's names at once, then draw everything again
     if (this._behindPopup) this.renderBehindPopup();
     await this.render();
+},
+
+// ---- R2 keepers K1-K4: "For you" (teacher view only). Never drawn in privacy mode (K0): the
+// section is removed from the DOM, not hidden, so no name in it can reach the projector. ----
+loadForYou: async function() {
+    const slot = document.getElementById('dashboard-for-you-slot');
+    if (!slot) return;
+    if (privacyMode.isOn()) { slot.innerHTML = ''; this._forYou = null; return; }
+    try {
+        const data = await dashKeepers.load();
+        if (privacyMode.isOn()) { slot.innerHTML = ''; return; }   // turned on while loading
+        this._forYou = data;
+        this._forYouSnoozedOpen = !!this._forYouSnoozedOpen;
+        this.renderForYou();
+    } catch (error) {
+        console.error('Error loading For you:', error);
+        slot.innerHTML = '';
+    }
+},
+
+renderForYou: function() {
+    const slot = document.getElementById('dashboard-for-you-slot');
+    const d = this._forYou;
+    if (!slot || !d || privacyMode.isOn()) { if (slot) slot.innerHTML = ''; return; }
+    const esc = escapeHtml;
+    const name = s => esc(s ? displayName(s) : 'Unknown');
+    const link = s => s ? `<button type="button" class="btn btn--ghost for-you__link" onclick="router.navigate('student-detail', ${Number(s.id)})">${name(s)}</button>` : name(s);
+    const count = (n, one, many) => `<p class="for-you__count">${n} ${n === 1 ? one : many}</p>`;
+
+    // K1
+    const k1 = `<div class="for-you__card" data-keeper="k1"><h4 class="for-you__title">Absent 2+ of last ${dashKeepers.ABSENCE_WINDOW} days</h4>
+        ${count(d.absences.length, 'student', 'students')}
+        ${d.absences.map(a => `<div class="for-you__row">${link(a.student)}<span class="for-you__status">${a.count} of ${a.of}</span></div>`).join('')}</div>`;
+
+    // K2
+    const canSnooze = d.missingUid === 0;
+    const k2rows = d.top.filter(p => p.top.length).map(p => `<div class="for-you__period" data-period="${esc(p.period)}"><div class="for-you__sub">Period ${esc(p.period)}</div>
+        ${p.top.map(r => {
+            const s = d.live.get(r.studentId);
+            return `<div class="for-you__row" data-student="${esc(r.studentId)}">${link(s)}<span class="for-you__status">${esc(alertOrder.LABEL[r.item.kind] || '')}</span>
+                ${canSnooze ? `<button type="button" class="btn btn--secondary for-you__btn" onclick="pages.dashboard.forYouCheckIn('${esc(r.studentId)}')">Checked in</button>` : ''}</div>`;
+        }).join('')}</div>`).join('');
+    const snoozedList = this._forYouSnoozedOpen ? d.snoozedStudents.map(s => `<div class="for-you__row" data-snoozed="${Number(s.id)}">${name(s)}<button type="button" class="btn btn--ghost for-you__btn" onclick="pages.dashboard.forYouUndo('${Number(s.id)}')">Undo</button></div>`).join('') : '';
+    const k2 = `<div class="for-you__card" data-keeper="k2"><h4 class="for-you__title">Top ${dashKeepers.TOP_PER_PERIOD} per period</h4>
+        ${canSnooze ? '' : `<p class="for-you__count">Checked in is off: ${d.missingUid} student${d.missingUid === 1 ? ' has' : 's have'} no uid yet.</p>`}
+        ${k2rows || '<p class="for-you__count">Nobody needs a check-in.</p>'}
+        ${d.snoozedStudents.length ? `<button type="button" class="btn btn--ghost for-you__btn" id="for-you-snoozed-btn" onclick="pages.dashboard.forYouToggleSnoozed()">Snoozed (${d.snoozedStudents.length})</button>${snoozedList}` : ''}</div>`;
+
+    // K3
+    const k3 = `<div class="for-you__card" data-keeper="k3"><h4 class="for-you__title">Skill drops</h4>
+        ${count(d.regressions.length, 'flag', 'flags')}
+        ${d.regressions.map(r => `<div class="for-you__row">${link(r.student)}<span>${esc(r.skill.name || '')}: <strong>${esc(r.label)}</strong> (${r.before.toFixed(1)} to ${r.after.toFixed(1)})</span></div>`).join('')}</div>`;
+
+    // K4
+    const opts = [5, 10, 15, 20].concat([d.days]).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b);
+    const k4 = `<div class="for-you__card" data-keeper="k4"><h4 class="for-you__title">Mirror</h4>
+        <label class="for-you__sub" for="for-you-mirror-days">Students I haven't rated or noted in
+            <select id="for-you-mirror-days" class="form-select for-you__select" onchange="pages.dashboard.forYouSetDays(this.value)">${opts.map(v => `<option value="${v}"${v === d.days ? ' selected' : ''}>${v}</option>`).join('')}</select> school days</label>
+        <div data-mirror="students">${count(d.mirrorStudents.length, 'student', 'students')}
+        ${d.mirrorStudents.map(m => `<div class="for-you__row">${link(m.student)}<span class="for-you__status">${m.last ? 'last ' + esc(m.last) : 'never'}</span></div>`).join('')}</div>
+        <div class="for-you__sub">Skills I've never rated this semester</div>
+        <div data-mirror="skills">${count(d.mirrorSkills.length, 'skill', 'skills')}
+        ${d.mirrorSkills.map(k => `<div class="for-you__row"><span>${esc(k.category || 'Other')}: ${esc(k.name || '')}</span></div>`).join('')}</div></div>`;
+
+    slot.innerHTML = `<section id="dashboard-for-you" class="dashboard__section for-you"><h3 class="dashboard__section-title for-you__label">For you</h3><div class="for-you__grid">${k1}${k2}${k3}${k4}</div></section>`;
+},
+
+forYouCheckIn: async function(studentId) {
+    const d = this._forYou;
+    if (!d) return;
+    const s = d.live.get(String(studentId));
+    try {
+        await dashKeepers.checkIn(s, d.today, d.niDays);
+    } catch (e) {
+        ui.showToast('Could not check in: ' + e.message, 'error');
+    }
+    await this.loadForYou();
+},
+
+forYouUndo: async function(studentId) {
+    const d = this._forYou;
+    if (!d) return;
+    await dashKeepers.undoCheckIn(d.live.get(String(studentId)));
+    await this.loadForYou();
+},
+
+forYouToggleSnoozed: function() {
+    this._forYouSnoozedOpen = !this._forYouSnoozedOpen;
+    this.renderForYou();
+},
+
+forYouSetDays: async function(value) {
+    await dashKeepers.setMirrorDays(value);
+    await this.loadForYou();
 },
 
 // ---- i335: who is behind, per class period (reads only; adds no alerts) ----

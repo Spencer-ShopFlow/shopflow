@@ -9605,6 +9605,158 @@ const tests = [
             assert(real(A.errors).length === 0 && real(B.errors).length === 0, 'page errors: ' + real(A.errors).concat(real(B.errors)).join(' | '));
             await A.context.close(); await B.context.close();
         }
+    },
+    {
+        name: 'R2 shell: sidebar wordmark; header with the day, the date as h1 and the sync line; the Now card with the period ruler; three columns; one red button; no emoji on the dashboard, sidebar or header; new controls 44 px',
+        fn: async ({ browser, base }) => {
+            const ls = { 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-10T13:00:00.000Z', 'last-drive-sync-received': '2026-12-10T14:41:00.000Z' };
+            const { context, page, errors } = await openApp(browser, base, { localStorageInit: ls });
+            await page.setViewportSize({ width: 1180, height: 820 });
+            const ids = await seedFakeData(page);
+            await page.evaluate(async ({ ids }) => {
+                await db.activities.update(ids.activityId, { contractCode: 'E9-FAKE-1' });
+                await db.settings.put({ key: 'bell-schedules', value: { normal: { 1: { start: '00:00', end: '23:58' }, 2: { start: '23:58', end: '23:59' }, wildcat: { start: '00:00', end: '00:00' } } } });
+                await pages.dashboard.updateCurrentPeriod();
+                pages.dashboard.hideBehindPopup();
+            }, { ids });
+            await page.evaluate(() => router.navigate('dashboard'));
+            await page.waitForTimeout(2000);
+            await page.evaluate(() => pages.dashboard.loadNowCard());
+            await page.waitForTimeout(300);
+            const v = await page.evaluate(() => {
+                const q = s => document.querySelector(s);
+                const vis = el => !!el && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden';
+                const card = q('#dashboard-now-card');
+                const reds = [...document.querySelectorAll('#page-dashboard .btn--primary')].filter(vis);
+                const emoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B50}\u{23F0}-\u{23FF}]/u;
+                const scan = ['#page-dashboard', '#sidebar', 'header.header'].map(s => { const el = q(s); const m = el ? el.textContent.match(emoji) : null; return m ? s + ': ' + m[0] : null; }).filter(Boolean);
+                const cols = getComputedStyle(q('.dashboard__row-split')).gridTemplateColumns.split(' ').length;
+                const controls = [...card.querySelectorAll('button')].concat([q('#global-search')]).filter(vis).map(b => Math.round(b.getBoundingClientRect().height));
+                return {
+                    brand: (q('.sidebar__wordmark') || {}).textContent + ' | ' + (q('.sidebar__subline') || {}).textContent,
+                    sidebarBg: getComputedStyle(q('#sidebar')).backgroundColor,
+                    sidebarW: Math.round(q('#sidebar').getBoundingClientRect().width),
+                    day: q('#dashboard-day').textContent, h1: q('#dashboard-date').tagName + ':' + q('#dashboard-date').textContent,
+                    sync: q('#dashboard-sync-line').textContent.trim(), syncCls: q('#dashboard-sync-line').className,
+                    label: card.querySelector('.now-card__label').textContent, hero: card.querySelector('.now-card__hero').textContent,
+                    line: (card.querySelector('.now-card__line') || {}).textContent || '',
+                    buttons: [...card.querySelectorAll('.now-card__actions button')].map(b => b.className.replace('btn ', '') + ':' + b.textContent),
+                    ruler: [...card.querySelectorAll('.ruler__seg')].map(x => x.dataset.period + ':' + x.dataset.state),
+                    reds: reds.map(b => b.textContent.trim()), scan, cols, controls,
+                    needs: q('.dashboard__action-panel .dashboard__section-title').textContent,
+                    notify: q('#btn-send-roster-emails').className
+                };
+            });
+            assert(v.brand === 'ShopFlow | Room 118 · 2026–27' && v.sidebarBg === 'rgb(26, 26, 24)' && v.sidebarW === 200, 'sidebar: ' + JSON.stringify([v.brand, v.sidebarBg, v.sidebarW]));
+            const today = await page.evaluate(() => new Date());
+            assert(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/.test(v.day) && /^H1:[A-Z][a-z]+ \d{1,2}, \d{4}$/.test(v.h1), 'header: ' + JSON.stringify([v.day, v.h1, today]));
+            assert(/^Synced \d{1,2}:\d{2} [AP]M from iPad$/.test(v.sync) && /sync-line--ok/.test(v.syncCls), 'sync line: ' + JSON.stringify([v.sync, v.syncCls]));
+            assert(v.label === 'Now · Period 1' && v.hero === 'Test Engineering 1' && /^E9-FAKE-1 · Test Activity 1( · Day 1 of 1)?$/.test(v.line), 'Now card: ' + JSON.stringify([v.label, v.hero, v.line]));
+            assert(JSON.stringify(v.buttons) === JSON.stringify(['btn--primary:Take attendance', 'btn--secondary:Checkpoints', 'btn--secondary:End class']), 'Now buttons: ' + JSON.stringify(v.buttons));
+            assert(JSON.stringify(v.ruler) === JSON.stringify(['1:now', '2:ahead', 'wildcat:done']), 'ruler: ' + JSON.stringify(v.ruler));
+            assert(JSON.stringify(v.reds) === JSON.stringify(['Take attendance']), 'one red button: ' + JSON.stringify(v.reds));
+            assert(v.scan.length === 0, 'emoji: ' + JSON.stringify(v.scan));
+            assert(v.cols === 3 && v.needs === 'Needs you today', 'three columns: ' + JSON.stringify([v.cols, v.needs]));
+            assert(v.controls.length >= 4 && v.controls.every(h => h >= 44), 'controls under 44 px: ' + JSON.stringify(v.controls));
+            assert(/btn--dark/.test(v.notify), 'Notify teachers should be .btn--dark: ' + v.notify);
+            // A failed sync: the line turns to caution and offers a retry
+            const failed = await page.evaluate(() => { localStorage.setItem('drive-sync-paused', 'fake pause'); pages.dashboard.renderSyncLine(); const el = document.getElementById('dashboard-sync-line'); const t = [el.textContent.trim(), el.className, el.disabled]; localStorage.removeItem('drive-sync-paused'); return t; });
+            assert(/^Last synced \d{1,2}:\d{2} [AP]M · tap to retry$/.test(failed[0]) && /sync-line--failed/.test(failed[1]) && failed[2] === false, 'failed sync line: ' + JSON.stringify(failed));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R2 shell (R7 fix 1): the absence follow-up keeps its house prefix on the Tasks page (full card); only the dashboard row (compact) drops it',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base);
+            const r = await page.evaluate(() => {
+                const task = { id: 999, description: 'Fake follow-up', type: 'auto', subtype: 'absence-followup', completed: false, status: 'pending', absenceDates: ['2026-12-09'], createdAt: '2026-12-09T12:00:00.000Z' };
+                return { full: renderTaskCard(task, { compact: false }).textContent, compact: renderTaskCard(task, { compact: true }).textContent };
+            });
+            assert(r.full.includes('\u{1F3E0} Fake follow-up'), 'Tasks page card lost its prefix: ' + r.full.replace(/\s+/g, ' '));
+            assert(!/\u{1F3E0}/u.test(r.compact), 'the dashboard row still has the emoji: ' + r.compact.replace(/\s+/g, ' '));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R2 shell (3.3): every new text colour pair (sidebar, header, sync line ok and failed, Now card, ruler) is a row of the Blueprint 3.2 contrast table; no request leaves the origin and no console error through render, a sync-line retry and the privacy toggle',
+        fn: async ({ browser, base }) => {
+            const ls = { 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-10T13:00:00.000Z', 'last-drive-sync-received': '2026-12-10T14:41:00.000Z' };
+            const { context, page, errors } = await openApp(browser, base, { localStorageInit: ls });
+            await page.setViewportSize({ width: 1180, height: 820 });
+            const origin = new URL(base).origin;
+            const offOrigin = [];
+            const consoleErrors = [];
+            page.on('request', r => { const u = r.url(); if (!/^(data|blob):/.test(u) && new URL(u).origin !== origin) offOrigin.push(u); });
+            page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+            const ids = await seedFakeData(page);
+            await page.evaluate(async () => {
+                await db.settings.put({ key: 'bell-schedules', value: { normal: { 1: { start: '00:00', end: '23:58' }, 2: { start: '23:58', end: '23:59' }, wildcat: { start: '00:00', end: '00:00' } } } });
+                await pages.dashboard.updateCurrentPeriod();
+                pages.dashboard.hideBehindPopup();
+                router.navigate('dashboard');
+            });
+            await page.waitForTimeout(2000);
+            await page.evaluate(() => pages.dashboard.loadNowCard());
+            await page.waitForTimeout(300);
+            // 3.2's table (text on background), plus tertiary = muted (R1's fix)
+            const allowed = new Set([
+                '1a1a18/f4f1ea', '1a1a18/ffffff', '5e5a52/f4f1ea', '5e5a52/ffffff',
+                'ffffff/b8142b', 'b8142b/ffffff', 'b8142b/f4f1ea', 'ffffff/1f4e79', '1f4e79/e3ecf5',
+                '2f6b2f/ffffff', '2f6b2f/e6efe3', '8a5a00/ffffff', '8a5a00/fbefd9', '5c3c00/fbefd9', 'b8142b/f9e2e5',
+                'e8e3d8/1a1a18', 'b9b3a6/1a1a18', 'e8a3ae/1a1a18'
+            ]);
+            const pairs = () => page.evaluate(() => {
+                const hex = c => { const m = c.match(/\d+(\.\d+)?/g); if (!m) return c; if (m.length > 3 && Number(m[3]) === 0) return 'transparent'; return m.slice(0, 3).map(x => Number(x).toString(16).padStart(2, '0')).join(''); };
+                const bgOf = el => { for (let e = el; e; e = e.parentElement) { const b = hex(getComputedStyle(e).backgroundColor); if (b !== 'transparent') return b; } return 'ffffff'; };
+                const out = {};
+                const add = (label, sel) => { const el = document.querySelector(sel); if (el && el.offsetParent !== null) out[label] = hex(getComputedStyle(el).color) + '/' + bgOf(el); else out[label] = 'missing'; };
+                add('sidebar link', '.sidebar__nav-item:not(.sidebar__nav-item--active) a');
+                add('sidebar active link', '.sidebar__nav-item--active a');
+                add('wordmark', '.sidebar__wordmark');
+                add('subline', '.sidebar__subline');
+                add('header day', '#dashboard-day');
+                add('header date', '#dashboard-date');
+                add('sync line', '#dashboard-sync-line');
+                add('now label', '.now-card__label');
+                add('now hero', '.now-card__hero');
+                add('now line', '.now-card__line');
+                add('now primary', '.now-card__actions .btn--primary');
+                add('now secondary', '.now-card__actions .btn--secondary');
+                add('ruler label', '.ruler__seg--ahead .ruler__label');
+                add('ruler now label', '.ruler__seg--now .ruler__label');
+                return out;
+            });
+            const ok = await pairs();
+            await page.evaluate(() => { localStorage.setItem('drive-sync-paused', 'fake pause'); pages.dashboard.renderSyncLine(); });
+            const failed = (await pairs())['sync line'];
+            const bad = Object.entries({ ...ok, 'sync line failed': failed }).filter(([, p]) => !allowed.has(p));
+            assert(bad.length === 0, 'colour pairs not in the 3.2 table: ' + JSON.stringify(bad) + ' all: ' + JSON.stringify(ok));
+            // A sync-line retry (driveSyncNow stubbed: nothing is sent) and the privacy toggle, on and off
+            const retried = await page.evaluate(async () => {
+                let n = 0;
+                const keep = window.driveSyncNow;
+                window.driveSyncNow = async () => { n++; };
+                document.getElementById('dashboard-sync-line').click();
+                await new Promise(r => setTimeout(r, 200));
+                window.driveSyncNow = keep;
+                localStorage.removeItem('drive-sync-paused');
+                pages.dashboard.renderSyncLine();
+                return n;
+            });
+            assert(retried === 1, 'the failed sync line did not retry: ' + retried);
+            await page.click('#privacy-toggle');
+            await page.waitForTimeout(2000);
+            await page.click('#privacy-toggle');
+            await page.waitForTimeout(2000);
+            assert(offOrigin.length === 0, 'requests left the origin: ' + JSON.stringify(offOrigin));
+            assert(real(consoleErrors).length === 0, 'console errors: ' + JSON.stringify(consoleErrors));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            assert(ids.classId, 'seed');
+            await context.close();
+        }
     }
 ];
 

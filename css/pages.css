@@ -1207,3 +1207,76 @@
 .for-you__status { margin-left: auto; font-size: var(--font-size-body-small); font-weight: 600; }
 .for-you__btn, .for-you__link, .for-you__select { min-height: 44px; }
 .for-you__link { padding-left: 0; text-align: left; }
+
+/* ========================================== */
+/* R2: DASHBOARD SHELL (Workshop Blueprint 3.6) */
+/* ========================================== */
+.dash-head__day {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--bp-muted);
+}
+.dash-head__date {
+    margin: 2px 0 4px;
+    font-family: var(--font-family-display);
+    font-size: 38px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--bp-ink);
+}
+.sync-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0;
+    background: none;
+    border: none;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--bp-muted);
+}
+.sync-line:disabled { cursor: default; opacity: 1; }
+.sync-line--ok, .sync-line--failed { padding: 0 10px; border-radius: 3px; }
+.sync-line--ok { color: var(--bp-good); background: var(--bp-good-tint); }      /* good on good-tint: 5.5 (3.2) */
+.sync-line--failed { color: var(--bp-caution); background: var(--bp-caution-tint); cursor: pointer; text-decoration: underline; }   /* caution on caution-tint: 5.2 */
+.sync-line__dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bp-good-dot); }
+
+.now-card { border: 1px solid var(--bp-rule); border-radius: 4px; background: var(--bp-card); }
+.now-card__label {
+    margin: 0;
+    font-family: var(--font-family-display);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--bp-red);
+}
+.now-card__hero {
+    margin: 4px 0;
+    font-family: var(--font-family-display);
+    font-size: 34px;
+    font-weight: 700;
+    line-height: 1.05;
+    color: var(--bp-ink);
+}
+.now-card__line { margin: 0 0 var(--space-sm); font-size: 15px; color: var(--bp-muted); }
+.now-card__actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin: var(--space-sm) 0; }
+.now-card__actions .btn { min-height: 44px; }
+.ruler { display: grid; gap: 4px; margin-top: var(--space-sm); }
+.ruler__seg { display: flex; flex-direction: column; gap: 4px; }
+.ruler__bar { display: block; height: 6px; border-radius: 0; }
+.ruler__seg--done .ruler__bar { background: var(--bp-ink); }
+.ruler__seg--now .ruler__bar { background: var(--bp-red); }
+.ruler__seg--ahead .ruler__bar { background: var(--bp-card); outline: 1px solid var(--bp-rule-strong); outline-offset: -1px; }
+.ruler__label { font-size: 12px; font-weight: 700; color: var(--bp-muted); }
+.ruler__seg--now .ruler__label { color: var(--bp-red); }
+
+/* Three columns: Needs you today, Active assignments, Attendance / Wildcat / Events */
+@media (min-width: 1024px) {
+    .dashboard .dashboard__row-split { grid-template-columns: 1fr 1fr 1fr; }
+}

@@ -72,7 +72,8 @@ const modals = {
             const activeYear = await getActiveSchoolYear();
             const enrollments = await db.enrollments.where('studentId').equals(studentId).toArray();
             const activeEnrollments = enrollments.filter(e => e.schoolYear === activeYear || !e.schoolYear);
-            const studentPeriods = activeEnrollments.map(e => e.period);
+            // i430: an ended enrollment isn't ticked (Undo end on the student page brings it back)
+            const studentPeriods = activeEnrollments.filter(e => !enrollmentEnded(e)).map(e => e.period);
 
             // Build enrollment history for display
             const historicEnrollments = enrollments.filter(e => e.schoolYear && e.schoolYear !== activeYear);
@@ -244,7 +245,9 @@ const modals = {
                 // Only delete enrollments for the ACTIVE school year — preserve history
                 const existingEnrollments = await db.enrollments
                     .where('studentId').equals(studentId).toArray();
-                const activeYearEnrollments = existingEnrollments.filter(e => e.schoolYear === activeYear);
+                // i430: an enrollment with an end date is kept as it is (Edit Student never un-ends it;
+                // a ticked period that has one is left to it: ensureEnrollment finds the row)
+                const activeYearEnrollments = existingEnrollments.filter(e => e.schoolYear === activeYear && !e.endedOn);
                 for (const e of activeYearEnrollments) {
                     await db.enrollments.delete(e.id);
                 }
@@ -683,8 +686,8 @@ const modals = {
         // Get all students on this team
         const memberIds = teamMembers.map(tm => tm.studentId);
         
-        // Get enrollments for these students
-        const memberEnrollments = enrollments.filter(e => memberIds.includes(e.studentId));
+        // Get enrollments for these students (i430: not ended ones)
+        const memberEnrollments = enrollments.filter(e => memberIds.includes(e.studentId) && !enrollmentEnded(e));
         
         // Count which period appears most
         const periodCounts = {};
@@ -1856,7 +1859,8 @@ const modals = {
         try {
             // Load students enrolled in this period
             const allEnrollments = await db.enrollments.toArray();
-            const periodEnrollments = allEnrollments.filter(e => e.period === period);
+            // i430: an enrollment ended today or earlier is off both lists (teams and Wildcat)
+            const periodEnrollments = allEnrollments.filter(e => e.period === period && !enrollmentEnded(e));
             const studentIds = periodEnrollments.map(e => e.studentId);
             
             const allStudents = excludeDeleted(await db.students.toArray());
@@ -2428,7 +2432,7 @@ const modals = {
             
             if (currentPeriod) {
                 enrollments.forEach(e => {
-                    if (String(e.period) === String(currentPeriod)) {
+                    if (String(e.period) === String(currentPeriod) && !enrollmentEnded(e)) {   // i430
                         studentsInCurrentPeriod.add(e.studentId);
                     }
                 });

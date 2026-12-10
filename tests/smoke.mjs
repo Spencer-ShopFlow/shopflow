@@ -4764,6 +4764,272 @@ const tests = [
         }
     },
     {
+        name: "enrollments (i430): End enrollment on the student page takes the student off attendance, End Class (teams and Wildcat), the period chips and the team's period from the end date on; the day before still lists them; the page shows \"ended <date>\"; Undo end brings them back",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);   // Ada, Liam, Maya, Noah: period 1; Test Team A = Ada + Liam
+            const maya = ids.studentIds[2];
+            const setup = await page.evaluate(async ({ classId, maya }) => {
+                const now = new Date().toISOString(); const year = await getActiveSchoolYear();
+                await db.settings.put({ key: 'period-year-map', value: { 1: classId, 2: classId } });
+                const e1 = (await db.enrollments.where('studentId').equals(maya).toArray())[0].id;
+                const e2 = await db.enrollments.add({ studentId: maya, period: '2', schoolYear: year, createdAt: now });
+                const solo = await db.teams.add({ name: 'Fake Team Solo', classId, createdAt: now });
+                await db.teamMembers.add({ teamId: solo, studentId: maya });
+                const d = n => { const x = new Date(); x.setDate(x.getDate() + n); return formatDateString(x); };
+                return { e1, e2, solo, today: getTodayString(), yesterday: d(-1), tomorrow: d(1) };
+            }, { classId: ids.classId, maya });
+            const sel = (id, v) => page.evaluate(({ id, v }) => { const s = document.getElementById(id); if (![...s.options].some(o => o.value === v)) { const o = document.createElement('option'); o.value = v; o.textContent = v; s.appendChild(o); } s.value = v; }, { id, v });
+            // Who each list shows for period 1 on a day
+            const lists = async (date) => {
+                await page.evaluate(() => router.navigate('attendance'));
+                await page.waitForTimeout(200);
+                await sel('attendance-period', '1');
+                const att = await page.evaluate(async date => {
+                    document.getElementById('attendance-date').value = date;
+                    pages.attendance.pendingChanges = {};
+                    await pages.attendance.render();
+                    // The rows under "Enrolled in Period 1" (before the "Other Students" header) are the enrolled ones
+                    let enrolled = false; const out = [];
+                    for (const el of document.getElementById('attendance-student-list').children) {
+                        if (!el.classList.contains('attendance__student-item')) { if (/Enrolled in Period/.test(el.textContent)) enrolled = true; else if (/Other Students/.test(el.textContent)) enrolled = false; continue; }
+                        out.push({ id: Number(el.dataset.studentId), enrolled });
+                    }
+                    return out;
+                }, date);
+                await sel('end-class-period', '1');
+                const ec = await page.evaluate(async () => {
+                    await modals.loadEndClassTeams();
+                    return { teams: [...document.querySelectorAll('#end-class-teams-list span')].map(s => s.textContent.trim()),
+                        wildcat: [...document.querySelectorAll('#end-class-wildcat-list .wildcat-student-checkbox')].map(c => Number(c.value)) };
+                });
+                return { att, ec };
+            };
+            const attEnrolled = l => l.att.filter(x => x.enrolled).map(x => x.id);
+
+            // Before: Maya is on every period-1 list
+            const before = await lists(setup.today);
+            assert(attEnrolled(before).includes(maya) && before.ec.wildcat.includes(maya) && before.ec.teams.includes('Fake Team Solo'), 'before: ' + JSON.stringify(before));
+
+            // End her period-1 enrollment on the student page: date picker (default today), confirm, save
+            await page.evaluate(id => router.navigate('student-detail', id), maya);
+            await page.waitForSelector(`#end-enrollment-btn-${setup.e1}`, { timeout: 8000 });
+            const label = await page.textContent(`#end-enrollment-btn-${setup.e1}`);
+            assert(/End enrollment/.test(label), 'button label: ' + label);
+            await page.click(`#end-enrollment-btn-${setup.e1}`);
+            await page.waitForSelector(`#end-enrollment-date-${setup.e1}`);
+            const dflt = await page.inputValue(`#end-enrollment-date-${setup.e1}`);
+            assert(dflt === setup.today, 'the date picker should default to today: ' + dflt);
+            const unchanged = await page.evaluate(id => db.enrollments.get(id), setup.e1);
+            assert(!unchanged.endedOn, 'opening the picker wrote something: ' + JSON.stringify(unchanged));
+            await page.click(`#end-enrollment-confirm-${setup.e1}`);
+            await page.waitForSelector(`#undo-end-enrollment-${setup.e1}`, { timeout: 8000 });
+            const row = await page.evaluate(id => db.enrollments.get(id), setup.e1);
+            assert(row.endedOn === setup.today && row.updatedAt && row.updatedAt >= unchanged.createdAt && row.period === '1' && !row.deletedAt, 'stored: ' + JSON.stringify(row));
+            const other = await page.evaluate(id => db.enrollments.get(id), setup.e2);
+            assert(!other.endedOn, 'the period-2 enrollment changed: ' + JSON.stringify(other));
+            // History: the page still shows it, as ended
+            const page1 = await page.textContent('#student-detail-content');
+            assert(/Period 1[^]*ended/i.test(page1) && /Period 2/.test(page1), 'student page: ' + page1.replace(/\s+/g, ' ').slice(0, 400));
+            assert(await page.isVisible(`#end-enrollment-btn-${setup.e2}`) && !(await page.$(`#end-enrollment-btn-${setup.e1}`)), 'buttons after the end');
+
+            // From the end date on: off attendance, End Class teams and Wildcat
+            const after = await lists(setup.today);
+            assert(!attEnrolled(after).includes(maya), 'attendance still lists her as enrolled today: ' + JSON.stringify(after.att));
+            assert(!after.ec.wildcat.includes(maya), 'End Class Wildcat list still has her: ' + JSON.stringify(after.ec));
+            assert(!after.ec.teams.includes('Fake Team Solo') && after.ec.teams.includes('Test Team A'), 'End Class teams: ' + JSON.stringify(after.ec));
+            // The day before the end date: still listed (past attendance keeps her)
+            const dayBefore = await lists(setup.yesterday);
+            assert(attEnrolled(dayBefore).includes(maya), 'attendance the day before the end should list her: ' + JSON.stringify(dayBefore.att));
+            // Saving today's attendance writes nothing for her
+            await page.evaluate(async today => {
+                document.getElementById('attendance-date').value = today; pages.attendance.pendingChanges = {};
+                await pages.attendance.render(); await pages.attendance.saveAttendance();
+            }, setup.today);
+            const recs = await page.evaluate(async ({ maya, today }) => (await db.attendance.toArray()).filter(r => r.studentId == maya && r.date === today && String(r.period) === '1').length, { maya, today: setup.today });
+            assert(recs === 0, 'a saved attendance wrote a row for an ended enrollment: ' + recs);
+            // The team's period comes from her current enrollment (period 2), not the ended one
+            const tp = await page.evaluate(async t => { await modals.autoAssignTeamPeriod(t); return (await db.teams.get(t)).period; }, setup.solo);
+            assert(String(tp) === '2', 'team period: ' + tp);
+            // The Students page chips show period 2 only
+            const chips = async () => { await page.evaluate(() => router.navigate('students')); await page.waitForTimeout(300);
+                return page.evaluate(async () => {
+                    pages.students.currentFilter = 'active';
+                    const sel = document.getElementById('period-select');
+                    if (![...sel.options].some(o => o.value === '')) { const o = document.createElement('option'); o.value = ''; o.textContent = 'All'; sel.appendChild(o); }
+                    sel.value = '';
+                    await pages.students.render();
+                    const c = [...document.querySelectorAll('#students-grid .student-card')].find(c => /Maya/.test(c.querySelector('h4').textContent));
+                    return c ? c.querySelector('.student-card__info p').innerText.trim() : null; }); };
+            const ch = await chips();
+            assert(ch === 'Period 2', 'chips: ' + ch);
+            // An end date still ahead counts as current until then
+            await page.evaluate(async ({ e, d }) => { await db.enrollments.update(e, { endedOn: d }); }, { e: setup.e1, d: setup.tomorrow });
+            const ahead = await lists(setup.today);
+            assert(attEnrolled(ahead).includes(maya) && ahead.ec.wildcat.includes(maya), 'an end date of tomorrow should still list her today: ' + JSON.stringify(ahead));
+            await page.evaluate(async ({ e, d }) => { await db.enrollments.update(e, { endedOn: d }); }, { e: setup.e1, d: setup.today });
+            // Edit Student's save (which rewrites this year's enrollments) keeps the ended one ended
+            const edited = await page.evaluate(async ({ maya, e1 }) => {
+                await modals.showEditStudent(maya);
+                await new Promise(res => setTimeout(res, 300));
+                const box = document.querySelector('.student-period-checkbox[value="1"]');
+                const ticked = box ? box.checked : null;
+                document.getElementById('student-email').value = 'maya.edited@example.test';
+                await modals.saveStudent();
+                const year = await getActiveSchoolYear();
+                const p1 = (await db.enrollments.where('studentId').equals(maya).toArray()).filter(e => String(e.period) === '1' && (!e.schoolYear || e.schoolYear === year));
+                return { ticked, email: (await db.students.get(maya)).email, p1, e1: await db.enrollments.get(e1) };
+            }, { maya, e1: setup.e1 });
+            assert(edited.email === 'maya.edited@example.test', 'the edit did not save: ' + JSON.stringify(edited));
+            assert(edited.ticked !== true, 'Edit Student ticked the ended period: ' + JSON.stringify(edited));
+            assert(edited.e1 && edited.e1.endedOn === setup.today && edited.p1.length === 1, 'Edit Student un-ended or replaced the enrollment: ' + JSON.stringify(edited));
+
+            // Undo end
+            await page.evaluate(id => router.navigate('student-detail', id), maya);
+            await page.waitForSelector(`#undo-end-enrollment-${setup.e1}`, { timeout: 8000 });
+            await page.click(`#undo-end-enrollment-${setup.e1}`);
+            await page.waitForSelector(`#end-enrollment-btn-${setup.e1}`, { timeout: 8000 });
+            const back = await page.evaluate(id => db.enrollments.get(id), setup.e1);
+            assert(!('endedOn' in back) || back.endedOn == null, 'Undo end left endedOn: ' + JSON.stringify(back));
+            const restored = await lists(setup.today);
+            assert(attEnrolled(restored).includes(maya) && restored.ec.wildcat.includes(maya) && restored.ec.teams.includes('Fake Team Solo'), 'after Undo end: ' + JSON.stringify(restored));
+            const log = await page.evaluate(async () => (await db.activityLog.toArray()).map(l => l.description).filter(d => /enrollment/i.test(d)));
+            assert(log.some(d => /Ended enrollment/.test(d)) && log.some(d => /Undid the end/.test(d)), 'log: ' + JSON.stringify(log));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: "students (i430): the CSV import's preview lists who is in the class but not in the file, unticked; only ticked students are ended, on the chosen date, in the same import; an unticked one is unchanged",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);   // Ada, Liam, Maya, Noah: Test Engineering 1, period 1
+            const [ada, liam, maya, noah] = ids.studentIds;
+            const extra = await page.evaluate(async ({ classId, liam }) => {
+                const now = new Date().toISOString(); const year = await getActiveSchoolYear();
+                const prior = year === '2025-2026' ? '2024-2025' : '2025-2026';
+                const other = await db.classes.add({ name: 'Fake Other Class', color: '#999999', createdAt: now });
+                await db.settings.put({ key: 'period-year-map', value: { 1: classId, 4: other } });
+                // Liam is also in another class: that class isn't in the file, so it isn't listed
+                await db.enrollments.add({ studentId: liam, period: '4', schoolYear: year, classId: other, createdAt: now });
+                // A prior-year enrollment in this class isn't listed either
+                const old = await db.students.add({ firstName: 'Fake', lastName: 'Lastyear', name: 'Fake Lastyear', email: 'lastyear@example.test', classId, status: 'active', createdAt: now });
+                await db.enrollments.add({ studentId: old, period: '1', schoolYear: prior, classId, createdAt: now });
+                return { other, old };
+            }, { classId: ids.classId, liam });
+            // Ada and Liam are in the file exactly as stored: nothing to add or update
+            const csv = [
+                'First Name,Last Name,Anonymous ID,Class,Period,Email,Wildcat Teacher',
+                'Ada,Tester,,Test Engineering 1,1,ada@example.test,Teacher',
+                "Liam,O'Brien,,Test Engineering 1,1,liam@example.test,Teacher"
+            ].join('\n') + '\n';
+            const file = path.join(os.tmpdir(), `shopflow-test-${process.pid}-i430-roster.csv`);
+            fs.writeFileSync(file, csv);
+            const snap = () => page.evaluate(async () => JSON.stringify({ s: await db.students.toArray(), e: await db.enrollments.toArray() }));
+            const before = await snap();
+            await page.evaluate(() => router.navigate('students'));
+            await page.setInputFiles('#csv-file-input', file);
+            await page.waitForSelector('#modal-roster-import:not(.hidden)', { timeout: 8000 });
+            const preview = await page.evaluate(() => ({
+                counts: document.getElementById('roster-import-counts').textContent.replace(/\s+/g, ' ').trim(),
+                section: (document.getElementById('roster-end-section') || {}).textContent || '',
+                rows: [...document.querySelectorAll('#roster-end-section .roster-end-check')].map(c => ({ eid: Number(c.value), sid: Number(c.dataset.studentId), checked: c.checked, label: c.closest('label').textContent.replace(/\s+/g, ' ').trim() })),
+                date: (document.getElementById('roster-end-date') || {}).value,
+                applyDisabled: document.getElementById('roster-import-apply').disabled
+            }));
+            fs.unlinkSync(file);
+            assert(preview.counts === '0 will add · 0 will update · 2 unchanged · 0 skipped', 'counts: ' + preview.counts);
+            assert(/Not in this file: end their enrollment in Test Engineering 1 on /.test(preview.section), 'section: ' + preview.section.replace(/\s+/g, ' ').slice(0, 300));
+            assert(JSON.stringify(preview.rows.map(r => r.sid).sort()) === JSON.stringify([maya, noah].sort()), 'listed students: ' + JSON.stringify(preview.rows));
+            assert(preview.rows.every(r => !r.checked), 'a tick box was checked by default: ' + JSON.stringify(preview.rows));
+            assert(preview.rows.some(r => /Maya Sample/.test(r.label) && /period 1/i.test(r.label)), 'labels: ' + JSON.stringify(preview.rows));
+            const today = await page.evaluate(() => getTodayString());
+            assert(preview.date === today, 'the end date should default to the import date: ' + preview.date);
+            assert(preview.applyDisabled, 'nothing to import and nothing ticked: Import should be off');
+            assert(await snap() === before, 'the preview wrote something');
+            // Tick Maya only, choose Jan 4
+            const mayaRow = preview.rows.find(r => r.sid === maya), noahRow = preview.rows.find(r => r.sid === noah);
+            await page.check(`#roster-end-check-${mayaRow.eid}`);
+            await page.fill('#roster-end-date', '2027-01-04');
+            await page.dispatchEvent('#roster-end-date', 'change');
+            assert(!(await page.isDisabled('#roster-import-apply')), 'a tick should turn Import on');
+            const heading = await page.textContent('#roster-end-section');
+            assert(/Jan 4, 2027/.test(heading) && /1 will end/.test(heading), 'heading after the date and tick: ' + heading.replace(/\s+/g, ' ').slice(0, 300));
+            const noahBefore = await page.evaluate(id => db.enrollments.get(id), noahRow.eid);
+            await page.click('#roster-import-apply');
+            await page.waitForSelector('#modal-roster-import', { state: 'hidden' });
+            const r = await page.evaluate(async ({ m, n }) => ({ m: await db.enrollments.get(m), n: await db.enrollments.get(n),
+                log: (await db.activityLog.toArray()).map(l => l.description).filter(d => /CSV roster import/.test(d)),
+                snapshot: ((await backupDb.backups.orderBy('createdAt').last()) || {}).label }), { m: mayaRow.eid, n: noahRow.eid });
+            assert(r.m.endedOn === '2027-01-04' && r.m.updatedAt && !r.m.deletedAt, 'Maya: ' + JSON.stringify(r.m));
+            assert(JSON.stringify(r.n) === JSON.stringify(noahBefore), 'Noah (unticked) changed: ' + JSON.stringify({ before: noahBefore, after: r.n }));
+            assert(r.log.length === 1 && /1 enrollment ended/.test(r.log[0]), 'log: ' + JSON.stringify(r.log));
+            assert(/Before roster import/.test(r.snapshot || ''), 'snapshot: ' + r.snapshot);
+            // Nothing else changed: students identical, only Maya's period-1 enrollment differs
+            const after = JSON.parse(await snap()), was = JSON.parse(before);
+            assert(JSON.stringify(after.s) === JSON.stringify(was.s), 'students changed');
+            const changed = after.e.filter(e => JSON.stringify(e) !== JSON.stringify(was.e.find(x => x.id === e.id)));
+            assert(changed.length === 1 && changed[0].id === mayaRow.eid && after.e.length === was.e.length, 'enrollments changed: ' + JSON.stringify(changed));
+
+            // A second import of the same file: Maya's enrollment is already ended, so she isn't listed again
+            fs.writeFileSync(file, csv);
+            await page.setInputFiles('#csv-file-input', file);
+            await page.waitForSelector('#modal-roster-import:not(.hidden)', { timeout: 8000 });
+            const again = await page.evaluate(() => [...document.querySelectorAll('#roster-end-section .roster-end-check')].map(c => Number(c.dataset.studentId)));
+            fs.unlinkSync(file);
+            assert(JSON.stringify(again) === JSON.stringify([noah]), 'second preview: ' + JSON.stringify(again));
+            // A stale preview (an enrollment ended elsewhere meanwhile) writes nothing
+            await page.check(`#roster-end-check-${noahRow.eid}`);
+            await page.evaluate(async e => { await db.enrollments.update(e, { endedOn: '2027-01-05' }); }, noahRow.eid);
+            const mid = await snap();
+            await page.evaluate(() => pages.students.applyRosterImport());
+            assert(await snap() === mid, 'a stale preview wrote something');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'sync (i430): an enrollment ended on one device is ended on the other, and Undo end reaches it too (uid mode; endedOn is a plain field)',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            const maya = ids.studentIds[2];
+            const eid = await A.page.evaluate(async sid => (await db.enrollments.where('studentId').equals(sid).toArray())[0].id, maya);
+            const onB = () => B.page.evaluate(async () => {
+                const s = (await db.students.toArray()).find(x => x.lastName === 'Sample');
+                const e = (await db.enrollments.toArray()).filter(x => x.studentId === s.id);
+                return { n: e.length, endedOn: e[0] && e[0].endedOn, has: e[0] ? ('endedOn' in e[0]) && e[0].endedOn != null : null };
+            });
+            // End on A (the student page's save), then B pulls A's file
+            await A.page.evaluate(async eid => { await pages.studentDetail.setEnrollmentEnd(eid, '2027-01-04'); }, eid);
+            const stamped = await A.page.evaluate(id => db.enrollments.get(id), eid);
+            assert(stamped.endedOn === '2027-01-04' && stamped.uid, 'on A: ' + JSON.stringify(stamped));
+            await T.pull(B.page, await T.syncFile(A.page));
+            const b1 = await onB();
+            assert(b1.n === 1 && b1.endedOn === '2027-01-04', 'B after the pull: ' + JSON.stringify(b1));
+            // Undo end on A reaches B
+            await A.page.waitForTimeout(20);
+            await A.page.evaluate(async eid => { await pages.studentDetail.setEnrollmentEnd(eid, null); }, eid);
+            await T.pull(B.page, await T.syncFile(A.page));
+            const b2 = await onB();
+            assert(b2.n === 1 && !b2.has, 'B after Undo end: ' + JSON.stringify(b2));
+            // And the other way: B ends it, A pulls
+            await B.page.waitForTimeout(20);
+            const beid = await B.page.evaluate(async () => { const s = (await db.students.toArray()).find(x => x.lastName === 'Sample'); return (await db.enrollments.where('studentId').equals(s.id).toArray())[0].id; });
+            await B.page.evaluate(async e => { await pages.studentDetail.setEnrollmentEnd(e, '2027-01-06'); }, beid);
+            await T.pull(A.page, await T.syncFile(B.page));
+            const a3 = await A.page.evaluate(id => db.enrollments.get(id), eid);
+            assert(a3.endedOn === '2027-01-06', 'A after B ended it: ' + JSON.stringify(a3));
+            assert(real(A.errors).length === 0 && real(B.errors).length === 0, 'page errors: ' + real(A.errors).concat(real(B.errors)).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
         name: "i079: 'Import Equipment' skips a row with no name (and counts it) instead of stopping part-way, and adds a name listed twice in one file only once",
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);

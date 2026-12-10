@@ -1655,6 +1655,24 @@
                                 <button class="btn btn--primary btn--sm" onclick="pages.settings.showAddNonInstructionalDay()">+ Add Day</button>
                             </div>
                             <div id="non-instructional-days-list" style="border: 1px solid var(--color-border); border-radius: var(--radius-md); min-height: 100px; margin-bottom: var(--space-md);"></div>
+
+                            <!-- q40 (i448): her grading days, quiet like weekends and no-school days (one synced settings row) -->
+                            <div class="quiet-grading">
+                                <h4>Quiet grading days</h4>
+                                <p class="text-secondary text-sm">On these days, and on weekends and no-school days, the dashboard shows only critical alerts. Everything else waits, folded, under "Held until the next school day". Nothing is dismissed.</p>
+                                <div class="quiet-grading__add">
+                                    <div class="form-group">
+                                        <label class="form-label" for="quiet-grading-start">From</label>
+                                        <input type="date" id="quiet-grading-start" class="form-input">
+                                    </div>
+                                    <div class="form-group">
+                                        <label class="form-label" for="quiet-grading-end">To (blank for one day)</label>
+                                        <input type="date" id="quiet-grading-end" class="form-input">
+                                    </div>
+                                    <button type="button" id="quiet-grading-add-btn" class="btn btn--secondary" onclick="pages.settings.addQuietGradingDays()">Add grading days</button>
+                                </div>
+                                <div id="quiet-grading-days-list" class="quiet-grading__list"></div>
+                            </div>
                             
                             <div style="margin-bottom: var(--space-md);">
                                 <label class="form-label">Active School Year:</label>

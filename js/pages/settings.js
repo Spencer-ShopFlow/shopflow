@@ -1977,6 +1977,7 @@ pages.settings = {
             
             // Load non-instructional days
             this.renderNonInstructionalDays();
+            this.renderQuietGradingDays();   // q40 (i448)
             this.loadActiveSchoolYearPicker();
             
         } catch (error) {
@@ -2055,6 +2056,42 @@ pages.settings = {
             console.error('Error rendering non-instructional days:', error);
             container.innerHTML = '<p style="color: var(--color-error); padding: var(--space-lg);">Failed to load days</p>';
         }
+    },
+
+    // q40 (i448): her quiet grading days (quietDays in autoTasks.js; one synced settings row)
+    renderQuietGradingDays: async function() {
+        const list = document.getElementById('quiet-grading-days-list');
+        if (!list) return;
+        const ranges = await quietDays.load();
+        const fmt = d => { const p = d.split('-'); return new Date(p[0], p[1] - 1, p[2]).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }); };
+        this._quietShown = ranges.map(r => ({ start: r.start, end: r.end || null }));
+        if (!ranges.length) {
+            list.innerHTML = '<p class="text-secondary text-sm">No grading days marked.</p>';
+            return;
+        }
+        list.innerHTML = ranges.map((r, i) => `<div class="quiet-grading__row">
+            <span>${escapeHtml(fmt(r.start))}${r.end ? ' to ' + escapeHtml(fmt(r.end)) : ''}</span>
+            <button type="button" class="btn btn--secondary" data-quiet-remove="${i}" onclick="pages.settings.removeQuietGradingDays(${i})">Remove</button>
+        </div>`).join('');
+    },
+
+    addQuietGradingDays: async function() {
+        const start = document.getElementById('quiet-grading-start').value;
+        const end = document.getElementById('quiet-grading-end').value;
+        if (!start) { ui.showToast('Choose the first grading day.', 'error'); return; }
+        if (!(await quietDays.add(start, end))) { ui.showToast('Not added: the last day is before the first.', 'error'); return; }
+        document.getElementById('quiet-grading-start').value = '';
+        document.getElementById('quiet-grading-end').value = '';
+        ui.showToast('Grading days added', 'success');
+        this.renderQuietGradingDays();
+    },
+
+    removeQuietGradingDays: async function(index) {
+        const range = (this._quietShown || [])[index];
+        if (!range) return;
+        await quietDays.remove(range);
+        ui.showToast('Grading days removed', 'success');
+        this.renderQuietGradingDays();
     },
 
     // s370 (i115): a day has no id, so the editor knows its day by the day's own stored contents.

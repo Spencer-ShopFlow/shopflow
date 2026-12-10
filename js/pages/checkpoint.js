@@ -442,6 +442,8 @@ pages.checkpoint = {
                 actionsHtml += isComplete
                     ? '<span class="badge badge--success">Complete</span>'
                     : '<span class="badge badge--warning">Pending</span>';
+                // i369: the saved "By date" result for this student (filled by _renderByDate)
+                actionsHtml += `<span class="by-date-slot" id="bydate-${student.id}"></span>`;
 
                 let mainHtml = `
                     <div class="checkpoint__student-main">
@@ -587,6 +589,7 @@ pages.checkpoint = {
 
             document.getElementById('checkpoint-step-students').classList.remove('hidden');
             this._renderedCheckpointId = checkpoint.id;
+            this._renderByDate(checkpoint);
 
         } catch (error) {
             console.error('Error loading completions:', error);
@@ -605,6 +608,8 @@ pages.checkpoint = {
             wrapper.classList.remove('checkpoint__student-wrapper--complete');
             wrapper.querySelector('.badge').className = 'badge badge--warning';
             wrapper.querySelector('.badge').textContent = 'Pending';
+            const byDate = document.getElementById(`bydate-${studentId}`);
+            if (byDate) byDate.innerHTML = '';   // i369: un-ticking removes the result when she saves
         }
     },
 
@@ -678,6 +683,13 @@ pages.checkpoint = {
                 mode: (await getClassMasteryMode(activity.classId)) === 'current-best' ? 'current-best' : 'weighted-average'
             } : null;
 
+            // i369 (D-029 A): "By date" for each student ticked in this save, worked out now and frozen on the
+            // row. The target date is read fresh; absences come from attendance (absent in any period).
+            // A row already complete keeps what it has (no backfill); un-ticking removes it.
+            const timingFor = await this._timingInputs(checkpointId, marks, now);
+            const noTiming = { timing: null, schoolDaysDelta: null, targetDateAtCompletion: null };
+            const newlyTimed = [];
+
             const badges = [];
             await db.transaction('rw', [db.checkpointCompletions, db.skillObservations, db.skillLevels, db.certifications, db.notes], async () => {
                 // ── 1. Completions + pacing (DL5: a finished student keeps the date they finished) ──
@@ -688,26 +700,35 @@ pages.checkpoint = {
                         .equals([checkpointId, m.studentId])
                         .toArray();
                     if (rows.length === 0) {
+                        const timing = m.isComplete ? timingFor(m.studentId) : {};
+                        if (m.isComplete) newlyTimed.push({ completed: true, ...timing });
                         await db.checkpointCompletions.add({
                             checkpointId: checkpointId,
                             studentId: m.studentId,
                             completed: m.isComplete,
                             completedAt: m.isComplete ? now : null,
                             pacing: pacing,
+                            ...timing,
                             createdAt: now,
                             updatedAt: now
                         });
                         continue;
                     }
                     // Older double-saves may have left two rows; keep them in step
+                    const newlyDone = m.isComplete && !rows.some(row => row.completed && row.completedAt);
+                    const timing = newlyDone ? timingFor(m.studentId) : (m.isComplete ? {} : noTiming);
+                    if (newlyDone) newlyTimed.push({ completed: true, ...timing });
                     for (const row of rows) {
                         const completedAt = m.isComplete ? ((row.completed && row.completedAt) ? row.completedAt : now) : null;
+                        const rowTiming = (m.isComplete && row.completed && row.completedAt) ? {} : timing;
+                        const timingSame = Object.keys(rowTiming).every(k => (row[k] ?? null) === rowTiming[k]);
                         if (!!row.completed === m.isComplete && (row.completedAt || null) === completedAt &&
-                            (row.pacing || null) === (pacing || null)) continue;   // nothing changed
+                            (row.pacing || null) === (pacing || null) && timingSame) continue;   // nothing changed
                         await db.checkpointCompletions.update(row.id, {
                             completed: m.isComplete,
                             completedAt: completedAt,
                             pacing: pacing,
+                            ...rowTiming,
                             updatedAt: now
                         });
                     }
@@ -809,6 +830,9 @@ pages.checkpoint = {
 
             // ── 7. Refresh preloaded data and alerts ──
             await this._preloadActivityData(activity);
+            // i369: the badges show what was just saved; a 4-second banner names the new results
+            if (this.selectedCheckpoint && this.selectedCheckpoint.id === checkpointId) this._renderByDate(this.selectedCheckpoint);
+            if (newlyTimed.length) ui.showToast(`Checkpoint ${checkpoint.number}: ${byDateCountsText(newlyTimed)}`, 'info', 4000);
             alertsEngine.refresh().then(() => {
                 if (typeof pages !== 'undefined' && pages.dashboard && pages.dashboard.loadAlerts) {
                     pages.dashboard.loadAlerts();
@@ -827,6 +851,47 @@ pages.checkpoint = {
     // ═══════════════════════════════════════════
     // Sprint 19.2: New helper methods
     // ═══════════════════════════════════════════
+
+    // i369: returns studentId => { timing, schoolDaysDelta, targetDateAtCompletion } for a tick made at `now`.
+    // Reads the checkpoint's current target date, the active no-school days and the students' absences.
+    // Runs before Save's transaction (that transaction doesn't hold these tables).
+    _timingInputs: async function(checkpointId, marks, now) {
+        const fresh = await db.checkpoints.get(checkpointId);
+        const target = fresh && fresh.suggestedDate ? String(fresh.suggestedDate).slice(0, 10) : null;
+        const doneOn = formatDateString(new Date(now));
+        let niDays = [];
+        const absentBy = {};
+        if (target && marks.some(m => m.isComplete)) {
+            niDays = await getActiveNonInstructionalDays();
+            const keys = [...new Set(marks.flatMap(m => [String(m.studentId), m.studentId]))];
+            const rows = await db.attendance.where('studentId').anyOf(keys).toArray();
+            rows.filter(a => a.status === 'absent' && !a.deletedAt && a.date)
+                .forEach(a => { (absentBy[String(a.studentId)] = absentBy[String(a.studentId)] || []).push(a.date); });
+        }
+        return studentId => checkpointTimingFor(target, doneOn, niDays, absentBy[String(studentId)] || []);
+    },
+
+    // i369: the saved "By date" results for the selected team at this checkpoint: one badge per ticked student,
+    // and a team line beside "Team pacing (your call)". Read-only: it never sets her pacing buttons.
+    _renderByDate: function(checkpoint) {
+        const line = document.getElementById('checkpoint-bydate');
+        const completions = ((this._preloadedData || {}).completions || []).filter(c => c.checkpointId === checkpoint.id);
+        const memberIds = (this.teamMembers || []).map(s => s.id);
+        const mine = completions.filter(c => memberIds.includes(c.studentId) && c.completed);
+        memberIds.forEach(sid => {
+            const slot = document.getElementById(`bydate-${sid}`);
+            if (!slot) return;
+            const row = mine.find(c => c.studentId === sid);
+            slot.innerHTML = row ? byDateBadgeHtml(row) : '';
+        });
+        if (!line) return;
+        const target = checkpoint.suggestedDate ? String(checkpoint.suggestedDate).slice(0, 10) : '';
+        const p = target.split('-');
+        const targetText = /^\d{4}-\d{2}-\d{2}$/.test(target)
+            ? 'target ' + new Date(p[0], p[1] - 1, p[2]).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+            : 'no target date';
+        line.textContent = `${byDateCountsText(mine)} (${targetText})`;
+    },
 
     setPacing: function(pacing) {
         this._selectedPacing = pacing;

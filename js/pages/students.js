@@ -218,209 +218,338 @@ pages.students = {
         }
     },
 
+    // ── i428 (s650): the student CSV import, preview first ──
+    // Reads the export's columns (First Name, Last Name, Anonymous ID, Class, Period, Email, Wildcat
+    // Teacher) or the legacy ones (Name, Class, Period, Email, Wildcat Teacher), by position as before,
+    // plus an optional "Wildcat Teacher Email" column found by its header (named after the student field
+    // wildcatTeacherEmail; no column for it existed before). Excel's hidden start character (the UTF-8
+    // byte-order mark) is taken off. Deleted students are never matched. A row matches a student by
+    // school email first (any case, spaces ignored), then by name. Nothing is written until she presses
+    // Import; then everything is written in one transaction, after a "Before roster import" snapshot.
+    // Nothing is ever deleted: existing enrollments, and students not in the file, are left alone.
+    _rosterPlan: null,
+    ROSTER_TEACHER_EMAIL_HEADERS: ['wildcat teacher email', 'wildcatteacheremail'],
+
+    // One CSV line → its cells (quoted cells may hold commas), as the import has always read them
+    _rosterCells: function(line) {
+        const fields = [];
+        let current = '';
+        let inQuotes = false;
+        for (let c = 0; c < line.length; c++) {
+            const char = line[c];
+            if (char === '"') {
+                inQuotes = !inQuotes;
+            } else if (char === ',' && !inQuotes) {
+                fields.push(current.trim());
+                current = '';
+            } else {
+                current += char;
+            }
+        }
+        fields.push(current.trim());
+        return fields;
+    },
+
+    // A single cell, cleaned as before
+    _rosterField: function(value) {
+        if (!value) return '';
+        return String(value)
+            .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+            .replace(/[<>]/g, '')
+            .replace(/\0/g, '')
+            .trim()
+            .substring(0, 500); // Hard cap at 500 chars per field
+    },
+
+    // The file's text → { rows, teacherEmailColumn } (rows carry their line number in the file)
+    _rosterRows: function(text) {
+        const lines = String(text).replace(/^﻿/, '').split(/\r?\n/).filter(line => line.trim() !== '');
+        if (lines.length < 2) return { rows: [], teacherEmailColumn: null };
+        const headerLower = this._rosterCells(lines[0]).map(h => h.replace(/^﻿/, '').toLowerCase().trim());
+        const isNewFormat = headerLower.includes('first name') && headerLower.includes('last name');
+        const squash = h => h.replace(/[\s_-]+/g, ' ').trim();
+        let emailCol = headerLower.findIndex(h => this.ROSTER_TEACHER_EMAIL_HEADERS.includes(squash(h)) || this.ROSTER_TEACHER_EMAIL_HEADERS.includes(h.replace(/[\s_-]+/g, '')));
+        const f = v => this._rosterField(v);
+        const rows = [];
+        for (let i = 1; i < lines.length; i++) {
+            const row = this._rosterCells(lines[i]);
+            let firstName, lastName, fullName, className, period, email, teacher;
+            if (isNewFormat) {
+                // First Name, Last Name, Anonymous ID (never imported: made here), Class, Period, Email, Wildcat Teacher
+                firstName = f(row[0]);
+                lastName = f(row[1]);
+                className = f(row[3]);
+                period = f(row[4]);
+                email = f(row[5]);
+                teacher = f(row[6]);
+                fullName = (firstName + ' ' + lastName).trim();
+            } else {
+                // Legacy: Name, Class, Period, Email, Wildcat Teacher
+                fullName = f(row[0]);
+                className = f(row[1]);
+                period = f(row[2]);
+                email = f(row[3]);
+                teacher = f(row[4]);
+                if (fullName.includes(',')) {
+                    const parts = fullName.split(',').map(s => s.trim());
+                    lastName = parts[0];
+                    firstName = parts.slice(1).join(' ');
+                } else {
+                    const parts = fullName.trim().split(/\s+/);
+                    if (parts.length === 1) {
+                        firstName = parts[0];
+                        lastName = '';
+                    } else {
+                        firstName = parts.slice(0, -1).join(' ');
+                        lastName = parts[parts.length - 1];
+                    }
+                }
+            }
+            const teacherEmail = emailCol >= 0 ? f(row[emailCol]) : '';
+            rows.push({ line: i + 1, firstName, lastName, fullName, className, period, email, teacher, teacherEmail });
+        }
+        return { rows, teacherEmailColumn: emailCol >= 0 ? this._rosterCells(lines[0])[emailCol].replace(/^﻿/, '').trim() : null };
+    },
+
+    // What the import would do, with nothing written. data: { students, enrollments, classes, teachers, activeYear }
+    _rosterPlanFor: function(rows, data) {
+        const normEmail = v => String(v || '').replace(/\s+/g, '').toLowerCase();
+        const normName = v => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        const blank = v => (v === undefined || v === null ? '' : v);
+        const isDeleted = s => !!s.deletedAt || s.status === 'deleted';
+        const live = data.students.filter(s => !isDeleted(s));
+        const byEmail = new Map(), byName = new Map();
+        const put = (map, k, s) => { if (!k) return; if (!map.has(k)) map.set(k, new Set()); map.get(k).add(s); };
+        for (const s of live) {
+            put(byEmail, normEmail(s.email), s);
+            put(byName, normName(`${s.firstName || ''} ${s.lastName || ''}`), s);
+            put(byName, normName(s.name), s);
+        }
+        const classes = data.classes.filter(c => !c.deletedAt);
+        const teachers = (data.teachers || []).filter(t => !t.deletedAt);
+        // i392: this school year's enrollments (no school year counts as this year), deleted ones aside
+        const enrolledNow = new Set(data.enrollments
+            .filter(e => !e.deletedAt && (!e.schoolYear || e.schoolYear === data.activeYear))
+            .map(e => `${e.studentId}|${String(e.period)}`));
+
+        const plan = { adds: [], updates: [], unchanged: [], skipped: [], notes: [], classNames: Object.fromEntries(data.classes.map(c => [c.id, c.name])) };
+        const groups = new Map();          // student id → its group (one student, any number of rows)
+        const newByEmail = new Map(), newByName = new Map();
+        const label = r => `${r.firstName} ${r.lastName}`.trim();
+
+        for (const r of rows) {
+            const who = label(r) || '(no name)';
+            if (!r.firstName && !r.lastName) { plan.skipped.push({ line: r.line, who, reason: 'no name' }); continue; }
+            const matchedClass = r.className
+                ? (classes.filter(c => String(c.name || '').trim().toLowerCase() === r.className.trim().toLowerCase())
+                    .sort((a, b) => (a.status === 'archived') - (b.status === 'archived'))[0] || null)
+                : null;
+            if (r.className && !matchedClass) { plan.skipped.push({ line: r.line, who, reason: `no class named "${r.className}"` }); continue; }
+
+            const em = normEmail(r.email);
+            const nameKeys = [normName(`${r.firstName} ${r.lastName}`), normName(r.fullName)].filter(Boolean);
+            let student = null, group = null;
+            if (em && byEmail.has(em)) {
+                const found = [...byEmail.get(em)];
+                if (found.length > 1) { plan.skipped.push({ line: r.line, who, reason: `the school email matches ${found.length} students; check them by hand` }); continue; }
+                student = found[0];
+            }
+            if (!student) {
+                const found = new Set();
+                for (const k of nameKeys) for (const s of (byName.get(k) || [])) found.add(s);
+                // A student with another school email may be someone else with the same name: never merged
+                const same = [...found].filter(s => !em || !normEmail(s.email) || normEmail(s.email) === em);
+                if (same.length > 1) { plan.skipped.push({ line: r.line, who, reason: `the name matches ${same.length} students; add their school email to the file, or check by hand` }); continue; }
+                if (same.length === 1) student = same[0];
+                else if (found.size) { plan.skipped.push({ line: r.line, who, reason: 'a student with this name has a different school email; check by hand' }); continue; }
+            }
+            if (!student && em && data.students.some(s => isDeleted(s) && normEmail(s.email) === em)) {
+                plan.notes.push(`Row ${r.line} (${who}): a deleted student has this school email; this row adds a new student (to bring the old one back instead, cancel and restore them first)`);
+            }
+            if (student) {
+                group = groups.get(student.id);
+                if (!group) {
+                    group = { kind: 'update', student, lines: [], changes: {}, enroll: [] };
+                    groups.set(student.id, group);
+                }
+            } else {
+                // A row for a student not in ShopFlow: rows of the same file for the same person become one student
+                const sameName = nameKeys.map(k => newByName.get(k)).filter(Boolean);
+                group = (em && newByEmail.get(em))
+                    || (em ? sameName.find(g => !g.email) : sameName[0])
+                    || null;
+                if (group && em && !group.email) group.email = em;
+                if (!group) {
+                    group = { kind: 'add', lines: [], record: { firstName: r.firstName, lastName: r.lastName, name: r.firstName + ' ' + r.lastName,
+                        classId: matchedClass ? matchedClass.id : null, email: r.email, wildcatTeacher: r.teacher, status: 'active' }, enroll: [], email: em };
+                    plan.adds.push(group);
+                }
+                if (em && !newByEmail.has(em)) newByEmail.set(em, group);
+                for (const k of nameKeys) if (!newByName.has(k)) newByName.set(k, group);
+            }
+            group.lines.push(r.line);
+
+            // The fields this row sets (a blank cell changes nothing)
+            const set = {};
+            if (r.email) set.email = r.email;
+            if (r.firstName) set.firstName = r.firstName;
+            if (r.lastName) set.lastName = r.lastName;
+            if (r.firstName || r.lastName) set.name = (r.firstName + ' ' + r.lastName).trim();
+            if (matchedClass) set.classId = matchedClass.id;
+            // The Wildcat teacher: the email column when it has one, else the teacher list by name
+            if (r.teacherEmail) {
+                const t = teachers.find(t => normEmail(t.email) === normEmail(r.teacherEmail));
+                if (t) set.wildcatTeacher = t.lastName;
+                else if (r.teacher) set.wildcatTeacher = r.teacher;
+                set.wildcatTeacherEmail = t ? t.email : r.teacherEmail;
+                if (!t) plan.notes.push(`Row ${r.line} (${who}): Wildcat teacher email ${r.teacherEmail} isn't in your teacher list; it is saved on the student anyway`);
+            } else if (r.teacher) {
+                const t = teachers.find(t => String(t.lastName || '').trim().toLowerCase() === r.teacher.trim().toLowerCase());
+                if (t) { set.wildcatTeacher = t.lastName; set.wildcatTeacherEmail = t.email; }
+                else plan.notes.push(`Row ${r.line} (${who}): Wildcat teacher "${r.teacher}" isn't in your teacher list, so no Wildcat teacher email is set`);
+            }
+
+            if (group.kind === 'add') {
+                if (set.email && normEmail(set.email) === normEmail(group.record.email)) delete set.email;   // the first spelling stays
+                Object.assign(group.record, set);
+                if (set.name) group.record.name = r.firstName + ' ' + r.lastName;
+            } else {
+                for (const [k, v] of Object.entries(set)) {
+                    const same = /^(email|wildcatTeacherEmail)$/.test(k) ? normEmail(group.student[k]) === normEmail(v) : blank(group.student[k]) === v;
+                    if (same) delete group.changes[k];
+                    else group.changes[k] = v;
+                }
+                if (group.lines.length === 1 && group.student.status === 'archived') plan.notes.push(`Row ${r.line} (${who}): this student is archived; the import doesn't change that (restore them on the Students page if they're back)`);
+            }
+            // This school year's enrollment in the row's period (the import has always needed a class and a period)
+            if (matchedClass && r.period) {
+                const p = String(r.period);
+                const have = group.kind === 'update' && enrolledNow.has(`${group.student.id}|${p}`);
+                if (!have && !group.enroll.some(e => e.period === p)) group.enroll.push({ period: p, classId: matchedClass.id });
+            }
+        }
+        for (const g of groups.values()) {
+            if (Object.keys(g.changes).length || g.enroll.length) plan.updates.push(g);
+            else plan.unchanged.push(g);
+        }
+        return plan;
+    },
+
+    // The same plan, as plain values: the preview and the write must agree on this exactly
+    _rosterPlanKey: function(plan) {
+        return JSON.stringify({
+            adds: plan.adds.map(g => [g.record, g.enroll]),
+            updates: plan.updates.map(g => [g.student.id, g.changes, g.enroll]),
+            unchanged: plan.unchanged.map(g => g.student.id),
+            skipped: plan.skipped
+        });
+    },
+
+    _rosterData: async function() {
+        const [students, enrollments, classes, teachers, activeYear] = await Promise.all([
+            db.students.toArray(), db.enrollments.toArray(), db.classes.toArray(), db.teachers.toArray(), getActiveSchoolYear()
+        ]);
+        return { students, enrollments, classes, teachers, activeYear };
+    },
+
     importFromCSV: async function(event) {
         const file = event.target.files[0];
         if (!file) return;
-
-        const reader = new FileReader();
-        reader.onload = async (e) => {
-            try {
-                const text = e.target.result;
-                // Standardize line endings just in case it comes from a Mac/Windows mix
-                const lines = text.split(/\r?\n/).filter(line => line.trim() !== '');
-
-                if (lines.length < 2) {
-                    ui.showToast('CSV is empty or missing data.', 'error');
-                    return;
-                }
-
-                const allClasses = await db.classes.toArray();
-                const allEnrollments = await db.enrollments.toArray();
-
-                let importCount = 0;
-                let skipCount = 0;
-                let enrollmentCount = 0;
-                let classNotFound = [];
-
-                // Starts at index 1 to skip the Header row
-                // Proper CSV row parser — handles quoted fields like "Smith, John"
-                const parseCSVRow = (line) => {
-                    const fields = [];
-                    let current = '';
-                    let inQuotes = false;
-                    for (let c = 0; c < line.length; c++) {
-                        const char = line[c];
-                        if (char === '"') {
-                            inQuotes = !inQuotes;
-                        } else if (char === ',' && !inQuotes) {
-                            fields.push(current.trim());
-                            current = '';
-                        } else {
-                            current += char;
-                        }
-                    }
-                    fields.push(current.trim());
-                    return fields;
-                };
-
-                // Sanitize a single CSV field value
-                const sanitizeField = (value) => {
-                    if (!value) return '';
-                    return value
-                        .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
-                        .replace(/[<>]/g, '')
-                        .replace(/\0/g, '')
-                        .trim()
-                        .substring(0, 500); // Hard cap at 500 chars per field
-                };
-
-                // Detect format from header row
-                const headerRow = parseCSVRow(lines[0]);
-                const headerLower = headerRow.map(h => h.toLowerCase().trim());
-                const isNewFormat = headerLower.includes('first name') && headerLower.includes('last name');
-
-                // 3-16: the whole file's students and enrollments are imported together, or not at all
-                await saveTogether(['students', 'enrollments', 'teachers', 'settings'], async () => {
-                for (let i = 1; i < lines.length; i++) {
-                    const row = parseCSVRow(lines[i]);
-
-                    let firstName, lastName, fullName, className, period, email, teacher;
-
-                    if (isNewFormat) {
-                        // NEW FORMAT: First Name, Last Name, Anonymous ID, Class, Period, Email, Wildcat Teacher
-                        firstName = sanitizeField(row[0]);
-                        lastName = sanitizeField(row[1]);
-                        // row[2] is Anonymous ID — skip on import (auto-generated)
-                        className = sanitizeField(row[3]);
-                        period = sanitizeField(row[4]);
-                        email = sanitizeField(row[5]);
-                        teacher = sanitizeField(row[6]);
-                        fullName = (firstName + ' ' + lastName).trim();
-                    } else {
-                        // LEGACY FORMAT: Name, Class, Period, Email, Wildcat Teacher
-                        fullName = sanitizeField(row[0]);
-                        className = sanitizeField(row[1]);
-                        period = sanitizeField(row[2]);
-                        email = sanitizeField(row[3]);
-                        teacher = sanitizeField(row[4]);
-                        // Split the legacy name
-                        if (fullName.includes(',')) {
-                            const parts = fullName.split(',').map(s => s.trim());
-                            lastName = parts[0];
-                            firstName = parts.slice(1).join(' ');
-                        } else {
-                            const parts = fullName.trim().split(/\s+/);
-                            if (parts.length === 1) {
-                                firstName = parts[0];
-                                lastName = '';
-                            } else {
-                                firstName = parts.slice(0, -1).join(' ');
-                                lastName = parts[parts.length - 1];
-                            }
-                        }
-                    }
-
-                    if (!firstName && !lastName) continue;
-
-                    // Look up class by name (case-insensitive)
-                    const matchedClass = allClasses.find(c =>
-                        c.name.toLowerCase() === className.toLowerCase()
-                    );
-
-                    if (!matchedClass && className) {
-                        classNotFound.push(`${firstName} ${lastName} (class: "${className}")`);
-                        continue;
-                    }
-
-                    // 1. Create or Find the Student
-                    let studentId;
-                    const existingStudent = await db.students
-                        .filter(s => {
-                            const sFirst = (s.firstName || '').toLowerCase();
-                            const sLast = (s.lastName || '').toLowerCase();
-                            const sLegacy = (s.name || '').toLowerCase();
-                            return (sFirst === firstName.toLowerCase() && sLast === lastName.toLowerCase()) ||
-                                  sLegacy === fullName.toLowerCase();
-                        })
-                        .first();
-
-                    if (!existingStudent) {
-                        const anonId = await getNextAnonId();
-                        studentId = await db.students.add({
-                            firstName: firstName,
-                            lastName: lastName,
-                            name: firstName + ' ' + lastName,  // Backward compat
-                            anonId: anonId,
-                            classId: matchedClass ? matchedClass.id : null,
-                            email: email,
-                            wildcatTeacher: teacher,
-                            status: 'active',
-                            createdAt: new Date().toISOString()
-                        });
-                        importCount++;
-                    } else {
-                        studentId = existingStudent.id;
-
-                        // Update existing student with any non-empty CSV fields
-                        const updates = {};
-                        if (email) updates.email = email;
-                        if (firstName) updates.firstName = firstName;
-                        if (lastName) updates.lastName = lastName;
-                        if (firstName || lastName) updates.name = (firstName + ' ' + lastName).trim();
-                        if (teacher) {
-                            const allTeachers = await db.teachers.toArray();
-                            const matchedTeacher = allTeachers.find(t =>
-                                t.lastName.toLowerCase() === teacher.toLowerCase()
-                            );
-                            if (matchedTeacher) {
-                                updates.wildcatTeacher = matchedTeacher.lastName;
-                                updates.wildcatTeacherEmail = matchedTeacher.email;
-                            }
-                        }
-                        if (matchedClass) updates.classId = matchedClass.id;
-                        if (Object.keys(updates).length > 0) {
-                            updates.updatedAt = new Date().toISOString();
-                            await db.students.update(studentId, updates);
-                        }
-
-                        skipCount++;
-                    }
-
-                    // 2. Create the Enrollment Record
-                    if (matchedClass && period) {
-                        const csvActiveYear2 = await getActiveSchoolYear();
-                        const existingEnrollment = allEnrollments.find(e =>
-                            String(e.studentId) === String(studentId) &&
-                            String(e.period) === String(period) &&
-                            e.schoolYear === csvActiveYear2
-                        );
-
-                        if (!existingEnrollment) {
-                            const csvActiveYear = await getActiveSchoolYear();
-                            await db.enrollments.add({
-                                studentId: studentId,
-                                classId: matchedClass.id,
-                                period: period,
-                                schoolYear: csvActiveYear,
-                                createdAt: new Date().toISOString()
-                            });
-                            enrollmentCount++;
-                        }
-                    }
-                }
-                });
-
-                event.target.value = ''; // Reset the file input
-                this.render(); // Re-render the page
-
-            } catch (error) {
-                console.error("CSV Import Error:", error);
-                ui.showToast("Failed to process CSV file.", "error");
+        event.target.value = ''; // Reset the file input (the same file can be picked again)
+        try {
+            const text = await file.text();
+            const parsed = this._rosterRows(text);
+            if (!parsed.rows.length) {
+                ui.showToast('CSV is empty or missing data.', 'error');
+                return;
             }
-        };
+            const plan = this._rosterPlanFor(parsed.rows, await this._rosterData());
+            this._rosterPlan = { rows: parsed.rows, key: this._rosterPlanKey(plan), plan, fileName: file.name };
+            this.showRosterPreview(plan, parsed.teacherEmailColumn);
+        } catch (error) {
+            console.error("CSV Import Error:", error);
+            ui.showToast("Failed to process CSV file. Nothing was changed.", "error");
+        }
+    },
 
-        reader.readAsText(file);
-    },                
+    showRosterPreview: function(plan, teacherEmailColumn) {
+        const labels = { email: 'school email', firstName: 'first name', lastName: 'last name', name: 'full name', classId: 'class',
+            wildcatTeacher: 'Wildcat teacher', wildcatTeacherEmail: 'Wildcat teacher email' };
+        const show = v => (v === undefined || v === null || v === '' ? '(blank)' : String(v));
+        const periods = g => g.enroll.length ? `; new enrollment: period ${g.enroll.map(e => e.period).join(', period ')}` : '';
+        const name = s => `${s.firstName || ''} ${s.lastName || ''}`.trim() || s.name || '(no name)';
+        const list = (title, items, id) => items.length
+            ? `<p style="margin: var(--space-sm) 0 0;"><strong>${escapeHtml(title)}</strong></p><ul id="${id}" style="margin: 0; padding-left: 1.2em; max-height: 160px; overflow: auto;">${items.map(t => `<li>${escapeHtml(t)}</li>`).join('')}</ul>` : '';
+        const adds = plan.adds.map(g => `${name(g.record)}${g.record.email ? ' (' + g.record.email + ')' : ''}${periods(g)}`);
+        const updates = plan.updates.map(g => {
+            const parts = Object.keys(g.changes).filter(k => k !== 'name')
+                .map(k => k === 'classId' ? `class ${show(plan.classNames[g.student.classId])} → ${show(plan.classNames[g.changes.classId])}` : `${labels[k]} ${show(g.student[k])} → ${show(g.changes[k])}`);
+            if (g.enroll.length) parts.push(`new enrollment: period ${g.enroll.map(e => e.period).join(', period ')}`);
+            return `${name(g.student)}: ${parts.join('; ')}`;
+        });
+        const skipped = plan.skipped.map(s => `Row ${s.line} (${s.who}): ${s.reason}`);
+        const total = plan.adds.length + plan.updates.length;
+        document.getElementById('roster-import-body').innerHTML = `
+            <p id="roster-import-counts"><strong>${plan.adds.length}</strong> will add · <strong>${plan.updates.length}</strong> will update · <strong>${plan.unchanged.length}</strong> unchanged · <strong>${plan.skipped.length}</strong> skipped</p>
+            <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Students are matched by school email first, then by name; deleted students are never matched. Nothing is deleted: students not in the file, and their enrollments, stay as they are. ${teacherEmailColumn ? `Wildcat teacher emails come from the "${escapeHtml(teacherEmailColumn)}" column.` : 'This file has no "Wildcat Teacher Email" column, so Wildcat teacher emails come from your teacher list by name.'} Nothing has been changed yet.</p>
+            ${list('Will add', adds, 'roster-add-list')}
+            ${list('Will update', updates, 'roster-update-list')}
+            ${list('Skipped', skipped, 'roster-skip-list')}
+            ${list('Notes', plan.notes, 'roster-note-list')}`;
+        document.getElementById('roster-import-apply').disabled = total === 0;
+        ui.showModal('modal-roster-import');
+    },
+
+    cancelRosterImport: function() {
+        this._rosterPlan = null;
+        ui.hideModal('modal-roster-import');
+    },
+
+    applyRosterImport: async function() {
+        const held = this._rosterPlan;
+        if (!held || !(held.plan.adds.length || held.plan.updates.length)) return;
+        const snapshotId = await autoBackup.saveSafety('Before roster import');
+        if (!snapshotId) {
+            ui.showToast('Could not save a safety snapshot first, so nothing was imported.', 'error');
+            return;
+        }
+        let plan;
+        try {
+            // 3-16: the whole file's students and enrollments are imported together, or not at all
+            await saveTogether(['students', 'enrollments', 'teachers', 'settings'], async () => {
+                const data = await this._rosterData();
+                plan = this._rosterPlanFor(held.rows, data);
+                // Something changed since the preview (a sync, another tab): write nothing
+                if (this._rosterPlanKey(plan) !== held.key) throw new Error('the students changed since the preview');
+                const now = new Date().toISOString();
+                const enroll = async (studentId, list) => {
+                    for (const e of list) {
+                        await db.enrollments.add({ studentId, classId: e.classId, period: e.period, schoolYear: data.activeYear, createdAt: now });
+                    }
+                };
+                for (const g of plan.adds) {
+                    const anonId = await getNextAnonId();
+                    const id = await db.students.add({ ...g.record, anonId, createdAt: now });
+                    await enroll(id, g.enroll);
+                }
+                for (const g of plan.updates) {
+                    if (Object.keys(g.changes).length) await db.students.update(g.student.id, { ...g.changes, updatedAt: now });
+                    await enroll(g.student.id, g.enroll);
+                }
+                await logAction('import', 'student', null, `CSV roster import: ${plan.adds.length} added, ${plan.updates.length} updated, ${plan.unchanged.length} unchanged, ${plan.skipped.length} skipped`);
+            });
+        } catch (error) {
+            console.error('Roster import failed:', error);
+            ui.showToast(`The roster import failed, so nothing was changed: ${error.message}. Import the file again to see a new preview.`, 'error', 10000);
+            this.cancelRosterImport();
+            return;
+        }
+        this._rosterPlan = null;
+        ui.hideModal('modal-roster-import');
+        driveSync.markDirty();
+        ui.showToast(`Roster import: ${plan.adds.length} added, ${plan.updates.length} updated, ${plan.unchanged.length} unchanged, ${plan.skipped.length} skipped. A "Before roster import" snapshot is under Auto-Backups.`, 'success', 8000);
+        this.render(); // Re-render the page
+    },
 
     exportToCSV: async function(ferpa) {
         try {

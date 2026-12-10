@@ -7224,9 +7224,9 @@ const tests = [
                 await db.checkpointCompletions.add({ checkpointId: cp1, studentId: sid, completed: true, completedAt: now, createdAt: now });
                 return db.checkpoints.add({ activityId, number: 2, title: 'Test CP 2', createdAt: now });
             }, { activityId, sid: studentIds[0], cp1: checkpointIds[0] });
-            const dialogs = [];
-            let answer = false;
-            page.on('dialog', d => { dialogs.push(d.message()); (answer ? d.accept() : d.dismiss()).catch(() => {}); });
+            // The harness answers confirm() yes; here it records each question and answers window.__answer
+            await page.evaluate(() => { window.__asked = []; window.__answer = false; window.confirm = m => { window.__asked.push(String(m)); return window.__answer; }; });
+            const asked = () => page.evaluate(() => window.__asked.slice());
             await page.evaluate(id => modals.openFullEdit(id), activityId);
             await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
             await page.waitForTimeout(200);
@@ -7235,6 +7235,7 @@ const tests = [
             // ✕ on checkpoint 1, Cancel: asked, and it stays
             await xOf(0);
             await page.waitForTimeout(200);
+            let dialogs = await asked();
             assert(dialogs.length === 1 && /Remove checkpoint 1 \("Test CP 1"\)/.test(dialogs[0]) && /1 completion record is attached/.test(dialogs[0]), 'no question, or the wrong one: ' + JSON.stringify(dialogs));
             assert(JSON.stringify(await titles()) === JSON.stringify(['Test CP 1', 'Test CP 2']), 'Cancel removed it: ' + JSON.stringify(await titles()));
             // + Add Checkpoint, then ✕ on the new row: no question, no page error
@@ -7242,11 +7243,13 @@ const tests = [
             assert(addErr === null, '+ Add Checkpoint threw: ' + addErr);
             await xOf(2);
             await page.waitForTimeout(200);
+            dialogs = await asked();
             assert(dialogs.length === 1, 'a never-saved row asked: ' + JSON.stringify(dialogs));
             // ✕ on checkpoint 2 (no completions), OK: it goes, and the question says no records
-            answer = true;
+            await page.evaluate(() => { window.__answer = true; });
             await xOf(1);
             await page.waitForTimeout(200);
+            dialogs = await asked();
             assert(dialogs.length === 2 && /No students have completion records on it/.test(dialogs[1]), 'second question: ' + JSON.stringify(dialogs));
             assert(JSON.stringify(await titles()) === JSON.stringify(['Test CP 1']), 'OK did not remove it: ' + JSON.stringify(await titles()));
             const summary = await page.evaluate(() => document.getElementById('edit-summary-checkpoints').textContent);
@@ -7311,15 +7314,19 @@ const tests = [
                 modals.openFullEdit(act.id);
                 for (let i = 0; i < 80 && !(pages.activityEdit._formFor && pages.activityEdit._formFor.id === act.id); i++) await new Promise(res => setTimeout(res, 100));
                 document.querySelector(`.fe-skill-cb[value="${cut}"]`).checked = true;
+                const opened = pages.activityEdit._formFor && pages.activityEdit._formFor.id === act.id;
                 await pages.activityEdit.save();
                 await new Promise(res => setTimeout(res, 300));
+                const mid = await db.activities.get(act.id);
+                const midState = { opened, sa: mid.skillsAssessed, links: (await db.activitySkills.where('activityId').equals(act.id).toArray()).map(l => [l.skillId, !!l.deletedAt]),
+                    toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };
                 router.navigate('settings');
                 await new Promise(res => setTimeout(res, 300));
                 await imp(guide);
                 const a = await db.activities.get(act.id);
                 const links = (await db.activitySkills.where('activityId').equals(act.id).toArray()).filter(l => !l.deletedAt).map(l => l.skillId);
                 const shown = [...document.querySelectorAll('#import-contract-warnings li')].map(li => li.textContent);
-                return { cut, names: (a.skillsAssessed || []).map(e => e.skillName), links, shown,
+                return { cut, midState, names: (a.skillsAssessed || []).map(e => e.skillName), links, shown,
                     welding: (a.skillsAssessed || []).find(e => e.skillName === 'Fake Welding') };
             });
             assert(r.links.includes(r.cut) && r.names.includes('Fake Cutting'), 'the re-import dropped the skill ticked in Full Edit: ' + JSON.stringify(r));

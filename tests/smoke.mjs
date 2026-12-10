@@ -9022,6 +9022,37 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    {
+        name: 'q12 (i458): Print works when print() returns at once (iPadOS Safari): after printShoppingList returns, print media still shows only the list; once the list closes, print media shows the app again',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00-05:00' });
+            await i458Fixture(page);
+            await page.evaluate(() => { router.navigate('inventory'); });
+            await page.waitForTimeout(400);
+            await page.click('#inventory-shopping-list-btn');
+            await page.waitForSelector('#shopping-list-print:not([disabled])');
+            // iPadOS Safari doesn't wait for window.print(): a no-op print returns before anything prints
+            await page.evaluate(() => { window.print = () => {}; pages.inventory.printShoppingList(); });
+            const vis = () => page.evaluate(() => {
+                const d = el => (el ? getComputedStyle(el).display : 'missing');
+                return { app: d(document.getElementById('app')), list: d(document.getElementById('modal-shopping-list')),
+                    footer: d(document.querySelector('#modal-shopping-list .modal__footer')) };
+            });
+            await page.emulateMedia({ media: 'print' });
+            const during = await vis();
+            await page.emulateMedia({ media: 'screen' });
+            assert(during.app === 'none' && during.list !== 'none' && during.footer === 'none', 'after print() returned, print media shows: ' + JSON.stringify(during));
+            // Closed: print media shows the app again
+            await page.click('#modal-shopping-list .modal__close');
+            await page.waitForSelector('#modal-shopping-list', { state: 'hidden' });
+            await page.emulateMedia({ media: 'print' });
+            const closed = await vis();
+            await page.emulateMedia({ media: 'screen' });
+            assert(closed.app !== 'none' && closed.list === 'none', 'with the list closed, print media shows: ' + JSON.stringify(closed));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

@@ -9061,6 +9061,74 @@ const tests = [
             assert(rows.some(r => r.entityType === 'student' && r.description.includes('student ' + made.sid)), 'the student row does not name the id: ' + JSON.stringify(rows.map(r => r.description.replace(new RegExp(S + '\\w*', 'g'), '<sentinel>'))));
             await context.close();
         }
+    },
+    {
+        name: 's1070 fix (i473, R9): in uid mode a pre-cutover copy is refused by the epoch check (the "before the identity cutover" pause), tables unchanged; Look still shows it with its Sync-epoch line',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            // The other device's copy from before the cutover (no uid epoch, no syncFormat), with one more fake student
+            const oldCopy = await page.evaluate(async classId => {
+                const f = JSON.parse(JSON.stringify(await driveSync.buildSyncFile()));
+                f.students.push({ id: 9003, firstName: 'Fake', lastName: 'PreCutover', classId, status: 'active', anonId: 'STU-TEST-93', createdAt: '2026-12-01T12:00:00.000Z', updatedAt: '2026-12-01T12:00:00.000Z' });
+                return f;
+            }, ids.classId);
+            await p20Helpers.cutover(page);
+            await page.evaluate(() => { localStorage.setItem('drive-sync-enabled', 'true'); localStorage.removeItem('drive-sync-paused'); });
+            const encrypted = await page.evaluate(async f => secureStorage.encrypt(JSON.stringify(f), 'test-sync-pass', { compact: true }), oldCopy);
+            stub.reply('load_from_drive', { status: 'success', encryptedData: encrypted, deviceId: 'iPad', timestamp: '2026-12-10T16:00:00.000Z' });
+            const r = await page.evaluate(async () => {
+                window.__toasts = [];
+                const orig = ui.showToast.bind(ui);
+                ui.showToast = (m, t, d) => { window.__toasts.push(String(m)); return orig(m, t, d); };
+                const before = {};
+                for (const t of db.tables) if (t.name !== 'activityLog') before[t.name] = await t.count();
+                const res = await driveSyncPull.checkOnLoad({ manual: true });
+                const changed = [];
+                for (const t of db.tables) if (t.name !== 'activityLog' && await t.count() !== before[t.name]) changed.push(t.name);
+                return { res, changed, paused: localStorage.getItem('drive-sync-paused') || '', toasts: window.__toasts.join(' | ') };
+            });
+            assert(r.res === 'refused' && r.changed.length === 0 && /from before the identity cutover/.test(r.paused) && /Upload only/.test(r.paused), 'uid device, pre-cutover copy: ' + JSON.stringify(r));
+            await page.evaluate(() => router.navigate('settings'));
+            await page.waitForTimeout(300);
+            const look = await page.evaluate(async () => {
+                const res = await driveSyncLook.run();
+                const ep = document.getElementById('drive-look-epoch');
+                return { res, epoch: ep ? ep.textContent.replace(/\s+/g, ' ') : null };
+            });
+            assert(look.res === 'shown' && look.epoch && /Sync-epoch:/.test(look.epoch) && /differs from this device/.test(look.epoch), 'Look on a pre-cutover copy: ' + JSON.stringify(look));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 fix (i473, R9): a right PIN also clears an old wrong-phrase count; a wait stored too far ahead is capped at 5 minutes, and the words say the same as the countdown',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-07T09:00:00-05:00' });
+            const r = await page.evaluate(async () => {
+                localStorage.setItem('pin-hash', await pinLock.hash('1357'));
+                localStorage.setItem('pin-recovery-hash', await pinLock.hash('fake phrase one'));
+                pinLock.showPanel('forgot');
+                for (let i = 0; i < 3; i++) { document.getElementById('pin-recovery-input').value = 'fake wrong phrase'; await pinLock.verifyRecovery(); }
+                const phraseCount = localStorage.getItem('pin-recovery-fail-count');
+                pinLock.showPanel('unlock');
+                document.getElementById('pin-input').value = '1357';
+                await pinLock.attemptUnlock();
+                const afterPin = localStorage.getItem('pin-recovery-fail-count');
+                // A wait stored an hour ahead (a clock put back) with a count of 5
+                localStorage.setItem('pin-fail-count', '5');
+                localStorage.setItem('pin-wait-until', String(Date.now() + 3600 * 1000));
+                pinLock.showPanel('unlock');
+                const left = Number(localStorage.getItem('pin-wait-until')) - Date.now();
+                return { phraseCount, afterPin, left, words: document.getElementById('pin-error-msg').textContent, note: document.getElementById('pin-wait-note').textContent };
+            });
+            assert(r.phraseCount === '3' && !r.afterPin, 'a right PIN left the phrase count: ' + JSON.stringify(r));
+            assert(r.left > 295000 && r.left <= 300000 && /Wait 5 minutes\./.test(r.words) && /Try again in [45]:\d\d\./.test(r.note), 'capped wait: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

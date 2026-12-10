@@ -883,7 +883,10 @@ const teamBuilder = {
     writeTeams: async function(period, classId, teams) {
         const p = String(period);
         const out = { reused: [], created: [], emptied: [] };
-        await saveTogether(['teams', 'teamMembers', 'teamHistory', 'enrollments'], async () => {
+        // Read before the transaction (settings isn't part of it); autoAssignTeamPeriod takes it once
+        // #119 (i429 H1) is in, and reads students inside, so students is in the list (unused before)
+        const activeYear = await getActiveSchoolYear();
+        await saveTogether(['teams', 'teamMembers', 'teamHistory', 'enrollments', 'students'], async () => {
             const existing = this.existingTeams(await db.teams.toArray(), p);
             const planned = this.plannedNames(existing.map(t => t.name), teams.length);
             const now = new Date().toISOString();
@@ -899,7 +902,7 @@ const teamBuilder = {
                     out.created.push(name);
                 }
                 await modals.writeTeamMembers(teamId, teams[i], 'team-builder');
-                await modals.autoAssignTeamPeriod(teamId);
+                await modals.autoAssignTeamPeriod(teamId, activeYear);
             }
             for (const t of existing.slice(teams.length)) {
                 await db.teams.update(t.id, { updatedAt: now });

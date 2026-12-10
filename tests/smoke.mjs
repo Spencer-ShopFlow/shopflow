@@ -2250,6 +2250,7 @@ const tests = [
             }, { classId: ids.classId, synced });
             assert(stub.callsFor('sync_to_hub_sheet').length === 0, 'something was sent to the Hub before the tap');
             assert(/Sync these 2 assignments to the Hub\?/.test(r.prompt), `the Hub question: ${r.prompt.replace(/\s+/g, ' ').trim().slice(0, 200)}`);
+            assert(/re-sent whole/.test(r.prompt) && /any other change you made since its last sync/.test(r.prompt), `the Hub question does not say each assignment is re-sent whole, other changes included: ${r.prompt.replace(/\s+/g, ' ').trim().slice(0, 300)}`);
             const after = await page.evaluate(async ({ one, two, unticked }) => {
                 await pages.settings.sendRippleToHub();
                 const a = id => db.activities.get(id);

@@ -1930,6 +1930,264 @@ const tests = [
             await context.close();
         }
     },
+    // ---- q06 (i447, B36): snow-day ripple, teacher-side. Fake data only; New York time, fixed clock. ----
+    {
+        name: 'q06 snow-day ripple: a Wednesday snow day moves Friday\'s due date to Monday and Wednesday\'s checkpoint to Thursday; earlier dates stay; the preview and Cancel write nothing',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const act = await db.activities.add({ name: 'Fake Snow Bridge', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active', createdAt: now, updatedAt: now });
+                const cpTue = await db.checkpoints.add({ activityId: act, number: 1, title: 'Fake CP Tue', suggestedDate: '2026-12-15', createdAt: now });
+                const cpWed = await db.checkpoints.add({ activityId: act, number: 2, title: 'Fake CP Wed', suggestedDate: '2026-12-16', createdAt: now });
+                const cpThu = await db.checkpoints.add({ activityId: act, number: 3, title: 'Fake CP Thu', suggestedDate: '2026-12-17', createdAt: now });
+                await db.activities.add({ name: 'Fake Draft Not Active', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'draft', createdAt: now, updatedAt: now });
+                const dump = async () => {
+                    const out = {};
+                    for (const t of db.tables) out[t.name] = await t.toArray();
+                    out._backups = await backupDb.backups.count();
+                    return JSON.stringify(out);
+                };
+                const addDay = async (name, type, start, end) => {
+                    pages.settings.showAddNonInstructionalDay();
+                    document.getElementById('non-instructional-name').value = name;
+                    document.getElementById('non-instructional-type').value = type;
+                    document.getElementById('non-instructional-start').value = start;
+                    document.getElementById('non-instructional-end').value = end || '';
+                    await pages.settings.saveNonInstructionalDay();
+                };
+                const modal = () => document.getElementById('modal-snow-day-ripple');
+                const shown = () => !!modal() && !modal().classList.contains('hidden');
+                // A day in the past is saved as before, and no shift is offered
+                await addDay('Fake past day', 'no-school', '2026-12-09');
+                const pastOffered = shown();
+                // A 2-hour delay removes no school day, so no shift is offered
+                await addDay('Fake delay', 'delay-2hr', '2026-12-15');
+                const delayOffered = shown();
+                // The snow day: Wed Dec 16
+                await addDay('Fake snow day', 'no-school', '2026-12-16');
+                const offered = shown();
+                const offerText = offered ? modal().textContent : '';
+                const before = await dump();
+                await pages.settings.previewRipple();
+                const plan = pages.settings._ripple && pages.settings._ripple.plan;
+                const row = plan ? plan.rows.find(x => x.activityId === act) : null;
+                const cps = row ? Object.fromEntries(row.checkpoints.map(c => [c.id, c])) : {};
+                const counts = (document.getElementById('ripple-counts') || {}).textContent || '';
+                const bodyText = (document.getElementById('ripple-body') || {}).textContent || '';
+                const listedDraft = /Fake Draft Not Active/.test(bodyText);
+                const afterPreview = await dump();
+                await pages.settings.cancelRipple();
+                const afterCancel = await dump();
+                const a = await db.activities.get(act);
+                const ni = (await db.settings.get('non-instructional-days')).value.map(d => d.name);
+                return {
+                    pastOffered, delayOffered, offered, offerText, counts, bodyText, listedDraft,
+                    end: row && row.endDate, start: row && row.startDate,
+                    tue: cps[cpTue] || null, wed: cps[cpWed] || null, thu: cps[cpThu] || null,
+                    previewSame: before === afterPreview, cancelSame: before === afterCancel,
+                    endAfterCancel: a.endDate, hiddenAfterCancel: !shown(), ni
+                };
+            }, { classId: ids.classId });
+            assert(!r.pastOffered, 'a no-school day in the past offered a shift');
+            assert(!r.delayOffered, 'a 2-hour delay offered a shift');
+            assert(r.offered, 'saving a new snow day today or later did not offer "Shift the dates for this day?"');
+            assert(/Shift the dates for this day\?/.test(r.offerText), `the offer does not ask "Shift the dates for this day?": ${r.offerText.replace(/\s+/g, ' ').trim().slice(0, 160)}`);
+            assert(r.end && r.end.from === '2026-12-18' && r.end.to === '2026-12-21', `Friday's due date should move to Monday Dec 21: ${JSON.stringify(r.end)}`);
+            assert(r.start === null, `a start date before the snow day must not move: ${JSON.stringify(r.start)}`);
+            assert(r.tue === null, `a checkpoint target before the snow day (Tue) must not move: ${JSON.stringify(r.tue)}`);
+            assert(r.wed && r.wed.from === '2026-12-16' && r.wed.to === '2026-12-17' && r.wed.tick === true, `the Wednesday checkpoint should move to Thursday, ticked: ${JSON.stringify(r.wed)}`);
+            assert(r.thu && r.thu.to === '2026-12-18', `the Thursday checkpoint should move to Friday: ${JSON.stringify(r.thu)}`);
+            assert(/1 assignment/.test(r.counts) && /1 due date/.test(r.counts) && /2 checkpoint targets/.test(r.counts), `the counts at the top: ${r.counts}`);
+            assert(/→/.test(r.bodyText) && /Fake Snow Bridge/.test(r.bodyText), 'the preview does not list old → new for the assignment');
+            assert(!r.listedDraft, 'an assignment that is not active is listed');
+            assert(r.previewSame, 'the preview wrote something');
+            assert(r.cancelSame && r.endAfterCancel === '2026-12-18', 'Cancel wrote something');
+            assert(r.hiddenAfterCancel, 'Cancel did not close the preview');
+            assert(r.ni.includes('Fake snow day') && r.ni.includes('Fake past day') && r.ni.includes('Fake delay'), 'the new days were not saved as before');
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q06 snow-day ripple: a range across a weekend and a holiday counts school days with the s730 calendar; a start date inside the range moves, one before it stays',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const mlk = { name: 'Fake holiday', type: 'holiday', start: '2027-01-18', end: null, schoolYear: year };
+                await db.settings.put({ key: 'non-instructional-days', value: [mlk] });
+                // Thu Jan 14 through Tue Jan 19: Thu, Fri, Tue are school days; the weekend and the Monday holiday already aren't
+                const newDay = { name: 'Fake ice week', type: 'no-school', start: '2027-01-14', end: '2027-01-19', schoolYear: year };
+                const s = pages.settings;
+                const shift = d => s.rippleShiftDate(d, [mlk], newDay);
+                const inside = await db.activities.add({ name: 'Fake Range Inside', classId, startDate: '2027-01-14', endDate: '2027-01-22', status: 'active', createdAt: now, updatedAt: now });
+                const earlier = await db.activities.add({ name: 'Fake Range Earlier', classId, startDate: '2027-01-11', endDate: '2027-01-15', status: 'active', createdAt: now, updatedAt: now });
+                const plan = await s.planRipple(newDay, [mlk]);
+                const byId = id => plan.rows.find(x => x.activityId === id) || null;
+                return {
+                    removed: s.rippleSchoolDaysRemoved([mlk], newDay),
+                    weekendOnly: s.rippleSchoolDaysRemoved([mlk], { type: 'no-school', start: '2027-01-16', end: '2027-01-17' }),
+                    before: shift('2027-01-13'), thu: shift('2027-01-14'), fri: shift('2027-01-15'), sat: shift('2027-01-16'),
+                    tue: shift('2027-01-19'), wed: shift('2027-01-20'), fri22: shift('2027-01-22'), feb: shift('2027-02-26'),
+                    inside: byId(inside), earlier: byId(earlier), removedInPlan: plan.removed
+                };
+            }, { classId: ids.classId });
+            assert(r.removed === 3 && r.removedInPlan === 3, `the range removes three school days (Thu, Fri, Tue): ${r.removed} / ${r.removedInPlan}`);
+            assert(r.weekendOnly === 0, `a weekend-only range removes no school day: ${r.weekendOnly}`);
+            assert(r.before === '2027-01-13', `the day before the range must not move: ${r.before}`);
+            assert(r.thu === '2027-01-20' && r.fri === '2027-01-21' && r.tue === '2027-01-22', `days inside the range keep their order on the next school days: ${r.thu} ${r.fri} ${r.tue}`);
+            assert(r.sat === '2027-01-21', `a weekend day inside the range lands on a school day: ${r.sat}`);
+            assert(r.wed === '2027-01-25' && r.fri22 === '2027-01-27', `dates after the range move three school days, past the weekend: ${r.wed} ${r.fri22}`);
+            assert(r.feb === '2027-03-03', `a date weeks later moves three school days too: ${r.feb}`);
+            assert(r.inside && r.inside.startDate && r.inside.startDate.from === '2027-01-14' && r.inside.startDate.to === '2027-01-20', `a start date inside the range moves: ${JSON.stringify(r.inside && r.inside.startDate)}`);
+            assert(r.inside.endDate.to === '2027-01-27', `its due date moves to Jan 27: ${JSON.stringify(r.inside.endDate)}`);
+            assert(r.earlier && r.earlier.startDate === null && r.earlier.endDate.from === '2027-01-15' && r.earlier.endDate.to === '2027-01-21', `a start date before the range stays and its due date inside the range moves: ${JSON.stringify(r.earlier)}`);
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q06 snow-day ripple: a checkpoint with a completion is unticked and keeps its date; Approve takes a snapshot first, writes the ticked dates and logs one line',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, s }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const act = await db.activities.add({ name: 'Fake Done Check', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active', createdAt: now, updatedAt: now });
+                const cpDone = await db.checkpoints.add({ activityId: act, number: 1, title: 'Fake CP done', suggestedDate: '2026-12-16', createdAt: now });
+                const cpOpen = await db.checkpoints.add({ activityId: act, number: 2, title: 'Fake CP open', suggestedDate: '2026-12-17', createdAt: now });
+                await db.checkpointCompletions.add({ checkpointId: cpDone, studentId: s[0], completed: true, completedAt: now, createdAt: now });
+                const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                const backupsBefore = await backupDb.backups.count();
+                const logBefore = await db.activityLog.count();
+                await pages.settings.offerRipple(newDay, []);
+                await pages.settings.previewRipple();
+                const box = id => document.querySelector(`[data-ripple-checkpoint="${id}"]`);
+                const doneBox = box(cpDone), openBox = box(cpOpen);
+                const actBox = document.querySelector(`[data-ripple-activity="${act}"]`);
+                const bodyText = document.getElementById('ripple-body').textContent;
+                const ticks = { done: doneBox ? doneBox.checked : null, open: openBox ? openBox.checked : null, act: actBox ? actBox.checked : null };
+                await pages.settings.applyRipple();
+                const backups = await backupDb.backups.toArray();
+                const snap = backups.length > backupsBefore ? backups[backups.length - 1] : null;
+                const snapAct = snap ? JSON.parse(snap.data).activities.find(a => a.id === act) : null;
+                const logs = (await db.activityLog.toArray()).slice(logBefore);
+                return {
+                    ticks, bodyText,
+                    done: (await db.checkpoints.get(cpDone)).suggestedDate,
+                    open: (await db.checkpoints.get(cpOpen)).suggestedDate,
+                    end: (await db.activities.get(act)).endDate,
+                    snapLabel: snap ? snap.label : null, snapEnd: snapAct ? snapAct.endDate : null,
+                    logs: logs.map(l => l.description)
+                };
+            }, { classId: ids.classId, s: ids.studentIds });
+            assert(r.ticks.done === false, `a checkpoint with a completion must be unticked by default: ${r.ticks.done}`);
+            assert(r.ticks.open === true && r.ticks.act === true, `the other checkpoint and the assignment are ticked: ${JSON.stringify(r.ticks)}`);
+            assert(/completed by 1 team/.test(r.bodyText) && /By date/.test(r.bodyText), 'the unticked checkpoint does not say why (completed by n teams: By date)');
+            assert(r.done === '2026-12-16', `the unticked checkpoint must keep its date: ${r.done}`);
+            assert(r.open === '2026-12-18', `the ticked checkpoint moves to Friday: ${r.open}`);
+            assert(r.end === '2026-12-21', `the due date moves to Monday: ${r.end}`);
+            assert(r.snapLabel && /^Before snow-day shift/.test(r.snapLabel), `no "Before snow-day shift" safety snapshot: ${r.snapLabel}`);
+            assert(r.snapEnd === '2026-12-18', `the snapshot was not taken before the writes: ${r.snapEnd}`);
+            assert(r.logs.length === 1 && /Snow-day shift/.test(r.logs[0]) && /1 assignment/.test(r.logs[0]), `one activity-log line with counts: ${JSON.stringify(r.logs)}`);
+            assert(!r.logs.some(l => /Ada|Liam|Maya|Noah|Tester/.test(l)), 'the log line names a student');
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q06 snow-day ripple: Approve is one transaction (a thrown write leaves every date as it was) and still takes its snapshot first',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const a1 = await db.activities.add({ name: 'Fake Tx One', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active', createdAt: now, updatedAt: now });
+                const a2 = await db.activities.add({ name: 'Fake Tx Two', classId, startDate: '2026-12-15', endDate: '2026-12-17', status: 'active', createdAt: now, updatedAt: now });
+                const cp = await db.checkpoints.add({ activityId: a1, number: 1, title: 'Fake CP tx', suggestedDate: '2026-12-16', createdAt: now });
+                const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                const backupsBefore = await backupDb.backups.count();
+                await pages.settings.offerRipple(newDay, []);
+                await pages.settings.previewRipple();
+                // The checkpoint write fails, after the assignments' writes in the same transaction
+                const realUpdate = db.checkpoints.update;
+                db.checkpoints.update = async () => { throw new Error('Fake write failure'); };
+                try { await pages.settings.applyRipple(); } finally { db.checkpoints.update = realUpdate; }
+                const toasts = Array.from(document.querySelectorAll('.toast')).map(t => t.textContent).join(' | ');
+                return {
+                    e1: (await db.activities.get(a1)).endDate, e2: (await db.activities.get(a2)).endDate,
+                    cp: (await db.checkpoints.get(cp)).suggestedDate,
+                    snapshots: (await backupDb.backups.count()) - backupsBefore, toasts
+                };
+            }, { classId: ids.classId });
+            assert(r.e1 === '2026-12-18' && r.e2 === '2026-12-17' && r.cp === '2026-12-16', `a failed write left some dates moved: ${JSON.stringify(r)}`);
+            assert(r.snapshots === 1, `the snapshot was not taken first: ${r.snapshots}`);
+            assert(/nothing was changed/i.test(r.toasts), `the failure does not say nothing was changed: ${r.toasts.slice(0, 200)}`);
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q06 snow-day ripple: the Classroom step sends nothing until tapped, then one update_classroom_coursework (due date only) per ticked linked assignment; a failure is listed and the app keeps its dates',
+        fn: async ({ browser, base }) => {
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
+            const { page, errors, stub, context } = await openApp(browser, base, { localStorageInit: ls, clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            // Sent in the preview's order (earlier due date first): Two answers success, One is refused
+            stub.sequence('update_classroom_coursework', [
+                { status: 'success', courseworkId: 'FAKE-CW-2', title: 'Fake Linked Two', maxPoints: 100 },
+                { status: 'error', message: 'Fake Classroom refusal' }
+            ]);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const add = (name, endDate, links) => db.activities.add({ name, classId, startDate: '2026-12-14', endDate, status: 'active', classroomLinks: links, createdAt: now, updatedAt: now });
+                const one = await add('Fake Linked One', '2026-12-18', { 'FAKE-COURSE-1': 'FAKE-CW-1' });
+                const two = await add('Fake Linked Two', '2026-12-17', { 'FAKE-COURSE-2': 'FAKE-CW-2' });
+                const plain = await add('Fake Not Linked', '2026-12-18', null);
+                const unticked = await add('Fake Linked Unticked', '2026-12-18', { 'FAKE-COURSE-3': 'FAKE-CW-3' });
+                const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                await pages.settings.offerRipple(newDay, []);
+                await pages.settings.previewRipple();
+                document.querySelector(`[data-ripple-activity="${unticked}"]`).checked = false;
+                await pages.settings.applyRipple();
+                const prompt = document.getElementById('ripple-body').textContent;
+                return { one, two, plain, unticked, prompt };
+            }, { classId: ids.classId });
+            assert(stub.callsFor('update_classroom_coursework').length === 0, 'something was sent to Classroom before the tap');
+            assert(/Classroom has 2 assignments with these due dates\. Update them in Classroom\?/.test(r.prompt), `the Classroom question: ${r.prompt.replace(/\s+/g, ' ').trim().slice(0, 200)}`);
+            const after = await page.evaluate(async ({ one, two, unticked }) => {
+                await pages.settings.sendRippleToClassroom();
+                return {
+                    text: document.getElementById('ripple-body').textContent,
+                    failed: (document.getElementById('ripple-classroom-failed') || {}).textContent || '',
+                    one: (await db.activities.get(one)).endDate, two: (await db.activities.get(two)).endDate,
+                    unticked: (await db.activities.get(unticked)).endDate
+                };
+            }, r);
+            const calls = stub.callsFor('update_classroom_coursework');
+            assert(calls.length === 2, `expected two Classroom updates (the ticked, linked assignments), got ${calls.length}`);
+            const byCw = Object.fromEntries(calls.map(c => [c.body.courseWorkId, c.body]));
+            assert(byCw['FAKE-CW-1'] && byCw['FAKE-CW-1'].courseId === 'FAKE-COURSE-1' && byCw['FAKE-CW-1'].dueDate === '2026-12-21', `the first update: ${JSON.stringify(byCw['FAKE-CW-1'])}`);
+            assert(byCw['FAKE-CW-2'] && byCw['FAKE-CW-2'].dueDate === '2026-12-18', `the second update: ${JSON.stringify(byCw['FAKE-CW-2'])}`);
+            assert(calls.every(c => c.body.title === undefined && c.body.maxPoints === undefined && c.body.materials === undefined && c.body.token === 'test-token'), 'a ripple update must send the due date only (no title, points or links)');
+            assert(!byCw['FAKE-CW-3'], 'an unticked assignment was sent to Classroom');
+            assert(/didn't update/i.test(after.text) && /Fake Linked One/.test(after.failed) && !/Fake Linked Two/.test(after.failed) && /Fake Classroom refusal/.test(after.failed), `the failure is not listed: ${after.text.replace(/\s+/g, ' ').trim().slice(0, 200)}`);
+            assert(after.one === '2026-12-21' && after.two === '2026-12-18', `the app's dates must stay applied: ${JSON.stringify(after)}`);
+            assert(after.unticked === '2026-12-18', `an unticked assignment kept its date: ${after.unticked}`);
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
     {
         name: 'dashboard: Wildcat Emails lists pending tasks instead of "Error loading tasks" (punch-list i148)',
         fn: async ({ browser, base }) => {

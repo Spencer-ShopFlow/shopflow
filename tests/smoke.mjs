@@ -8803,6 +8803,173 @@ const tests = [
             for (const X of [A, B, C]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
             await A.context.close(); await B.context.close(); await C.context.close();
         }
+    },
+    // ── i369 (D-029 A): checkpoint timing "By date" badge, teacher-only ──
+    {
+        name: 'i369 by-date: school days from the target to the tick; weekends, no-school days and absent days don\'t count; delays do; strict rule (D-029 A)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const r = await page.evaluate(() => {
+                const ni = [{ start: '2026-11-09', type: 'no-school' }, { start: '2026-11-10', type: 'delay-2hr' }, { start: '2026-11-23', end: '2026-11-27', type: 'break' }];
+                const T = (target, done, absent) => {
+                    const x = checkpointTimingFor(target, done, ni, absent || []);
+                    return `${x.timing} ${x.schoolDaysDelta} ${x.targetDateAtCompletion}`;
+                };
+                return {
+                    sameDay: T('2026-11-04', '2026-11-04'),                  // ON TIME on the target day
+                    sameDayIso: T('2026-11-04T00:00:00', '2026-11-04'),      // a stored date with a time part
+                    oneLate: T('2026-11-03', '2026-11-04'),                  // BEHIND 1
+                    friMon: T('2026-10-30', '2026-11-02'),                   // weekend skipped: BEHIND 1
+                    oneEarly: T('2026-11-05', '2026-11-04'),                 // AHEAD at 1 school day early
+                    monEarlyFri: T('2026-11-02', '2026-10-30'),              // Fri before a Mon target: AHEAD 1
+                    noSchoolTarget: T('2026-11-09', '2026-11-10'),           // target on a no-school day moves to Tue (a delay): ON TIME
+                    delayCounts: T('2026-11-06', '2026-11-10'),              // Mon no school, Tue delay counts: BEHIND 1
+                    breakSkipped: T('2026-11-20', '2026-11-30'),             // Thanksgiving break skipped: BEHIND 1
+                    absentSkipped: T('2026-11-03', '2026-11-05', ['2026-11-04']), // away Wed: BEHIND 1, not 2
+                    absentAll: T('2026-11-03', '2026-11-04', ['2026-11-04']),     // away every late day: ON TIME
+                    satAfterFri: T('2026-11-06', '2026-11-07'),              // a Saturday tick counts as Friday: ON TIME
+                    satBeforeMon: T('2026-11-16', '2026-11-14'),             // ...and as Friday before a Monday target: AHEAD 1
+                    noDate: T(null, '2026-11-04'),
+                    badDate: T('soon', '2026-11-04'),
+                    badges: [
+                        byDateBadgeHtml({ timing: 'behind', schoolDaysDelta: 2 }),
+                        byDateBadgeHtml({ timing: 'behind', schoolDaysDelta: 1 }),
+                        byDateBadgeHtml({ timing: 'ahead', schoolDaysDelta: -3 }),
+                        byDateBadgeHtml({ timing: 'onTime', schoolDaysDelta: 0 }),
+                        byDateBadgeHtml({ completed: true })
+                    ].map(h => { const d = document.createElement('div'); d.innerHTML = h; return d.textContent; }),
+                    counts: byDateCountsText([
+                        { completed: true, timing: 'ahead' }, { completed: true, timing: 'onTime' }, { completed: true, timing: 'onTime' },
+                        { completed: true, timing: 'behind' }, { completed: true }, { completed: false, timing: 'behind' }
+                    ]),
+                    none: byDateCountsText([])
+                };
+            });
+            const want = {
+                sameDay: 'onTime 0 2026-11-04', sameDayIso: 'onTime 0 2026-11-04', oneLate: 'behind 1 2026-11-03', friMon: 'behind 1 2026-10-30',
+                oneEarly: 'ahead -1 2026-11-05', monEarlyFri: 'ahead -1 2026-11-02', noSchoolTarget: 'onTime 0 2026-11-09',
+                delayCounts: 'behind 1 2026-11-06', breakSkipped: 'behind 1 2026-11-20', absentSkipped: 'behind 1 2026-11-03',
+                absentAll: 'onTime 0 2026-11-03', satAfterFri: 'onTime 0 2026-11-06', satBeforeMon: 'ahead -1 2026-11-16',
+                noDate: 'noDate null null', badDate: 'noDate null null'
+            };
+            for (const [k, v] of Object.entries(want)) assert(r[k] === v, `${k}: got "${r[k]}", want "${v}"`);
+            assert(JSON.stringify(r.badges) === JSON.stringify(['By date: ▼ BEHIND · 2 days', 'By date: ▼ BEHIND · 1 day', 'By date: ▲ AHEAD', 'By date: ● ON TIME', 'By date: ○ NO DATE']), 'badges: ' + JSON.stringify(r.badges));
+            assert(r.counts === 'By date: 1 ahead · 2 on time · 1 behind · 1 no date', 'counts: ' + r.counts);
+            assert(r.none === 'By date: nothing ticked yet', 'empty counts: ' + r.none);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i369 by-date: Mark Checkpoints stores the result beside "Team pacing (your call)", frozen when ticked; un-ticking removes it; an older tick isn\'t backfilled; never in the Hub payload',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T10:00:00-05:00' });   // Thu 10 Dec
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, activityId, teamId, cp, s0, s1 }) => {
+                const P = pages.checkpoint;
+                const now = new Date().toISOString();
+                const out = {};
+                const pick = x => x ? { timing: x.timing ?? null, delta: x.schoolDaysDelta ?? null, target: x.targetDateAtCompletion ?? null, pacing: x.pacing ?? null, completed: !!x.completed } : null;
+                const row = async (cpId, sid) => pick(await db.checkpointCompletions.where('[checkpointId+studentId]').equals([cpId, sid]).first());
+                const text = id => (document.getElementById(id) || {}).textContent || '';
+                const tick = (sid, on) => { document.getElementById(`check-${sid}`).checked = on; P.toggleStudent(sid, on); };
+                await db.checkpoints.update(cp, { suggestedDate: '2026-12-08' });                     // Tue
+                await db.attendance.add({ studentId: String(s1), date: '2026-12-09', period: '1', status: 'absent', createdAt: now, updatedAt: now });
+                const cp2 = await db.checkpoints.add({ activityId, number: 2, title: 'Test CP 2', suggestedDate: '2026-12-01', createdAt: now });
+                const earlier = '2026-11-20T15:00:00.000Z';
+                await db.checkpointCompletions.add({ checkpointId: cp2, studentId: s0, completed: true, completedAt: earlier, pacing: 'on-time', createdAt: earlier, updatedAt: earlier });
+                P.reset();
+                P.selectedClass = await db.classes.get(classId);
+                await P.selectActivity(await db.activities.get(activityId));
+                await P.selectTeam(await db.teams.get(teamId));
+                await P.selectCheckpoint(await db.checkpoints.get(cp));
+                out.label = document.querySelector('.checkpoint__pacing-label').textContent.trim();
+                // Her call says Ahead; the dates say Behind. Both are kept, each under its own label.
+                P.setPacing('ahead');
+                tick(s0, true); tick(s1, true);
+                await P.saveProgress();
+                out.r0 = await row(cp, s0);
+                out.r1 = await row(cp, s1);
+                out.badge0 = text(`bydate-${s0}`);
+                out.badge1 = text(`bydate-${s1}`);
+                out.line = text('checkpoint-bydate');
+                // Frozen: a later date change doesn't rewrite a stored result
+                await db.checkpoints.update(cp, { suggestedDate: '2026-12-18' });
+                await P.saveProgress();
+                out.r0b = await row(cp, s0);
+                // Un-ticking removes it; ticking again works it out again (against the new date: 6 school days early)
+                tick(s1, false);
+                out.badge1Unticked = text(`bydate-${s1}`);
+                await P.saveProgress();
+                out.r1c = await row(cp, s1);
+                tick(s1, true);
+                await P.saveProgress();
+                out.r1d = await row(cp, s1);
+                // A tick made before this change has no stored result: NO DATE, and a save doesn't backfill it
+                await P.selectCheckpoint(await db.checkpoints.get(cp2));
+                await P.saveProgress();
+                out.old = await row(cp2, s0);
+                out.oldBadge = text(`bydate-${s0}`);
+                // Teacher-only: the Hub payload never carries the fields
+                const payload = JSON.stringify(await hubSync.buildPayload(await db.activities.get(activityId), 'test-token', {}));
+                out.hub = /schoolDaysDelta|targetDateAtCompletion|"timing"/.test(payload);
+                return out;
+            }, { classId: ids.classId, activityId: ids.activityId, teamId: ids.teamId, cp: ids.checkpointIds[0], s0: ids.studentIds[0], s1: ids.studentIds[1] });
+            const j = x => JSON.stringify(x);
+            assert(r.label === 'Team pacing (your call):', 'pacing label: ' + r.label);
+            assert(j(r.r0) === j({ timing: 'behind', delta: 2, target: '2026-12-08', pacing: 'ahead', completed: true }), 'student 1 row: ' + j(r.r0));
+            assert(j(r.r1) === j({ timing: 'behind', delta: 1, target: '2026-12-08', pacing: 'ahead', completed: true }), 'absent Wed, so 1 day: ' + j(r.r1));
+            assert(r.badge0 === 'By date: ▼ BEHIND · 2 days' && r.badge1 === 'By date: ▼ BEHIND · 1 day', 'badges: ' + j([r.badge0, r.badge1]));
+            assert(r.line.startsWith('By date: 2 behind (target Tue, Dec 8'), 'team line: ' + r.line);
+            assert(j(r.r0b) === j(r.r0), 'a stored result changed when the date changed: ' + j(r.r0b));
+            assert(r.badge1Unticked === '', 'un-ticked student still shows a badge');
+            assert(j(r.r1c) === j({ timing: null, delta: null, target: null, pacing: 'ahead', completed: false }), 'un-ticking kept the result: ' + j(r.r1c));
+            assert(j(r.r1d) === j({ timing: 'ahead', delta: -6, target: '2026-12-18', pacing: 'ahead', completed: true }), 'ticked again: ' + j(r.r1d));
+            assert(r.old && r.old.timing === null && r.old.completed && r.oldBadge === 'By date: ○ NO DATE', 'older tick: ' + j([r.old, r.oldBadge]));
+            assert(r.hub === false, 'the Hub payload carries by-date fields');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i369 by-date: the Grading tab and Team Progress show "By date" beside "Team pacing (your call)" and "Schedule now", each labelled',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            await page.evaluate(async ({ classId, activityId, cp, s0, s1 }) => {
+                const now = new Date().toISOString();
+                const skillId = await db.skills.add({ name: 'Fake By-date Skill', category: 'Design', createdAt: now });
+                await db.activitySkills.add({ activityId, skillId });
+                await setClassMasteryMode(classId, 'weighted-average');
+                await db.checkpointCompletions.add({ checkpointId: cp, studentId: s0, completed: true, completedAt: now, pacing: 'behind', timing: 'behind', schoolDaysDelta: 2, targetDateAtCompletion: '2026-12-01', createdAt: now, updatedAt: now });
+                await db.checkpointCompletions.add({ checkpointId: cp, studentId: s1, completed: true, completedAt: now, pacing: 'behind', timing: 'onTime', schoolDaysDelta: 0, targetDateAtCompletion: '2026-12-01', createdAt: now, updatedAt: now });
+                state.selectedActivity = activityId;
+                router.navigate('activity-detail');
+            }, { classId: ids.classId, activityId: ids.activityId, cp: ids.checkpointIds[0], s0: ids.studentIds[0], s1: ids.studentIds[1] });
+            await page.waitForTimeout(600);
+            const r = await page.evaluate(async ({ activityId, s0 }) => {
+                const out = {};
+                const act = await db.activities.get(activityId);
+                await pages.activityDetail.renderSubmissions(act, excludeDeleted(await db.students.toArray()));
+                const boxes = [...document.querySelectorAll('#activity-submissions .mastery-prof-practice')].map(b => b.textContent.replace(/\s+/g, ' ').trim());
+                out.grading = boxes.filter(t => /By date/.test(t));
+                out.gradingAll = boxes;
+                pages.activityDetail.setTab('teams');
+                await new Promise(res => setTimeout(res, 600));
+                out.teamStatus = document.getElementById('activity-detail-team-status').textContent.replace(/\s+/g, ' ').trim();
+                out.teamCards = document.getElementById('activity-detail-teams').textContent.replace(/\s+/g, ' ').trim();
+                return out;
+            }, { activityId: ids.activityId, s0: ids.studentIds[0] });
+            const g = r.grading;
+            assert(g.length === 2, 'grading boxes with By date: ' + JSON.stringify(r.gradingAll));
+            assert(g.some(t => t.includes('1/1 checkpoints complete • Team pacing (your call): 1 behind') && t.includes('By date: 1 behind')), 'grading (behind): ' + JSON.stringify(g));
+            assert(g.some(t => t.includes('Team pacing (your call): 1 behind') && t.includes('By date: 1 on time')), 'grading (on time): ' + JSON.stringify(g));
+            assert(!r.gradingAll.some(t => /• Pacing:/.test(t)), 'an unlabelled "Pacing:" is still shown: ' + JSON.stringify(r.gradingAll));
+            assert(r.teamStatus.includes('Schedule now: ') && r.teamStatus.includes('By date: 1 on time · 1 behind'), 'team status: ' + r.teamStatus);
+            assert(r.teamCards.includes('Schedule now: ') && r.teamCards.includes('CP 1') && r.teamCards.includes('By date: 1 on time · 1 behind'), 'team card: ' + r.teamCards);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

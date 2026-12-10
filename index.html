@@ -402,8 +402,11 @@
                         </select>
                         <span id="current-period-indicator" class="badge badge--primary" style="font-size: var(--font-size-body);">
                             </span>
+                        <!-- s920: privacy mode (counts only), this device only -->
+                        <button type="button" id="privacy-toggle" class="btn btn--secondary privacy-toggle" aria-pressed="false" onclick="pages.dashboard.togglePrivacy()">Privacy mode: off</button>
                     </div>
                 </header>
+                <div id="privacy-banner" class="privacy-banner" role="status" hidden>PRIVACY MODE ON: counts only, no student names</div>
                 
                 <!-- Quick Actions -->
                 <div class="dashboard__quick-actions" id="dashboard-quick-actions-container">

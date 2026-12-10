@@ -2217,7 +2217,16 @@ const stepPacket = {
 
     // The END OF DAY title without its "END OF DAY n" label ('' when nothing is left)
     daySummaryOf: function(title) {
-        return String(title || '').replace(/^\s*END\s+OF\s+DAY\b\s*\d*\s*[—–\-:.]*\s*/i, '').trim();
+        return this.withoutTag(title, this.BANNERS.endOfDay);
+    },
+
+    // META fix (Dec 10): a title without a leading copy of its banner's tag: the tag's words in any
+    // capitals, then an optional number, then any dash, colon or full stop ("END OF DAY 1 — Frame glued"
+    // → "Frame glued"; "Before moving on" → ''), so the paper never prints the tag twice
+    withoutTag: function(title, tag) {
+        const words = String(tag || '').trim().split(/\s+/).filter(Boolean).join('\\s+');
+        if (!words) return String(title || '').trim();
+        return String(title || '').replace(new RegExp('^\\s*' + words + '\\b\\s*\\d*\\s*[—–\\-:.]*\\s*', 'i'), '').trim();
     },
 
     // Pure: the packet. d: { activity, className }. { head, days: [{ number, summary, slides }], byDay }
@@ -2230,7 +2239,10 @@ const stepPacket = {
             slideNo++;
             const kind = pages.settings.stepKind(step);
             const banner = this.BANNERS[kind] ? kind : '';
-            const title = typeof step.title === 'string' && step.title.trim() ? step.title.trim() : `Step ${slideNo}`;
+            const rawTitle = typeof step.title === 'string' && step.title.trim() ? step.title.trim() : '';
+            // a banner with a tag (not a checkpoint, which shows "CP n") drops a leading copy of the tag
+            const title = banner && banner !== 'checkpoint' ? this.withoutTag(rawTitle, this.BANNERS[banner])
+                : (rawTitle || `Step ${slideNo}`);
             if (!banner) stepNo++;
             if (banner === 'checkpoint') cpNo++;
             const roles = banner ? [] : this.ROLES
@@ -2335,7 +2347,7 @@ const stepPacket = {
             .filter(Boolean).map(E).join(' · ');
         const slideHtml = s => `<div class="step-packet__step print-avoid-break${s.kind !== 'standard' ? ' step-packet__step--banner' : ''}" data-kind="${E(s.kind)}">
                 <div class="step-packet__step-head"><span class="step-packet__num${s.kind !== 'standard' ? ' print-mark' : ''}">${E(s.label)}</span>
-                <span class="step-packet__title">${E(s.title)}</span>${s.time ? `<span class="step-packet__time print-mark">${E(s.time)}</span>` : ''}</div>
+                ${s.title ? `<span class="step-packet__title">${E(s.title)}</span>` : ''}${s.time ? `<span class="step-packet__time print-mark">${E(s.time)}</span>` : ''}</div>
                 ${s.body.trim() ? `<div class="step-packet__body">${this.bodyHtml(s.body, s.kind === 'checkpoint', p.appendixTitles)}</div>` : ''}
                 ${s.roles.length ? `<ul class="step-packet__roles">${s.roles.map(r => `<li class="step-packet__role"><strong>${E(r.label)}:</strong> ${E(r.text)}</li>`).join('')}</ul>` : ''}
             </div>`;

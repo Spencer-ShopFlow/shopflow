@@ -515,6 +515,7 @@ pages.activityEdit = {
     render: async function(activityId) {
         const renderToken = ++this._renderToken;
         this._formFor = null; // EP24: saving is blocked until this render finishes
+        this._cpRemovalConfirmed.clear();   // s620 (R5 v2): a confirmation never outlives its form
         this._data = {};
         this._materials = [];
 

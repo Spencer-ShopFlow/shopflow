@@ -365,7 +365,9 @@ const autoBackup = {
                         restoredUids.set(table.name, new Set(rows.map(r => r && r.uid).filter(Boolean)));
                     }
                     await table.clear();
-                    const stamped = rows.map(r => (syncHooks.deviceOnly(table.name, r) ? r : { ...r, updatedAt: now }));
+                    // s620 (R5 v2): deletion-list rows keep their own stamps, so an older snapshot's entry
+                    // never beats a later revoke on the other device (D-046 B: delete nothing there)
+                    const stamped = rows.map(r => (syncHooks.deviceOnly(table.name, r) || (table.name === 'settings' && r && deletionLog.isKey(r.key)) ? r : { ...r, updatedAt: now }));
                     if (stamped.length) await table.bulkAdd(stamped);
                     if (this.TOMBSTONE_TABLES.includes(table.name)) {
                         const later = before.filter(r => !inSnapshot.has(String(r[pk])) && !r.deletedAt);

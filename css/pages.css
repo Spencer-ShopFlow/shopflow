@@ -1195,6 +1195,22 @@
 /* R1 fix 2 (i357): a <select> does not inherit the page font; the condensed face fits "Developing" in the matrix's 85 px box */
 #skills-matrix select { font-family: var(--font-family-display); }
 
+/* i414 (b097, B20): the Skills grid scrolls both ways in its own box, sized to the window by
+   pages.skills.fitMatrixBox (--skills-matrix-max-h); the skill-name row (top), the student-name
+   column (left) and the corner (both) stay pinned on opaque card backgrounds. "separate" borders,
+   because collapsed borders stay behind when a sticky cell moves. Safari 13+ needs no prefix. */
+.skills-matrix {
+    overflow: auto;
+    max-height: calc(100vh - 300px);
+    max-height: var(--skills-matrix-max-h, calc(100dvh - 300px));
+    overscroll-behavior: contain;
+}
+.skills-matrix__table { border-collapse: separate; border-spacing: 0; }
+.skills-matrix__table thead th { position: sticky; top: 0; z-index: 2; background: var(--color-background); }
+.skills-matrix__table td.skills-matrix__name { position: sticky; left: 0; z-index: 1; background: var(--color-background); }
+.skills-matrix__table thead th.skills-matrix__corner { left: 0; z-index: 3; }
+#skills-matrix select { min-height: var(--touch-target-min); }
+
 /* R2 keepers K1-K4: "For you" (teacher view only; never drawn in privacy mode) */
 .for-you__label { font-family: var(--font-family-display); text-transform: uppercase; letter-spacing: 0.04em; }
 .for-you__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--space-md); }

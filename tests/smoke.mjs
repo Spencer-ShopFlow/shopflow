@@ -9512,6 +9512,100 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    {
+        name: 'i414 (b097): the Skills grid scrolls both ways in its own box inside the window (1180x820 and 1920x1080, 40 fake students, 30 fake skills); after scrolling right 1000 px and down 600 px the student-name column and the skill-name row stay pinned; a level change there still saves; cell controls 44 px',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base);
+            await page.setViewportSize({ width: 1180, height: 820 });
+            const ids = await seedFakeData(page);
+            await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                for (let i = 5; i <= 40; i++) {
+                    const n = String(i).padStart(2, '0');
+                    const id = await db.students.add({ firstName: 'Fake', lastName: 'Student ' + n, name: 'Fake Student ' + n, email: 'fake' + n + '@example.test', classId, status: 'active', createdAt: now, updatedAt: now });
+                    await db.enrollments.add({ studentId: id, period: '1', schoolYear: year, createdAt: now });
+                }
+                for (let i = 1; i <= 30; i++) await db.skills.add({ name: 'Fake Skill ' + String(i).padStart(2, '0'), category: 'Design', createdAt: now });
+            }, { classId: ids.classId });
+            await page.evaluate(() => router.navigate('skills'));
+            await page.waitForTimeout(500);
+            await page.click('#page-skills .tab-btn:has-text("Student Skills")');
+            await page.waitForFunction(() => document.querySelectorAll('#skills-matrix tbody tr').length === 40, null, { timeout: 10000 });
+            await page.waitForTimeout(300);
+            const measure = () => page.evaluate(async () => {
+                const box = document.getElementById('skills-matrix');
+                const main = document.querySelector('.main-content');
+                main.scrollTop = 0; box.scrollLeft = 0; box.scrollTop = 0;
+                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                const b0 = box.getBoundingClientRect();
+                const out = {
+                    rows: box.querySelectorAll('tbody tr').length, cols: box.querySelectorAll('thead th').length,
+                    sw: box.scrollWidth, cw: box.clientWidth, sh: box.scrollHeight, ch: box.clientHeight,
+                    boxTop: Math.round(b0.top), boxBottom: Math.round(b0.bottom), winH: window.innerHeight, mainScroll: main.scrollTop,
+                    selectH: Math.min(...[...box.querySelectorAll('select')].map(s => s.getBoundingClientRect().height))
+                };
+                box.scrollLeft = 1000; box.scrollTop = 600;
+                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                const b = box.getBoundingClientRect();
+                out.scrolled = [box.scrollLeft, box.scrollTop];
+                // The cell in the middle of the box, and the name cell and skill header pinned beside it
+                const mid = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+                const td = mid && mid.closest('#skills-matrix tbody td');
+                const tr = td && td.parentElement;
+                const nameCell = tr && tr.cells[0];
+                const head = box.querySelector('thead tr').cells[td ? td.cellIndex : 1];
+                out.nameLeft = nameCell ? Math.round(nameCell.getBoundingClientRect().left - b.left) : null;
+                out.headTop = head ? Math.round(head.getBoundingClientRect().top - b.top) : null;
+                // What is drawn at the pinned spots: the name cell, the skill header, the corner
+                const at = (x, y) => { const el = document.elementFromPoint(x, y); return el ? (el.closest('#skills-matrix th, #skills-matrix td') || el).textContent.trim().slice(0, 20) : ''; };
+                out.nameAt = nameCell ? at(b.left + 5, nameCell.getBoundingClientRect().top + 5) : '';
+                out.nameText = nameCell ? nameCell.textContent.trim() : '';
+                out.headAt = head ? at(head.getBoundingClientRect().left + 5, b.top + 5) : '';
+                out.headText = head ? head.textContent.trim() : '';
+                out.cornerAt = at(b.left + 5, b.top + 5);
+                const sel = td && td.querySelector('select');
+                if (sel) { document.querySelectorAll('#i414-target').forEach(x => x.removeAttribute('id')); sel.id = 'i414-target'; }
+                out.target = !!sel;
+                return out;
+            });
+            const save = async () => {
+                const before = await page.evaluate(async () => (await db.skillLevels.toArray()).length);
+                const cur = await page.evaluate(() => document.getElementById('i414-target').value);
+                const next = cur === 'Proficient' ? 'Advanced' : 'Proficient';
+                await page.selectOption('#i414-target', next);
+                await page.waitForTimeout(400);
+                return page.evaluate(async ({ before, next }) => {
+                    const box = document.getElementById('skills-matrix');
+                    const rows = await db.skillLevels.toArray();
+                    return { before, after: rows.length, saved: rows.some(r => r.level === next), next, scrolled: [box.scrollLeft, box.scrollTop], mainScroll: document.querySelector('.main-content').scrollTop };
+                }, { before, next });
+            };
+            const results = {};
+            for (const [w, h] of [[1180, 820], [1920, 1080]]) {
+                await page.setViewportSize({ width: w, height: h });
+                await page.waitForTimeout(400);
+                const m = await measure();
+                const s = m.target ? await save() : null;
+                results[w + 'x' + h] = { ...m, save: s };
+            }
+            console.log('      i414 measurements: ' + JSON.stringify(results));
+            for (const [k, m] of Object.entries(results)) {
+                assert(m.rows === 40 && m.cols === 31, k + ' grid size: ' + JSON.stringify([m.rows, m.cols]));
+                assert(m.sw > m.cw && m.sh > m.ch, k + ' the box scrolls both ways: ' + JSON.stringify(m));
+                assert(m.boxBottom <= m.winH && m.mainScroll === 0, k + ' the box bottom (and its sideways scrollbar) is inside the window without scrolling the page: ' + JSON.stringify(m));
+                assert(m.scrolled[0] >= 1000 && m.scrolled[1] >= 600, k + ' scrolled: ' + JSON.stringify(m.scrolled));
+                assert(Math.abs(m.nameLeft) <= 1 && m.nameAt === m.nameText.slice(0, 20), k + ' student-name column pinned at the box left: ' + JSON.stringify(m));
+                assert(Math.abs(m.headTop) <= 1 && m.headAt === m.headText.slice(0, 20), k + ' skill-name row pinned at the box top: ' + JSON.stringify(m));
+                assert(m.cornerAt === 'Student', k + ' corner pinned both ways: ' + JSON.stringify(m.cornerAt));
+                assert(m.selectH >= 44, k + ' cell controls under 44 px: ' + m.selectH);
+                assert(m.save && m.save.after === m.save.before + 1 && m.save.saved, k + ' a level change after both scrolls saves: ' + JSON.stringify(m.save));
+                assert(m.save.scrolled[0] >= 1000 && m.save.scrolled[1] >= 600 && m.save.mainScroll === 0, k + ' the save keeps the box where it was: ' + JSON.stringify(m.save));
+            }
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

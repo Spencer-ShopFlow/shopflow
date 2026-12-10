@@ -515,6 +515,7 @@ pages.activityEdit = {
     render: async function(activityId) {
         const renderToken = ++this._renderToken;
         this._formFor = null; // EP24: saving is blocked until this render finishes
+        this._cpRemovalConfirmed.clear();   // s620 (R5 v2): a confirmation never outlives its form
         this._data = {};
         this._materials = [];
 
@@ -1389,7 +1390,7 @@ pages.activityEdit = {
             // or not at all (the Classroom creates above stay outside: they wait on the webhook)
             let activityId;
             try {
-            await saveTogether(['activities', 'checkpoints', 'activityStandards', 'activitySkills', 'skills'], async () => {
+            await saveTogether(['activities', 'checkpoints', 'checkpointCompletions', 'activityStandards', 'activitySkills', 'skills'], async () => {
             if (formFor.mode === 'edit') {
                 activityData.updatedAt = new Date().toISOString();
                 await db.activities.update(formFor.id, activityData);
@@ -2767,20 +2768,45 @@ pages.activityEdit = {
             }
         }
 
-        for (const id of existingIds) {
-            if (!keptIds.has(id)) {
-                await db.checkpoints.delete(id);
-            }
+        // s620 (i233): a removed checkpoint takes its completions with it (they were left behind as
+        // orphans), and both go on the deletion list, so they stay gone on the other device.
+        // R5 fix 3: never silently. One with completion records goes only when its removal was
+        // confirmed (the ✕ question: noteCheckpointRemovalConfirmed); otherwise it is kept, with its
+        // completions, at the end of the list, and she is told.
+        const removedIds = [...existingIds].filter(id => !keptIds.has(id));
+        const go = [], keptBack = [];
+        for (const id of removedIds) {
+            const n = await db.checkpointCompletions.where('checkpointId').anyOf(deletionLog.idKeys(id)).count();
+            if (n > 0 && !this._cpRemovalConfirmed.has(String(id))) keptBack.push(id); else go.push(id);
+        }
+        if (go.length) await deletionLog.removeWithChildren('checkpoints', go);
+        for (let i = 0; i < keptBack.length; i++) await db.checkpoints.update(keptBack[i], { number: cpRows.length + i + 1 });
+        this._cpRemovalConfirmed.clear();
+        if (keptBack.length && typeof ui !== 'undefined') {
+            ui.showToast(`${keptBack.length} checkpoint${keptBack.length === 1 ? '' : 's'} with completion records ${keptBack.length === 1 ? 'was' : 'were'} kept (added back at the end). To delete ${keptBack.length === 1 ? 'it' : 'them'} and ${keptBack.length === 1 ? 'its' : 'their'} completion records on both devices, remove ${keptBack.length === 1 ? 'it' : 'them'} with ✕, answer OK, then Save.`, 'warning', 12000);
         }
     },
 
+    // R5 fix 3: checkpoint ids whose removal she confirmed in this form (#136's ✕ question calls
+    // noteCheckpointRemovalConfirmed after OK). Cleared after each save.
+    _cpRemovalConfirmed: new Set(),
+    noteCheckpointRemovalConfirmed: function(cpId) {
+        if (cpId !== undefined && cpId !== null && cpId !== '') this._cpRemovalConfirmed.add(String(cpId));
+    },
+
     _saveLinkedStandards: async function(activityId) {
+        // s620 (i233): a link still ticked stays the same record; only unticked links are deleted
+        // (each deletion goes on the synced list), and only newly ticked ones are added
         const existing = await db.activityStandards.where('activityId').equals(activityId).toArray();
+        const ticked = new Set(Array.from(document.querySelectorAll('.fe-standard-cb:checked')).map(cb => String(parseInt(cb.value))));
+        const have = new Set();
         for (const link of existing) {
+            if (ticked.has(String(link.standardId)) && !have.has(String(link.standardId))) { have.add(String(link.standardId)); continue; }
             await db.activityStandards.delete(link.id);
         }
-        const checked = document.querySelectorAll('.fe-standard-cb:checked');
+        const checked = Array.from(document.querySelectorAll('.fe-standard-cb:checked')).filter(cb => !have.has(String(parseInt(cb.value))));
         for (const cb of checked) {
+            have.add(String(parseInt(cb.value)));
             await db.activityStandards.add({
                 activityId,
                 standardId: parseInt(cb.value),
@@ -2792,14 +2818,20 @@ pages.activityEdit = {
     _saveLinkedSkills: async function(activityId) {
         // Links on retired or merged-away skills aren't shown here, so they're kept as they are
         // (hidden history, P16 C3); only the visible links are replaced by the ticked boxes.
+        // s620 (i233): a link still ticked stays the same record; only unticked links are deleted
+        // (each deletion goes on the synced list), and only newly ticked ones are added.
         const hidden = await getHiddenSkillIds();
         const existing = await db.activitySkills.where('activityId').equals(activityId).toArray();
+        const ticked = new Set(Array.from(document.querySelectorAll('.fe-skill-cb:checked')).map(cb => String(parseInt(cb.value))));
+        const have = new Set();
         for (const link of existing) {
             if (link.deletedAt || hidden.has(link.skillId)) continue;
+            if (ticked.has(String(link.skillId)) && !have.has(String(link.skillId))) { have.add(String(link.skillId)); continue; }
             await db.activitySkills.delete(link.id);
         }
-        const checked = document.querySelectorAll('.fe-skill-cb:checked');
+        const checked = Array.from(document.querySelectorAll('.fe-skill-cb:checked')).filter(cb => !have.has(String(parseInt(cb.value))));
         for (const cb of checked) {
+            have.add(String(parseInt(cb.value)));
             await db.activitySkills.add({
                 activityId,
                 skillId: parseInt(cb.value),

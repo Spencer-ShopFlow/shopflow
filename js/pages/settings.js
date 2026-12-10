@@ -537,57 +537,84 @@ pages.settings = {
         }
     },
 
+    // s620: open checkouts of an inventory item (an item that is out can't be deleted)
+    openCheckouts: async function(itemId) {
+        return (await db.checkouts.toArray()).filter(c => String(c.itemId) === String(itemId) && !c.returnedAt && !c.deletedAt).length;
+    },
+
     permanentlyDelete: async function(table, id) {
         const record = await db[table].get(id);
         const name = record ? (table === 'students' ? displayName(record) : (record.name || 'this item')) : 'this item';
+        // s620: an inventory item that is checked out can't be deleted
+        if (table === 'inventory') {
+            const out = await this.openCheckouts(id);
+            if (out > 0) {
+                ui.showToast(`"${name}" is checked out (${out}). Check it back in first, then delete it.`, 'error', 8000);
+                return;
+            }
+        }
+        // s620 (R5 note B): nor a student who holds an item (the item would then show as in stock)
+        if (table === 'students') {
+            const held = (await db.checkouts.toArray()).filter(c => String(c.studentId) === String(id) && !c.returnedAt && !c.deletedAt).length;
+            if (held > 0) {
+                ui.showToast(`${held} item${held === 1 ? '' : 's'} checked out to this student: check ${held === 1 ? 'it' : 'them'} in first, then delete.`, 'error', 8000);
+                return;
+            }
+        }
         if (!confirm(`Permanently delete "${name}"? This will remove all associated data and CANNOT be undone.`)) {
             return;
         }
 
         try {
             const now = new Date().toISOString();
-
-            // Keep the main record as a tombstone so Drive sync propagates the deletion.
-            // Only wipe associated data (natural-key tables that don't have this problem).
+            // s620 (i233): every row deleted here goes on the synced deletion list, so the other device
+            // deletes it too and never sends it back. A student is removed everywhere (Mitch Q3): every
+            // row that points at them, and their own record down to a tombstone with no name, email or
+            // anonId; the stored snapshots on both devices are scrubbed the same way. A team, assignment
+            // or inventory item keeps its tombstone (no student data in it), as before.
+            const removed = [];
+            const del = async (t, rows) => {
+                for (const r of rows) {
+                    if (r.uid) removed.push({ table: t, uid: r.uid });
+                    await db.table(t).delete(r.id);
+                }
+            };
             // 3-16: the tombstone and the associated data go together, or not at all
-            await saveTogether([table, 'students', 'enrollments', 'teamMembers', 'attendance', 'checkpointCompletions', 'submissions', 'notes',
-                'skillLevels', 'skillObservations', 'certifications', 'checkouts', 'teams', 'activities', 'checkpoints'], async () => {
+            await saveTogether(db.tables.map(t => t.name), async () => {
             if (table === 'students') {
-                await db.students.update(id, {
-                    deletedAt: now, status: 'deleted', permanentlyDeleted: true, updatedAt: now
+                for (const [t, rows] of await deletionLog.rowsPointingAt('students', [id])) await del(t, rows);
+                await deletionLog.dropStudentLog([id]);   // R5 fix 2a: the log's "Added student <name>" lines
+                const current = await db.students.get(id);
+                await db.students.put({
+                    ...deletionLog.studentTombstone(current || { id }),
+                    deletedAt: (current && current.deletedAt) || now, status: 'deleted', permanentlyDeleted: true, permanentlyDeletedAt: now, updatedAt: now
                 });
-                await Promise.all([
-                    db.enrollments.where('studentId').equals(id).delete(),
-                    db.teamMembers.where('studentId').equals(id).delete(),
-                    db.attendance.where('studentId').equals(String(id)).delete(),
-                    db.checkpointCompletions.where('studentId').equals(id).delete(),
-                    db.submissions.where('studentId').equals(id).delete(),
-                    db.notes.where('entityType').equals('student').filter(n => n.entityId === id).delete(),
-                ]);
-                if (db.skillLevels) await db.skillLevels.where('studentId').equals(id).delete();
-                if (db.skillObservations) await db.skillObservations.where('studentId').equals(id).delete();
-                if (db.certifications) await db.certifications.where('studentId').equals(id).delete();
-                if (db.checkouts) await db.checkouts.where('studentId').equals(id).delete();
             } else if (table === 'teams') {
                 await db.teams.update(id, {
-                    deletedAt: now, permanentlyDeleted: true, updatedAt: now
+                    deletedAt: now, permanentlyDeleted: true, permanentlyDeletedAt: now, updatedAt: now
                 });
-                await db.teamMembers.where('teamId').equals(id).delete();
+                for (const [t, rows] of await deletionLog.rowsPointingAt('teams', [id])) await del(t, rows);
             } else if (table === 'activities') {
-                const checkpointIds = (await db.checkpoints.where('activityId').equals(id).toArray()).map(cp => cp.id);
+                const checkpoints = await db.checkpoints.where('activityId').equals(id).toArray();
+                const checkpointIds = checkpoints.map(cp => cp.id);
                 await db.activities.update(id, {
-                    deletedAt: now, permanentlyDeleted: true, updatedAt: now
+                    deletedAt: now, permanentlyDeleted: true, permanentlyDeletedAt: now, updatedAt: now
                 });
-                await db.checkpoints.where('activityId').equals(id).delete();
                 if (checkpointIds.length > 0) {
-                    await db.checkpointCompletions.where('checkpointId').anyOf(checkpointIds).delete();
+                    await del('checkpointCompletions', await db.checkpointCompletions.where('checkpointId').anyOf(checkpointIds).toArray());
                 }
+                await del('checkpoints', checkpoints);
+                await del('activitySkills', await db.activitySkills.where('activityId').equals(id).toArray());
+                await del('activityStandards', await db.activityStandards.where('activityId').equals(id).toArray());
             } else {
                 await db[table].update(id, {
-                    deletedAt: now, permanentlyDeleted: true, updatedAt: now
+                    deletedAt: now, permanentlyDeleted: true, permanentlyDeletedAt: now, updatedAt: now
                 });
             }
+            // R5 fix 6: the list entries in the same transaction as the deletes
+            await deletionLog.flush(removed, { perm: table === 'students' });
             });
+            if (table === 'students') autoBackup.scrubSoon();
 
             ui.showToast('Permanently deleted', 'success');
             driveSync.markDirty();
@@ -1660,6 +1687,8 @@ pages.settings = {
             if (mode === 'replace') {
                 await db.transaction('rw', db.tables, async () => {
                     syncHooks.markBulk();   // 3-17: imported records keep the backup's timestamps
+                    // s620 (R5 fix 5): this device's deletion list before the file replaces it
+                    const oldDeletions = (await db.settings.toArray()).filter(r => deletionLog.isKey(r.key) && deletionLog.isActive(r));
                   for (const table of db.tables) {
                         const tableName = table.name;
                         if (tableName === 'activityLog') continue; 
@@ -1671,6 +1700,13 @@ pages.settings = {
                     }
                     // P20: after the cutover, the ids are now the file's, so this database gets a new id space, in this same transaction
                     if (identity.isUidEpoch(syncEpochOf(data))) await db.settings.put({ key: identity.SPACE_KEY, value: identity.newSpaceToken() });
+                    // s620 (R5 fixes 5 and 6): rows the file brings back that the list says were deleted get their
+                    // deletion revoked, in this transaction, so the other device keeps them and gets them back
+                    const fileUids = t => new Set((Array.isArray(data[t]) ? data[t] : []).map(r => r && r.uid).filter(Boolean));
+                    const uidsOf = {};
+                    const back = oldDeletions.filter(r => (uidsOf[r.value.table] = uidsOf[r.value.table] || fileUids(r.value.table)).has(r.value.uid))
+                        .map(r => ({ table: r.value.table, uid: r.value.uid, after: r.updatedAt }));
+                    if (back.length) await deletionLog.revoke(back);
                 });
                 ui.showToast('Data replaced successfully! Refreshing...', 'success');
 

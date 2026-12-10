@@ -135,6 +135,12 @@ pages.inventory = {
         try {
             const item = await db.inventory.get(id);
             if (!item) return;
+            // s620 (i233): an item that is checked out can't be deleted
+            const out = await pages.settings.openCheckouts(id);
+            if (out > 0) {
+                ui.showToast(`"${item.name}" is checked out (${out}). Check it back in first, then delete it.`, 'error', 8000);
+                return;
+            }
 
             await db.inventory.update(id, { deletedAt: new Date().toISOString() });
             driveSync.markDirty(); await logAction('delete', 'inventory', id, `Deleted inventory item ${item.name}`);

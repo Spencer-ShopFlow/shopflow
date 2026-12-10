@@ -216,6 +216,89 @@ const autoBackup = {
         }
     },
 
+    // ── s620 (i233): Permanently Delete reaches the stored snapshots too (Mitch Q3: everywhere,
+    // including the 7-day backups, within 7 days). After a Permanently Delete on either device, each
+    // snapshot on that device is rewritten without the rows on the list with perm: true, and with
+    // any permanently deleted student reduced to the same name-free tombstone. It runs in the
+    // background a few seconds later, one snapshot at a time; a flag in localStorage makes it run
+    // again at the next start if the app closed first.
+    SCRUB_KEY: 'backup-scrub-due',
+    _scrubTimer: null,
+
+    scrubSoon: function() {
+        try { localStorage.setItem(this.SCRUB_KEY, new Date().toISOString()); } catch (e) { /* the run below still goes */ }
+        clearTimeout(this._scrubTimer);
+        this._scrubTimer = setTimeout(() => this.scrubDeleted().catch(e => console.error('Backup scrub failed:', e)), 5000);
+    },
+
+    scrubDeleted: async function() {
+        const settings = await db.settings.toArray();
+        const perm = deletionLog.activeSets(settings.filter(r => deletionLog.isKey(r.key) && r.value && r.value.perm));
+        const goneStudents = new Set((await db.students.toArray()).filter(s => s.permanentlyDeleted && s.permanentlyDeletedAt && s.uid).map(s => s.uid));
+        let rewritten = 0;
+        if (perm.size || goneStudents.size) {
+            const ids = (await backupDb.backups.toArray()).map(b => b.id);   // ids only: one snapshot in memory at a time
+            for (const id of ids) {
+                const b = await backupDb.backups.get(id);
+                if (!b || typeof b.data !== 'string') continue;
+                let data;
+                try { data = JSON.parse(b.data); } catch (e) { continue; }
+                let changed = false;
+                for (const [table, uids] of perm) {
+                    if (!Array.isArray(data[table])) continue;
+                    const kept = data[table].filter(r => !(r && uids.has(r.uid)));
+                    if (kept.length !== data[table].length) { data[table] = kept; changed = true; }
+                }
+                if (Array.isArray(data.students)) {
+                    // R5 fix 2b: the student's id in this snapshot (by uid); every row in it that points at
+                    // that id (the identity registry), and the snapshot's activity-log lines about them
+                    const ids = new Set(data.students.filter(s => s && goneStudents.has(s.uid)).map(s => String(s.id)));
+                    data.students = data.students.map(s => {
+                        if (!s || !goneStudents.has(s.uid)) return s;
+                        const t = deletionLog.studentTombstone(s);
+                        if (JSON.stringify(t) !== JSON.stringify(s)) changed = true;
+                        return t;
+                    });
+                    if (ids.size) {
+                        const hit = v => v !== null && v !== undefined && ids.has(String(v));
+                        for (const [t, fields] of Object.entries(identity.REFS)) {
+                            if (t === 'students' || !Array.isArray(data[t])) continue;
+                            const fs = Object.keys(fields).filter(f => fields[f] === 'students');
+                            if (!fs.length) continue;
+                            const kept = data[t].filter(r => !(r && fs.some(f => hit(r[f]))));
+                            if (kept.length !== data[t].length) { data[t] = kept; changed = true; }
+                        }
+                        for (const [t, spec] of Object.entries(identity.TYPED)) {
+                            if (!Array.isArray(data[t])) continue;
+                            const types = Object.keys(spec.types).filter(k => spec.types[k] === 'students');
+                            const kept = data[t].filter(r => !(r && types.includes(r[spec.typeField]) && hit(r[spec.idField])));
+                            if (kept.length !== data[t].length) { data[t] = kept; changed = true; }
+                        }
+                        if (Array.isArray(data.activityLog)) {
+                            const kept = data.activityLog.filter(r => !deletionLog.isStudentLog(r, ids));
+                            if (kept.length !== data.activityLog.length) { data.activityLog = kept; changed = true; }
+                        }
+                    }
+                }
+                // Alerts are derived (rebuilt on every dashboard visit) and their titles carry names:
+                // a snapshot doesn't need them
+                if (goneStudents.size && Array.isArray(data.alerts) && data.alerts.length) { data.alerts = []; changed = true; }
+                if (!changed) continue;
+                const json = JSON.stringify(data);
+                await backupDb.backups.update(id, { data: json, size: json.length });
+                rewritten++;
+            }
+        }
+        localStorage.removeItem(this.SCRUB_KEY);
+        return rewritten;
+    },
+
+    // s620 R5 fix 8, D-046 (her answer pending; built as B, META's recommendation): a restore brings
+    // back what the snapshot has on both devices (deletions revoked) and deletes nothing on the other
+    // device: work made later there stays and returns here at the next sync, as before s620.
+    // true = answer A: rows made after the snapshot go on the deletion list, so both devices reset.
+    RESTORE_LISTS_LATER: false,
+
     // 3-18: tables whose deletions the whole app already honours (deletedAt; Settings → Deleted Items)
     TOMBSTONE_TABLES: ['students', 'teams', 'activities', 'inventory'],
 
@@ -249,7 +332,13 @@ const autoBackup = {
         driveSync._restoring = true;
         clearTimeout(driveSync._timer);
         const now = new Date().toISOString();
-        const summary = { tables: 0, records: 0, keptAsDeleted: 0, uploaded: false };
+        const summary = { tables: 0, records: 0, keptAsDeleted: 0, removedElsewhere: 0, uploaded: false };
+        // s620: every other table too. A row made after the snapshot goes on the deletion list, so the
+        // other device deletes it as well; a row the list says was deleted and that the snapshot
+        // brings back gets its deletion revoked, so the other device keeps it (and gets it back).
+        const laterGone = [];
+        const restoredUids = new Map();
+        let oldDeletions = [];
         try {
             // Wait for an upload or download already running to finish
             const waitStart = Date.now();
@@ -258,14 +347,27 @@ const autoBackup = {
             }
             await db.transaction('rw', db.tables, async () => {
                 syncHooks.markBulk();   // the stamps below are set on purpose
+                oldDeletions = (await db.settings.toArray()).filter(r => deletionLog.isKey(r.key) && deletionLog.isActive(r));
                 for (const table of db.tables) {
                     const rows = data[table.name];
                     if (!Array.isArray(rows) || table.name === 'activityLog') continue;
                     const pk = table.schema.primKey.keyPath;
                     const before = await table.toArray();
                     const inSnapshot = new Set(rows.map(r => String(r[pk])));
+                    if (deletionLog.tracked(table.name) && !this.TOMBSTONE_TABLES.includes(table.name)) {
+                        const snapUids = new Set(rows.map(r => r && r.uid).filter(Boolean));
+                        restoredUids.set(table.name, snapUids);
+                        // R5 fix 7: never a row the snapshot has, by uid or by primary key (IndexedDB never reuses an id)
+                        if (this.RESTORE_LISTS_LATER) {
+                            for (const r of before) if (r.uid && !snapUids.has(r.uid) && !inSnapshot.has(String(r[pk]))) laterGone.push({ table: table.name, uid: r.uid });
+                        }
+                    } else if (deletionLog.tracked(table.name)) {
+                        restoredUids.set(table.name, new Set(rows.map(r => r && r.uid).filter(Boolean)));
+                    }
                     await table.clear();
-                    const stamped = rows.map(r => (syncHooks.deviceOnly(table.name, r) ? r : { ...r, updatedAt: now }));
+                    // s620 (R5 v2): deletion-list rows keep their own stamps, so an older snapshot's entry
+                    // never beats a later revoke on the other device (D-046 B: delete nothing there)
+                    const stamped = rows.map(r => (syncHooks.deviceOnly(table.name, r) || (table.name === 'settings' && r && deletionLog.isKey(r.key)) ? r : { ...r, updatedAt: now }));
                     if (stamped.length) await table.bulkAdd(stamped);
                     if (this.TOMBSTONE_TABLES.includes(table.name)) {
                         const later = before.filter(r => !inSnapshot.has(String(r[pk])) && !r.deletedAt);
@@ -275,6 +377,13 @@ const autoBackup = {
                     summary.tables++;
                     summary.records += stamped.length;
                 }
+                // s620 (R5 fix 6: in the same transaction, so a close can't separate them from the restore).
+                // The list entries carry their own updatedAt; the upload below sends them.
+                const snapDeletions = (Array.isArray(data.settings) ? data.settings : []).filter(r => r && deletionLog.isKey(r.key) && deletionLog.isActive(r));
+                const back = [...oldDeletions, ...snapDeletions].filter(r => restoredUids.has(r.value.table) && restoredUids.get(r.value.table).has(r.value.uid))
+                    .map(r => ({ table: r.value.table, uid: r.value.uid, after: r.updatedAt }));
+                if (back.length) summary.revoked = await deletionLog.revoke(back);
+                if (laterGone.length) summary.removedElsewhere = await deletionLog.flush(laterGone);
             });
         } finally {
             driveSync._restoring = false;
@@ -996,8 +1105,325 @@ const syncHooks = {
             table.hook('deleting', function(primKey, obj, trans) {
                 if (self.isBulk(trans)) return;
                 driveSync.markDirty();
+                deletionLog.capture(name, obj, trans);   // s620: the other device deletes it too
             });
         }
+    }
+};
+
+// ── s620 (i233): deletions reach the other device ──
+// A hard delete used to reach the other device only for the four tables with soft deletes: any
+// other row deleted here came back at the next sync, because the other device still had it and the
+// uid merge adds what it lacks. Now every hard delete made on this device (not a pull, an import or
+// a restore: those are marked bulk) is written to a synced list of deletions, keyed on the uids:
+// one settings row per deleted row, key 'deleted-uid-<table>:<uid>', value { table, uid, at }
+// (plus perm: true for Permanently Delete, and revokedAt when a restore brings the row back).
+// No names, no other fields. Settings already sync by key, newer wins, so the list needs no new
+// table and no Dexie change. The uid merge (identity.merge) skips every row on the list and
+// deletes this device's copy, with its children (CASCADE).
+// The deleting hook can't write to settings inside the delete's own transaction, so the uids wait
+// in localStorage (which survives a close) and are written when the transaction completes; one
+// left over (a close at that moment) is written at the next start if the row is really gone.
+const deletionLog = {
+    PREFIX: 'deleted-uid-',
+    PENDING_KEY: 'deletion-log-pending',
+    KEEP_DAYS: 180,   // a device that hasn't synced for this long could bring a row back
+    // Rows that go with their parent, on this device and on the one that receives the deletion
+    // (R5 fix 1: a skill's levels are not here. On the deleting device a skill with levels can't be
+    // deleted, so they could only ever be the receiving device's student levels: GUARDS keeps those.)
+    CASCADE: {
+        skills: [['activitySkills', 'skillId']],
+        standards: [['activityStandards', 'standardId']],
+        teams: [['teamMembers', 'teamId']],
+        checkpoints: [['checkpointCompletions', 'checkpointId']],
+        activities: [['checkpoints', 'activityId'], ['activitySkills', 'activityId'], ['activityStandards', 'activityId']]
+    },
+
+    // R5 fix 1: the delete guards the deleting device's screens apply (Skills → Delete, Settings →
+    // Classes → Delete), checked again on the device that receives the deletion. A guarded row is
+    // kept, counted (deletionsRefused) and its listing revoked, so the other device gets it back.
+    GUARDS: {
+        skills: async id => {
+            const k = deletionLog.idKeys(id);
+            return (await db.skillObservations.where('skillId').anyOf(k).count()) + (await db.skillLevels.where('skillId').anyOf(k).count()) > 0;
+        },
+        classes: async id => {
+            const k = deletionLog.idKeys(id);
+            return (await db.students.where('classId').anyOf(k).count()) + (await db.teams.where('classId').anyOf(k).count())
+                + (await db.activities.where('classId').anyOf(k).count()) > 0;
+        }
+    },
+
+    // An id as both a number and a string (ids are stored both ways, P20 finding 7)
+    idKeys: function(id) {
+        const keys = [id];
+        if (typeof id === 'number') keys.push(String(id));
+        else if (/^\d+$/.test(String(id))) keys.push(Number(id));
+        return keys;
+    },
+
+    // R5 fix 4: a list entry's stamp is never older than the entry it replaces, so a revoke or a
+    // re-delete wins even when this device's clock is behind the other device's
+    stamp: function(old) {
+        const now = Date.now();
+        const prev = old && old.updatedAt ? Date.parse(old.updatedAt) : NaN;
+        return new Date(isNaN(prev) ? now : Math.max(now, prev + 1)).toISOString();
+    },
+
+    key: function(table, uid) { return this.PREFIX + table + ':' + uid; },
+    isKey: function(key) { return typeof key === 'string' && key.startsWith(this.PREFIX); },
+    isActive: function(row) {
+        const v = row && row.value;
+        return !!(v && typeof v.table === 'string' && typeof v.uid === 'string' && !v.revokedAt);
+    },
+    tooOld: function(row) {
+        const at = row && row.value && row.value.at;
+        return !!at && (Date.now() - new Date(at).getTime()) > this.KEEP_DAYS * 86400000;
+    },
+    // Permanently Delete keeps a student only as this: no name, email, anonId or anything else
+    STUDENT_TOMBSTONE_FIELDS: ['id', 'uid', 'deletedAt', 'permanentlyDeleted', 'permanentlyDeletedAt', 'status', 'createdAt', 'updatedAt'],
+    studentTombstone: function(s) {
+        const out = {};
+        for (const f of this.STUDENT_TOMBSTONE_FIELDS) if (s && s[f] !== undefined) out[f] = s[f];
+        return out;
+    },
+
+    tracked: function(table) {
+        return typeof identity !== 'undefined' && identity.carriesUid(table) && !syncHooks.LOCAL_TABLES.includes(table);
+    },
+
+    _loadPending: function() {
+        try { const v = JSON.parse(localStorage.getItem(this.PENDING_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+    },
+    _savePending: function(list) {
+        try {
+            if (list.length) localStorage.setItem(this.PENDING_KEY, JSON.stringify(list));
+            else localStorage.removeItem(this.PENDING_KEY);
+        } catch (e) { /* storage full: the transaction's own list still writes them */ }
+    },
+    _dropPending: function(entries) {
+        const gone = new Set(entries.map(e => e.table + ':' + e.uid));
+        this._savePending(this._loadPending().filter(e => !gone.has(e.table + ':' + e.uid)));
+    },
+
+    // From the deleting hook (non-bulk deletes only)
+    capture: function(table, obj, trans) {
+        if (!obj || !obj.uid || !this.tracked(table)) return;
+        const entry = { table, uid: String(obj.uid) };
+        this._savePending([...this._loadPending(), entry]);
+        let top = trans;
+        while (top && top.parent) top = top.parent;
+        try {
+            if (top && !top.__deletions) {
+                const list = top.__deletions = [];
+                top.on('complete', () => { this.flush(list).catch(e => console.error('Deletion list: write failed', e)); });
+                top.on('abort', () => this._dropPending(list));
+            }
+            if (top) { top.__deletions.push(entry); return; }
+        } catch (e) { /* no transaction events: written by flushPending below */ }
+        setTimeout(() => this.flushPending().catch(() => {}), 1000);
+    },
+
+    // Writes deletions to the list, for rows that are really gone. An entry already on the list
+    // stays as it is (so a perm flag isn't lost). opts.perm marks Permanently Delete's rows.
+    flush: async function(entries, opts) {
+        if (!entries || !entries.length) return 0;
+        const perm = !!(opts && opts.perm);
+        const now = new Date().toISOString();
+        let written = 0;
+        const tables = [...new Set(entries.map(e => e.table))].filter(t => this.tracked(t));
+        await db.transaction('rw', [db.settings, ...tables.map(t => db.table(t))], async () => {
+            for (const e of entries) {
+                if (!this.tracked(e.table)) continue;
+                if (await db.table(e.table).where('uid').equals(e.uid).count()) continue;   // not gone (an undone save)
+                const key = this.key(e.table, e.uid);
+                const old = await db.settings.get(key);
+                if (old && this.isActive(old) && !(perm && !old.value.perm)) continue;
+                const value = { table: e.table, uid: e.uid, at: (old && this.isActive(old) && old.value.at) || now };
+                if (perm || (old && old.value && old.value.perm && this.isActive(old))) value.perm = true;
+                await db.settings.put({ key, value, updatedAt: this.stamp(old) });
+                written++;
+            }
+        });
+        this._dropPending(entries);
+        if (written && perm) autoBackup.scrubSoon();
+        return written;
+    },
+
+    // Leftovers from a close between a delete and its write (at start)
+    flushPending: async function() {
+        const list = this._loadPending();
+        if (list.length) await this.flush(list);
+    },
+
+    // A restore brought these rows back: the deletion no longer holds, on either device
+    revoke: async function(entries) {
+        const now = new Date().toISOString();
+        let n = 0;
+        await db.transaction('rw', db.settings, async () => {
+            for (const e of entries) {
+                const key = this.key(e.table, e.uid);
+                const old = await db.settings.get(key);
+                if (old && !this.isActive(old) && !(e.after && String(e.after) > String(old.updatedAt || ''))) continue;
+                // e.after: the stamp of the entry this revokes, when a restore or Replace All has
+                // already replaced the list (the other device still holds that entry)
+                const beat = (old && String(old.updatedAt || '') > String(e.after || '')) ? old : { updatedAt: e.after };
+                const stamp = this.stamp(beat);
+                await db.settings.put({ key, value: { table: e.table, uid: e.uid, at: (old && old.value && old.value.at) || now, revokedAt: stamp }, updatedAt: stamp });
+                n++;
+            }
+        });
+        return n;
+    },
+
+    // table → Set of uids, from settings rows (only the active ones)
+    activeSets: function(rows) {
+        const out = new Map();
+        for (const r of rows || []) {
+            if (!r || !this.isKey(r.key) || !this.isActive(r)) continue;
+            if (!out.has(r.value.table)) out.set(r.value.table, new Set());
+            out.get(r.value.table).add(r.value.uid);
+        }
+        return out;
+    },
+
+    // Inside a bulk transaction over every table: deletes this device's rows on the list, and their
+    // children (CASCADE), except rows a guard keeps (GUARDS). Returns { removed, children, refused }:
+    // children to add to the list, refused entries to revoke.
+    applyLocal: async function(sets) {
+        let removed = 0;
+        const children = [];
+        const refused = [];
+        const queue = [];
+        for (const [table, uids] of sets) {
+            if (!this.tracked(table)) continue;
+            for (const uid of uids) {
+                const rows = await db.table(table).where('uid').equals(uid).toArray();
+                for (const r of rows) queue.push([table, r]);
+            }
+        }
+        while (queue.length) {
+            const [table, row] = queue.shift();
+            if (!(await db.table(table).get(row.id))) continue;
+            if (this.GUARDS[table] && await this.GUARDS[table](row.id)) {
+                if (row.uid) refused.push({ table, uid: row.uid });
+                continue;
+            }
+            await db.table(table).delete(row.id);
+            removed++;
+            for (const [child, kids] of await this.childrenOf(table, [row.id])) {
+                for (const k of kids) {
+                    queue.push([child, k]);
+                    if (k.uid && !(sets.get(child) && sets.get(child).has(k.uid))) children.push({ table: child, uid: k.uid });
+                }
+            }
+        }
+        return { removed, children, refused };
+    },
+
+    // Deletes rows with their children (on this device, recorded by the hook). Used by Full Edit's
+    // checkpoint removal; runs inside the caller's transaction when it has one.
+    removeWithChildren: async function(table, ids) {
+        for (const id of ids) {
+            for (const [child, kids] of await this.childrenOf(table, [id])) await this.removeWithChildren(child, kids.map(k => k.id));
+            await db.table(table).delete(id);
+        }
+    },
+
+    // [[childTable, rows]] of the CASCADE children of these ids (every CASCADE field is indexed)
+    childrenOf: async function(table, ids) {
+        const out = [];
+        const keys = [];
+        for (const id of ids) { keys.push(id); if (typeof id === 'number') keys.push(String(id)); else if (/^\d+$/.test(String(id))) keys.push(Number(id)); }
+        for (const [child, field] of (this.CASCADE[table] || [])) {
+            const rows = await db.table(child).where(field).anyOf(keys).toArray();
+            if (rows.length) out.push([child, rows]);
+        }
+        return out;
+    },
+
+    // [[table, rows]]: every row that points at one of these ids of `target`, from the identity
+    // registry (plain and typed references), so a reference added later is covered without a change here
+    rowsPointingAt: async function(target, ids) {
+        const want = new Set([...ids].map(String));
+        const hit = v => v !== null && v !== undefined && want.has(String(v));
+        const out = [];
+        for (const [t, fields] of Object.entries(identity.REFS)) {
+            if (t === target) continue;
+            const fs = Object.keys(fields).filter(f => fields[f] === target);
+            if (!fs.length) continue;
+            const rows = (await db.table(t).toArray()).filter(r => fs.some(f => hit(r[f])));
+            if (rows.length) out.push([t, rows]);
+        }
+        for (const [t, spec] of Object.entries(identity.TYPED)) {
+            const types = Object.keys(spec.types).filter(k => spec.types[k] === target);
+            const rows = (await db.table(t).toArray()).filter(r => types.includes(r[spec.typeField]) && hit(r[spec.idField]));
+            if (rows.length) out.push([t, rows]);
+        }
+        return out;
+    },
+
+    // After a merge, inside its bulk transaction: rows here that still point at a permanently deleted
+    // student or team, or belong to a permanently deleted assignment, go too (this device made them
+    // before it had the deletion). Returns [{ table, uid }] for the list.
+    // R5 fix 2: rows pointing at a student come back as { perm } (written with perm: true, so the
+    // stored snapshots drop them too), with this device's activity-log lines about the student.
+    cascadeTombstones: async function() {
+        const out = [];
+        const perm = [];
+        let into = out;
+        const drop = async (t, rows) => {
+            for (const r of rows) {
+                await db.table(t).delete(r.id);
+                if (r.uid && this.tracked(t)) into.push({ table: t, uid: r.uid });
+            }
+        };
+        // Only tombstones made by this release's Permanently Delete (permanentlyDeletedAt): rows left by
+        // older ones are s630's clean-up, on her word
+        const permIds = async t => (await db.table(t).toArray()).filter(r => r.permanentlyDeleted && r.permanentlyDeletedAt).map(r => r.id);
+        for (const target of ['students', 'teams']) {
+            const ids = await permIds(target);
+            into = target === 'students' ? perm : out;
+            if (ids.length) for (const [t, rows] of await this.rowsPointingAt(target, ids)) await drop(t, rows);
+            if (ids.length && target === 'students') await this.dropStudentLog(ids);
+        }
+        into = out;
+        const acts = await permIds('activities');
+        if (acts.length) {
+            const cps = [];
+            for (const [t, rows] of await this.childrenOf('activities', acts)) { if (t === 'checkpoints') cps.push(...rows.map(r => r.id)); await drop(t, rows); }
+            if (cps.length) for (const [t, rows] of await this.childrenOf('checkpoints', cps)) await drop(t, rows);
+        }
+        return { out, perm };
+    },
+
+    // The activity log's lines about these students ("Added student <name>"…). The log is this
+    // device's only (never synced), so each device clears its own.
+    STUDENT_LOG_TYPES: ['student', 'students'],
+    isStudentLog: function(row, ids) {
+        return !!row && this.STUDENT_LOG_TYPES.includes(row.entityType) && ids.has(String(row.entityId));
+    },
+    dropStudentLog: async function(ids) {
+        const want = new Set([...ids].map(String));
+        const rows = (await db.activityLog.toArray()).filter(r => this.isStudentLog(r, want));
+        if (rows.length) await db.activityLog.bulkDelete(rows.map(r => r.id));
+        return rows.length;
+    },
+
+    // Entries older than KEEP_DAYS leave the list (at start)
+    prune: async function() {
+        const old = (await db.settings.toArray()).filter(r => this.isKey(r.key) && this.tooOld(r)).map(r => r.key);
+        if (!old.length) return 0;
+        await db.transaction('rw', db.settings, async () => {
+            syncHooks.markBulk();   // the other device prunes by the same rule
+            await db.settings.bulkDelete(old);
+        });
+        return old.length;
+    },
+
+    start: async function() {
+        try { await this.flushPending(); await this.prune(); } catch (e) { console.error('Deletion list: start failed', e); }
+        if (localStorage.getItem(autoBackup.SCRUB_KEY)) autoBackup.scrubSoon();
     }
 };
 syncHooks.install();

@@ -296,9 +296,11 @@ pages.skills = {
         }
         if (!confirm('Delete this skill? It has no ratings, levels or activity links.')) return;
         try {
-            await saveTogether(['skills', 'skillLevels'], async () => {   // 3-16: together, or not at all
-                await db.skills.delete(this.editingSkillId);
-                await db.skillLevels.where('skillId').equals(this.editingSkillId).delete();
+            // 3-16: together, or not at all. s620 (i233): with every row that goes with a skill
+            // (deletionLog.CASCADE), each on the synced deletion list; the other device removes the
+            // links it made to this skill when the deletion arrives.
+            await saveTogether(['skills', 'skillLevels', 'activitySkills'], async () => {
+                await deletionLog.removeWithChildren('skills', [this.editingSkillId]);
             });
             ui.showToast('Skill deleted', 'success');
             this.hideSkillModal();
@@ -799,9 +801,8 @@ pages.skills = {
         if (!this.editingStandardId) return;
         if (!confirm('Delete this standard? Links to assignments will also be removed.')) return;
         try {
-            await saveTogether(['standards', 'activityStandards'], async () => {   // 3-16: together, or not at all
-                await db.standards.delete(this.editingStandardId);
-                await db.activityStandards.where('standardId').equals(this.editingStandardId).delete();
+            await saveTogether(['standards', 'activityStandards'], async () => {   // 3-16: together, or not at all (s620: and on the deletion list)
+                await deletionLog.removeWithChildren('standards', [this.editingStandardId]);
             });
             ui.showToast('Standard deleted', 'success');
             this.hideStandardModal();

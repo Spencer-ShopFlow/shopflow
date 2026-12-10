@@ -1397,7 +1397,7 @@ const modals = {
             // 3-16: the assignment, its checkpoints and its standard and skill links are saved together,
             // or not at all (the Classroom create above stays outside: it waits on the webhook)
             try {
-            await saveTogether(['activities', 'checkpoints', 'activityStandards', 'activitySkills', 'skills'], async () => {
+            await saveTogether(['activities', 'checkpoints', 'checkpointCompletions', 'activityStandards', 'activitySkills', 'skills'], async () => {
             if (editing) {
                 // Update existing activity (EP24: only the record this modal was opened for)
                 await db.activities.update(formFor.id, activityData);
@@ -1435,9 +1435,12 @@ const modals = {
                 }
                 
                 // Delete extra checkpoints if count decreased
+                // (s620: on the synced deletion list. R5 fix 3: this older form asks nothing, so a
+                // checkpoint with completion records is kept; s610 removes this unreachable path)
                 if (existingCheckpoints.length > checkpoints.length) {
-                    for (let i = checkpoints.length; i < existingCheckpoints.length; i++) {
-                        await db.checkpoints.delete(existingCheckpoints[i].id);
+                    for (const cp of existingCheckpoints.slice(checkpoints.length)) {
+                        if (await db.checkpointCompletions.where('checkpointId').anyOf(deletionLog.idKeys(cp.id)).count()) continue;
+                        await deletionLog.removeWithChildren('checkpoints', [cp.id]);
                     }
                 }
                 

@@ -3708,14 +3708,17 @@ pages.settings = {
 
                     // Remove checkpoints the new guide no longer defines, and their completions (one with
                     // completions was refused before the import; the confirm above asked first).
+                    // s710 fix (R4): completions are never deleted here. One that arrived after the check above
+                    // (a Drive pull during the question) fails the import, and the transaction writes nothing.
                     for (const x of cpMatch.removed) {
-                        const staleId = existingCps[x].id;
+                        const stale = existingCps[x];
                         const staleCompletions = await db.checkpointCompletions
-                            .where('checkpointId').equals(staleId).toArray();
-                        for (const c of staleCompletions) {
-                            await db.checkpointCompletions.delete(c.id);
+                            .where('checkpointId').equals(stale.id).toArray();
+                        if (staleCompletions.length > 0) {
+                            const n = staleCompletions.length;
+                            throw new Error(`checkpoint ${stale.number || x + 1} ("${stale.title || 'untitled'}") got ${n} completion record${n === 1 ? '' : 's'} while the import was running, so nothing was imported. Import again to see what would change.`);
                         }
-                        await db.checkpoints.delete(staleId);
+                        await db.checkpoints.delete(stale.id);
                     }
                 }
 

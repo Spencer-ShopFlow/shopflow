@@ -121,6 +121,7 @@ pages.activities = {
                 <div>
                     <h3 class="card__title">${escapeHtml(activity.name)}</h3>
                     ${escapeHtml(activity.description) ? `<p style="color: var(--color-text-secondary); font-size: var(--font-size-body-small); margin-top: var(--space-xs);">${escapeHtml(activity.description)}</p>` : ''}
+                    ${guideImportTag(activity) ? `<p class="guide-version-tag" id="guide-version-tag-${activity.id}" title="${escapeHtml(guideImportTag(activity).title)}" style="color: var(--color-text-tertiary); font-size: var(--font-size-caption); margin-top: var(--space-xs);">${guideImportTagHtml(activity)}</p>` : ''}
                 </div>
                 <span class="badge" id="class-badge-${activity.id}" style="background-color: var(--color-primary); color: white;">Loading...</span>
             </div>
@@ -517,6 +518,7 @@ pages.activityEdit = {
         this._formFor = null; // EP24: saving is blocked until this render finishes
         this._data = {};
         this._materials = [];
+        showGuideImportTag(document.getElementById('fe-guide-version-tag'), null);   // i388: hidden until edit mode fills it
 
         // Helper: safely set a property on an element by ID (no-op if missing).
         function safeSet(id, prop, val) {
@@ -747,6 +749,9 @@ pages.activityEdit = {
             // WebXam Coverage
             this._webxamCoverage = activity.webxamCoverage || [];
             this.renderWebxamCoverage();
+
+            // i388: the imported guide's version and date, and whether students have it (teacher-only)
+            showGuideImportTag(document.getElementById('fe-guide-version-tag'), activity);
 
             // Hub sync status
             const syncStatusEl = document.getElementById('hub-sync-status');
@@ -2170,6 +2175,8 @@ pages.activityEdit = {
                     }
                 });
                 if (statusEl) statusEl.textContent = 'Last synced: ' + new Date(now).toLocaleString();
+                // i388: "not synced yet" goes (only if this form still shows the synced assignment)
+                if (this._formFor && this._formFor.id === activityId) showGuideImportTag(document.getElementById('fe-guide-version-tag'), await db.activities.get(activityId));
                 ui.showToast('📤 Synced to Student Hub', 'success');
                 pages.activityEdit.updateWidgetUrls();
                 logAction('hub-sync', 'activity', activityId, 'Synced to Student Hub');

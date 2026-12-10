@@ -9064,6 +9064,105 @@ const tests = [
             await context.close();
         }
     },
+    {
+        name: 'i411 (Dec 9 condition): the contract report never prints a checkpoint\'s teacher-only level lines (skillLevels, skillLevelDescriptors) or the contract\'s skillsAssessed levels; its Skills lines equal i410\'s Now/Next lines; the overall line is a level name only (no average, points or percent)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i411Seed(page);
+            const [ada, liam] = ids.studentIds;
+            const LV = ['Beginning', 'Developing', 'Proficient', 'Advanced'];
+            await page.evaluate(async ({ aid, s, LV }) => {
+                const now = new Date().toISOString();
+                const sk = [];
+                for (const n of ['Precision Measurement', 'Shop & Electrical Safety']) sk.push(await db.skills.add({ name: n, category: 'Design', createdAt: now }));
+                const lines = tag => Object.fromEntries(LV.map(l => [l, `SENTINEL-${tag}-${l.toUpperCase()}-411`]));
+                // The contract's own skillsAssessed level lines (teacher-only)
+                await db.activities.update(aid, { skillsAssessed: sk.map((id, i) => ({ skillId: id, skillName: i ? 'Shop & Electrical Safety' : 'Precision Measurement', levels: lines('ASSESSED'), levelDescriptors: lines('ASSESSEDDESC') })) });
+                // A checkpoint with i422's teacher-only level lines per skill
+                const cp = await db.checkpoints.add({ activityId: aid, number: 1, title: 'Fake CP 1', createdAt: now,
+                    skillLevels: sk.map((id, i) => ({ skillId: id, skillName: i ? 'Shop & Electrical Safety' : 'Precision Measurement', levels: lines('CPLEVEL') })),
+                    skillLevelDescriptors: sk.map((id, i) => ({ skillName: i ? 'Shop & Electrical Safety' : 'Precision Measurement', levelDescriptors: lines('CPDESC') })) });
+                // Ratings as the two paths store them: a checkpoint rating (checkpointId set) and a Grading-tab rating (no checkpoint)
+                const rate = (studentId, skillId, rating, day, checkpointId) => db.skillObservations.add({ studentId, skillId, activityId: aid, checkpointId, rating,
+                    evidenceType: checkpointId ? 'checkpoint_conversation' : 'teacher_observation', createdAt: new Date(Date.UTC(2026, 11, day, 16)).toISOString(), updatedAt: now });
+                await rate(s[0], sk[0], 'Proficient', 2, cp);
+                await rate(s[0], sk[1], 'Advanced', 3, null);
+                await rate(s[1], sk[0], 'Developing', 2, cp);
+                await rate(s[1], sk[1], 'Beginning', 3, null);
+                // The seed really holds every sentinel
+                const all = JSON.stringify({ a: await db.activities.get(aid), c: await db.checkpoints.get(cp) });
+                for (const t of ['ASSESSED', 'ASSESSEDDESC', 'CPLEVEL', 'CPDESC']) for (const l of LV) if (!all.includes(`SENTINEL-${t}-${l.toUpperCase()}-411`)) throw new Error('seed is missing ' + t + ' ' + l);
+            }, { aid: ids.activityId, s: ids.studentIds, LV });
+            await i411OpenGrading(page, ids.activityId);
+            await page.evaluate(() => { window.print = () => {}; });
+            // Reads the printed sheet: any sentinel, each page's Now/Next lines next to i410's own, and the overall line
+            const read = () => page.evaluate(() => {
+                const sheet = document.getElementById('contract-report-sheet');
+                const pages = [...sheet.querySelectorAll('.contract-report__page')].map(p => ({
+                    id: p.dataset.studentId,
+                    overall: p.querySelector('.contract-report__overall').textContent.replace(/\s+/g, ' ').trim(),
+                    level: p.querySelector('.contract-report__overall strong').textContent.trim(),
+                    skills: [...p.querySelectorAll('tbody.progress-report__block')].map(b => {
+                        const name = b.querySelector('.contract-report__skill td').textContent.trim();
+                        const rating = b.querySelector('.progress-report__level').textContent.trim();
+                        const a = progressReport.anchorsFor(name, rating);
+                        const want = a.now ? [`Now (${rating}): ${a.now}`].concat(a.next && a.nextText ? [`Next (${a.next}): ${a.nextText}`] : []) : [];
+                        const got = [...b.querySelectorAll('.progress-report__now, .progress-report__next-level')].map(x => x.textContent.trim());
+                        return { name, rating, want, got };
+                    })
+                }));
+                return { sentinels: (sheet.innerHTML.match(/SENTINEL-[A-Z]+-[A-Z]+-411/g) || []), pages };
+            });
+            const check = r => {
+                assert(r.pages.length >= 2, 'pages: ' + r.pages.length);
+                for (const p of r.pages.filter(x => x.skills.length)) for (const s of p.skills) {
+                    assert(s.want.length > 0, 'no i410 anchor for ' + s.name + ' ' + s.rating);
+                    assert(JSON.stringify(s.got) === JSON.stringify(s.want), 'Skills lines are not i410\'s Now/Next lines: ' + JSON.stringify(s));
+                }
+            };
+            // One student, then the whole class
+            await page.click(`#activity-deliverables th[data-student-id="${ada}"] .deliv-print-one`);
+            await page.waitForSelector('#contract-report-sheet .contract-report__page');
+            const one = await read();
+            assert(one.sentinels.length === 0, 'one student: teacher-only level lines printed: ' + one.sentinels.join(', '));
+            assert(one.pages.length === 1 && one.pages[0].skills.length === 2, 'one student page: ' + JSON.stringify(one.pages));
+            await page.click('#contract-report-close');
+            await page.click('#contract-report-print-all');
+            await page.waitForSelector('#contract-report-sheet .contract-report__page');
+            const cls = await read();
+            assert(cls.sentinels.length === 0, 'whole class: teacher-only level lines printed: ' + cls.sentinels.join(', '));
+            check(cls);
+            // Fix 3: the overall line is the level name only
+            for (const p of cls.pages) {
+                assert(/^(Beginning|Developing|Proficient|Advanced|Not rated yet)$/.test(p.level), 'overall shows more than a level: ' + JSON.stringify(p.overall));
+                assert(p.overall.startsWith('Overall contract rating') && p.overall.slice('Overall contract rating'.length).trim() === p.level, 'overall line: ' + JSON.stringify(p.overall));
+                assert(!/\d|%|point|average/i.test(p.overall), 'overall line has a number, points or an average: ' + JSON.stringify(p.overall));
+            }
+            const lv = Object.fromEntries(cls.pages.map(p => [p.id, p.level]));
+            assert(lv[String(ada)] === 'Advanced' && lv[String(liam)] === 'Developing', 'levels (P+A = 92.5 → Advanced; D+B = 60 → Developing): ' + JSON.stringify(lv));
+            await page.click('#contract-report-close');
+            // The check would catch a report pointed at either field: with the anchors read from the checkpoint's
+            // skillLevels, then from the contract's skillsAssessed, the same print shows their sentinels
+            for (const [field, tag] of [['checkpoint', 'CPLEVEL'], ['skillsAssessed', 'ASSESSED']]) {
+                await page.evaluate(async ({ aid, field }) => {
+                    const src = field === 'checkpoint' ? (await db.checkpoints.where('activityId').equals(aid).toArray()).find(c => c.title === 'Fake CP 1').skillLevels : (await db.activities.get(aid)).skillsAssessed;
+                    window.__keepAnchors = progressReport.anchorsFor;
+                    progressReport.anchorsFor = (name, level) => { const e = src.find(x => x.skillName === name); return { now: e ? e.levels[level] : '', next: null, nextText: '' }; };
+                }, { aid: ids.activityId, field });
+                await page.evaluate(() => contractReport.openForClass());
+                await page.waitForSelector('#contract-report-sheet .contract-report__page', { state: 'attached' });
+                const bad = await read();
+                assert(bad.sentinels.some(x => x.includes(tag)), `pointed at ${field}, the check found no sentinel: ` + JSON.stringify(bad.sentinels));
+                await page.click('#contract-report-close');
+                await page.evaluate(() => { progressReport.anchorsFor = window.__keepAnchors; });
+            }
+            // contractReport.js itself names neither field
+            const src = await page.evaluate(async () => (await fetch('js/features/contractReport.js')).text());
+            assert(!/skillLevels|skillLevelDescriptors|skillsAssessed|levelDescriptors/.test(src), 'contractReport.js reads a teacher-only level field');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
 ];
 
 run(tests);

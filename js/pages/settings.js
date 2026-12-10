@@ -2147,6 +2147,8 @@ pages.settings = {
             const dayData = { name, type, start, end: end || null, schoolYear: activeYear };
             const formFor = this._niFormFor;   // s370
             if (!formFor) { this._niBlocked('This form did not finish loading.'); return; }
+            // q06 (i447): this year's days before this save, for the snow-day shift's count
+            const daysBefore = days.filter(d => !d.schoolYear || d.schoolYear === activeYear).map(d => ({ ...d }));
             
             if (formFor.mode === 'edit') {
                 // Update existing: the day this form opened, wherever it is now
@@ -2167,6 +2169,7 @@ pages.settings = {
             driveSync.markDirty();
             this.hideNonInstructionalDayModal();
             this.renderNonInstructionalDays();
+            if (formFor.mode === 'create') await this._maybeOfferRipple(dayData, daysBefore);   // q06 (i447)
             
         } catch (error) {
             console.error('Error saving day:', error);
@@ -2200,6 +2203,284 @@ pages.settings = {
             console.error('Error deleting day:', error);
             ui.showToast('Failed to delete day', 'error');
         }
+    },
+
+    // ---- q06 (i447, B36): snow-day ripple ----
+    // A new no-school day (holiday, break or no-school; today or later) offers to shift the dates on or after it.
+    // The preview writes nothing; Approve takes a safety snapshot, then writes every ticked date in one transaction;
+    // then one optional tap sends the new due dates to Classroom (due date only). Day arithmetic is s730's helpers.
+    _ripple: null,
+
+    // How many school days the new day takes away (on the calendar before it was added)
+    rippleSchoolDaysRemoved: function(oldNi, newDay) {
+        if (!newDay || !NO_SCHOOL_DAY_TYPES.includes(newDay.type) || !newDay.start) return 0;
+        const last = newDay.end && newDay.end > newDay.start ? newDay.end : newDay.start;
+        let n = 0;
+        for (let d = newDay.start, guard = 0; d && d <= last && guard < 400; d = addDaysToDateString(d, 1), guard++) {
+            if (isSchoolDate(d, oldNi)) n++;
+        }
+        return n;
+    },
+
+    // Where a date goes: a date on or after the new day keeps its place among the school days counted from the
+    // new day (on the old calendar), and takes that place on the new calendar. So a date after the range moves
+    // forward by the school days removed, a date inside it takes the next school days in order, and every moved
+    // date lands on a school day. A date before the new day, or one that isn't a plain date, never moves.
+    rippleShiftDate: function(dateStr, oldNi, newDay) {
+        if (!newDay || !newDay.start || !/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || '')) || dateStr < newDay.start) return dateStr;
+        if (!this.rippleSchoolDaysRemoved(oldNi, newDay)) return dateStr;
+        const newNi = [...(oldNi || []), newDay];
+        let place = 0;
+        for (let d = newDay.start, guard = 0; d && d <= dateStr && guard < 800; d = addDaysToDateString(d, 1), guard++) {
+            if (isSchoolDate(d, oldNi)) place++;
+        }
+        if (!place) return dateStr;
+        for (let d = newDay.start, seen = 0, guard = 0; d && guard < 800; d = addDaysToDateString(d, 1), guard++) {
+            if (isSchoolDate(d, newNi) && ++seen === place) return d;
+        }
+        return dateStr;
+    },
+
+    // The preview's plan (reads only): every active assignment with a date that would move
+    planRipple: async function(newDay, oldNi) {
+        const removed = this.rippleSchoolDaysRemoved(oldNi, newDay);
+        const plan = { newDay: { ...newDay }, removed, rows: [] };
+        if (!removed) return plan;
+        const last = newDay.end && newDay.end > newDay.start ? newDay.end : newDay.start;
+        const move = d => {
+            const to = d ? this.rippleShiftDate(d, oldNi, newDay) : d;
+            return d && to && to !== d ? { from: d, to } : null;
+        };
+        const activities = excludeDeleted(await db.activities.toArray()).filter(a => a.status === 'active');
+        const actIds = new Set(activities.map(a => a.id));
+        const checkpoints = excludeDeleted(await db.checkpoints.toArray()).filter(c => actIds.has(c.activityId));
+        const cpIds = new Set(checkpoints.map(c => c.id));
+        const completions = excludeDeleted(await db.checkpointCompletions.toArray()).filter(c => c.completed && cpIds.has(c.checkpointId));
+        const liveTeams = new Set(excludeDeleted(await db.teams.toArray()).map(t => t.id));
+        const teamOf = {};
+        excludeDeleted(await db.teamMembers.toArray()).forEach(m => { if (liveTeams.has(m.teamId)) teamOf[m.studentId] = m.teamId; });
+        for (const a of activities) {
+            const endDate = move(a.endDate);
+            const startDate = a.startDate && a.startDate >= newDay.start && a.startDate <= last ? move(a.startDate) : null;
+            const cps = checkpoints.filter(c => c.activityId === a.id)
+                .sort((x, y) => (Number(x.number) || 0) - (Number(y.number) || 0))
+                .map(c => {
+                    const m = move(c.suggestedDate);
+                    if (!m) return null;
+                    // i369: a checkpoint some teams have finished keeps its date unless she ticks it
+                    const teams = new Set(completions.filter(x => x.checkpointId === c.id)
+                        .map(x => (teamOf[x.studentId] !== undefined ? 't' + teamOf[x.studentId] : 's' + x.studentId)));
+                    return { id: c.id, number: c.number, title: c.title || '', from: m.from, to: m.to, completedBy: teams.size, tick: teams.size === 0 };
+                })
+                .filter(Boolean);
+            if (!endDate && !startDate && !cps.length) continue;
+            const links = Object.entries(a.classroomLinks || {}).filter(([course, cw]) => course && cw && cw !== 'PENDING_CREATE');
+            plan.rows.push({ activityId: a.id, name: a.name || '', due: a.endDate || '', endDate, startDate, checkpoints: cps, links, tick: true });
+        }
+        plan.rows.sort((x, y) => String(x.due).localeCompare(String(y.due)) || x.name.localeCompare(y.name) || x.activityId - y.activityId);
+        return plan;
+    },
+
+    _rippleDay: function(d) {
+        const p = parseDateString(d);
+        return p ? p.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : String(d || '');
+    },
+
+    _rippleShow: function(body, footer) {
+        document.getElementById('ripple-body').innerHTML = body;
+        document.getElementById('ripple-footer').innerHTML = footer;
+        const modal = document.getElementById('modal-snow-day-ripple');
+        if (modal.classList.contains('hidden')) ui.showModal('modal-snow-day-ripple');
+    },
+
+    // After a new day is saved: offer the shift only when the day takes away a school day, today or later
+    _maybeOfferRipple: async function(newDay, oldNi) {
+        try {
+            if (!newDay || !NO_SCHOOL_DAY_TYPES.includes(newDay.type)) return;
+            if (!newDay.start || newDay.start < getTodayString()) return;
+            if (!this.rippleSchoolDaysRemoved(oldNi, newDay)) return;
+            await this.offerRipple(newDay, oldNi);
+        } catch (err) {
+            console.error('Snow-day shift offer failed:', err);
+        }
+    },
+
+    offerRipple: async function(newDay, oldNi) {
+        const removed = this.rippleSchoolDaysRemoved(oldNi, newDay);
+        this._ripple = { newDay: { ...newDay }, oldNi: (oldNi || []).map(d => ({ ...d })), plan: null };
+        const days = removed === 1 ? '1 school day' : `${removed} school days`;
+        const range = newDay.end && newDay.end > newDay.start
+            ? `${this._rippleDay(newDay.start)} – ${this._rippleDay(newDay.end)}` : this._rippleDay(newDay.start);
+        this._rippleShow(
+            `<p style="font-weight: 600; margin: 0 0 var(--space-sm);">Shift the dates for this day?</p>
+             <p style="margin: 0 0 var(--space-sm);">${escapeHtml(newDay.name || 'This day')} (${escapeHtml(range)}) takes away <strong>${days}</strong>.
+             ShopFlow can move the due dates, checkpoint targets and start dates on or after it forward by ${days}, so each lands on a school day.</p>
+             <p class="form-helper" style="margin: 0;">You see every change first. Nothing changes until you press Approve. Skip leaves every date as it is.</p>`,
+            `<button class="btn btn--secondary" style="min-height: 44px;" onclick="pages.settings.cancelRipple()">Skip</button>
+             <button class="btn btn--primary" style="min-height: 44px;" id="ripple-preview-btn" onclick="pages.settings.previewRipple()">Show the shifts</button>`
+        );
+    },
+
+    previewRipple: async function() {
+        const r = this._ripple;
+        if (!r) return;
+        try {
+            r.plan = await this.planRipple(r.newDay, r.oldNi);
+        } catch (err) {
+            console.error('Snow-day shift preview failed:', err);
+            ui.showToast('Could not build the preview: ' + err.message + '. Nothing was changed.', 'error');
+            return;
+        }
+        const plan = r.plan;
+        const plural = (n, word) => `<strong>${n}</strong> ${word}${n === 1 ? '' : 's'}`;
+        const due = plan.rows.filter(x => x.endDate).length;
+        const cps = plan.rows.reduce((n, x) => n + x.checkpoints.length, 0);
+        const starts = plan.rows.filter(x => x.startDate).length;
+        const line = (label, m) => `<li>${escapeHtml(label)}: ${escapeHtml(this._rippleDay(m.from))} → <strong>${escapeHtml(this._rippleDay(m.to))}</strong></li>`;
+        const rows = plan.rows.map(x => `
+            <div style="border-bottom: 1px solid var(--color-border); padding: var(--space-xs) 0;">
+                <label style="display: flex; gap: var(--space-xs); align-items: center; min-height: 44px; font-weight: 600;">
+                    <input type="checkbox" data-ripple-activity="${x.activityId}" checked style="width: 20px; height: 20px;"> ${escapeHtml(x.name)}
+                </label>
+                <ul style="margin: 0; padding-left: 2.2em;">
+                    ${x.startDate ? line('Start', x.startDate) : ''}
+                    ${x.endDate ? line('Due', x.endDate) : ''}
+                    ${x.checkpoints.map(c => `<li><label style="display: flex; gap: var(--space-xs); align-items: center; min-height: 44px;">
+                        <input type="checkbox" data-ripple-checkpoint="${c.id}" ${c.tick ? 'checked' : ''} style="width: 20px; height: 20px;">
+                        <span>Checkpoint ${escapeHtml(String(c.number ?? ''))}${c.title ? ': ' + escapeHtml(c.title) : ''}: ${escapeHtml(this._rippleDay(c.from))} → <strong>${escapeHtml(this._rippleDay(c.to))}</strong>${c.completedBy
+                            ? ` <span style="color: var(--color-text-secondary);">(not ticked: completed by ${c.completedBy} team${c.completedBy === 1 ? '' : 's'}: moving it would change their By date result)</span>` : ''}</span>
+                    </label></li>`).join('')}
+                </ul>
+            </div>`).join('');
+        this._rippleShow(
+            `<p id="ripple-counts" style="margin: 0 0 var(--space-xs);">${plural(plan.rows.length, 'assignment')} · ${plural(due, 'due date')} · ${plural(cps, 'checkpoint target')} · ${plural(starts, 'start date')} · forward ${plural(plan.removed, 'school day')}</p>
+             <p class="form-helper" style="margin: 0 0 var(--space-sm);">Dates before ${escapeHtml(this._rippleDay(plan.newDay.start))} don't move. Untick anything that should keep its date. Nothing has been changed yet.</p>
+             ${plan.rows.length ? `<div style="max-height: 50vh; overflow: auto;">${rows}</div>` : '<p>No active assignment has a date on or after this day, so there is nothing to shift.</p>'}`,
+            `<button class="btn btn--secondary" style="min-height: 44px;" onclick="pages.settings.cancelRipple()">Cancel</button>
+             <button class="btn btn--primary" style="min-height: 44px;" id="ripple-approve-btn" onclick="pages.settings.applyRipple()" ${plan.rows.length ? '' : 'disabled'}>Approve</button>`
+        );
+    },
+
+    applyRipple: async function() {
+        const r = this._ripple;
+        if (!r || !r.plan || r.busy || r.applied) return;
+        const body = document.getElementById('ripple-body');
+        const ticked = sel => { const el = body.querySelector(sel); return !!(el && el.checked); };
+        const chosen = r.plan.rows
+            .filter(x => ticked(`[data-ripple-activity="${x.activityId}"]`))
+            .map(x => ({ ...x, checkpoints: x.checkpoints.filter(c => ticked(`[data-ripple-checkpoint="${c.id}"]`)) }))
+            .filter(x => x.endDate || x.startDate || x.checkpoints.length);
+        if (!chosen.length) { ui.showToast('Nothing is ticked, so nothing was changed.', 'info'); return; }
+        r.busy = true;
+        const approve = document.getElementById('ripple-approve-btn');
+        if (approve) approve.disabled = true;
+        try {
+            const snapshotId = await autoBackup.saveSafety('Before snow-day shift');
+            if (!snapshotId) {
+                ui.showToast('Could not save a safety snapshot first, so nothing was changed.', 'error');
+                return;
+            }
+            const now = new Date().toISOString();
+            const stale = 'an assignment\'s dates changed after the preview (a sync may have updated them). Close this and add the day\'s shift again from a fresh preview';
+            try {
+                await db.transaction('rw', db.activities, db.checkpoints, async () => {
+                    for (const x of chosen) {
+                        const a = await db.activities.get(x.activityId);
+                        const changes = {};
+                        if (x.endDate) { if (!a || a.endDate !== x.endDate.from) throw new Error(stale); changes.endDate = x.endDate.to; }
+                        if (x.startDate) { if (!a || a.startDate !== x.startDate.from) throw new Error(stale); changes.startDate = x.startDate.to; }
+                        if (Object.keys(changes).length) await db.activities.update(x.activityId, { ...changes, updatedAt: now });
+                    }
+                    for (const x of chosen) {
+                        for (const c of x.checkpoints) {
+                            const cp = await db.checkpoints.get(c.id);
+                            if (!cp || cp.suggestedDate !== c.from) throw new Error(stale);
+                            await db.checkpoints.update(c.id, { suggestedDate: c.to, updatedAt: now });
+                        }
+                    }
+                });
+            } catch (err) {
+                console.error('Snow-day shift failed:', err);
+                ui.showToast('The shift failed, so nothing was changed: ' + err.message + '.', 'error', 10000);
+                if (approve) approve.disabled = false;
+                return;
+            }
+            r.applied = chosen;
+            const n = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+            const due = chosen.filter(x => x.endDate).length;
+            const cps = chosen.reduce((t, x) => t + x.checkpoints.length, 0);
+            const starts = chosen.filter(x => x.startDate).length;
+            const summary = `${n(chosen.length, 'assignment')}: ${n(due, 'due date')}, ${n(cps, 'checkpoint target')}, ${n(starts, 'start date')} moved forward ${n(r.plan.removed, 'school day')}`;
+            driveSync.markDirty();
+            await logAction('update', 'activities', null, 'Snow-day shift: ' + summary);
+            r.classroom = chosen.filter(x => x.endDate && x.links.length);
+            const done = `<p style="margin: 0 0 var(--space-sm);">Done: ${escapeHtml(summary)}. A "Before snow-day shift" snapshot is under Auto-Backups.</p>`;
+            if (!r.classroom.length) {
+                ui.showToast('Dates shifted: ' + summary + '.', 'success', 8000);
+                this.cancelRipple();
+                return;
+            }
+            const count = r.classroom.length;
+            this._rippleShow(
+                `${done}
+                 <p style="font-weight: 600; margin: 0 0 var(--space-xs);">Classroom has ${count} assignment${count === 1 ? '' : 's'} with these due dates. Update them in Classroom?</p>
+                 <p class="form-helper" style="margin: 0;">Only the due date is sent. Titles, points and descriptions in Classroom stay as they are. Nothing goes to Classroom until you tap Update in Classroom.</p>`,
+                `<button class="btn btn--secondary" style="min-height: 44px;" onclick="pages.settings.cancelRipple()">Not now</button>
+                 <button class="btn btn--primary" style="min-height: 44px;" id="ripple-classroom-btn" onclick="pages.settings.sendRippleToClassroom()">Update in Classroom</button>`
+            );
+        } finally {
+            r.busy = false;
+        }
+    },
+
+    sendRippleToClassroom: async function() {
+        const r = this._ripple;
+        if (!r || !r.classroom || r.sending || r.sent) return;
+        const webhook = localStorage.getItem('webhook_wildcat');
+        const token = localStorage.getItem('webhook_token') || '';
+        if (!webhook) { ui.showToast('No webhook is set up on this device, so nothing was sent to Classroom. ShopFlow\'s dates are shifted.', 'error', 8000); return; }
+        r.sending = true;
+        const btn = document.getElementById('ripple-classroom-btn');
+        if (btn) { btn.disabled = true; btn.textContent = 'Updating…'; }
+        let ok = 0;
+        const failed = [];
+        try {
+            for (const x of r.classroom) {
+                for (const [courseId, courseWorkId] of x.links) {
+                    if (!(x.endDate.to > getTodayString())) { failed.push({ name: x.name, why: 'the new due date is not after today' }); continue; }
+                    try {
+                        // Due date only: without title, maxPoints or materials the webhook patches dueDate and dueTime alone
+                        const resp = await webhookFetch(webhook, {
+                            method: 'POST',
+                            body: JSON.stringify({ token, action: 'update_classroom_coursework', courseId, courseWorkId, dueDate: x.endDate.to })
+                        });
+                        const result = await resp.json();
+                        if (result.status === 'success') ok++;
+                        else failed.push({ name: x.name, why: result.message || 'Unknown error' });
+                    } catch (err) {
+                        failed.push({ name: x.name, why: err.message });
+                    }
+                }
+            }
+        } finally {
+            r.sending = false;
+            r.sent = true;
+        }
+        const list = failed.length
+            ? `<p style="font-weight: 600; margin: var(--space-sm) 0 var(--space-xs);">These didn't update in Classroom (ShopFlow's dates stay shifted; change them in Classroom, or press ↑ Update in Full Edit):</p>
+               <ul id="ripple-classroom-failed" style="margin: 0; padding-left: 1.2em;">${failed.map(f => `<li>${escapeHtml(f.name)}: ${escapeHtml(f.why)}</li>`).join('')}</ul>` : '';
+        this._rippleShow(
+            `<p style="margin: 0;">Updated in Classroom: <strong>${ok}</strong>${failed.length ? ` · didn't update: <strong>${failed.length}</strong>` : ''}.</p>${list}`,
+            `<button class="btn btn--primary" style="min-height: 44px;" onclick="pages.settings.cancelRipple()">Close</button>`
+        );
+        ui.showToast(failed.length ? `Classroom: ${ok} updated, ${failed.length} didn't update.` : `Classroom: ${ok} due date${ok === 1 ? '' : 's'} updated.`, failed.length ? 'warning' : 'success', 8000);
+    },
+
+    // Skip, Cancel, Not now and Close: closes the window and writes nothing
+    cancelRipple: function() {
+        this._ripple = null;
+        const modal = document.getElementById('modal-snow-day-ripple');
+        if (modal && !modal.classList.contains('hidden')) ui.hideModal('modal-snow-day-ripple');
     },
 
     saveSchoolCalendar: async function() {

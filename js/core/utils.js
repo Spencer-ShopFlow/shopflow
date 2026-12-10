@@ -285,6 +285,23 @@ function excludeDeleted(records) {
     return records.filter(r => !r.deletedAt);
 }
 
+// i429 (H3): true when dateStr is a no-school day: inside a holiday, break or no-school row's range,
+// start to end (one day when end is empty), as Settings saves them (start, end). An older row's
+// date is still read. A delay or an early dismissal is a school day, as in getSchoolDayPosition,
+// so its attendance counts. Used by the attendance rate on the student detail page, the attendance
+// CSV export and the analytics export. i415's date warning (js/ui/modals.js) checks every type.
+const NO_SCHOOL_DAY_TYPES = ['holiday', 'break', 'no-school'];
+function isNoSchoolDate(dateStr, nonInstructionalDays) {
+    if (!dateStr) return false;
+    return (nonInstructionalDays || []).some(ni => {
+        if (!ni || (ni.type && !NO_SCHOOL_DAY_TYPES.includes(ni.type))) return false;
+        const first = ni.start || ni.date;
+        if (!first) return false;
+        if (ni.end) return dateStr >= first && dateStr <= ni.end;
+        return dateStr === first;
+    });
+}
+
 // ============================================
 // STANDALONE FUNCTIONS
 // ============================================

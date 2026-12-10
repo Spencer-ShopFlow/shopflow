@@ -592,10 +592,9 @@ pages.attendance = {
             const activeYear = await getActiveSchoolYear();
             const niData = await getActiveNonInstructionalDays();
             const niDays = niData || [];
-            const isNonInstructionalDay = (dateStr) => niDays.some(ni => {
-                if (ni.end) return dateStr >= ni.date && dateStr <= ni.end;
-                return ni.date === dateStr;
-            });
+            // i429 (H3): no-school days are stored as a start-end range; this read ni.date, so the
+            // export never left a no-school day out. isNoSchoolDate (js/core/utils.js) checks the range.
+            const isNonInstructionalDay = (dateStr) => isNoSchoolDate(dateStr, niDays);
 
             const selectedPeriod = document.getElementById('attendance-period').value;
             const selectedDate = document.getElementById('attendance-date').value || getTodayString();

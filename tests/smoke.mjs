@@ -2189,6 +2189,91 @@ const tests = [
         }
     },
     {
+        name: 'q06 snow-day ripple: a start date after the snow day moves too, with its own tick box; unticked, it keeps its date while the due date moves',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const s1 = await db.activities.add({ name: 'Fake Starts Thu', classId, startDate: '2026-12-17', endDate: '2026-12-22', status: 'active', createdAt: now, updatedAt: now });
+                const s2 = await db.activities.add({ name: 'Fake Starts Fri', classId, startDate: '2026-12-18', endDate: '2026-12-21', status: 'active', createdAt: now, updatedAt: now });
+                const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                await pages.settings.offerRipple(newDay, []);
+                await pages.settings.previewRipple();
+                const row = id => pages.settings._ripple.plan.rows.find(x => x.activityId === id) || null;
+                const p1 = row(s1), p2 = row(s2);
+                const box = id => document.querySelector(`[data-ripple-start="${id}"]`);
+                const boxes = { s1: box(s1) ? box(s1).checked : null, s2: box(s2) ? box(s2).checked : null };
+                const counts = (document.getElementById('ripple-counts') || {}).textContent || '';
+                if (box(s2)) box(s2).checked = false;
+                await pages.settings.applyRipple();
+                const a1 = await db.activities.get(s1), a2 = await db.activities.get(s2);
+                return { p1: p1 && p1.startDate, p2: p2 && p2.startDate, boxes, counts, a1: [a1.startDate, a1.endDate], a2: [a2.startDate, a2.endDate] };
+            }, { classId: ids.classId });
+            assert(r.p1 && r.p1.from === '2026-12-17' && r.p1.to === '2026-12-18', `a start date after the snow day (Thu) moves to Fri: ${JSON.stringify(r.p1)}`);
+            assert(r.p2 && r.p2.from === '2026-12-18' && r.p2.to === '2026-12-21', `a Friday start moves to Monday: ${JSON.stringify(r.p2)}`);
+            assert(r.boxes.s1 === true && r.boxes.s2 === true, `each start date has its own tick box, ticked: ${JSON.stringify(r.boxes)}`);
+            assert(/2 start dates/.test(r.counts), `the counts include the start dates: ${r.counts}`);
+            assert(r.a1[0] === '2026-12-18' && r.a1[1] === '2026-12-23', `the ticked start and due date moved: ${JSON.stringify(r.a1)}`);
+            assert(r.a2[0] === '2026-12-18' && r.a2[1] === '2026-12-22', `an unticked start keeps its date, the due date still moves: ${JSON.stringify(r.a2)}`);
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q06 snow-day ripple: after Approve, "Sync these n assignments to the Hub?" sends nothing until tapped, then one Hub sync per ticked assignment already on the Hub, with the new dates; a failure is listed',
+        fn: async ({ browser, base }) => {
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
+            const { page, errors, stub, context } = await openApp(browser, base, { localStorageInit: ls, clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            // Sent in the preview's order (earlier due date first): Hub Two answers success, Hub One is refused
+            stub.sequence('sync_to_hub_sheet', [{ status: 'success' }, { status: 'error', message: 'Fake Hub refusal' }]);
+            const synced = '2026-12-01T12:00:00.000Z';
+            const r = await page.evaluate(async ({ classId, synced }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const add = (name, endDate, lastHubSync) => db.activities.add({ name, classId, startDate: '2026-12-14', endDate, status: 'active', lastHubSync, createdAt: now, updatedAt: now });
+                const one = await add('Fake Hub One', '2026-12-18', synced);
+                const two = await add('Fake Hub Two', '2026-12-17', synced);
+                await db.checkpoints.add({ activityId: two, number: 1, title: 'Fake CP hub', suggestedDate: '2026-12-16', createdAt: now });
+                const never = await add('Fake Never Synced', '2026-12-18', undefined);
+                const unticked = await add('Fake Hub Unticked', '2026-12-18', synced);
+                const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                await pages.settings.offerRipple(newDay, []);
+                await pages.settings.previewRipple();
+                document.querySelector(`[data-ripple-activity="${unticked}"]`).checked = false;
+                await pages.settings.applyRipple();
+                return { one, two, never, unticked, prompt: document.getElementById('ripple-body').textContent };
+            }, { classId: ids.classId, synced });
+            assert(stub.callsFor('sync_to_hub_sheet').length === 0, 'something was sent to the Hub before the tap');
+            assert(/Sync these 2 assignments to the Hub\?/.test(r.prompt), `the Hub question: ${r.prompt.replace(/\s+/g, ' ').trim().slice(0, 200)}`);
+            const after = await page.evaluate(async ({ one, two, unticked }) => {
+                await pages.settings.sendRippleToHub();
+                const a = id => db.activities.get(id);
+                return {
+                    text: document.getElementById('ripple-body').textContent,
+                    failed: (document.getElementById('ripple-hub-failed') || {}).textContent || '',
+                    one: await a(one), two: await a(two), unticked: await a(unticked)
+                };
+            }, r);
+            const calls = stub.callsFor('sync_to_hub_sheet');
+            assert(calls.length === 2, `expected two Hub syncs (the ticked assignments already on the Hub), got ${calls.length}`);
+            const byName = Object.fromEntries(calls.map(c => [c.body.activities[0].name, c.body.activities[0]]));
+            assert(byName['Fake Hub Two'] && byName['Fake Hub Two'].dueDate === '2026-12-18' && byName['Fake Hub Two'].checkpoints[0].suggestedDate === '2026-12-17', `Hub Two's payload carries the new dates: ${JSON.stringify(byName['Fake Hub Two'] && { d: byName['Fake Hub Two'].dueDate, c: byName['Fake Hub Two'].checkpoints })}`);
+            assert(byName['Fake Hub One'] && byName['Fake Hub One'].dueDate === '2026-12-21', 'Hub One\'s payload does not carry its new due date');
+            assert(!byName['Fake Never Synced'] && !byName['Fake Hub Unticked'], 'an assignment never synced, or unticked, was sent to the Hub');
+            assert(calls.every(c => c.body.token === 'test-token'), 'the Hub sync did not send the token');
+            assert(after.two.lastHubSync !== synced && after.one.lastHubSync === synced, `lastHubSync is written only on success: ${after.two.lastHubSync} / ${after.one.lastHubSync}`);
+            assert(/didn't sync/i.test(after.text) && /Fake Hub One/.test(after.failed) && !/Fake Hub Two/.test(after.failed) && /Fake Hub refusal/.test(after.failed), `the failure is not listed: ${after.text.replace(/\s+/g, ' ').trim().slice(0, 200)}`);
+            assert(after.one.endDate === '2026-12-21' && after.two.endDate === '2026-12-18' && after.unticked.endDate === '2026-12-18', 'the app\'s dates must stay applied');
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 'dashboard: Wildcat Emails lists pending tasks instead of "Error loading tasks" (punch-list i148)',
         fn: async ({ browser, base }) => {
             // Automations off, so the dashboard shows the manual Wildcat email list

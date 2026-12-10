@@ -601,7 +601,7 @@ function renderTaskCard(task, options = {}) {
             ? '<span style="display:inline-block; background: var(--color-warning); color: white; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600;">Absent</span>'
             : '';
 
-    const labelPrefix = '';   // R2: no emoji (the absence card still says so in words)
+    const labelPrefix = (isAbsenceFollowUp && !compact) ? '🏠 ' : '';   // R2: no emoji on the dashboard row; the Tasks page keeps it
 
     if (compact) {
         // ── Dashboard compact row ──

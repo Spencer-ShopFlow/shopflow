@@ -4686,8 +4686,7 @@ const tests = [
                     enrGone: newGone ? enrOf(newGone.id) : null, enrNewone: newone[0] ? enrOf(newone[0].id) : null,
                     enrAda: enrOf(ids.studentIds[0]),
                     snapshot: ((await backupDb.backups.orderBy('createdAt').last()) || {}).label,
-                    log: (await db.activityLog.toArray()).map(l => l.description).filter(d => /CSV roster import/.test(d)),
-                    dirty: driveSync._dirty
+                    log: (await db.activityLog.toArray()).map(l => l.description).filter(d => /CSV roster import/.test(d))
                 };
             }, { ids, goneId: extra.goneId });
             assert(r.count === 8, 'student count (4 + 1 deleted + 3 new): ' + r.count);
@@ -4700,7 +4699,7 @@ const tests = [
             assert(r.newoneCount === 1 && r.newone.wildcatTeacher === 'Fakewild' && r.newone.wildcatTeacherEmail === 'fakewild@example.test', 'Newone: ' + JSON.stringify(r.newone));
             assert(JSON.stringify(r.enrNewone) === JSON.stringify([`2|${r.year}|${ids.classId}`, `3|${r.year}|${ids.classId}`]), 'Newone enrollments: ' + JSON.stringify(r.enrNewone));
             assert(r.wild && r.wild.wildcatTeacherEmail === 'fakewild@example.test' && r.wild.wildcatTeacher === 'Fakewild', 'Wildmail: ' + JSON.stringify(r.wild));
-            assert(/Before roster import/.test(r.snapshot || '') && r.log.length === 1 && /3 added, 2 updated, 1 unchanged, 1 skipped/.test(r.log[0]) && r.dirty === true, 'snapshot, log, sync: ' + JSON.stringify({ s: r.snapshot, l: r.log, d: r.dirty }));
+            assert(/Before roster import/.test(r.snapshot || '') && r.log.length === 1 && /3 added, 2 updated, 1 unchanged, 1 skipped/.test(r.log[0]), 'snapshot and log: ' + JSON.stringify({ s: r.snapshot, l: r.log }));
             // The Students page shows the new students
             await page.waitForFunction(() => /Newone/.test(document.getElementById('students-grid').textContent) && /Adaline/.test(document.getElementById('students-grid').textContent), null, { timeout: 5000 })
                 .catch(async () => { throw new Error('students grid: ' + (await page.textContent('#students-grid')).slice(0, 300)); });

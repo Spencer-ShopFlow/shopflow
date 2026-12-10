@@ -9665,6 +9665,20 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    {
+        name: 'R2 shell (R7 fix 1): the absence follow-up keeps its house prefix on the Tasks page (full card); only the dashboard row (compact) drops it',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base);
+            const r = await page.evaluate(() => {
+                const task = { id: 999, description: 'Fake follow-up', type: 'auto', subtype: 'absence-followup', completed: false, status: 'pending', absenceDates: ['2026-12-09'], createdAt: '2026-12-09T12:00:00.000Z' };
+                return { full: renderTaskCard(task, { compact: false }).textContent, compact: renderTaskCard(task, { compact: true }).textContent };
+            });
+            assert(r.full.includes('\u{1F3E0} Fake follow-up'), 'Tasks page card lost its prefix: ' + r.full.replace(/\s+/g, ' '));
+            assert(!/\u{1F3E0}/u.test(r.compact), 'the dashboard row still has the emoji: ' + r.compact.replace(/\s+/g, ' '));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

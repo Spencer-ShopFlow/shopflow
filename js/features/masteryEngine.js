@@ -228,7 +228,17 @@ const masteryEngine = {
     // than mcq.minQuestions (default 2) tagged questions is shown, not rated.
     MCQ_BANDS: [{ min: 80, level: 'Proficient' }, { min: 40, level: 'Developing' }, { min: 0, level: 'Beginning' }],
 
-    normText: function(t) { return String(t == null ? '' : t).toLowerCase().replace(/\s+/g, ' ').trim(); },
+    // Text compared for matching (R6): Unicode NFKC (so µ and μ agree), curly quotes and primes made straight,
+    // dashes and the minus sign made "-", "…" made "...", then lowercase, spaces collapsed, trimmed. Kept local on
+    // purpose (#137's libraryKey in utils.js does the same job for library names; this must not wait on its merge).
+    normText: function(t) {
+        return String(t == null ? '' : t).normalize('NFKC')
+            .replace(/[\u2018\u2019\u201A\u201B\u2032\u2035]/g, "'")
+            .replace(/[\u201C\u201D\u201E\u201F\u2033\u2036]/g, '"')
+            .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, '-')
+            .replace(/\u2026/g, '...')
+            .toLowerCase().replace(/\s+/g, ' ').trim();
+    },
 
     // The levels a conclusion-question rating may have under the cap, lowest first
     mcqLevels: function(cfg) {
@@ -244,23 +254,31 @@ const masteryEngine = {
     },
 
     // true / false, or null when it can't be told. A scored quiz answer: full marks = right. Otherwise
-    // the answer is checked against the correct option's text (or its letter); a blank answer is wrong.
+    // the answer is checked against the guide's options (or their letters): the correct one = right, another
+    // one = wrong, a blank answer = wrong. An answer that matches no option and isn't a letter A-D can't be
+    // marked (null: a reworded option on the Form is not the student's mistake; R6).
     mcqAnswerCorrect: function(q, a) {
         if (a.maxPoints != null && Number(a.maxPoints) > 0 && a.score != null && a.score !== '') return Number(a.score) >= Number(a.maxPoints);
         const letter = String(q.correctAnswer || '').trim().toUpperCase();
         if (!/^[A-D]$/.test(letter)) return null;
         const ans = this.normText(a.answer);
         if (!ans) return false;
-        return ans === this.normText(q['option' + letter]) || ans === letter.toLowerCase();
+        if (ans === this.normText(q['option' + letter]) || ans === letter.toLowerCase()) return true;
+        if (/^[a-d]$/.test(ans)) return false;
+        return ['A', 'B', 'C', 'D'].some(L => ans === this.normText(q['option' + L])) ? false : null;
     },
 
     // → { skills: [{ skillId, skillName, asked, correct, pct, level (null when not rated), reason ('too-few'|null) }],
     //     untagged, unknownSkills (tags naming no visible skill), notInForm (tagged questions with no answer
-    //     of the same text), unscorable (answers that can't be marked) }
+    //     of the same text), unscorable (answers that can't be marked), ambiguous (tagged questions whose wording
+    //     appears more than once in the guide or in the Form: not matched, R6) }
     conclusionProposals: function(activity, formResponses, skills, cfg) {
-        const out = { skills: [], untagged: 0, unknownSkills: [], notInForm: 0, unscorable: 0 };
+        const out = { skills: [], untagged: 0, unknownSkills: [], notInForm: 0, unscorable: 0, ambiguous: 0 };
         const questions = Array.isArray(activity && activity.assessmentQuestions) ? activity.assessmentQuestions : [];
         const answers = (formResponses && Array.isArray(formResponses.answers)) ? formResponses.answers : [];
+        const countBy = (list, key) => { const m = new Map(); for (const x of list) { const k = key(x); if (k) m.set(k, (m.get(k) || 0) + 1); } return m; };
+        const guideCount = countBy(questions, q => (q && typeof q === 'object') ? this.normText(q.question) : '');
+        const formCount = countBy(answers, a => this.normText(a && a.question));
         const byText = new Map();
         for (const a of answers) { const k = this.normText(a && a.question); if (k && !byText.has(k)) byText.set(k, a); }
         const visible = new Map((skills || []).filter(s => !isSkillHidden(s) && typeof s.name === 'string').map(s => [this.normText(s.name), s]));
@@ -271,7 +289,9 @@ const masteryEngine = {
             if (!tag) { out.untagged++; continue; }
             const skill = visible.get(this.normText(tag));
             if (!skill) { if (!out.unknownSkills.includes(tag)) out.unknownSkills.push(tag); continue; }
-            const a = byText.get(this.normText(q.question));
+            const stem = this.normText(q.question);
+            if ((guideCount.get(stem) || 0) > 1 || (formCount.get(stem) || 0) > 1) { out.ambiguous++; continue; }
+            const a = byText.get(stem);
             if (!a) { out.notInForm++; continue; }
             const right = this.mcqAnswerCorrect(q, a);
             if (right === null) { out.unscorable++; continue; }

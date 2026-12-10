@@ -4868,6 +4868,21 @@ const tests = [
             const ahead = await lists(setup.today);
             assert(attEnrolled(ahead).includes(maya) && ahead.ec.wildcat.includes(maya), 'an end date of tomorrow should still list her today: ' + JSON.stringify(ahead));
             await page.evaluate(async ({ e, d }) => { await db.enrollments.update(e, { endedOn: d }); }, { e: setup.e1, d: setup.today });
+            // Edit Student's save (which rewrites this year's enrollments) keeps the ended one ended
+            const edited = await page.evaluate(async ({ maya, e1 }) => {
+                await modals.showEditStudent(maya);
+                await new Promise(res => setTimeout(res, 300));
+                const box = document.querySelector('.student-period-checkbox[value="1"]');
+                const ticked = box ? box.checked : null;
+                document.getElementById('student-email').value = 'maya.edited@example.test';
+                await modals.saveStudent();
+                const year = await getActiveSchoolYear();
+                const p1 = (await db.enrollments.where('studentId').equals(maya).toArray()).filter(e => String(e.period) === '1' && (!e.schoolYear || e.schoolYear === year));
+                return { ticked, email: (await db.students.get(maya)).email, p1, e1: await db.enrollments.get(e1) };
+            }, { maya, e1: setup.e1 });
+            assert(edited.email === 'maya.edited@example.test', 'the edit did not save: ' + JSON.stringify(edited));
+            assert(edited.ticked !== true, 'Edit Student ticked the ended period: ' + JSON.stringify(edited));
+            assert(edited.e1 && edited.e1.endedOn === setup.today && edited.p1.length === 1, 'Edit Student un-ended or replaced the enrollment: ' + JSON.stringify(edited));
 
             // Undo end
             await page.evaluate(id => router.navigate('student-detail', id), maya);

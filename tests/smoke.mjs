@@ -5676,7 +5676,8 @@ const tests = [
             const first = [withId(1, 'Plan', 'C313-CP1'), withId(2, 'Cut', 'C313-CP2'), withId(3, 'Sand', 'C313-CP3'), withId(4, 'Finish', 'C313-CP4')];
             const a = await openApp(browser, base);
             const swapped = await i313Reimport(a.page, (await seedFakeData(a.page)).studentIds, { Cut: 1 }, [first[0], withId(2, 'Glue', 'C313-CP9'), first[2], first[3]], first);
-            assert(JSON.stringify(swapped.shown) === JSON.stringify(['Checkpoint 2 ("Cut") has 1 completion record, but the guide\'s checkpoint 2 is "Glue". Checkpoints are matched by position, so those completion records would move to "Glue". A checkpoint was likely removed, inserted or moved in the list: keep each checkpoint that has completion records in its old place, and add new ones at the end. Rewriting a checkpoint\'s wording under the same title is still allowed. (Its id from the last import is "C313-CP2"; the guide\'s checkpoint 2 has id "C313-CP9".)']), 'refusal: ' + JSON.stringify(swapped.shown));
+            // s710: checkpoints match by their stored id, so "Cut" (C313-CP2) is one the guide would delete
+            assert(JSON.stringify(swapped.shown) === JSON.stringify(['Checkpoint 2 ("Cut") has 1 completion record, but no checkpoint in the guide matches it by its id "C313-CP2". Re-importing E9-FAKE-313 would delete checkpoint 2 and its completion records. Keep it in the list with the id "C313-CP2".']), 'refusal: ' + JSON.stringify(swapped.shown));
             assert(JSON.stringify(swapped.after) === JSON.stringify(swapped.before), 'something changed: ' + JSON.stringify(swapped.after));
             const b = await openApp(browser, base);
             const renamed = await i313Reimport(b.page, (await seedFakeData(b.page)).studentIds, { Cut: 1 }, [first[0], withId(2, 'Cut the parts', 'C313-CP2'), first[2], first[3]], first);
@@ -5686,6 +5687,128 @@ const tests = [
             assert(JSON.stringify(renamed.after.comps) === JSON.stringify([[renamed.before.comps[0][0], 'Cut the parts']]), 'completions: ' + JSON.stringify(renamed.after.comps));
             assert(real(a.errors).length === 0 && real(b.errors).length === 0, 'page errors: ' + real(a.errors).concat(real(b.errors)).join(' | '));
             await a.context.close(); await b.context.close();
+        }
+    },
+    {
+        name: 'contract import: checkpoints that move in the list are matched by their stored id, so completions and dates go with them; the re-import asks first, and No imports nothing (s710)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const withId = (n, t, id) => ({ ...i313Cp(n, t), id });
+            const first = [withId(1, 'Plan', 'C710-CP1'), withId(2, 'Cut', 'C710-CP2'), withId(3, 'Sand', 'C710-CP3'), withId(4, 'Finish', 'C710-CP4')];
+            const moved = [withId(1, 'Cut', 'C710-CP2'), withId(2, 'Plan', 'C710-CP1'), withId(3, 'Sand', 'C710-CP3'), withId(4, 'Finish', 'C710-CP4')];
+            await page.evaluate(() => { window.__asked = []; window.confirm = m => { window.__asked.push(String(m)); return false; }; });
+            // No: nothing is imported
+            const no = await i313Reimport(page, ids.studentIds, { Plan: 2, Cut: 1 }, moved, first);
+            const askedNo = await page.evaluate(() => window.__asked.slice());
+            const boxNo = await page.evaluate(() => (document.querySelector('#import-contract-warnings .import-contract-cancelled') || {}).textContent || '');
+            assert(no.shown.length === 0, 'refused: ' + JSON.stringify(no.shown));
+            assert(askedNo.length === 1 && askedNo[0] === 'Re-importing E9-FAKE-313 changes its checkpoints: the checkpoints change order. Completion records stay with their checkpoints. Import anyway?', 'question: ' + JSON.stringify(askedNo));
+            assert(/Nothing was imported\./.test(boxNo), 'cancel box: ' + boxNo);
+            assert(JSON.stringify(no.after) === JSON.stringify(no.before) && no.log[1] === no.log[0], 'something changed after No: ' + JSON.stringify(no.after));
+            // Yes: each checkpoint keeps its record, its completions and the date set in the app
+            const yes = await page.evaluate(async moved => {
+                window.__asked = []; window.confirm = m => { window.__asked.push(String(m)); return true; };
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-313');
+                const cps = async () => (await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((x, y) => x.number - y.number);
+                const before = await cps();
+                await db.checkpoints.update(before.find(c => c.title === 'Cut').id, { suggestedDate: '2027-01-12' });
+                await db.checkpoints.update(before.find(c => c.title === 'Plan').id, { suggestedDate: '2027-01-08' });
+                document.getElementById('import-contract-json').value = JSON.stringify({ contractCode: 'E9-FAKE-313', checkpoints: moved });
+                await pages.settings.importContractGuide('paste');
+                const after = await cps();
+                const comps = await db.checkpointCompletions.toArray();
+                return {
+                    asked: window.__asked.slice(),
+                    shown: [...document.querySelectorAll('#import-contract-warnings li')].map(li => li.textContent),
+                    before: before.map(c => [c.id, c.title]),
+                    after: after.map(c => [c.id, c.number, c.title, c.guideCheckpointId, c.suggestedDate]),
+                    comps: comps.map(c => (after.find(x => x.id === c.checkpointId) || { title: null }).title).sort()
+                };
+            }, moved);
+            const idOf = t => yes.before.find(c => c[1] === t)[0];
+            assert(yes.shown.length === 0 && yes.asked.length === 1, 'refused or asked again: ' + JSON.stringify(yes));
+            assert(JSON.stringify(yes.after) === JSON.stringify([[idOf('Cut'), 1, 'Cut', 'C710-CP2', '2027-01-12'], [idOf('Plan'), 2, 'Plan', 'C710-CP1', '2027-01-08'], [idOf('Sand'), 3, 'Sand', 'C710-CP3', null], [idOf('Finish'), 4, 'Finish', 'C710-CP4', null]]), 'checkpoints: ' + JSON.stringify(yes.after));
+            assert(JSON.stringify(yes.comps) === JSON.stringify(['Cut', 'Plan', 'Plan']), 'completions moved: ' + JSON.stringify(yes.comps));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'contract import: a stored id the guide no longer has is a removed checkpoint, and a new id is a new one, not a retitle in place; both are asked first (s710)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const withId = (n, t, id) => ({ ...i313Cp(n, t), id });
+            const first = [withId(1, 'Plan', 'C710-CP1'), withId(2, 'Cut', 'C710-CP2'), withId(3, 'Sand', 'C710-CP3'), withId(4, 'Finish', 'C710-CP4')];
+            await page.evaluate(() => { window.__asked = []; window.confirm = m => { window.__asked.push(String(m)); return true; }; });
+            const r = await i313Reimport(page, ids.studentIds, { Plan: 2 }, [first[0], withId(2, 'Glue', 'C710-CP9'), first[2], first[3], withId(5, 'Present', 'C710-CP5')], first);
+            const asked = await page.evaluate(() => window.__asked.slice());
+            assert(r.shown.length === 0, 'refused: ' + JSON.stringify(r.shown));
+            assert(asked.length === 1 && asked[0] === 'Re-importing E9-FAKE-313 changes its checkpoints: 2 new checkpoints (2, 5); 1 checkpoint removed (2), with no completion records. Completion records stay with their checkpoints. Import anyway?', 'question: ' + JSON.stringify(asked));
+            const oldId = t => r.before.cps.find(c => c.title === t).id;
+            const now = r.after.cps.map(c => [c.title, c.guideCheckpointId]);
+            assert(JSON.stringify(now) === JSON.stringify([['Plan', 'C710-CP1'], ['Glue', 'C710-CP9'], ['Sand', 'C710-CP3'], ['Finish', 'C710-CP4'], ['Present', 'C710-CP5']]), 'checkpoints: ' + JSON.stringify(now));
+            const glue = r.after.cps.find(c => c.title === 'Glue');
+            assert(!r.before.cps.some(c => c.id === glue.id), '"Glue" took over "Cut"\'s record (matched by position): ' + JSON.stringify({ before: r.before.cps, after: r.after.cps }));
+            assert(r.after.cps.find(c => c.title === 'Plan').id === oldId('Plan') && r.after.cps.find(c => c.title === 'Sand').id === oldId('Sand') && r.after.cps.find(c => c.title === 'Finish').id === oldId('Finish'), 'a kept checkpoint got a new record');
+            assert(JSON.stringify(r.after.comps) === JSON.stringify(r.before.comps), 'completions moved or lost: ' + JSON.stringify(r.after.comps));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'contract import: a completion that arrives after the question, on a checkpoint the import removes, fails the import and nothing is written or deleted (s710 fix)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const withId = (n, t, id) => ({ ...i313Cp(n, t), id });
+            const first = [withId(1, 'Plan', 'C710-CP1'), withId(2, 'Cut', 'C710-CP2'), withId(3, 'Sand', 'C710-CP3')];
+            // No completions yet, so the plan removes "Sand" without a refusal; a Drive pull adds one to it
+            // after the question and before the write (here: inside the awaited school-calendar read)
+            await page.evaluate(sid => {
+                window.__asked = [];
+                window.confirm = m => { window.__asked.push(String(m)); return true; };
+                window.__toasts = [];
+                const show = ui.showToast.bind(ui);
+                ui.showToast = (m, ...rest) => { window.__toasts.push(String(m)); return show(m, ...rest); };
+                window.__lateSid = sid;
+            }, ids.studentIds[0]);
+            const r = await i313Reimport(page, ids.studentIds, {}, [first[0], first[1]], first).catch(e => ({ error: String(e) }));
+            assert(!r.error, 'setup: ' + r.error);
+            // i313Reimport already re-imported once (with no late completion); now arm the late completion and import again
+            const late = await page.evaluate(async next => {
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-313');
+                const cpsNow = async () => (await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((x, y) => x.number - y.number).map(c => [c.id, c.title]);
+                return { act: act.id, cps: await cpsNow() };
+            }, null);
+            assert(JSON.stringify(late.cps.map(c => c[1])) === JSON.stringify(['Plan', 'Cut']), 'the first re-import did not remove "Sand": ' + JSON.stringify(late.cps));
+            const out = await page.evaluate(async ({ first, actId }) => {
+                const imp = async g => { document.getElementById('import-contract-json').value = JSON.stringify(g); await pages.settings.importContractGuide('paste'); };
+                await imp({ contractCode: 'E9-FAKE-313', checkpoints: first });   // "Sand" back, as a new checkpoint
+                const cps = async () => (await db.checkpoints.where('activityId').equals(actId).toArray()).sort((x, y) => x.number - y.number);
+                const sand = (await cps()).find(c => c.title === 'Sand');
+                const snap = async () => JSON.stringify({ a: await db.activities.get(actId), c: await cps(), k: (await db.checkpointCompletions.toArray()).map(c => c.id).sort(), l: await db.activityLog.count() });
+                const orig = window.getActiveNonInstructionalDays;
+                window.getActiveNonInstructionalDays = async () => {
+                    window.__lateId = await db.checkpointCompletions.add({ checkpointId: sand.id, studentId: window.__lateSid, completed: true, completedAt: new Date().toISOString() });
+                    return orig();
+                };
+                window.__asked = []; window.__toasts = [];
+                const beforeCps = JSON.stringify(await cps());
+                const log0 = await db.activityLog.count();
+                await imp({ contractCode: 'E9-FAKE-313', checkpoints: [first[0], first[1]] });
+                window.getActiveNonInstructionalDays = orig;
+                const late = await db.checkpointCompletions.get(window.__lateId);
+                return { asked: window.__asked.slice(), toasts: window.__toasts.slice(), sameCps: beforeCps === JSON.stringify(await cps()), late: !!late && late.checkpointId === sand.id, log: [log0, await db.activityLog.count()], snap: await snap() };
+            }, { first, actId: late.act });
+            assert(out.asked.length === 1, 'the removal was not asked first: ' + JSON.stringify(out.asked));
+            assert(out.late, 'the completion that arrived during the import was deleted');
+            assert(out.sameCps, 'checkpoints changed although the import failed');
+            assert(out.log[1] === out.log[0], 'something was logged: ' + JSON.stringify(out.log));
+            assert(out.toasts.some(t => t.startsWith('Import failed:') && /completion record/.test(t)), 'toast: ' + JSON.stringify(out.toasts));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
         }
     },
     {

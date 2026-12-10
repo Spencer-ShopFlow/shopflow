@@ -2208,7 +2208,8 @@ pages.settings = {
     // ---- q06 (i447, B36): snow-day ripple ----
     // A new no-school day (holiday, break or no-school; today or later) offers to shift the dates on or after it.
     // The preview writes nothing; Approve takes a safety snapshot, then writes every ticked date in one transaction;
-    // then one optional tap sends the new due dates to Classroom (due date only). Day arithmetic is s730's helpers.
+    // then two optional taps: the new due dates to Classroom (due date only), and a Hub sync of the assignments
+    // students already see there (META's decision 2, Dec 10). Day arithmetic is s730's helpers.
     _ripple: null,
 
     // How many school days the new day takes away (on the calendar before it was added)
@@ -2246,7 +2247,6 @@ pages.settings = {
         const removed = this.rippleSchoolDaysRemoved(oldNi, newDay);
         const plan = { newDay: { ...newDay }, removed, rows: [] };
         if (!removed) return plan;
-        const last = newDay.end && newDay.end > newDay.start ? newDay.end : newDay.start;
         const move = d => {
             const to = d ? this.rippleShiftDate(d, oldNi, newDay) : d;
             return d && to && to !== d ? { from: d, to } : null;
@@ -2261,7 +2261,8 @@ pages.settings = {
         excludeDeleted(await db.teamMembers.toArray()).forEach(m => { if (liveTeams.has(m.teamId)) teamOf[m.studentId] = m.teamId; });
         for (const a of activities) {
             const endDate = move(a.endDate);
-            const startDate = a.startDate && a.startDate >= newDay.start && a.startDate <= last ? move(a.startDate) : null;
+            // META's decision 1 (Dec 10): any start date on or after the new day moves, by the same rule
+            const startDate = move(a.startDate);
             const cps = checkpoints.filter(c => c.activityId === a.id)
                 .sort((x, y) => (Number(x.number) || 0) - (Number(y.number) || 0))
                 .map(c => {
@@ -2275,7 +2276,7 @@ pages.settings = {
                 .filter(Boolean);
             if (!endDate && !startDate && !cps.length) continue;
             const links = Object.entries(a.classroomLinks || {}).filter(([course, cw]) => course && cw && cw !== 'PENDING_CREATE');
-            plan.rows.push({ activityId: a.id, name: a.name || '', due: a.endDate || '', endDate, startDate, checkpoints: cps, links, tick: true });
+            plan.rows.push({ activityId: a.id, name: a.name || '', due: a.endDate || '', endDate, startDate, checkpoints: cps, links, onHub: !!a.lastHubSync, tick: true });
         }
         plan.rows.sort((x, y) => String(x.due).localeCompare(String(y.due)) || x.name.localeCompare(y.name) || x.activityId - y.activityId);
         return plan;
@@ -2343,7 +2344,10 @@ pages.settings = {
                     <input type="checkbox" data-ripple-activity="${x.activityId}" checked style="width: 20px; height: 20px;"> ${escapeHtml(x.name)}
                 </label>
                 <ul style="margin: 0; padding-left: 2.2em;">
-                    ${x.startDate ? line('Start', x.startDate) : ''}
+                    ${x.startDate ? `<li><label style="display: flex; gap: var(--space-xs); align-items: center; min-height: 44px;">
+                        <input type="checkbox" data-ripple-start="${x.activityId}" checked style="width: 20px; height: 20px;">
+                        <span>Start: ${escapeHtml(this._rippleDay(x.startDate.from))} → <strong>${escapeHtml(this._rippleDay(x.startDate.to))}</strong></span>
+                    </label></li>` : ''}
                     ${x.endDate ? line('Due', x.endDate) : ''}
                     ${x.checkpoints.map(c => `<li><label style="display: flex; gap: var(--space-xs); align-items: center; min-height: 44px;">
                         <input type="checkbox" data-ripple-checkpoint="${c.id}" ${c.tick ? 'checked' : ''} style="width: 20px; height: 20px;">
@@ -2368,7 +2372,11 @@ pages.settings = {
         const ticked = sel => { const el = body.querySelector(sel); return !!(el && el.checked); };
         const chosen = r.plan.rows
             .filter(x => ticked(`[data-ripple-activity="${x.activityId}"]`))
-            .map(x => ({ ...x, checkpoints: x.checkpoints.filter(c => ticked(`[data-ripple-checkpoint="${c.id}"]`)) }))
+            .map(x => ({
+                ...x,
+                startDate: x.startDate && ticked(`[data-ripple-start="${x.activityId}"]`) ? x.startDate : null,
+                checkpoints: x.checkpoints.filter(c => ticked(`[data-ripple-checkpoint="${c.id}"]`))
+            }))
             .filter(x => x.endDate || x.startDate || x.checkpoints.length);
         if (!chosen.length) { ui.showToast('Nothing is ticked, so nothing was changed.', 'info'); return; }
         r.busy = true;
@@ -2413,29 +2421,51 @@ pages.settings = {
             const summary = `${n(chosen.length, 'assignment')}: ${n(due, 'due date')}, ${n(cps, 'checkpoint target')}, ${n(starts, 'start date')} moved forward ${n(r.plan.removed, 'school day')}`;
             driveSync.markDirty();
             await logAction('update', 'activities', null, 'Snow-day shift: ' + summary);
+            r.summary = summary;
             r.classroom = chosen.filter(x => x.endDate && x.links.length);
-            const done = `<p style="margin: 0 0 var(--space-sm);">Done: ${escapeHtml(summary)}. A "Before snow-day shift" snapshot is under Auto-Backups.</p>`;
-            if (!r.classroom.length) {
+            r.hub = chosen.filter(x => x.onHub);   // only assignments students already see on the Hub
+            if (!r.classroom.length && !r.hub.length) {
                 ui.showToast('Dates shifted: ' + summary + '.', 'success', 8000);
                 this.cancelRipple();
                 return;
             }
-            const count = r.classroom.length;
-            this._rippleShow(
-                `${done}
-                 <p style="font-weight: 600; margin: 0 0 var(--space-xs);">Classroom has ${count} assignment${count === 1 ? '' : 's'} with these due dates. Update them in Classroom?</p>
-                 <p class="form-helper" style="margin: 0;">Only the due date is sent. Titles, points and descriptions in Classroom stay as they are. Nothing goes to Classroom until you tap Update in Classroom.</p>`,
-                `<button class="btn btn--secondary" style="min-height: 44px;" onclick="pages.settings.cancelRipple()">Not now</button>
-                 <button class="btn btn--primary" style="min-height: 44px;" id="ripple-classroom-btn" onclick="pages.settings.sendRippleToClassroom()">Update in Classroom</button>`
-            );
+            this._rippleAfter();
         } finally {
             r.busy = false;
         }
     },
 
+    // After Approve: what was done, then the Classroom and Hub questions (each its own tap), or their results
+    _rippleAfter: function() {
+        const r = this._ripple;
+        if (!r) return;
+        const parts = [`<p style="margin: 0 0 var(--space-sm);">Done: ${escapeHtml(r.summary)}. A "Before snow-day shift" snapshot is under Auto-Backups.</p>`];
+        const buttons = [];
+        if (r.classroom.length) {
+            if (r.classroomResult) parts.push(r.classroomResult);
+            else {
+                const count = r.classroom.length;
+                parts.push(`<p style="font-weight: 600; margin: var(--space-sm) 0 var(--space-xs);">Classroom has ${count} assignment${count === 1 ? '' : 's'} with these due dates. Update them in Classroom?</p>
+                 <p class="form-helper" style="margin: 0;">Only the due date is sent. Titles, points and descriptions in Classroom stay as they are. Nothing goes to Classroom until you tap Update in Classroom.</p>`);
+                buttons.push(`<button class="btn btn--primary" style="min-height: 44px;" id="ripple-classroom-btn" onclick="pages.settings.sendRippleToClassroom()">Update in Classroom</button>`);
+            }
+        }
+        if (r.hub.length) {
+            if (r.hubResult) parts.push(r.hubResult);
+            else {
+                const count = r.hub.length;
+                parts.push(`<p style="font-weight: 600; margin: var(--space-sm) 0 var(--space-xs);">Sync ${count === 1 ? 'this assignment' : `these ${count} assignments`} to the Hub?</p>
+                 <p class="form-helper" style="margin: 0;">${count === 1 ? 'It is' : 'They are'} on the Student Hub with the old dates. Each one is synced as ShopFlow has it now, the same as its 📤 Sync to Hub. Nothing goes to the Hub until you tap Sync to the Hub.</p>`);
+                buttons.push(`<button class="btn btn--primary" style="min-height: 44px;" id="ripple-hub-btn" onclick="pages.settings.sendRippleToHub()">Sync to the Hub</button>`);
+            }
+        }
+        buttons.unshift(`<button class="btn btn--secondary" style="min-height: 44px;" onclick="pages.settings.cancelRipple()">${buttons.length ? 'Not now' : 'Close'}</button>`);
+        this._rippleShow(parts.join(''), buttons.join(''));
+    },
+
     sendRippleToClassroom: async function() {
         const r = this._ripple;
-        if (!r || !r.classroom || r.sending || r.sent) return;
+        if (!r || !r.classroom || r.sending || r.classroomResult) return;
         const webhook = localStorage.getItem('webhook_wildcat');
         const token = localStorage.getItem('webhook_token') || '';
         if (!webhook) { ui.showToast('No webhook is set up on this device, so nothing was sent to Classroom. ShopFlow\'s dates are shifted.', 'error', 8000); return; }
@@ -2464,16 +2494,57 @@ pages.settings = {
             }
         } finally {
             r.sending = false;
-            r.sent = true;
         }
         const list = failed.length
             ? `<p style="font-weight: 600; margin: var(--space-sm) 0 var(--space-xs);">These didn't update in Classroom (ShopFlow's dates stay shifted; change them in Classroom, or press ↑ Update in Full Edit):</p>
                <ul id="ripple-classroom-failed" style="margin: 0; padding-left: 1.2em;">${failed.map(f => `<li>${escapeHtml(f.name)}: ${escapeHtml(f.why)}</li>`).join('')}</ul>` : '';
-        this._rippleShow(
-            `<p style="margin: 0;">Updated in Classroom: <strong>${ok}</strong>${failed.length ? ` · didn't update: <strong>${failed.length}</strong>` : ''}.</p>${list}`,
-            `<button class="btn btn--primary" style="min-height: 44px;" onclick="pages.settings.cancelRipple()">Close</button>`
-        );
+        r.classroomResult = `<p style="margin: var(--space-sm) 0 0;">Updated in Classroom: <strong>${ok}</strong>${failed.length ? ` · didn't update: <strong>${failed.length}</strong>` : ''}.</p>${list}`;
+        this._rippleAfter();
         ui.showToast(failed.length ? `Classroom: ${ok} updated, ${failed.length} didn't update.` : `Classroom: ${ok} due date${ok === 1 ? '' : 's'} updated.`, failed.length ? 'warning' : 'success', 8000);
+    },
+
+    // META's decision 2 (Dec 10): one Hub sync per ticked assignment already on the Hub, as its 📤 Sync to Hub does
+    // (hubSync.buildPayload, the webhook's sync_to_hub_sheet, lastHubSync on success). Nothing is sent before the tap.
+    sendRippleToHub: async function() {
+        const r = this._ripple;
+        if (!r || !r.hub || r.hubSending || r.hubResult) return;
+        const webhook = localStorage.getItem('webhook_wildcat');
+        const token = localStorage.getItem('webhook_token') || '';
+        if (!webhook) { ui.showToast('No webhook is set up on this device, so nothing was sent to the Hub. ShopFlow\'s dates are shifted.', 'error', 8000); return; }
+        if (hubSync._busy) { ui.showToast('A Hub sync is already running. Try again in a moment.', 'warning'); return; }
+        r.hubSending = true;
+        hubSync._busy = true;
+        const btn = document.getElementById('ripple-hub-btn');
+        if (btn) { btn.disabled = true; btn.textContent = 'Syncing…'; }
+        let ok = 0;
+        const failed = [];
+        try {
+            for (const x of r.hub) {
+                try {
+                    const activity = await db.activities.get(x.activityId);
+                    if (!activity) throw new Error('Activity not found');
+                    const payload = await hubSync.buildPayload(activity, token, { classroomDetails: true });
+                    const resp = await webhookFetch(webhook, { method: 'POST', body: JSON.stringify(payload) });
+                    const result = await resp.json();
+                    if (result.status !== 'success') throw new Error(result.message || 'Sync failed');
+                    await db.activities.update(x.activityId, { lastHubSync: new Date().toISOString() });
+                    logAction('hub-sync', 'activity', x.activityId, 'Synced to Student Hub');
+                    ok++;
+                } catch (err) {
+                    failed.push({ name: x.name, why: err.message });
+                }
+            }
+        } finally {
+            r.hubSending = false;
+            hubSync._busy = false;
+        }
+        if (ok) driveSync.markDirty();
+        const list = failed.length
+            ? `<p style="font-weight: 600; margin: var(--space-sm) 0 var(--space-xs);">These didn't sync to the Hub (ShopFlow's dates stay shifted; press 📤 Sync to Hub on each one later):</p>
+               <ul id="ripple-hub-failed" style="margin: 0; padding-left: 1.2em;">${failed.map(f => `<li>${escapeHtml(f.name)}: ${escapeHtml(f.why)}</li>`).join('')}</ul>` : '';
+        r.hubResult = `<p style="margin: var(--space-sm) 0 0;">Synced to the Hub: <strong>${ok}</strong>${failed.length ? ` · didn't sync: <strong>${failed.length}</strong>` : ''}.</p>${list}`;
+        this._rippleAfter();
+        ui.showToast(failed.length ? `Hub: ${ok} synced, ${failed.length} didn't sync.` : `Hub: ${ok} assignment${ok === 1 ? '' : 's'} synced.`, failed.length ? 'warning' : 'success', 8000);
     },
 
     // Skip, Cancel, Not now and Close: closes the window and writes nothing

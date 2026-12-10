@@ -1283,10 +1283,14 @@ const modals = {
         // Checkpoints are optional (e.g., tests don't need them)
 
         // Warn if any dates fall on non-instructional days
+        // i415 (b099): the days are stored as start (and end, for a range), as Settings saves them;
+        // this read ni.date, so the warning never showed. ni.date is still read for any older row.
         const niDays = await getActiveNonInstructionalDays();
-        const isNonInstructional = (dateStr) => niDays.some(ni => {
-            if (ni.end) return dateStr >= ni.date && dateStr <= ni.end;
-            return ni.date === dateStr;
+        const isNonInstructional = (dateStr) => !!dateStr && niDays.some(ni => {
+            const first = ni.start || ni.date;
+            if (!first) return false;
+            if (ni.end) return dateStr >= first && dateStr <= ni.end;
+            return first === dateStr;
         });
         const badDates = [];
         if (isNonInstructional(startDate)) badDates.push('Start date');

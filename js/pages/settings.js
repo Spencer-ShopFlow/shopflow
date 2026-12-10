@@ -2684,9 +2684,13 @@ pages.settings = {
             // skipped and counted, not a stop part-way. A name listed twice in the file is added
             // once: the later row is skipped as a duplicate, like a name ShopFlow already has.
             const key = n => String(n ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
-            const existing = await db.inventory.toArray();
+            // i415 (b100): only live items count as names ShopFlow already has, as in the newer
+            // "Update existing equipment" importer (s180). A deleted item stays in Deleted Items, and
+            // its name can be imported again as a new item.
+            const existing = (await db.inventory.toArray()).filter(i => !i.deletedAt);
             const existingNames = new Set(existing.map(i => key(i.name)));
-            let imported = 0, skipped = 0, noName = 0;
+            const adds = [];
+            let skipped = 0, noName = 0;
             for (const item of data) {
                 const name = item && item.name != null ? String(item.name).trim() : '';
                 if (!name) {
@@ -2698,24 +2702,38 @@ pages.settings = {
                     continue;
                 }
                 existingNames.add(key(name));
-                await db.inventory.add({
+                adds.push({
                     name,
                     category: item.category || '',
                     quantity: item.quantity || 0,
                     threshold: 0,
                     location: item.location || '',
                     itemNumber: item.itemNumber || '',
-                    notes: item.notes || '',
-                    createdAt: new Date().toISOString()
+                    notes: item.notes || ''
                 });
-                imported++;
             }
+            const skippedText = `${skipped} skipped as duplicates${noName ? `, ${noName} skipped with no name` : ''}`;
+            if (!adds.length) {
+                ui.showToast(`Imported 0 equipment items (${skippedText}). Nothing was changed.`, 'success');
+                return;
+            }
+            // i415 (b100): a safety snapshot first, then every new item in one transaction, so a
+            // failure part-way adds nothing (as applyEquipmentUpdate does)
+            const snapshotId = await autoBackup.saveSafety('Before equipment import');
+            if (!snapshotId) {
+                ui.showToast('Could not save a safety snapshot first, so nothing was imported.', 'error');
+                return;
+            }
+            const now = new Date().toISOString();
+            await db.transaction('rw', db.inventory, async () => {
+                for (const a of adds) await db.inventory.add({ ...a, createdAt: now, updatedAt: now });
+            });
             driveSync.markDirty();
-            await logAction('import', 'inventory', null, `Imported ${imported} equipment items`);
-            ui.showToast(`Imported ${imported} equipment items (${skipped} skipped as duplicates${noName ? `, ${noName} skipped with no name` : ''})`, 'success');
+            await logAction('import', 'inventory', null, `Imported ${adds.length} equipment items`);
+            ui.showToast(`Imported ${adds.length} equipment items (${skippedText}). A "Before equipment import" snapshot is under Auto-Backups.`, 'success', 8000);
         } catch (err) {
             console.error('Equipment import error:', err);
-            ui.showToast('Failed to import equipment: ' + err.message, 'error');
+            ui.showToast('Failed to import equipment, so nothing was imported: ' + err.message, 'error');
         }
     },
 

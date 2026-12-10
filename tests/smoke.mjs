@@ -4648,7 +4648,7 @@ const tests = [
             assert(JSON.stringify(out.names) === JSON.stringify(['Fake File', 'Fake Mallet', 'Fake Ruler', 'Fake Vise']), 'inventory after import: ' + JSON.stringify(out.names));
             const mallet = await page.evaluate(() => db.inventory.where('name').equals('Fake Mallet').first());
             assert(mallet && mallet.quantity === 2, 'the first Fake Mallet row should be the one kept: ' + JSON.stringify(mallet));
-            assert(out.toasts.length === 1 && out.toasts[0].t === 'success' && out.toasts[0].m === 'Imported 3 equipment items (2 skipped as duplicates, 2 skipped with no name)', 'toast: ' + JSON.stringify(out.toasts));
+            assert(out.toasts.length === 1 && out.toasts[0].t === 'success' && out.toasts[0].m === 'Imported 3 equipment items (2 skipped as duplicates, 2 skipped with no name). A "Before equipment import" snapshot is under Auto-Backups.', 'toast: ' + JSON.stringify(out.toasts));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -9894,6 +9894,92 @@ const tests = [
             });
             const l4 = await line();
             assert(!threw && l4.shown && /Fake read failure/.test(l4.stored || '') && /\(Fake read failure\)/.test(l4.text), 'a failed check: ' + JSON.stringify({ threw, l4 }));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i415 (b099): saving an assignment warns when its start, due or checkpoint date falls on a non-instructional day (stored as start/end), and stays quiet otherwise',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T09:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            await page.evaluate(async () => {
+                await db.settings.put({ key: 'non-instructional-days', value: [
+                    { name: 'Fake Day Off', type: 'no-school', start: '2026-12-14', end: null },
+                    { name: 'Fake Break', type: 'break', start: '2026-12-21', end: '2027-01-01' }] });
+                window.__toasts = []; const orig = ui.showToast.bind(ui); ui.showToast = (m, t, d) => { window.__toasts.push({ m, t }); return orig(m, t, d); };
+            });
+            const save = (start, end) => page.evaluate(async ({ id, start, end }) => {
+                await modals.showEditActivity(id);
+                await new Promise(r => setTimeout(r, 600));
+                document.getElementById('activity-start-date').value = start;
+                document.getElementById('activity-end-date').value = end;
+                window.__toasts = [];
+                await modals.saveActivity();
+                await new Promise(r => setTimeout(r, 300));
+                const a = await db.activities.get(id);
+                return { warn: window.__toasts.filter(x => /non-instructional day/.test(x.m)).map(x => x.m), saved: a.startDate + ' ' + a.endDate };
+            }, { id: ids.activityId, start, end });
+            const single = await save('2026-12-14', '2026-12-18');   // start on a single day off
+            assert(JSON.stringify(single.warn) === JSON.stringify(['⚠️ Start date falls on a non-instructional day']) && single.saved === '2026-12-14 2026-12-18', 'start on a day off: ' + JSON.stringify(single));
+            const range = await save('2026-12-15', '2026-12-23');   // due date inside a break (start/end range)
+            assert(JSON.stringify(range.warn) === JSON.stringify(['⚠️ Due date falls on a non-instructional day']) && range.saved === '2026-12-15 2026-12-23', 'due date in a break: ' + JSON.stringify(range));
+            const both = await save('2026-12-21', '2027-01-01');   // both ends of the break, inclusive
+            assert(JSON.stringify(both.warn) === JSON.stringify(['⚠️ Start date, Due date fall on a non-instructional day']), 'both dates in the break: ' + JSON.stringify(both));
+            const clear = await save('2026-12-15', '2027-01-04');   // around them, not on them
+            assert(clear.warn.length === 0 && clear.saved === '2026-12-15 2027-01-04', 'no warning expected: ' + JSON.stringify(clear));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: "i415 (b100): 'Import Equipment' (JSON) adds a deleted item's name again, takes a safety snapshot first, and adds nothing if it fails part-way",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            await page.evaluate(async () => {
+                const t = '2026-09-01T12:00:00.000Z';
+                await db.inventory.add({ name: 'Fake Vise', category: 'tools', quantity: 1, threshold: 0, location: '', notes: '', createdAt: t });
+                await db.inventory.add({ name: 'Fake Old Clamp', category: 'tools', quantity: 2, threshold: 0, location: '', notes: '', createdAt: t, deletedAt: t });
+                router.navigate('settings');
+                window.__toasts = []; const orig = ui.showToast.bind(ui); ui.showToast = (m, t2, d) => { window.__toasts.push({ m, t: t2 }); return orig(m, t2, d); };
+            });
+            const importFile = async (name, data) => {
+                const file = path.join(os.tmpdir(), `shopflow-test-${process.pid}-i415-${name}.json`);
+                fs.writeFileSync(file, JSON.stringify(data));
+                await page.evaluate(() => { window.__toasts = []; });
+                await page.setInputFiles('#import-equipment-file', file);
+                await page.waitForFunction(() => window.__toasts.length > 0, null, { timeout: 5000 });
+                await page.waitForTimeout(300);
+                fs.unlinkSync(file);
+                return page.evaluate(async () => ({
+                    toasts: window.__toasts.map(x => x.t + ': ' + x.m),
+                    live: (await db.inventory.toArray()).filter(i => !i.deletedAt).map(i => i.name).sort(),
+                    deleted: (await db.inventory.toArray()).filter(i => i.deletedAt).map(i => i.name).sort(),
+                    safety: (await backupDb.backups.toArray()).filter(b => b.slot === 'safety').map(b => b.label.split(' — ')[0])
+                }));
+            };
+            // A deleted item's name is imported again as a new item; the deleted one stays in Deleted Items
+            const r1 = await importFile('readd', [{ name: 'fake old clamp', category: 'tools', quantity: 4 }, { name: 'Fake Vise', quantity: 3 }]);
+            assert(JSON.stringify(r1.live) === JSON.stringify(['Fake Vise', 'fake old clamp']) && JSON.stringify(r1.deleted) === JSON.stringify(['Fake Old Clamp']), 'a deleted name was not imported again: ' + JSON.stringify(r1));
+            assert(JSON.stringify(r1.safety) === JSON.stringify(['Before equipment import']), 'no safety snapshot before the import: ' + JSON.stringify(r1));
+            assert(r1.toasts.length === 1 && r1.toasts[0] === 'success: Imported 1 equipment items (1 skipped as duplicates). A "Before equipment import" snapshot is under Auto-Backups.', 'toast: ' + JSON.stringify(r1.toasts));
+            // Nothing new: no snapshot, nothing written
+            const r2 = await importFile('none', [{ name: 'Fake Vise' }]);
+            assert(r2.safety.length === 1 && r2.toasts[0] === 'success: Imported 0 equipment items (1 skipped as duplicates). Nothing was changed.', 'nothing to add: ' + JSON.stringify(r2));
+            // A failure part-way adds nothing (one transaction)
+            await page.evaluate(() => {
+                const add = db.inventory.add.bind(db.inventory); let n = 0;
+                window.__restoreAdd = () => { db.inventory.add = add; };
+                db.inventory.add = (...a) => (++n === 2 ? Promise.reject(new Error('Fake write failure')) : add(...a));
+            });
+            const r3 = await importFile('fail', [{ name: 'Fake Saw A' }, { name: 'Fake Saw B' }, { name: 'Fake Saw C' }]);
+            await page.evaluate(() => window.__restoreAdd());
+            assert(!r3.live.some(n => /Fake Saw/.test(n)) && /^error: Failed to import equipment, so nothing was imported: .*Fake write failure/.test(r3.toasts[0] || ''), 'a failed import left items behind: ' + JSON.stringify(r3));
+            // No snapshot, nothing imported
+            await page.evaluate(() => { window.__saveSafety = autoBackup.saveSafety; autoBackup.saveSafety = async () => null; });
+            const r4 = await importFile('nosnap', [{ name: 'Fake Drill' }]);
+            await page.evaluate(() => { autoBackup.saveSafety = window.__saveSafety; });
+            assert(!r4.live.includes('Fake Drill') && r4.toasts[0] === 'error: Could not save a safety snapshot first, so nothing was imported.', 'no snapshot: ' + JSON.stringify(r4));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }

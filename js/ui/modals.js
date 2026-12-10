@@ -548,6 +548,55 @@ const modals = {
         }
     },
 
+    // i460: the member part of a team save, moved unchanged out of saveTeam's edit (Sprint 13.1): "left"
+    // rows for members who go, the members replaced, "joined" rows for members who come. saveTeam
+    // (performedBy 'manual') and the team builder ('team-builder') both call it, inside their
+    // saveTogether(['teams', 'teamMembers', 'teamHistory', 'enrollments'], …).
+    writeTeamMembers: async function(teamId, memberIds, performedBy) {
+        // Sprint 13.1: Diff old vs new members for history tracking
+        const oldMembers = await db.teamMembers.where('teamId').equals(teamId).toArray();
+        const oldMemberIds = oldMembers.map(m => m.studentId);
+        const addedIds = memberIds.filter(id => !oldMemberIds.includes(id));
+        const removedIds = oldMemberIds.filter(id => !memberIds.includes(id));
+        const now = new Date().toISOString();
+
+        // Write history for removed members
+        for (const studentId of removedIds) {
+            await db.teamHistory.add({
+                teamId: teamId,
+                studentId: studentId,
+                action: 'left',
+                timestamp: now,
+                updatedAt: now,
+                performedBy: performedBy
+            });
+        }
+
+        // Delete old team members and re-add
+        await db.teamMembers.where('teamId').equals(teamId).delete();
+
+        // Add all current members
+        for (const studentId of memberIds) {
+            await db.teamMembers.add({
+                teamId: teamId,
+                studentId: studentId,
+                createdAt: now
+            });
+        }
+
+        // Write history for added members
+        for (const studentId of addedIds) {
+            await db.teamHistory.add({
+                teamId: teamId,
+                studentId: studentId,
+                action: 'joined',
+                timestamp: now,
+                updatedAt: now,
+                performedBy: performedBy
+            });
+        }
+    },
+
     saveTeam: async function() {
         const name = document.getElementById('team-name').value.trim();
         const classId = parseInt(document.getElementById('team-class-id').value);
@@ -596,48 +645,8 @@ const modals = {
                 await db.teams.update(formFor.id, teamData);
                 teamId = formFor.id;
 
-                // Sprint 13.1: Diff old vs new members for history tracking
-                const oldMembers = await db.teamMembers.where('teamId').equals(teamId).toArray();
-                const oldMemberIds = oldMembers.map(m => m.studentId);
-                const addedIds = memberIds.filter(id => !oldMemberIds.includes(id));
-                const removedIds = oldMemberIds.filter(id => !memberIds.includes(id));
-                const now = new Date().toISOString();
-
-                // Write history for removed members
-                for (const studentId of removedIds) {
-                    await db.teamHistory.add({
-                        teamId: teamId,
-                        studentId: studentId,
-                        action: 'left',
-                        timestamp: now,
-                        updatedAt: now,
-                        performedBy: 'manual'
-                    });
-                }
-
-                // Delete old team members and re-add
-                await db.teamMembers.where('teamId').equals(teamId).delete();
-
-                // Add all current members
-                for (const studentId of memberIds) {
-                    await db.teamMembers.add({
-                        teamId: teamId,
-                        studentId: studentId,
-                        createdAt: now
-                    });
-                }
-
-                // Write history for added members
-                for (const studentId of addedIds) {
-                    await db.teamHistory.add({
-                        teamId: teamId,
-                        studentId: studentId,
-                        action: 'joined',
-                        timestamp: now,
-                        updatedAt: now,
-                        performedBy: 'manual'
-                    });
-                }
+                // Sprint 13.1: Diff old vs new members for history tracking (i460: one helper, shared with the team builder)
+                await this.writeTeamMembers(teamId, memberIds, 'manual');
             } else {
                 // Add new team
                 teamId = await db.teams.add(teamData);

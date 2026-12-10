@@ -1047,6 +1047,8 @@ pages.activityEdit = {
             const records = n === 0 ? 'No students have completion records on it.'
                 : `Removing this checkpoint deletes its ${n} completion record${n === 1 ? '' : 's'} on both devices. This can't be undone.`;
             if (!confirm(`Remove checkpoint ${num}${title ? ` ("${title}")` : ''}?\n\n${records}\n\nOK takes it off this form; it's deleted when you Save. Cancel keeps it.`)) return;
+            // R8: with records, her OK is what lets the deletion sync (#135, s620) remove them on Save
+            if (n > 0 && typeof this.noteCheckpointRemovalConfirmed === 'function') this.noteCheckpointRemovalConfirmed(cpId);
         }
         row.remove();
         this.renumberCheckpoints();

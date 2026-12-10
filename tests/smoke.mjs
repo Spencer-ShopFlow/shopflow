@@ -9037,6 +9037,117 @@ const tests = [
                 if (server.listening) server.close();
             }
         }
+    },
+    {
+        name: 's910: the alert list is in her order (D16): behind and absences, then missing work, then stock and checkouts, newest first; group headers; top 5 then "Show n more"; a count on the Dashboard link',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            await page.evaluate(() => router.navigate('dashboard'));
+            await page.waitForTimeout(1500);
+            // Fake rows only: alerts (device-only) and auto tasks, written straight in, then the list is drawn
+            await page.evaluate(async ({ s, teamId }) => {
+                await db.alerts.clear();
+                await db.tasks.clear();
+                await db.alerts.bulkAdd([
+                    { alertKey: 'overdue-1-1', type: 'overdue', since: '2026-11-20', title: 'MW old', detail: '', linkedEntityType: 'student', linkedEntityId: s[0] },
+                    { alertKey: 'cp-behind-2-1', type: 'checkpoint', since: '2026-12-01T10:00:00.000Z', title: 'BEHIND old', detail: '', linkedEntityType: 'student', linkedEntityId: s[1] },
+                    { alertKey: 'overdue-2-1', type: 'overdue', since: '2026-12-04', title: 'MW new', detail: '', linkedEntityType: 'student', linkedEntityId: s[1] },
+                    { alertKey: 'team-behind-1-1', type: 'team', since: '2026-12-08', title: 'TEAM new', detail: '', linkedEntityType: 'team', linkedEntityId: teamId },
+                    { alertKey: 'early-1-1', type: 'early', since: '2026-12-15', title: 'EARLY later', detail: '', linkedEntityType: 'team', linkedEntityId: teamId },
+                    { alertKey: 'early-1-2', type: 'early', since: '2026-12-14', title: 'EARLY sooner', detail: '', linkedEntityType: 'team', linkedEntityId: teamId }
+                ]);
+                const t = (o) => db.tasks.add({ status: 'pending', completed: false, type: 'auto', createdAt: '2026-12-01T09:00:00.000Z', ...o });
+                await t({ description: 'ABSENCE mid', subtype: 'absence-followup', autoKey: 'absence-followup-' + s[2], absenceDates: ['2026-12-02', '2026-12-03'], linkedEntityType: 'student', linkedEntityId: s[2] });
+                await t({ description: 'STOCK', autoKey: 'low-inv-7', linkedEntityType: 'inventory', linkedEntityId: 7, createdAt: '2026-12-02T09:00:00.000Z' });
+                await t({ description: 'CHECKOUT newer', autoKey: 'overdue-co-3', linkedEntityType: 'inventory', linkedEntityId: 7, createdAt: '2026-12-09T09:00:00.000Z' });
+                await t({ description: 'GRADING (not in D16)', subtype: 'grading-needed', autoKey: 'grading-needed-1', linkedEntityType: 'activity', linkedEntityId: 1 });
+                await t({ description: 'DONE absence', subtype: 'absence-followup', autoKey: 'absence-followup-' + s[3], absenceDates: ['2026-12-09'], completed: true, status: 'completed' });
+                await db.tasks.add({ description: 'MANUAL (not in D16)', type: 'manual', completed: false, status: 'pending', createdAt: '2026-12-09T09:00:00.000Z' });
+                await pages.dashboard.loadAlerts();
+            }, { s: ids.studentIds, teamId: ids.teamId });
+            const read = () => page.evaluate(() => {
+                const box = document.getElementById('dashboard-alerts-accordion');
+                const vis = el => !el.hidden && el.offsetParent !== null;
+                return {
+                    rows: [...box.querySelectorAll('.alert-board-row')].map(r => ({ t: r.querySelector('.alert-row__title').textContent, g: r.dataset.group, v: vis(r) })),
+                    heads: [...box.querySelectorAll('.alert-group-header')].map(h => ({ t: h.textContent.trim(), v: vis(h) })),
+                    more: [...box.querySelectorAll('button')].filter(b => /^Show \d+ more$/.test(b.textContent.trim())).map(b => ({ t: b.textContent.trim(), h: b.getBoundingClientRect().height })),
+                    badge: (() => { const b = document.querySelector('.sidebar__nav a[data-page="dashboard"] .nav-badge'); return b ? { t: b.textContent, hidden: b.hidden } : null; })()
+                };
+            });
+            let v = await read();
+            const order = v.rows.map(r => r.t);
+            const want = ['TEAM new', 'ABSENCE mid', 'BEHIND old', 'MW new', 'MW old', 'CHECKOUT newer', 'STOCK', 'EARLY sooner', 'EARLY later'];
+            assert(JSON.stringify(order) === JSON.stringify(want), 'D16 order: ' + JSON.stringify(order));
+            assert(JSON.stringify(v.rows.map(r => r.g)) === JSON.stringify(['critical', 'critical', 'critical', 'today', 'today', 'today', 'today', 'upcoming', 'upcoming']), 'groups: ' + JSON.stringify(v.rows));
+            assert(v.rows.filter(r => r.v).length === 5 && v.rows.slice(0, 5).every(r => r.v), 'the top 5 should show, the rest wait: ' + JSON.stringify(v.rows));
+            assert(JSON.stringify(v.heads) === JSON.stringify([{ t: 'Critical (3)', v: true }, { t: 'Today (4)', v: true }, { t: 'Upcoming (2)', v: false }]), 'headers: ' + JSON.stringify(v.heads));
+            assert(v.more.length === 1 && v.more[0].t === 'Show 4 more' && v.more[0].h >= 44, '"Show n more": ' + JSON.stringify(v.more));
+            assert(v.badge && v.badge.t === '9' && !v.badge.hidden, 'Dashboard link count: ' + JSON.stringify(v.badge));
+            // Same order from the shared comparator, for any other list (R2's "Needs you today", K2)
+            const shared = await page.evaluate(async () => alertOrder.sort(alertOrder.collect(await db.alerts.toArray(), await db.tasks.toArray())).map(i => i.title));
+            assert(JSON.stringify(shared) === JSON.stringify(want), 'alertOrder.sort: ' + JSON.stringify(shared));
+            await page.click('#dashboard-alerts-accordion button.alert-board__more');
+            v = await read();
+            assert(v.rows.every(r => r.v) && v.heads.every(h => h.v) && v.more.length === 0, 'Show more should open every row: ' + JSON.stringify(v));
+            // Nothing left: no list and no count
+            await page.evaluate(async () => { await db.alerts.clear(); await db.tasks.clear(); await pages.dashboard.loadAlerts(); });
+            v = await read();
+            assert(v.rows.length === 0 && v.badge && v.badge.hidden, 'empty list: ' + JSON.stringify(v));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's910: early warning two class days before a team misses its next checkpoint date (no-school days skipped); alerts stay local (not stamped, not dirty)',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            await page.waitForTimeout(1200);
+            const plan = await page.evaluate(async ({ ids }) => {
+                const today = getTodayString();
+                const fmt = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                const p = today.split('-');
+                const add = n => fmt(new Date(p[0], p[1] - 1, Number(p[2]) + n));
+                // The next weekday after today is a no-school day
+                let k = 1; while ([0, 6].includes(new Date(add(k) + 'T12:00:00').getDay())) k++;
+                const noSchool = add(k);
+                // The school day n after today, counted by hand (weekends and the no-school day skipped)
+                const schoolDay = n => { let c = 0, i = 0; while (c < n) { i++; const s = add(i); if (![0, 6].includes(new Date(s + 'T12:00:00').getDay()) && s !== noSchool) c++; } return add(i); };
+                const ni = (await db.settings.get('non-instructional-days'))?.value || [];
+                await db.settings.put({ key: 'non-instructional-days', value: [...ni, { start: noSchool, type: 'no-school', name: 'Fake day off' }] });
+                const now = new Date().toISOString();
+                const s = ids.studentIds;
+                const teamB = await db.teams.add({ name: 'Test Team B', classId: ids.classId, period: '1', createdAt: now });
+                for (const sid of s.slice(2, 4)) await db.teamMembers.add({ teamId: teamB, studentId: sid });
+                const X = ids.activityId;
+                await db.activities.update(X, { name: 'Fake Bridge X', startDate: add(-14), endDate: add(20) });
+                const cp1 = ids.checkpointIds[0];
+                await db.checkpoints.update(cp1, { suggestedDate: add(-3) });
+                const cp2 = await db.checkpoints.add({ activityId: X, number: 2, title: 'Fake CP 2', suggestedDate: schoolDay(2), createdAt: now });
+                for (const sid of s.slice(0, 2)) await db.checkpointCompletions.add({ checkpointId: cp1, studentId: sid, completed: true, completedAt: now });
+                const Y = await db.activities.add({ name: 'Fake Robot Y', classId: ids.classId, startDate: add(-2), endDate: add(20), status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
+                await db.checkpoints.add({ activityId: Y, number: 1, title: 'Fake Y CP 1', suggestedDate: schoolDay(3), createdAt: now });
+                clearTimeout(driveSync._timer); driveSync._dirty = false;
+                return { teamA: ids.teamId, teamB, X, Y, cp2Date: schoolDay(2), seq: driveSync._changeSeq };
+            }, { ids });
+            await page.evaluate(() => alertsEngine.refresh());
+            const out = await page.evaluate(async () => ({ alerts: await db.alerts.toArray(), dirty: driveSync._dirty, seq: driveSync._changeSeq }));
+            const early = out.alerts.filter(a => a.type === 'early');
+            assert(early.length === 1 && early[0].alertKey === `early-${plan.teamA}-${plan.X}`, 'expected one early warning, for Team A on X: ' + JSON.stringify(early));
+            assert(early[0].title === 'Test Team A: Checkpoint 2 due in 2 class days', 'title: ' + early[0].title);
+            assert(/1 of 2 checkpoints done in Fake Bridge X/.test(early[0].detail) && early[0].detail.includes(plan.cp2Date) && /^Class day \d+ of \d+/.test(early[0].detail), 'detail: ' + early[0].detail);
+            assert(early[0].linkedEntityType === 'team' && early[0].linkedEntityId === plan.teamA, 'link: ' + JSON.stringify(early[0]));
+            assert(out.dirty === false && out.seq === plan.seq, 'the refresh marked the data dirty: ' + JSON.stringify({ dirty: out.dirty, seq: out.seq, before: plan.seq }));
+            assert(out.alerts.every(a => !a.updatedAt), 'alerts were stamped');
+            // Shown under Upcoming
+            await page.evaluate(() => pages.dashboard.loadAlerts());
+            const shown = await page.evaluate(() => [...document.querySelectorAll('#dashboard-alerts-accordion .alert-board-row[data-kind="early-warning"]')].map(r => r.dataset.group + ': ' + r.querySelector('.alert-row__title').textContent));
+            assert(JSON.stringify(shown) === JSON.stringify(['upcoming: Test Team A: Checkpoint 2 due in 2 class days']), 'shown: ' + JSON.stringify(shown));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

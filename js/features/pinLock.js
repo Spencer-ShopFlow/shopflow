@@ -115,7 +115,12 @@
                     }
                 }
 
-                // Simple hash fallback for HTTP contexts
+                return this.simpleHash(input);
+            },
+
+            // The old fallback hash for HTTP contexts ('simple-' + 32-bit hex)
+            simpleHash(text) {
+                const input = String(text).toLowerCase().trim();
                 let hash = 0;
                 for (let i = 0; i < input.length; i++) {
                     const char = input.charCodeAt(i);
@@ -123,6 +128,78 @@
                     hash = hash & hash; // Convert to 32-bit integer
                 }
                 return 'simple-' + Math.abs(hash).toString(16).padStart(8, '0');
+            },
+
+            // s1070 part 6 (i473, D-048 A): the PIN and the recovery phrase are stored as
+            // { v: 2, salt, iterations, hash }: PBKDF2 SHA-256 with a 16-byte random salt. The old
+            // forms (unsalted SHA-256 hex, and the 'simple-' fallback) are still accepted, and after a
+            // correct entry they are replaced by v2. If making v2 fails, the old hash stays (no lockout).
+            // Both stay in this device's localStorage only, as before.
+            KDF_ITERATIONS: 210000,
+
+            _b64(bytes) { let s = ''; bytes.forEach(b => { s += String.fromCharCode(b); }); return btoa(s); },
+            _unb64(text) { const s = atob(text); const out = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i); return out; },
+
+            // The v2 record, read from what is stored; null for an old form or anything unreadable
+            parseV2(stored) {
+                if (typeof stored !== 'string' || stored.charAt(0) !== '{') return null;
+                try {
+                    const r = JSON.parse(stored);
+                    if (!r || r.v !== 2 || typeof r.salt !== 'string' || typeof r.hash !== 'string' || !(r.iterations >= 1)) return null;
+                    return r;
+                } catch (e) { return null; }
+            },
+
+            // PBKDF2 SHA-256 of the entry (lower-cased and trimmed, as hash() does), hex
+            async derive(text, saltBytes, iterations) {
+                const input = String(text).toLowerCase().trim();
+                const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(input), 'PBKDF2', false, ['deriveBits']);
+                const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: saltBytes, iterations }, key, 256);
+                return Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, '0')).join('');
+            },
+
+            // What to store for a new PIN or phrase: v2, or the old form when this browser can't make v2
+            async makeStored(text) {
+                try {
+                    if (!(window.crypto && window.crypto.subtle && window.crypto.getRandomValues)) throw new Error('no Web Crypto');
+                    const salt = crypto.getRandomValues(new Uint8Array(16));
+                    const hash = await this.derive(text, salt, this.KDF_ITERATIONS);
+                    return JSON.stringify({ v: 2, salt: this._b64(salt), iterations: this.KDF_ITERATIONS, hash });
+                } catch (e) {
+                    console.warn('PIN: the salted hash could not be made here; the older hash is used', e && e.message);
+                    return this.hash(text);
+                }
+            },
+
+            // Does the entry match what is stored (v2 or an old form)? Never throws.
+            async matches(text, stored) {
+                if (!stored) return false;
+                const v2 = this.parseV2(stored);
+                try {
+                    if (v2) return (await this.derive(text, this._unb64(v2.salt), v2.iterations)) === v2.hash;
+                    if (stored.indexOf('simple-') === 0) return this.simpleHash(text) === stored;
+                    return (await this.hash(text)) === stored;
+                } catch (e) {
+                    console.warn('PIN: check failed', e && e.message);
+                    return false;
+                }
+            },
+
+            // After a correct entry: replace an old form with v2. Written only if the new record is v2
+            // and checks against the same entry; otherwise the old hash stays.
+            async upgradeStored(key, text) {
+                try {
+                    const stored = localStorage.getItem(key);
+                    if (!stored || this.parseV2(stored)) return false;
+                    const next = await this.makeStored(text);
+                    if (!this.parseV2(next) || !(await this.matches(text, next))) return false;
+                    if (localStorage.getItem(key) !== stored) return false;
+                    localStorage.setItem(key, next);
+                    return true;
+                } catch (e) {
+                    console.warn('PIN: upgrade skipped; the older hash stays', e && e.message);
+                    return false;
+                }
             },
 
             // Check if a PIN has been set
@@ -204,11 +281,11 @@
                     return;
                 }
 
-                const inputHash = await this.hash(input);
                 const storedHash = localStorage.getItem('pin-hash');
 
-                if (inputHash === storedHash) {
+                if (await this.matches(input, storedHash)) {
                     errorEl.textContent = '';
+                    await this.upgradeStored('pin-hash', input);   // part 6: an old hash becomes v2
                     this.clearFailures('pin');
                     this.clearFailures('recovery');   // R9: the right PIN also clears old wrong-phrase counts
                     this.unlock();
@@ -240,8 +317,8 @@
                     return;
                 }
 
-                localStorage.setItem('pin-hash', await this.hash(pin));
-                localStorage.setItem('pin-recovery-hash', await this.hash(recovery));
+                localStorage.setItem('pin-hash', await this.makeStored(pin));
+                localStorage.setItem('pin-recovery-hash', await this.makeStored(recovery));
                 this.clearFailures('pin');
                 this.clearFailures('recovery');
 
@@ -259,11 +336,11 @@
                     this.renderWait('recovery');
                     return;
                 }
-                const inputHash = await this.hash(input);
                 const storedHash = localStorage.getItem('pin-recovery-hash');
 
-                if (inputHash === storedHash) {
+                if (await this.matches(input, storedHash)) {
                     errorEl.textContent = '';
+                    await this.upgradeStored('pin-recovery-hash', input);   // part 6
                     this.clearFailures('recovery');
                     this.showPanel('reset');
                 } else {
@@ -293,8 +370,8 @@
                     return;
                 }
 
-                localStorage.setItem('pin-hash', await this.hash(newPin));
-                localStorage.setItem('pin-recovery-hash', await this.hash(recovery));
+                localStorage.setItem('pin-hash', await this.makeStored(newPin));
+                localStorage.setItem('pin-recovery-hash', await this.makeStored(recovery));
                 this.clearFailures('pin');
                 this.clearFailures('recovery');
 
@@ -311,10 +388,9 @@
                 const recovery = document.getElementById('settings-pin-recovery').value.trim();
                 const errorEl = document.getElementById('settings-pin-error');
 
-                const currentHash = await this.hash(current);
                 const storedHash = localStorage.getItem('pin-hash');
 
-                if (currentHash !== storedHash) {
+                if (!(await this.matches(current, storedHash))) {
                     errorEl.textContent = 'Current PIN is incorrect.';
                     return;
                 }
@@ -331,8 +407,8 @@
                     return;
                 }
 
-                localStorage.setItem('pin-hash', await this.hash(newPin));
-                localStorage.setItem('pin-recovery-hash', await this.hash(recovery));
+                localStorage.setItem('pin-hash', await this.makeStored(newPin));
+                localStorage.setItem('pin-recovery-hash', await this.makeStored(recovery));
 
                 // Clear inputs
                 ['settings-pin-current', 'settings-pin-new', 'settings-pin-confirm', 'settings-pin-recovery']

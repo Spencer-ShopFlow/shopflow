@@ -9983,8 +9983,168 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    {
+        name: 'guide version tag (i388): an import stores guideVersion and importedAt; the card and Full Edit show "v7 · imported <date> · not synced yet"; a Hub sync clears it and a re-import brings it back; no version shows the date only; Full Edit saves keep both; never in the Hub payload',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const guide = { contractCode: 'E9-FAKE-388', guideVersion: ' v7 ', contractBrief: { clientName: 'Fake Client', problemStatement: 'Fake problem' }, checkpoints: [{ number: 1, title: 'Fake CP 388' }] };
+            const imp = g => page.evaluate(async g => {
+                router.navigate('settings');
+                await new Promise(r => setTimeout(r, 300));
+                document.getElementById('import-contract-json').value = JSON.stringify(g);
+                await pages.settings.importContractGuide('paste');
+                const warn = (document.getElementById('import-contract-warnings') || {}).textContent || '';
+                const act = (await db.activities.toArray()).find(a => a.contractCode === 'E9-FAKE-388');
+                return act ? { ...act, _warn: warn } : null;
+            }, g);
+            // The date as the tag writes it (the test's clock is this year, so no year)
+            const day = iso => page.evaluate(iso => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), iso);
+            // The card's tag text after the Assignments page is drawn (waits up to 5 s for `want`; null = no tag)
+            const cardTag = async (aid, want) => {
+                await page.evaluate(() => { pages.activities.currentFilter = 'all'; router.navigate('activities'); });
+                await page.waitForSelector('#activities-grid .card', { timeout: 8000 });
+                let got = null;
+                for (let i = 0; i < 25; i++) {
+                    await page.waitForTimeout(200);
+                    got = await page.evaluate(aid => { const el = document.getElementById('guide-version-tag-' + aid); return el ? el.textContent.replace(/\s+/g, ' ').trim() : null; }, aid);
+                    if (got === want) break;
+                }
+                return got;
+            };
+            const openFE = async id => {
+                await page.evaluate(id => modals.openFullEdit(id), id);
+                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, id, { timeout: 8000 });
+                return page.evaluate(() => { const el = document.getElementById('fe-guide-version-tag'); return { shown: !!el && el.style.display !== 'none', text: el ? el.textContent.replace(/\s+/g, ' ').trim() : null }; });
+            };
+
+            // 1. First import: both fields stored (the version trimmed); no Hub sync yet
+            const a1 = await imp(guide);
+            assert(a1 && a1.guideVersion === 'v7' && typeof a1.importedAt === 'string' && !isNaN(Date.parse(a1.importedAt)) && !a1.lastHubSync, 'after the import: ' + JSON.stringify(a1 && { v: a1.guideVersion, at: a1.importedAt, hub: a1.lastHubSync }));
+            await page.evaluate(({ id, classId }) => db.activities.update(id, { classId }), { id: a1.id, classId: ids.classId });
+            const d1 = await day(a1.importedAt);
+            const t1 = await cardTag(a1.id, `v7 · imported ${d1} · not synced yet`);
+            assert(t1 === `v7 · imported ${d1} · not synced yet`, 'card tag after the import: ' + t1);
+            // An assignment never imported has no tag
+            assert(await page.evaluate(aid => !document.getElementById('guide-version-tag-' + aid), ids.activityId), 'an assignment never imported shows a tag');
+
+            // 2. The card's 📤 Sync to Hub: "not synced yet" goes at once; the payload carries neither field
+            await page.click(`#hub-sync-btn-${a1.id}`);
+            await page.waitForFunction(aid => !/not synced yet/.test(document.getElementById('guide-version-tag-' + aid).textContent), a1.id, { timeout: 8000 });
+            const t2 = await page.evaluate(aid => document.getElementById('guide-version-tag-' + aid).textContent.replace(/\s+/g, ' ').trim(), a1.id);
+            assert(t2 === `v7 · imported ${d1}`, 'card tag after the sync: ' + t2);
+            const sent = JSON.stringify(stub.callsFor('sync_to_hub_sheet').slice(-1)[0].body);
+            assert(sent.includes('E9-FAKE-388') && !/guideVersion|importedAt/.test(sent), 'the Hub payload carries guideVersion or importedAt');
+            const t2b = await cardTag(a1.id, `v7 · imported ${d1}`);
+            assert(t2b === `v7 · imported ${d1}`, 'card tag after the page is drawn again: ' + t2b);
+
+            // 3. Full Edit's header shows it; a Full Edit save keeps both fields exactly
+            const fe1 = await openFE(a1.id);
+            assert(fe1.shown && fe1.text === `v7 · imported ${d1}`, 'Full Edit header: ' + JSON.stringify(fe1));
+            const kept = await page.evaluate(async id => {
+                document.getElementById('fe-description').value = 'Fake description 388';
+                await pages.activityEdit.save();
+                const a = await db.activities.get(id);
+                return { v: a.guideVersion, at: a.importedAt, hub: a.lastHubSync, desc: a.description };
+            }, a1.id);
+            const stored = await page.evaluate(id => db.activities.get(id), a1.id);
+            assert(kept.desc === 'Fake description 388' && kept.v === 'v7' && kept.at === a1.importedAt && kept.hub === stored.lastHubSync && !!kept.hub, 'Full Edit save changed the fields: ' + JSON.stringify(kept));
+
+            // 4. A re-import: the new version, a later importedAt, "not synced yet" again (card and Full Edit);
+            //    Full Edit's 📤 Sync clears its header tag
+            await page.waitForTimeout(20);
+            const a2 = await imp({ ...guide, guideVersion: 'v8' });
+            assert(a2.id === a1.id && a2.guideVersion === 'v8' && Date.parse(a2.importedAt) > Date.parse(a1.importedAt), 're-import: ' + JSON.stringify({ id: a2.id, v: a2.guideVersion, at: a2.importedAt }));
+            const d2 = await day(a2.importedAt);
+            const t4 = await cardTag(a2.id, `v8 · imported ${d2} · not synced yet`);
+            assert(t4 === `v8 · imported ${d2} · not synced yet`, 'card tag after the re-import: ' + t4);
+            const fe2 = await openFE(a2.id);
+            assert(fe2.shown && fe2.text === `v8 · imported ${d2} · not synced yet`, 'Full Edit header after the re-import: ' + JSON.stringify(fe2));
+            await page.evaluate(() => pages.activityEdit.syncToHub());
+            await page.waitForFunction(() => !/not synced yet/.test(document.getElementById('fe-guide-version-tag').textContent), null, { timeout: 8000 });
+            assert(await page.evaluate(() => document.getElementById('fe-guide-version-tag').textContent.replace(/\s+/g, ' ').trim()) === `v8 · imported ${d2}`, 'Full Edit header after its Sync');
+            // Another assignment's Full Edit doesn't keep this tag on screen
+            const fe0 = await openFE(ids.activityId);
+            assert(!fe0.shown, 'Full Edit for an assignment never imported shows a tag: ' + JSON.stringify(fe0));
+
+            // 5. A guide with no version: the stored version is cleared; the tag shows the date only
+            const g3 = { ...guide }; delete g3.guideVersion;
+            await page.waitForTimeout(20);
+            const a3 = await imp(g3);
+            assert(a3.guideVersion === null && Date.parse(a3.importedAt) > Date.parse(a2.importedAt), 'no version: ' + JSON.stringify({ v: a3.guideVersion, at: a3.importedAt }));
+            const want5 = `imported ${await day(a3.importedAt)} · not synced yet`;
+            const t5 = await cardTag(a3.id, want5);
+            assert(t5 === want5, 'card tag with no version: ' + t5);
+
+            // 6. A number is read as text; a list or an object is refused and nothing is written
+            const a4 = await imp({ ...guide, guideVersion: 9 });
+            assert(a4.guideVersion === '9', 'a number version: ' + a4.guideVersion);
+            const a5 = await imp({ ...guide, guideVersion: { v: 10 } });
+            assert(a5.guideVersion === '9' && a5.importedAt === a4.importedAt, 'a bad guideVersion was written: ' + JSON.stringify({ v: a5.guideVersion, at: a5.importedAt }));
+            assert(/"guideVersion" must be text, like "v7" \(it's an object\)/.test(a5._warn), 'the refusal does not name guideVersion: ' + a5._warn);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'guide version tag (i388): the tag rules (equal times count as synced, another year shows the year), and guideVersion and importedAt reach the other device by Drive sync; no identity-registry entry (they are not references)',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const a = await openApp(browser, base, { stub, localStorageInit: ls });
+            await seedFakeData(a.page);
+            const rules = await a.page.evaluate(() => {
+                const now = new Date('2026-12-10T17:00:00Z');
+                const t = (x) => { const r = guideImportTag(x, now); return r ? r.text : null; };
+                return {
+                    none: t({ name: 'x' }),
+                    bad: t({ importedAt: 'not a date' }),
+                    equal: t({ guideVersion: 'v7', importedAt: '2026-12-10T15:00:00.000Z', lastHubSync: '2026-12-10T15:00:00.000Z' }),
+                    older: t({ guideVersion: 'v7', importedAt: '2026-12-10T15:00:00.000Z', lastHubSync: '2026-12-10T14:59:59.000Z' }),
+                    year: t({ guideVersion: 'v2', importedAt: '2025-06-03T15:00:00.000Z', lastHubSync: '2025-06-04T15:00:00.000Z' }),
+                    blank: t({ guideVersion: '  ', importedAt: '2026-12-10T15:00:00.000Z' }),
+                    html: guideImportTagHtml({ guideVersion: '<b>v7</b>', importedAt: '2026-12-10T15:00:00.000Z' }),
+                    nested: JSON.stringify(identity.NESTED.activities)
+                };
+            });
+            assert(rules.none === null && rules.bad === null, 'a tag with no import: ' + JSON.stringify(rules));
+            assert(rules.equal === 'v7 · imported Dec 10', 'equal times: ' + rules.equal);
+            assert(rules.older === 'v7 · imported Dec 10 · not synced yet', 'a sync before the import: ' + rules.older);
+            assert(rules.year === 'v2 · imported Jun 3, 2025', 'another year: ' + rules.year);
+            assert(rules.blank === 'imported Dec 10 · not synced yet', 'a blank version: ' + rules.blank);
+            assert(rules.html.startsWith('&lt;b&gt;v7&lt;/b&gt; · imported Dec 10') && /not synced yet<\/strong>$/.test(rules.html), 'the tag is not escaped: ' + rules.html);
+            assert(!/guideVersion|importedAt|lastHubSync/.test(rules.nested), 'the identity registry names a tag field');
+            // Device A imports a versioned guide and uploads; device B (the iPad) pulls it
+            const before = await a.page.evaluate(async () => {
+                router.navigate('settings');
+                document.getElementById('import-contract-json').value = JSON.stringify({ contractCode: 'E9-FAKE-388S', guideVersion: 'v7', checkpoints: [{ number: 1, title: 'Fake CP' }] });
+                await pages.settings.importContractGuide('paste');
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-388S');
+                driveSync._dirty = true;
+                await driveSync.push();
+                return { v: act.guideVersion, at: act.importedAt };
+            });
+            assert(before.v === 'v7' && before.at, 'device A did not store the fields: ' + JSON.stringify(before));
+            const b = await openApp(browser, base, { stub, localStorageInit: ls });
+            await b.page.evaluate(() => {
+                Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)' });
+            });
+            await b.page.evaluate(async () => { await driveSyncPull.checkOnLoad(); if (driveSyncPull.applyPending) await driveSyncPull.applyPending(); });
+            await b.page.waitForTimeout(500);
+            const after = await b.page.evaluate(async () => {
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-388S');
+                return act ? { v: act.guideVersion, at: act.importedAt } : null;
+            });
+            assert(after && after.v === before.v && after.at === before.at, 'device B after the pull: ' + JSON.stringify(after));
+            for (const X of [a, b]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await a.context.close(); await b.context.close();
+        }
     }
 ];
+
 
 run(tests);
 

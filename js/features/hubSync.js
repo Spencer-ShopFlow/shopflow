@@ -278,6 +278,8 @@ const hubSync = {
             if (typeof driveSync !== 'undefined') driveSync.markDirty();
             const line = document.getElementById('hub-sync-line-' + activityId);
             if (line) line.textContent = 'Hub: synced ' + new Date(now).toLocaleString();
+            // i388: the card's guide tag loses "not synced yet"
+            showGuideImportTag(document.getElementById('guide-version-tag-' + activityId), await db.activities.get(activityId));
         } catch (err) {
             console.error('Hub sync error:', err);
             ui.showToast('Sync failed: ' + err.message, 'error');

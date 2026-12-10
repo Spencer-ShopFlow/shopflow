@@ -3088,6 +3088,8 @@ pages.settings = {
             v.forEach((item, i) => { if (!isText(item)) problems.push(`${where}"${key}" item ${i + 1} must be text (it's ${kind(item)}).`); });
         };
         if (!isText(guide.contractCode) || !guide.contractCode.trim()) problems.push(`"contractCode" must be text (it's ${kind(guide.contractCode)}).`);
+        // i388: the guide's own version label, e.g. "v7" (a plain number is read as text)
+        if (present(guide, 'guideVersion') && !isText(guide.guideVersion) && typeof guide.guideVersion !== 'number') problems.push(`"guideVersion" must be text, like "v7" (it's ${kind(guide.guideVersion)}).`);
         if (present(guide, 'contractBrief')) {
             if (!isObj(guide.contractBrief)) problems.push(`"contractBrief" must be an object (it's ${kind(guide.contractBrief)}).`);
             else for (const key of ['clientName', 'problemStatement']) {
@@ -3470,6 +3472,11 @@ pages.settings = {
                 pacingMilestones: guide.pacingMilestones || null,
                 webxamCoverage: guide.webxamCoverage || [],
                 skillsAssessed: resolvedSkillsAssessed,
+                // i388: which guide this is and when it was imported (teacher-only; never in the Hub payload).
+                // Written on every import, a re-import too: a guide with no version clears the stored one,
+                // so the tag never names a version that isn't the one imported (unlike i174's left-out keys).
+                guideVersion: (guide.guideVersion != null && String(guide.guideVersion).trim()) ? String(guide.guideVersion).trim() : null,
+                importedAt: timestamp,
                 updatedAt: timestamp,
             };
             // i174: which guide key each stored field comes from. On an update, a field whose key
@@ -3697,6 +3704,8 @@ pages.settings = {
             }
             if (planFill.noStart) parts.push('target dates not filled: set the start date, then import again to fill them from the day plan');
             if (removedLinesNote) parts.push(removedLinesNote);
+            // i388: the version imported, and that students don't have it until a Hub sync
+            parts.push((activityData.guideVersion ? `guide ${activityData.guideVersion}` : 'no guide version in the file') + ', not synced to students yet');
 
             // Clear the textarea
             const textarea = document.getElementById('import-contract-json');

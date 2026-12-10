@@ -135,7 +135,8 @@ const identity = {
         alerts: { field: 'alertKey', patterns: [
             [/^cp-behind-(\d+)-(\d+)$/, ['students', 'activities'], i => `cp-behind-${i[0]}-${i[1]}`],
             [/^team-behind-(\d+)-(\d+)$/, ['teams', 'activities'], i => `team-behind-${i[0]}-${i[1]}`],
-            [/^overdue-(\d+)-(\d+)$/, ['students', 'activities'], i => `overdue-${i[0]}-${i[1]}`]
+            [/^overdue-(\d+)-(\d+)$/, ['students', 'activities'], i => `overdue-${i[0]}-${i[1]}`],
+            [/^early-(\d+)-(\d+)$/, ['teams', 'activities'], i => `early-${i[0]}-${i[1]}`]   // s910
         ] }
     },
 

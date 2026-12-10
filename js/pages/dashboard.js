@@ -1673,86 +1673,112 @@ loadAlerts: async function() {
     if (!container) return;
 
     try {
-        const alerts = await db.alerts.toArray();
+        // s910: alerts and the D16 auto tasks in one list, in her order (alertOrder.compare)
+        const items = alertOrder.sort(alertOrder.collect(await db.alerts.toArray(), await db.tasks.toArray()));
+        this.updateNavBadge(items.length);
 
-        if (alerts.length === 0) {
+        if (items.length === 0) {
             container.innerHTML = '';
             return;
         }
 
-        // Build accordion
-        const details = document.createElement('details');
-        details.className = 'action-accordion';
-        details.innerHTML = `<summary>📡 Live Alerts <span class="action-accordion__count${alerts.length > 10 ? ' action-accordion__count--urgent' : ''}">${alerts.length}</span></summary>`;
-
-        // Sort alerts by type
-        const typeOrder = ['overdue', 'team', 'checkpoint'];
-        const typeLabels = { checkpoint: '⚠️', team: '🏁', overdue: '🔴' };
-
-        alerts.sort((a, b) => {
-            const ai = typeOrder.indexOf(a.type);
-            const bi = typeOrder.indexOf(b.type);
-            if (ai !== bi) return ai - bi;
-            return (a.title || '').localeCompare(b.title || '');
-        });
+        const board = document.createElement('div');
+        board.className = 'alert-board';
+        board.innerHTML = `<h4 class="alert-board__title">Needs you <span class="action-accordion__count${items.length > 10 ? ' action-accordion__count--urgent' : ''}">${items.length}</span></h4>`;
 
         const content = document.createElement('div');
+        content.className = 'alert-board__list';
+        const top = alertOrder.TOP_COUNT;
+        const groupCounts = {};
+        items.forEach(it => { groupCounts[it.group] = (groupCounts[it.group] || 0) + 1; });
+        const groupLabel = Object.fromEntries(alertOrder.GROUPS.map(g => [g.id, g.label]));
 
-        // Show first 8, collapse the rest
-        const visibleCount = 8;
-        alerts.forEach((alert, i) => {
-            const hasLink = (alert.linkedEntityType === 'student' || alert.linkedEntityType === 'team') && alert.linkedEntityId;
+        let lastGroup = null;
+        let header = null;
+        items.forEach((it, i) => {
+            if (it.group !== lastGroup) {
+                lastGroup = it.group;
+                header = document.createElement('div');
+                header.className = `alert-group-header alert-group-header--${it.group}`;
+                header.dataset.group = it.group;
+                header.textContent = `${groupLabel[it.group] || it.group} (${groupCounts[it.group]})`;
+                // A group whose rows are all past the top N starts hidden with them
+                if (i >= top) header.hidden = true;
+                content.appendChild(header);
+            }
+
+            const hasLink = it.source === 'task'
+                ? !!it.linkedEntityType
+                : (it.linkedEntityType === 'student' || it.linkedEntityType === 'team') && it.linkedEntityId;
             const row = document.createElement(hasLink ? 'button' : 'div');
-            row.className = 'alert-row';
-            if (i >= visibleCount) row.style.display = 'none';
-            row.classList.add('alert-board-row');
+            row.className = 'alert-row alert-board-row';
+            row.dataset.kind = it.kind;
+            row.dataset.group = it.group;
+            if (i >= top) row.hidden = true;
 
             if (hasLink) {
                 row.type = 'button';
-                row.setAttribute('aria-label', alert.title);
+                row.setAttribute('aria-label', it.title);
                 row.style.cssText = 'cursor: pointer; background: none; border: none; width: 100%; text-align: left; font: inherit;';
                 row.onclick = () => {
-                    if (alert.linkedEntityType === 'student') {
-                        router.navigate('student-detail', alert.linkedEntityId);
-                    } else if (alert.linkedEntityType === 'team') {
-                        router.navigate('team-detail', alert.linkedEntityId);
+                    if (it.source === 'task') {
+                        this.navigateToTask(it.row.id);
+                    } else if (it.linkedEntityType === 'student') {
+                        router.navigate('student-detail', it.linkedEntityId);
+                    } else if (it.linkedEntityType === 'team') {
+                        router.navigate('team-detail', it.linkedEntityId);
                     }
                 };
             }
 
-            const iconEmoji = typeLabels[alert.type] || '⚠️';
-
             row.innerHTML = `
-                <div class="alert-row__icon">${iconEmoji}</div>
+                <div class="alert-row__kind">${escapeHtml(alertOrder.LABEL[it.kind] || '')}</div>
                 <div class="alert-row__body">
-                    <div class="alert-row__title">${escapeHtml(alert.title)}</div>
-                    <div class="alert-row__detail">${escapeHtml(alert.detail || '')}</div>
+                    <div class="alert-row__title">${escapeHtml(it.title)}</div>
+                    <div class="alert-row__detail">${escapeHtml(it.detail || '')}</div>
                 </div>
             `;
 
             content.appendChild(row);
         });
 
-        if (alerts.length > visibleCount) {
+        if (items.length > top) {
             const showMore = document.createElement('button');
-            showMore.className = 'btn btn--secondary';
-            showMore.style.cssText = 'font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm); margin: var(--space-sm) 0;';
-            showMore.textContent = `Show All ${alerts.length} Alerts`;
+            showMore.type = 'button';
+            showMore.className = 'btn btn--secondary alert-board__more';
+            showMore.textContent = `Show ${items.length - top} more`;
             showMore.onclick = () => {
-                content.querySelectorAll('.alert-board-row').forEach(r => r.style.display = '');
+                content.querySelectorAll('[hidden]').forEach(r => { r.hidden = false; });
                 showMore.remove();
             };
             content.appendChild(showMore);
         }
 
-        details.appendChild(content);
+        board.appendChild(content);
         container.innerHTML = '';
-        container.appendChild(details);
+        container.appendChild(board);
 
     } catch (error) {
         console.error('Error loading alerts:', error);
         container.innerHTML = '';
     }
+},
+
+// s910: the alert count on the sidebar's Dashboard link (a count only, no names). Hidden at 0.
+updateNavBadge: function(count) {
+    const link = document.querySelector('.sidebar__nav a[data-page="dashboard"]');
+    if (!link) return;
+    let badge = link.querySelector('.nav-badge');
+    if (!badge) {
+        badge = document.createElement('b');
+        badge.className = 'nav-badge';
+        badge.id = 'nav-dashboard-badge';
+        link.appendChild(badge);
+    }
+    const n = Number(count) || 0;
+    badge.textContent = n > 99 ? '99+' : String(n);
+    badge.hidden = n === 0;
+    badge.setAttribute('aria-label', `${n} alert${n === 1 ? '' : 's'}`);
 },
 
 // ---- i335: who is behind, per class period (reads only; adds no alerts) ----

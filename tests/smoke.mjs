@@ -9134,7 +9134,7 @@ const tests = [
         }
     },
     {
-        name: 'i455: step packet sentinels: checkpoint lookFor, expectedResponse, a checkpoint skillLevels entry, skillsAssessed level descriptors, a step\'s own extra keys and student data never reach the print DOM',
+        name: 'i455: step packet sentinels: checkpoint lookFor, milestone, expectedResponse, skillLevels, skillsAssessable and certificationDemos; skillsAssessed level descriptors, webxamCoverage and pacingMilestones; a rating, a checkpoint completion, a note, a submission, a step\'s own extra keys and every seeded student (names and emails) never reach the print DOM',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
             const ids = await i455Seed(page);
@@ -9143,13 +9143,22 @@ const tests = [
             await page.click('#activity-print-step-packet');
             await page.waitForSelector('#step-packet-sheet .step-packet__day', { timeout: 8000 });
             const dom = await page.evaluate(() => document.getElementById('step-packet-screen').outerHTML);
-            for (const s of ['SENTINEL-LOOKFOR-455', 'SENTINEL-EXPECTED-455', 'SENTINEL-CPLEVEL-455', 'SENTINEL-SKILLDESC-455', 'SENTINEL-SKILLLEVELS-455', 'SENTINEL-STEPKEY-455', 'SENTINEL-FEEDBACK-455', 'SENTINEL-MILESTONE-455']) {
-                assert(!dom.includes(s), s + ' reached the print DOM');
+            const text = await page.evaluate(() => document.getElementById('step-packet-screen').textContent);
+            const SENTINELS = ['SENTINEL-LOOKFOR-455', 'SENTINEL-EXPECTED-455', 'SENTINEL-CPLEVEL-455', 'SENTINEL-SKILLDESC-455', 'SENTINEL-SKILLLEVELS-455', 'SENTINEL-STEPKEY-455', 'SENTINEL-FEEDBACK-455', 'SENTINEL-MILESTONE-455', 'SENTINEL-OBSERVATION-455', 'SENTINEL-COMPLETION-455', 'SENTINEL-NOTE-455', 'SENTINEL-WEBXAM-455', 'SENTINEL-PACING-455', 'SENTINEL-ASSESSABLE-455', 'SENTINEL-CERTDEMO-455'];
+            for (const s of SENTINELS) {
+                assert(!dom.includes(s) && !text.includes(s), s + ' reached the print DOM');
             }
-            for (const n of ['Ada', 'Tester', "O'Brien", 'O&#39;Brien', 'example.test']) assert(!dom.includes(n), 'student data in the print DOM: ' + n);
+            // R9: every seeded student's first name, last name, full name and email, read from the database
+            const people = await page.evaluate(async () => (await db.students.toArray()).flatMap(st => [st.firstName, st.lastName,
+                `${st.firstName || ''} ${st.lastName || ''}`.trim(), st.name, st.email, typeof displayName === 'function' ? displayName(st) : ''].filter(Boolean)));
+            assert(people.length >= 16, 'expected the seeded students in the database, got ' + people.length + ' values');
+            const esc = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+            for (const n of people) assert(!text.includes(n) && !dom.includes(n) && !dom.includes(esc(n)), 'student data in the print DOM: ' + n);
+            for (const n of ['example.test']) assert(!dom.includes(n), 'student data in the print DOM: ' + n);
             // The seed really holds the sentinels (so the test can fail)
-            const seeded = await page.evaluate(async () => JSON.stringify([await db.activities.toArray(), await db.checkpoints.toArray(), await db.submissions.toArray()]));
-            for (const s of ['SENTINEL-LOOKFOR-455', 'SENTINEL-EXPECTED-455', 'SENTINEL-CPLEVEL-455', 'SENTINEL-SKILLDESC-455', 'SENTINEL-STEPKEY-455', 'SENTINEL-FEEDBACK-455']) assert(seeded.includes(s), 'seed lacks ' + s);
+            const seeded = await page.evaluate(async () => JSON.stringify([await db.activities.toArray(), await db.checkpoints.toArray(), await db.submissions.toArray(),
+                await db.skillObservations.toArray(), await db.checkpointCompletions.toArray(), await db.notes.toArray()]));
+            for (const s of SENTINELS) assert(seeded.includes(s), 'seed lacks ' + s);
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -9468,12 +9477,19 @@ async function i455Seed(page) {
             name: 'Fake Bridge Packet', contractCode: 'E9-FAKE-455', classId, startDate: '2026-12-01', endDate: '2026-12-18', status: 'active',
             scoringType: 'complete-incomplete', instructionSteps: steps, appendixItems: [{ title: 'fake key  terms', content: 'Fake appendix content' }],
             skillsAssessed: [{ skillId: 1, skillName: 'Fake Skill', levels: { Advanced: 'SENTINEL-SKILLDESC-455' }, levelDescriptors: { Advanced: 'SENTINEL-SKILLDESC-455' } }],
+            webxamCoverage: [{ code: 'SENTINEL-WEBXAM-455', note: 'SENTINEL-WEBXAM-455' }], pacingMilestones: [{ day: 1, text: 'SENTINEL-PACING-455' }],
+            skillsAssessable: ['SENTINEL-ASSESSABLE-455'], certificationDemos: ['SENTINEL-CERTDEMO-455'],
             createdAt: now, updatedAt: now
         });
-        await db.checkpoints.add({ activityId: threeDays, number: 1, title: 'Fake Parts Check', description: 'Fake description', milestone: 'SENTINEL-MILESTONE-455',
+        const cpId = await db.checkpoints.add({ activityId: threeDays, number: 1, title: 'Fake Parts Check', description: 'Fake description', milestone: 'SENTINEL-MILESTONE-455',
             lookFor: 'SENTINEL-LOOKFOR-455', questions: [{ question: 'Fake question?', expectedResponse: 'SENTINEL-EXPECTED-455' }],
             skillLevels: [{ skillId: 1, skillName: 'Fake Skill', levels: { Advanced: 'SENTINEL-CPLEVEL-455' } }], skillLevelDescriptors: [{ skillName: 'Fake Skill', levelDescriptors: { Advanced: 'SENTINEL-SKILLLEVELS-455' } }],
+            skillsAssessable: ['SENTINEL-ASSESSABLE-455'], certificationDemos: ['SENTINEL-CERTDEMO-455'],
             createdAt: now });
+        // R9: teacher-only rows about this assignment: a rating, a checkpoint completion and a note
+        await db.skillObservations.add({ studentId: studentIds[0], skillId: 1, activityId: threeDays, rating: 'Advanced', note: 'SENTINEL-OBSERVATION-455', comment: 'SENTINEL-OBSERVATION-455', createdAt: now });
+        await db.checkpointCompletions.add({ checkpointId: cpId, studentId: studentIds[0], completed: true, completedAt: now, note: 'SENTINEL-COMPLETION-455', createdAt: now });
+        await db.notes.add({ entityType: 'activity', entityId: threeDays, content: 'SENTINEL-NOTE-455', text: 'SENTINEL-NOTE-455', createdAt: now });
         await db.submissions.add({ activityId: threeDays, studentId: studentIds[0], status: 'graded', score: 9, feedback: 'SENTINEL-FEEDBACK-455', createdAt: now });
         const oneList = await db.activities.add({ name: 'Fake One List', classId, startDate: '2026-12-01', endDate: '2026-12-04', status: 'active', scoringType: 'complete-incomplete',
             instructionSteps: [{ title: 'Fake A', time: '5 min', body: 'Fake a.' }, { kind: 'endofday', title: 'Fake not a day end (wrong capitals)', body: '' }, { title: 'Fake C', body: 'Fake c.' }],

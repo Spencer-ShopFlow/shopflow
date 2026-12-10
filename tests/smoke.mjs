@@ -465,6 +465,61 @@ const tests = [
         }
     },
     {
+        name: 'i416 (b050): clicking a dashboard alert for a student shows that student, not the one opened before',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            // Open one student first, so a stale page would show the wrong name
+            await page.evaluate(id => viewStudent(id), ids.studentIds[0]);
+            await page.waitForTimeout(400);
+            assert((await page.textContent('#student-detail-header')).includes('Tester'), 'first student did not open');
+            await page.evaluate(() => router.navigate('dashboard'));
+            await page.waitForTimeout(400);
+            const clicked = await page.evaluate(async sid => {
+                await db.alerts.clear();
+                await db.alerts.add({ alertKey: 'fake-i416', type: 'overdue', title: 'Fake alert for a student', detail: 'fake', linkedEntityType: 'student', linkedEntityId: sid, createdAt: new Date().toISOString() });
+                await pages.dashboard.loadAlerts();
+                const row = [...document.querySelectorAll('#dashboard-alerts-accordion button.alert-row')].find(b => b.textContent.includes('Fake alert for a student'));
+                if (!row) return false;
+                row.closest('details').open = true;
+                row.click();
+                return true;
+            }, ids.studentIds[2]);
+            assert(clicked, 'the alert row was not drawn as a button');
+            await page.waitForTimeout(400);
+            assert(await page.isVisible('#page-student-detail'), 'the student page did not open');
+            const header = await page.textContent('#student-detail-header');
+            assert(header.includes('Sample') && !header.includes('Tester'), 'alert opened the wrong student: ' + header.trim().slice(0, 80));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i416 (b049): at phone width the menu button sits outside the hidden sidebar, is at least 44 px, and a menu link opens its page',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            await page.setViewportSize({ width: 390, height: 800 });
+            await page.waitForTimeout(200);
+            const r = await page.evaluate(() => {
+                const t = document.getElementById('sidebar-toggle'), sb = document.getElementById('sidebar');
+                const box = t.getBoundingClientRect();
+                return { inside: sb.contains(t), sidebarHidden: getComputedStyle(sb).display === 'none', w: box.width, h: box.height };
+            });
+            assert(!r.inside, 'the menu button is inside the sidebar');
+            assert(r.sidebarHidden, 'the sidebar should start hidden at phone width');
+            assert(r.w >= 44 && r.h >= 44, 'menu button smaller than 44 px: ' + r.w + 'x' + r.h);
+            await page.click('#sidebar-toggle');
+            await page.waitForTimeout(150);
+            assert(await page.isVisible('#sidebar a[data-page="students"]'), 'menu links are not visible after opening');
+            await page.click('#sidebar a[data-page="students"]');
+            await page.waitForTimeout(300);
+            assert(await page.isVisible('#page-students'), 'the Students link did not open the Students page');
+            assert(!(await page.evaluate(() => document.getElementById('sidebar').classList.contains('sidebar--open'))), 'the menu stayed open after choosing a page');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 'wildcat absence: the webhook call is a simple request with no JSON Content-Type header (0-07)',
         fn: async ({ browser, base }) => {
             const stub = new WebhookStub();

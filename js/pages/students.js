@@ -1502,7 +1502,8 @@ pages.studentDetail = {
                 : sd.avgPercent >= 80 ? 'var(--color-success)'
                 : sd.avgPercent >= 60 ? 'var(--color-warning)'
                 : 'var(--color-error)';
-            const dateDisplay = sd.lastDate ? new Date(sd.lastDate).toLocaleDateString('en-US', {month: 'short', day: 'numeric'}) : '—';
+            // s730: lastDate can be an assignment's end date ('YYYY-MM-DD'), which new Date() reads as the evening before
+            const dateDisplay = sd.lastDate ? parseDateString(sd.lastDate).toLocaleDateString('en-US', {month: 'short', day: 'numeric'}) : '—';
 
             html += `<tr style="border-bottom: 1px solid var(--color-border);">
                 <td style="padding: var(--space-sm);">

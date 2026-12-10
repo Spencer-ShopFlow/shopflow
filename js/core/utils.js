@@ -188,9 +188,91 @@ function calculateFinalGrade(activity, studentId, submission, checkpoints, compl
     };
 }
 
+// ---- s730: one set of date helpers ----
+// A school date is a 'YYYY-MM-DD' string on the device's own calendar (her PC and iPad are on New York
+// time). Never take a date from toISOString(): that is UTC, which is already tomorrow after 7 PM (8 PM in
+// summer). And never new Date('YYYY-MM-DD'): that is midnight UTC, the evening before in New York.
+//   today ............ getTodayString()
+//   a Date -> date ... formatDateString(d)            (a 'YYYY-MM-DD…' string comes back as its own date)
+//   date -> a Date ... parseDateString(s)             (local midnight; a date-time string as written)
+//   date + n days .... addDaysToDateString(s, n)
+//   due moment ....... dueMoment(s)                   (a date-only due date lasts to the end of that day)
+//   wall clock -> ISO  localDateTimeToISO(date, time)  (DST-safe: 6:00 AM is 6:00 AM in March too)
+//   no-school day .... isNoSchoolDate(s, niDays)      (holiday, break or no-school, start-end range)
+//   any NI row ....... nonInstructionalDayOn(s, niDays) (also delays and early dismissals)
+//   school day ....... isSchoolDate(s, niDays)        (a weekday that isn't a no-school day)
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+// 'YYYY-MM-DD' -> a Date at local midnight that day. Any other string (a date-time, with or without a
+// zone) is read as written. A Date is copied. Empty or unreadable -> null.
+function parseDateString(value) {
+    if (value == null || value === '') return null;
+    if (value instanceof Date) return isNaN(value) ? null : new Date(value.getTime());
+    const m = DATE_ONLY_RE.exec(String(value));
+    const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(value);
+    return isNaN(d) ? null : d;
+}
+
+// 'YYYY-MM-DD' plus n calendar days (n may be negative), on the local calendar
+function addDaysToDateString(dateStr, n) {
+    const d = parseDateString(String(dateStr || '').slice(0, 10));
+    if (!d) return null;
+    d.setDate(d.getDate() + Number(n || 0));
+    return formatDateString(d);
+}
+
+// When a due date has passed: a date-only due date ('YYYY-MM-DD': tasks, snoozes, checkouts) lasts to the
+// end of that day on the device's calendar; a date-time is that moment. null when empty or unreadable.
+function dueMoment(value) {
+    if (value == null || value === '') return null;
+    const m = DATE_ONLY_RE.exec(String(value));
+    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59, 999);
+    return parseDateString(value);
+}
+
+// The ISO (UTC) moment of a wall-clock date and time on the device: localDateTimeToISO('2027-03-15', '06:00')
+// is 10:00 UTC (daylight time) where a hard-coded -05:00 gave 11:00 UTC, 7 AM. Also takes one
+// datetime-local value ('2027-03-15T06:00'). null when unreadable.
+function localDateTimeToISO(dateStr, timeStr) {
+    let date = String(dateStr || '');
+    let time = timeStr == null ? '' : String(timeStr);
+    if (!time && date.includes('T')) { time = date.slice(11); date = date.slice(0, 10); }
+    const m = DATE_ONLY_RE.exec(date);
+    const t = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(time || '00:00');
+    if (!m || !t) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(t[1]), Number(t[2]), Number(t[3] || 0));
+    return isNaN(d) ? null : d.toISOString();
+}
+
+// s730: the non-instructional row (any type: delays and early dismissals too) whose day or start-end
+// range holds dateStr, or null. Reads start (and end) as Settings saves them; an older row's date too.
+// The calendar's labels, the schedule auto-detect and the next-Wildcat-day finder use it.
+function nonInstructionalDayOn(dateStr, nonInstructionalDays) {
+    if (!dateStr) return null;
+    return (nonInstructionalDays || []).find(ni => {
+        const first = ni && (ni.start || ni.date);
+        if (!first) return false;
+        if (ni.end) return dateStr >= first && dateStr <= ni.end;
+        return dateStr === first;
+    }) || null;
+}
+
+// s730: a school day: Monday to Friday, and not a no-school day (isNoSchoolDate). Delays and early
+// dismissals are school days. The same days getSchoolDayPosition and nthSchoolDayDate count.
+function isSchoolDate(dateStr, nonInstructionalDays) {
+    const d = parseDateString(dateStr);
+    if (!d || !DATE_ONLY_RE.test(String(dateStr))) return false;
+    const dow = d.getDay();
+    return dow !== 0 && dow !== 6 && !isNoSchoolDate(dateStr, nonInstructionalDays);
+}
+
 function formatDateString(d) {
     if (!d) d = new Date();
-    if (typeof d === 'string') d = new Date(d);
+    if (typeof d === 'string') {
+        // s730: a stored date stays its own date (new Date('2026-12-10') is Dec 9 in New York)
+        if (/^\d{4}-\d{2}-\d{2}/.test(d) && !/^\d{4}-\d{2}-\d{2}T.*(Z|[+-]\d{2}:?\d{2})$/.test(d)) return d.slice(0, 10);
+        d = new Date(d);
+    }
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
@@ -392,14 +474,9 @@ function gradingSortStudents(students, submissionMap) {
 }
 
 function getSchoolDayPosition(todayStr, activityStartDate, activityEndDate, nonInstructionalDays) {
-    // Only count no-school types (delays and early dismissals are still school days)
-    const noSchoolTypes = ['holiday', 'break', 'no-school'];
-
-    const isNoSchoolDay = (dateStr) => nonInstructionalDays.some(ni => {
-        if (!noSchoolTypes.includes(ni.type)) return false;
-        if (ni.end) return dateStr >= ni.start && dateStr <= ni.end;
-        return ni.start === dateStr;
-    });
+    // Only count no-school types (delays and early dismissals are still school days).
+    // s730: the one no-school check, isNoSchoolDate (start-end range; an older row's date too)
+    const isNoSchoolDay = (dateStr) => isNoSchoolDate(dateStr, nonInstructionalDays);
 
     // Parse dates as local (avoiding timezone issues)
     const startParts = activityStartDate.split('-');
@@ -440,12 +517,7 @@ function getSchoolDayPosition(todayStr, activityStartDate, activityEndDate, nonI
 function nthSchoolDayDate(startDate, dayNumber, nonInstructionalDays) {
     if (typeof startDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return null;
     if (!Number.isInteger(dayNumber) || dayNumber < 1) return null;
-    const noSchoolTypes = ['holiday', 'break', 'no-school'];
-    const isNoSchoolDay = (dateStr) => (nonInstructionalDays || []).some(ni => {
-        if (!noSchoolTypes.includes(ni.type)) return false;
-        if (ni.end) return dateStr >= ni.start && dateStr <= ni.end;
-        return ni.start === dateStr;
-    });
+    const isNoSchoolDay = (dateStr) => isNoSchoolDate(dateStr, nonInstructionalDays);   // s730
     const parts = startDate.split('-');
     const cursor = new Date(parts[0], parts[1] - 1, parts[2]);
     let count = 0;
@@ -692,8 +764,10 @@ function renderTaskCard(task, options = {}) {
         refreshAll = null
     } = options;
 
-    const dueDate = task.dueDate ? new Date(task.dueDate) : null;
-    const isOverdue = dueDate && dueDate < new Date() && !task.completed;
+    // s730: a date-only due date ('YYYY-MM-DD') is that day on her calendar, overdue only once the day ends
+    const dueDate = task.dueDate ? parseDateString(task.dueDate) : null;
+    const dueDateOnly = !!task.dueDate && DATE_ONLY_RE.test(String(task.dueDate));
+    const isOverdue = dueDate && dueMoment(task.dueDate) < new Date() && !task.completed;
     const isAbsenceFollowUp = task.subtype === 'absence-followup';
     const isAuto = task.type === 'auto';
 
@@ -760,7 +834,7 @@ function renderTaskCard(task, options = {}) {
             : '';
 
         const snoozedNote = task.status === 'snoozed' && task.dueDate
-            ? `<div style="font-size: var(--font-size-body-small); color: var(--color-info); font-style: italic; margin-top: 2px;">Snoozed to ${new Date(task.dueDate).toLocaleDateString()}</div>`
+            ? `<div style="font-size: var(--font-size-body-small); color: var(--color-info); font-style: italic; margin-top: 2px;">Snoozed to ${dueDate ? dueDate.toLocaleDateString() : escapeHtml(String(task.dueDate))}</div>`
             : '';
 
         el.className = 'card';
@@ -783,7 +857,7 @@ function renderTaskCard(task, options = {}) {
                     <div style="display: flex; gap: var(--space-base); margin-top: var(--space-xs); font-size: var(--font-size-body-small); color: var(--color-text-secondary);">
                         ${dueDate && task.status !== 'snoozed' ? `
                             <span style="color: ${isOverdue ? 'var(--color-error)' : 'var(--color-text-secondary)'};">
-                                ${dueDate.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                                ${dueDateOnly ? dueDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : dueDate.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
                             </span>
                         ` : ''}
 

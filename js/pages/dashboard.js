@@ -1177,19 +1177,12 @@ loadActiveSchedule: async function() {
 
 autoDetectSchedule: async function() {
     try {
-        const today = new Date();
-        const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+        const todayString = getTodayString();
 
         const days = await getActiveNonInstructionalDays();
         if (days.length === 0) return 'normal';
-        const match = days.find(day => {
-            if (day.end) {
-                // Multi-day range (breaks, etc.)
-                return todayString >= day.start && todayString <= day.end;
-            } else {
-                return day.start === todayString;
-            }
-        });
+        // s730: the one range check (start-end; an older row's date too)
+        const match = nonInstructionalDayOn(todayString, days);
 
         if (!match) return 'normal';
 
@@ -1512,15 +1505,16 @@ loadTasks: async function() {
         // Sort: overdue first, then by due date, then by created date
         const now = new Date();
         pendingTasks.sort((a, b) => {
-            const aOverdue = a.dueDate && new Date(a.dueDate) < now ? 0 : 1;
-            const bOverdue = b.dueDate && new Date(b.dueDate) < now ? 0 : 1;
+            // s730: a date-only due date ('YYYY-MM-DD') is overdue once that day ends on her calendar
+            const aOverdue = a.dueDate && dueMoment(a.dueDate) < now ? 0 : 1;
+            const bOverdue = b.dueDate && dueMoment(b.dueDate) < now ? 0 : 1;
             if (aOverdue !== bOverdue) return aOverdue - bOverdue;
             if (!a.dueDate && !b.dueDate) {
                 return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
             }
             if (!a.dueDate) return 1;
             if (!b.dueDate) return -1;
-            return new Date(a.dueDate) - new Date(b.dueDate);
+            return parseDateString(a.dueDate) - parseDateString(b.dueDate);
         });
         
         if (pendingTasks.length === 0) {

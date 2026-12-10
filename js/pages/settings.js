@@ -3129,17 +3129,33 @@ pages.settings = {
     // day that holds the n-th checkpoint step. Returns one day number (or null: no checkpoint step for
     // it) per checkpoint, or null when the steps have no endOfDay at all (the widget shows its carousel).
     contractPlanDays: function(steps, checkpointCount) {
-        const kindOf = step => (step && typeof step.kind === 'string') ? step.kind.trim() : '';
-        const list = Array.isArray(steps) ? steps : [];
-        if (!list.some(step => kindOf(step) === 'endOfDay')) return null;
+        const days = pages.settings.contractStepDays(steps);
+        if (!days) return null;
         const cpDays = [];
-        let day = 1;
-        for (const step of list) {
-            const kind = kindOf(step);
-            if (kind === 'checkpoint') cpDays.push(day);
-            else if (kind === 'endOfDay') day++;
-        }
+        days.forEach((day, i) => day.forEach(step => { if (pages.settings.stepKind(step) === 'checkpoint') cpDays.push(i + 1); }));
         return Array.from({ length: checkpointCount }, (_, i) => cpDays[i] || null);
+    },
+
+    // i455: a step's kind as the widget reads it: trimmed, then matched exactly (capitals included).
+    stepKind: function(step) {
+        return (step && typeof step.kind === 'string') ? step.kind.trim() : '';
+    },
+
+    // i455: the steps split into days by the i375 rule above, shared by contractPlanDays and the printable
+    // step packet (stepPacket, activityDetail.js) so the paper and the import plan can't disagree. Each
+    // "endOfDay" step closes a day (and is that day's last step); steps after the last endOfDay make one
+    // more day. Returns a list of days, each a list of steps in order, or null when no step is an endOfDay.
+    contractStepDays: function(steps) {
+        const list = Array.isArray(steps) ? steps : [];
+        if (!list.some(step => pages.settings.stepKind(step) === 'endOfDay')) return null;
+        const days = [];
+        let day = [];
+        for (const step of list) {
+            day.push(step);
+            if (pages.settings.stepKind(step) === 'endOfDay') { days.push(day); day = []; }
+        }
+        if (day.length) days.push(day);
+        return days;
     },
 
     checkpointReimportProblems: async function(guide, activityId) {

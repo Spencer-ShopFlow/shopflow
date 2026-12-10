@@ -648,6 +648,37 @@
     color: white;
 }
 
+/* i369: checkpoint timing "By date" (teacher-only). Word and icon carry the meaning; colour only adds to it */
+.checkpoint__bydate {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    flex-wrap: wrap;
+    font-size: var(--font-size-body-small);
+    color: var(--color-text-secondary);
+}
+
+.by-date-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border: 1px solid currentColor;
+    border-radius: var(--radius-sm);
+    font-size: var(--font-size-body-small);
+    font-weight: 600;
+    white-space: nowrap;
+    background: var(--color-background);
+}
+.by-date-badge--ahead { color: var(--color-success); }
+.by-date-badge--ontime { color: var(--color-info); }      /* R1 maps it to --bp-blue */
+.by-date-badge--behind { color: var(--color-warning); }   /* R1 maps it to --bp-caution */
+.by-date-badge--none { color: var(--color-text-tertiary); }
+
+.by-date-line {
+    font-size: var(--font-size-body-small);
+    color: var(--color-text-secondary);
+    margin-top: var(--space-xs);
+}
+
 /* Enhanced student item — needs to wrap content vertically now */
 .checkpoint__student-wrapper {
     border: 1px solid var(--color-border);

@@ -5000,6 +5000,60 @@ const tests = [
         }
     },
     {
+        name: 'contract import: a completion that arrives after the question, on a checkpoint the import removes, fails the import and nothing is written or deleted (s710 fix)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const withId = (n, t, id) => ({ ...i313Cp(n, t), id });
+            const first = [withId(1, 'Plan', 'C710-CP1'), withId(2, 'Cut', 'C710-CP2'), withId(3, 'Sand', 'C710-CP3')];
+            // No completions yet, so the plan removes "Sand" without a refusal; a Drive pull adds one to it
+            // after the question and before the write (here: inside the awaited school-calendar read)
+            await page.evaluate(sid => {
+                window.__asked = [];
+                window.confirm = m => { window.__asked.push(String(m)); return true; };
+                window.__toasts = [];
+                const show = ui.showToast.bind(ui);
+                ui.showToast = (m, ...rest) => { window.__toasts.push(String(m)); return show(m, ...rest); };
+                window.__lateSid = sid;
+            }, ids.studentIds[0]);
+            const r = await i313Reimport(page, ids.studentIds, {}, [first[0], first[1]], first).catch(e => ({ error: String(e) }));
+            assert(!r.error, 'setup: ' + r.error);
+            // i313Reimport already re-imported once (with no late completion); now arm the late completion and import again
+            const late = await page.evaluate(async next => {
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-313');
+                const cpsNow = async () => (await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((x, y) => x.number - y.number).map(c => [c.id, c.title]);
+                return { act: act.id, cps: await cpsNow() };
+            }, null);
+            assert(JSON.stringify(late.cps.map(c => c[1])) === JSON.stringify(['Plan', 'Cut']), 'the first re-import did not remove "Sand": ' + JSON.stringify(late.cps));
+            const out = await page.evaluate(async ({ first, actId }) => {
+                const imp = async g => { document.getElementById('import-contract-json').value = JSON.stringify(g); await pages.settings.importContractGuide('paste'); };
+                await imp({ contractCode: 'E9-FAKE-313', checkpoints: first });   // "Sand" back, as a new checkpoint
+                const cps = async () => (await db.checkpoints.where('activityId').equals(actId).toArray()).sort((x, y) => x.number - y.number);
+                const sand = (await cps()).find(c => c.title === 'Sand');
+                const snap = async () => JSON.stringify({ a: await db.activities.get(actId), c: await cps(), k: (await db.checkpointCompletions.toArray()).map(c => c.id).sort(), l: await db.activityLog.count() });
+                const orig = window.getActiveNonInstructionalDays;
+                window.getActiveNonInstructionalDays = async () => {
+                    window.__lateId = await db.checkpointCompletions.add({ checkpointId: sand.id, studentId: window.__lateSid, completed: true, completedAt: new Date().toISOString() });
+                    return orig();
+                };
+                window.__asked = []; window.__toasts = [];
+                const beforeCps = JSON.stringify(await cps());
+                const log0 = await db.activityLog.count();
+                await imp({ contractCode: 'E9-FAKE-313', checkpoints: [first[0], first[1]] });
+                window.getActiveNonInstructionalDays = orig;
+                const late = await db.checkpointCompletions.get(window.__lateId);
+                return { asked: window.__asked.slice(), toasts: window.__toasts.slice(), sameCps: beforeCps === JSON.stringify(await cps()), late: !!late && late.checkpointId === sand.id, log: [log0, await db.activityLog.count()], snap: await snap() };
+            }, { first, actId: late.act });
+            assert(out.asked.length === 1, 'the removal was not asked first: ' + JSON.stringify(out.asked));
+            assert(out.late, 'the completion that arrived during the import was deleted');
+            assert(out.sameCps, 'checkpoints changed although the import failed');
+            assert(out.log[1] === out.log[0], 'something was logged: ' + JSON.stringify(out.log));
+            assert(out.toasts.some(t => t.startsWith('Import failed:') && /completion record/.test(t)), 'toast: ' + JSON.stringify(out.toasts));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 'classroom: Full Edit with a course chosen has no Skill & PP Assignments box; Full Edit and quick-form saves keep ppClassroomLinks, skill links and category keys (i301)',
         fn: async ({ browser, base }) => {
             const stub = new WebhookStub();

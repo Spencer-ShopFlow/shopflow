@@ -481,7 +481,7 @@ const tests = [
                 await pages.dashboard.loadAlerts();
                 const row = [...document.querySelectorAll('#dashboard-alerts-accordion button.alert-row')].find(b => b.textContent.includes('Fake alert for a student'));
                 if (!row) return false;
-                row.closest('details').open = true;
+                const d = row.closest('details'); if (d) d.open = true;
                 row.click();
                 return true;
             }, ids.studentIds[2]);

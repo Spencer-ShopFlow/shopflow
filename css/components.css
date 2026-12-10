@@ -144,6 +144,67 @@
     background: var(--color-warning);
 }
 
+/* s910: the alert board in her order (D16), with priority group headers */
+.alert-board {
+    border-top: 1px solid var(--color-border);
+    margin-top: var(--space-base);
+}
+.alert-board__title {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: var(--space-sm) 0;
+    margin: 0;
+    font-size: var(--font-size-body-small);
+    font-weight: 600;
+    color: var(--color-text-secondary);
+}
+.alert-group-header {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-text-secondary);
+    padding: var(--space-sm) 0 var(--space-xs);
+    border-left: 4px solid var(--color-border);
+    padding-left: var(--space-sm);
+}
+.alert-group-header--critical { border-left-color: var(--color-error); }
+.alert-group-header--today { border-left-color: var(--color-warning); }
+.alert-group-header--upcoming { border-left-color: var(--color-primary); }
+.alert-row__kind {
+    flex-shrink: 0;
+    min-width: 7.5em;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+}
+.alert-board__more {
+    min-height: 44px;
+    margin: var(--space-sm) 0;
+}
+.alert-board-row { min-height: 44px; }
+.alert-board-row[hidden], .alert-group-header[hidden] { display: none; }
+
+/* s910: the alert count on the sidebar's Dashboard link */
+.sidebar__nav-item a { position: relative; }
+.nav-badge {
+    margin-left: auto;
+    min-width: 22px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--color-error);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+}
+.nav-badge[hidden] { display: none; }
+@media (max-width: 1023px) {
+    .nav-badge { position: absolute; top: 2px; right: 6px; margin-left: 0; }
+}
+
 .dashboard__quick-actions {
     display: flex;
     gap: var(--space-sm);

@@ -7,7 +7,8 @@
 // rebuilt from skillObservations every time; skillLevels is neither read for grades nor written.
 // Ids are compared as text, so a record from the other device matches whatever its id type.
 // Removed ratings (deletedAt) are skipped. Retired and merged-away skills are skipped.
-// The conclusion-question conversion (§7, spec tests 10–11) is row 5-13, not here.
+// The conclusion-question conversion (§7, spec tests 10–11) is s840: conclusionProposals() below,
+// still calculate-only; the grading tab writes what she saves.
 // ============================================
 
 const MASTERY_DEFAULTS = {
@@ -216,6 +217,100 @@ const masteryEngine = {
         }
 
         return { classId: S(classId), mode, config: cfg, today, opportunity: [...classOpen], students: out, flags: { professionalFloor, missingProfessional } };
+    },
+
+    // ── §7 (s840): conclusion questions → suggested skill observations. Pure: writes nothing. ──
+    // The questions are the activity's assessmentQuestions (template §9.1); each may carry a `skill`
+    // tag, a library skill name (Amendment 3; template §9.2). A student's answers are the Form's
+    // (submission.formResponses.answers), matched to a question by its text (case and spaces ignored).
+    // Spec §7's bands: 80% or more = Proficient, 40-79% = Developing, under 40% = Beginning; then the
+    // cap (mcq.levelCap, default Proficient: multiple choice never gives Advanced). A skill with fewer
+    // than mcq.minQuestions (default 2) tagged questions is shown, not rated.
+    MCQ_BANDS: [{ min: 80, level: 'Proficient' }, { min: 40, level: 'Developing' }, { min: 0, level: 'Beginning' }],
+
+    // Text compared for matching (R6): Unicode NFKC (so µ and μ agree), curly quotes and primes made straight,
+    // dashes and the minus sign made "-", "…" made "...", then lowercase, spaces collapsed, trimmed. Kept local on
+    // purpose (#137's libraryKey in utils.js does the same job for library names; this must not wait on its merge).
+    normText: function(t) {
+        return String(t == null ? '' : t).normalize('NFKC')
+            .replace(/[\u2018\u2019\u201A\u201B\u2032\u2035]/g, "'")
+            .replace(/[\u201C\u201D\u201E\u201F\u2033\u2036]/g, '"')
+            .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, '-')
+            .replace(/\u2026/g, '...')
+            .toLowerCase().replace(/\s+/g, ' ').trim();
+    },
+
+    // The levels a conclusion-question rating may have under the cap, lowest first
+    mcqLevels: function(cfg) {
+        const order = ['beginning', 'developing', 'proficient', 'advanced'];
+        const cap = order.indexOf(String((cfg.mcq && cfg.mcq.levelCap) || 'proficient').toLowerCase());
+        return order.slice(0, (cap >= 0 ? cap : 2) + 1).map(k => this.LEVEL_NAMES[k]);
+    },
+
+    mcqLevel: function(pct, cfg) {
+        const band = this.MCQ_BANDS.find(b => pct >= b.min).level;
+        const allowed = this.mcqLevels(cfg);
+        return allowed.includes(band) ? band : allowed[allowed.length - 1];
+    },
+
+    // true / false, or null when it can't be told. A scored quiz answer: full marks = right. Otherwise
+    // the answer is checked against the guide's options (or their letters): the correct one = right, another
+    // one = wrong, a blank answer = wrong. An answer that matches no option and isn't a letter A-D can't be
+    // marked (null: a reworded option on the Form is not the student's mistake; R6).
+    mcqAnswerCorrect: function(q, a) {
+        if (a.maxPoints != null && Number(a.maxPoints) > 0 && a.score != null && a.score !== '') return Number(a.score) >= Number(a.maxPoints);
+        const letter = String(q.correctAnswer || '').trim().toUpperCase();
+        if (!/^[A-D]$/.test(letter)) return null;
+        const ans = this.normText(a.answer);
+        if (!ans) return false;
+        if (ans === this.normText(q['option' + letter]) || ans === letter.toLowerCase()) return true;
+        if (/^[a-d]$/.test(ans)) return false;
+        return ['A', 'B', 'C', 'D'].some(L => ans === this.normText(q['option' + L])) ? false : null;
+    },
+
+    // → { skills: [{ skillId, skillName, asked, correct, pct, level (null when not rated), reason ('too-few'|null) }],
+    //     untagged, unknownSkills (tags naming no visible skill), notInForm (tagged questions with no answer
+    //     of the same text), unscorable (answers that can't be marked), ambiguous (tagged questions whose wording
+    //     appears more than once in the guide or in the Form: not matched, R6) }
+    conclusionProposals: function(activity, formResponses, skills, cfg) {
+        const out = { skills: [], untagged: 0, unknownSkills: [], notInForm: 0, unscorable: 0, ambiguous: 0 };
+        const questions = Array.isArray(activity && activity.assessmentQuestions) ? activity.assessmentQuestions : [];
+        const answers = (formResponses && Array.isArray(formResponses.answers)) ? formResponses.answers : [];
+        const countBy = (list, key) => { const m = new Map(); for (const x of list) { const k = key(x); if (k) m.set(k, (m.get(k) || 0) + 1); } return m; };
+        const guideCount = countBy(questions, q => (q && typeof q === 'object') ? this.normText(q.question) : '');
+        const formCount = countBy(answers, a => this.normText(a && a.question));
+        const byText = new Map();
+        for (const a of answers) { const k = this.normText(a && a.question); if (k && !byText.has(k)) byText.set(k, a); }
+        const visible = new Map((skills || []).filter(s => !isSkillHidden(s) && typeof s.name === 'string').map(s => [this.normText(s.name), s]));
+        const groups = new Map();
+        for (const q of questions) {
+            if (!q || typeof q !== 'object') continue;
+            const tag = typeof q.skill === 'string' ? q.skill.trim() : '';
+            if (!tag) { out.untagged++; continue; }
+            const skill = visible.get(this.normText(tag));
+            if (!skill) { if (!out.unknownSkills.includes(tag)) out.unknownSkills.push(tag); continue; }
+            const stem = this.normText(q.question);
+            if ((guideCount.get(stem) || 0) > 1 || (formCount.get(stem) || 0) > 1) { out.ambiguous++; continue; }
+            const a = byText.get(stem);
+            if (!a) { out.notInForm++; continue; }
+            const right = this.mcqAnswerCorrect(q, a);
+            if (right === null) { out.unscorable++; continue; }
+            const key = String(skill.id);
+            if (!groups.has(key)) groups.set(key, { skillId: skill.id, skillName: skill.name, asked: 0, correct: 0 });
+            const g = groups.get(key);
+            g.asked++;
+            if (right) g.correct++;
+        }
+        const min = Math.max(1, Number(cfg.mcq && cfg.mcq.minQuestions) || 2);
+        for (const g of groups.values()) {
+            const pct = 100 * g.correct / g.asked;
+            g.pct = Math.round(pct);
+            g.level = g.asked < min ? null : this.mcqLevel(pct, cfg);
+            g.reason = g.asked < min ? 'too-few' : null;
+            out.skills.push(g);
+        }
+        out.skills.sort((x, y) => String(x.skillName).localeCompare(String(y.skillName)));
+        return out;
     },
 
     // ── Reading the database (still writes nothing) ──

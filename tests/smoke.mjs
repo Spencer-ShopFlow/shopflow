@@ -8803,8 +8803,260 @@ const tests = [
             for (const X of [A, B, C]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
             await A.context.close(); await B.context.close(); await C.context.close();
         }
+    },
+    // ---- q12 (i458, B47): low-stock shopping list on the Inventory page (teacher-only, fake data) ----
+    {
+        name: 'q12 (i458): the Shopping list shows exactly the low consumables (a checked-out one included), grouped by source then category, with the suggested amount; no tool, zero reorder-at, above-reorder-at or deleted item',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00-05:00' });
+            const ids = await i458Fixture(page);
+            await page.evaluate(() => router.navigate('inventory'));
+            await page.waitForTimeout(400);
+            const btn = await page.$('#inventory-shopping-list-btn');
+            assert(btn, 'no Shopping list button on the Inventory page');
+            const box = await btn.boundingBox();
+            assert(box && box.height >= 44, 'the Shopping list button is under 44 px: ' + JSON.stringify(box));
+            assert((await btn.textContent()).trim() === 'Shopping list', 'button text: ' + await btn.textContent());
+            await btn.click();
+            await page.waitForSelector('#modal-shopping-list:not(.hidden)');
+            await page.waitForSelector('#shopping-list-body .shopping-list__group');
+            const list = await i458ReadList(page);
+            const want = [
+                { source: 'Fake Supplier A', categories: [{ category: 'Materials', items: [
+                    ['Fake Glue Sticks', '3 each', '5', '7 each', 'Bin 1'],
+                    ['Fake Sandpaper', '4 sheets', '4', '4 sheets', 'Bin 2']] }] },
+                { source: 'Source not listed', categories: [{ category: 'Electronics', items: [
+                    ['Fake Zip Ties', '0 each', '10', '20 each', '']] }] }
+            ];
+            assert(JSON.stringify(list) === JSON.stringify(want), 'the list: ' + JSON.stringify(list));
+            const text = await page.textContent('#modal-shopping-list');
+            for (const absent of ['Fake Coping Saw', 'Fake Tape Roll', 'Fake Wood Screws', 'Fake Deleted Glue']) assert(!text.includes(absent), absent + ' is on the list');
+            assert(/suggested/i.test(text), 'the amount is not labelled suggested');
+            assert(/never orders/i.test(text), 'the list does not say ShopFlow never orders');
+            // Nothing on it orders, sends or links out
+            const outs = await page.evaluate(() => [...document.querySelectorAll('#modal-shopping-list a, #modal-shopping-list form')].length);
+            assert(outs === 0, 'links or forms in the shopping list: ' + outs);
+            assert(ids.sandpaper, 'fixture');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q12 (i458): Copy puts the list on the clipboard as plain text (one heading per source, one line per item, "Suggested: n unit") and says "Copied 3 items"',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00-05:00' });
+            await i458Fixture(page);
+            await page.evaluate(() => {
+                window.__clip = [];
+                Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: t => { window.__clip.push(t); return Promise.resolve(); } } });
+                window.__toasts = [];
+                const orig = ui.showToast.bind(ui);
+                ui.showToast = (m, ...rest) => { window.__toasts.push(String(m)); return orig(m, ...rest); };
+                router.navigate('inventory');
+            });
+            await page.waitForTimeout(400);
+            await page.click('#inventory-shopping-list-btn');
+            await page.waitForSelector('#shopping-list-copy:not([disabled])');
+            await page.click('#shopping-list-copy');
+            await page.waitForFunction(() => window.__clip.length > 0);
+            const out = await page.evaluate(() => ({ clip: window.__clip, toasts: window.__toasts }));
+            const want = [
+                'Shopping list (draft), Dec 10, 2026',
+                'Consumables at or below their reorder-at number. Suggested amount = 2 x reorder-at - available, at least 1. ShopFlow never orders anything.',
+                '',
+                'Fake Supplier A',
+                '- Fake Glue Sticks: Suggested: 7 each (available 3 each, reorder-at 5, Bin 1)',
+                '- Fake Sandpaper: Suggested: 4 sheets (available 4 sheets, reorder-at 4, Bin 2)',
+                '',
+                'Source not listed',
+                '- Fake Zip Ties: Suggested: 20 each (available 0 each, reorder-at 10)'
+            ].join('\n');
+            assert(out.clip.length === 1 && out.clip[0] === want, 'clipboard: ' + JSON.stringify(out.clip));
+            assert(out.toasts.includes('Copied 3 items'), 'toast: ' + JSON.stringify(out.toasts));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q12 (i458): one rule for "low": the Low Stock filter, its badge and the low-stock task agree with the Shopping list (zero reorder-at is out, a checked-out item is in); task text and key unchanged',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00-05:00' });
+            const ids = await i458Fixture(page);
+            await page.evaluate(() => { router.navigate('inventory'); });
+            await page.waitForTimeout(400);
+            await page.evaluate(() => pages.inventory.setFilter('low-stock'));
+            await page.waitForTimeout(400);
+            const shown = await page.evaluate(() => [...document.querySelectorAll('#inventory-grid .card .card__title')].map(h => h.textContent.trim()));
+            const wantLow = ['Fake Coping Saw', 'Fake Glue Sticks', 'Fake Sandpaper', 'Fake Zip Ties'];
+            assert(JSON.stringify(shown) === JSON.stringify(wantLow), 'Low Stock filter: ' + JSON.stringify(shown));
+            // The Low Stock badge on the All view marks the same items
+            await page.evaluate(() => pages.inventory.setFilter('all'));
+            await page.waitForTimeout(400);
+            const badged = await page.evaluate(() => [...document.querySelectorAll('#inventory-grid .card')]
+                .filter(c => [...c.querySelectorAll('.badge')].some(b => b.textContent.trim() === 'Low Stock'))
+                .map(c => c.querySelector('.card__title').textContent.trim()));
+            assert(JSON.stringify(badged) === JSON.stringify(wantLow), 'Low Stock badges: ' + JSON.stringify(badged));
+            // The low-stock task: same items, same text and key as before (s910 groups by them)
+            const tasks = await page.evaluate(async () => {
+                const out = [];
+                await autoTasks.checkLowInventory(out, () => true);
+                return out.map(t => ({ key: t.autoKey, d: t.description, id: t.linkedEntityId }));
+            });
+            const names = { [ids.coping]: 'Fake Coping Saw', [ids.glue]: 'Fake Glue Sticks', [ids.sandpaper]: 'Fake Sandpaper', [ids.zip]: 'Fake Zip Ties' };
+            assert(JSON.stringify(tasks.map(t => names[t.id]).sort()) === JSON.stringify(wantLow), 'low-stock tasks: ' + JSON.stringify(tasks));
+            const sp = tasks.find(t => t.id === ids.sandpaper);
+            assert(sp.key === `low-inv-${ids.sandpaper}` && sp.d === 'Reorder Fake Sandpaper — only 4 available (threshold: 4)', 'task text or key changed: ' + JSON.stringify(sp));
+            // And the shared helper says the same
+            const rule = await page.evaluate(async () => {
+                const items = excludeDeleted(await db.inventory.toArray());
+                const cos = await db.checkouts.toArray();
+                return items.filter(i => inventoryLow(i, cos)).map(i => i.name).sort();
+            });
+            assert(JSON.stringify(rule) === JSON.stringify(wantLow), 'inventoryLow: ' + JSON.stringify(rule));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: "q12 (i458): 'Update existing equipment' reads a source column (a blank cell leaves a stored source alone; the preview lists the change), and the item editor has a Source box",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await page.evaluate(async () => {
+                const t = '2026-09-01T12:00:00.000Z';
+                const add = o => db.inventory.add({ threshold: 0, location: '', notes: '', createdAt: t, updatedAt: t, ...o });
+                return {
+                    kept: await add({ name: 'Fake Source Glue', category: 'materials', consumable: true, quantity: 5, threshold: 3, source: 'Fake Supplier B' }),
+                    filled: await add({ name: 'Fake Source Tape', category: 'materials', consumable: true, quantity: 4, threshold: 2 })
+                };
+            });
+            const csv = [
+                'item,consumable,quantity,source,reorder_at',
+                'Fake Source Glue,yes,5,,3',
+                'Fake Source Tape,yes,4,Fake Supplier A,2',
+                'Fake Source Wire,yes,30,Fake Supplier C,10'
+            ].join('\n') + '\n';
+            const file = path.join(os.tmpdir(), `shopflow-test-${process.pid}-i458-source.csv`);
+            fs.writeFileSync(file, csv);
+            await page.evaluate(() => router.navigate('settings'));
+            await page.setInputFiles('#update-equipment-file', file);
+            await page.waitForSelector('#modal-equipment-update:not(.hidden)');
+            const preview = await page.evaluate(() => ({
+                counts: document.getElementById('equipment-update-counts').textContent.replace(/\s+/g, ' ').trim(),
+                updates: [...document.querySelectorAll('#equipment-update-list li')].map(li => li.textContent)
+            }));
+            assert(/^1 will update · 1 will add · 1 unchanged/.test(preview.counts), 'counts: ' + preview.counts);
+            assert(JSON.stringify(preview.updates) === JSON.stringify(['Fake Source Tape: source (blank) → Fake Supplier A']), 'updates: ' + JSON.stringify(preview.updates));
+            await page.click('#equipment-update-apply');
+            await page.waitForSelector('#modal-equipment-update', { state: 'hidden' });
+            const after = await page.evaluate(async () => (await db.inventory.toArray()).map(i => [i.name, i.source === undefined ? null : i.source]));
+            assert(JSON.stringify(after) === JSON.stringify([['Fake Source Glue', 'Fake Supplier B'], ['Fake Source Tape', 'Fake Supplier A'], ['Fake Source Wire', 'Fake Supplier C']]), 'sources after: ' + JSON.stringify(after));
+            // The item editor loads and saves Source
+            await page.evaluate(() => router.navigate('inventory'));
+            await page.waitForTimeout(300);
+            await page.evaluate(id => modals.showEditInventoryItem(id), ids.kept);
+            await page.waitForSelector('#modal-inventory:not(.hidden)');
+            assert(await page.inputValue('#inventory-source') === 'Fake Supplier B', 'the editor did not load the source');
+            await page.fill('#inventory-source', '  Fake Supplier D  ');
+            await page.evaluate(() => modals.saveInventoryItem());
+            await page.waitForSelector('#modal-inventory', { state: 'hidden' });
+            const saved = await page.evaluate(id => db.inventory.get(id), ids.kept);
+            assert(saved.source === 'Fake Supplier D' && saved.quantity === 5 && saved.threshold === 3, 'saved: ' + JSON.stringify(saved));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q12 (i458): opening, copying and printing the Shopping list write nothing (every table and the settings unchanged, nothing synced); Print shows only the list; the two empty states',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context, stub } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00-05:00' });
+            await i458Fixture(page);
+            await page.evaluate(() => { router.navigate('inventory'); });
+            await page.waitForTimeout(800);
+            const snap = () => page.evaluate(async () => {
+                const counts = {};
+                for (const t of db.tables) counts[t.name] = await t.count();
+                return { counts, settings: JSON.stringify(await db.settings.toArray()), inventory: JSON.stringify(await db.inventory.toArray()),
+                    tasks: JSON.stringify(await db.tasks.toArray()), seq: driveSync._changeSeq, dirty: driveSync._dirty };
+            });
+            await page.evaluate(() => {
+                clearTimeout(driveSync._timer); driveSync._dirty = false;
+                Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.resolve() } });
+                window.__printed = [];
+                window.print = () => {
+                    const vis = id => { const el = document.getElementById(id); return !!el && getComputedStyle(el).display !== 'none'; };
+                    window.__printed.push({ cls: document.body.classList.contains('shopping-list-print'), app: vis('app'), list: vis('modal-shopping-list'),
+                        footer: getComputedStyle(document.querySelector('#modal-shopping-list .modal__footer')).display });
+                };
+            });
+            const callsBefore = stub.calls.length;
+            const before = await snap();
+            await page.click('#inventory-shopping-list-btn');
+            await page.waitForSelector('#shopping-list-copy:not([disabled])');
+            await page.click('#shopping-list-copy');
+            await page.waitForTimeout(200);
+            await page.emulateMedia({ media: 'print' });
+            await page.evaluate(() => pages.inventory.printShoppingList());
+            await page.emulateMedia({ media: 'screen' });
+            const printed = await page.evaluate(() => ({ p: window.__printed, cls: document.body.classList.contains('shopping-list-print') }));
+            assert(printed.p.length === 1 && printed.p[0].cls && !printed.p[0].app && printed.p[0].list && printed.p[0].footer === 'none' && !printed.cls, 'print: ' + JSON.stringify(printed));
+            await page.click('#modal-shopping-list .modal__close');
+            await page.waitForSelector('#modal-shopping-list', { state: 'hidden' });
+            await page.waitForTimeout(300);
+            const after = await snap();
+            assert(JSON.stringify(after) === JSON.stringify(before), 'the shopping list wrote something: ' + JSON.stringify({ before: before.counts, after: after.counts, seq: [before.seq, after.seq], dirty: after.dirty }));
+            assert(stub.calls.length === callsBefore, 'the shopping list sent something: ' + stub.calls.slice(callsBefore).map(c => c.action).join(','));
+            // Empty states, words first
+            const empty = await page.evaluate(async () => {
+                const read = async () => { await pages.inventory.showShoppingList(); return { t: document.getElementById('shopping-list-body').textContent.replace(/\s+/g, ' ').trim(), copy: document.getElementById('shopping-list-copy').disabled, print: document.getElementById('shopping-list-print').disabled }; };
+                for (const i of await db.inventory.toArray()) if (i.consumable === true || i.category === 'materials') await db.inventory.update(i.id, { quantity: 500 });
+                const none = await read();
+                for (const i of await db.inventory.toArray()) await db.inventory.update(i.id, { threshold: 0 });
+                const noReorder = await read();
+                return { none, noReorder };
+            });
+            assert(empty.none.t === 'Nothing is low. Items show here when they reach their reorder-at number.' && empty.none.copy && empty.none.print, 'nothing low: ' + JSON.stringify(empty.none));
+            assert(empty.noReorder.t === 'No consumable has a reorder-at number yet. Set them in the item or with Update existing equipment.' && empty.noReorder.copy && empty.noReorder.print, 'no reorder-at: ' + JSON.stringify(empty.noReorder));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
+
+// q12 (i458): 6 fake items (plus one deleted) and the checkouts for the shopping-list tests.
+// Low consumables: Glue Sticks (source A), Sandpaper (source A, no consumable flag, 2 active checkouts
+// take it to its reorder-at), Zip Ties (no source). Wood Screws is above its reorder-at, Tape Roll has
+// reorder-at 0, Coping Saw is a low tool; Deleted Glue is deleted.
+async function i458Fixture(page) {
+    return page.evaluate(async () => {
+        const t = '2026-09-01T12:00:00.000Z';
+        const add = o => db.inventory.add({ notes: '', createdAt: t, updatedAt: t, ...o });
+        const ids = {
+            glue: await add({ name: 'Fake Glue Sticks', category: 'materials', consumable: true, quantity: 3, threshold: 5, unit: 'each', location: 'Bin 1', source: 'Fake Supplier A' }),
+            sandpaper: await add({ name: 'Fake Sandpaper', category: 'materials', quantity: 6, threshold: 4, unit: 'sheets', location: 'Bin 2', source: 'Fake Supplier A' }),
+            zip: await add({ name: 'Fake Zip Ties', category: 'electronics', consumable: true, quantity: 0, threshold: 10, unit: 'each', location: '' }),
+            screws: await add({ name: 'Fake Wood Screws', category: 'materials', consumable: true, quantity: 50, threshold: 10, unit: 'each', location: 'Bin 3', source: 'Fake Supplier A' }),
+            tape: await add({ name: 'Fake Tape Roll', category: 'materials', consumable: true, quantity: 0, threshold: 0, unit: 'rolls', location: 'Bin 4' }),
+            coping: await add({ name: 'Fake Coping Saw', category: 'tools', consumable: false, quantity: 1, threshold: 2, location: 'Wall' }),
+            deleted: await add({ name: 'Fake Deleted Glue', category: 'materials', consumable: true, quantity: 0, threshold: 5, deletedAt: t })
+        };
+        const now = new Date().toISOString();
+        await db.checkouts.add({ itemId: ids.sandpaper, studentId: 9001, checkedOutAt: now, returnedAt: null });
+        await db.checkouts.add({ itemId: ids.sandpaper, studentId: 9002, checkedOutAt: now, returnedAt: null });
+        await db.checkouts.add({ itemId: ids.glue, studentId: 9001, checkedOutAt: t, returnedAt: t });
+        return ids;
+    });
+}
+
+// Reads the open shopping list: [{ source, categories: [{ category, items: [[name, available, reorder-at, suggested, location]] }] }]
+async function i458ReadList(page) {
+    return page.evaluate(() => [...document.querySelectorAll('#shopping-list-body .shopping-list__group')].map(g => ({
+        source: g.querySelector('.shopping-list__source').textContent.trim(),
+        categories: [...g.querySelectorAll('.shopping-list__category')].map(c => ({
+            category: c.querySelector('.shopping-list__category-name').textContent.trim(),
+            items: [...c.querySelectorAll('.shopping-list__item')].map(r => [...r.cells].map(td => td.textContent.trim()))
+        }))
+    })));
+}
 
 run(tests);
 

@@ -144,6 +144,44 @@
     background: var(--color-warning);
 }
 
+/* s920: privacy mode (counts only), visible from across the room */
+.privacy-toggle {
+    min-height: 44px;
+    font-weight: 700;
+}
+.privacy-toggle--on {
+    background: #111;
+    color: #fff;
+    border-color: #111;
+}
+.privacy-banner {
+    margin: 0 0 var(--space-base);
+    padding: var(--space-md) var(--space-lg);
+    background: #111;
+    color: #fff;
+    font-size: 1.5rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-align: center;
+    border-radius: var(--radius-md);
+}
+.privacy-banner[hidden] { display: none; }
+.dashboard--private {
+    outline: 8px solid #111;
+    outline-offset: -8px;
+}
+.privacy-count {
+    margin: var(--space-xs) 0;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+}
+.privacy-alerts__title {
+    padding: var(--space-sm) 0;
+    font-size: var(--font-size-body-small);
+    font-weight: 600;
+    color: var(--color-text-secondary);
+}
+
 .dashboard__quick-actions {
     display: flex;
     gap: var(--space-sm);

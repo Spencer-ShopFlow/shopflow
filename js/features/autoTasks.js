@@ -374,7 +374,7 @@ const alertOrder = {
 // q40 (i448): QUIET DAYS
 // ============================================
 // A quiet day is a weekend, a no-school day (the calendar's non-instructional days, start/end ranges,
-// counted by behindList.isSchoolDay) or a grading day she marks in Settings. On a quiet day the
+// counted by s730's isSchoolDate) or a grading day she marks in Settings. On a quiet day the
 // dashboard shows only the urgent group (alertOrder.GROUP 'critical'); the rest is folded under
 // "Held until the next school day", never dismissed, snoozed or deleted. Her grading days are one
 // settings row, 'quiet-grading-days' = [{ start, end }] (end null for one day); it syncs like
@@ -389,7 +389,7 @@ const quietDays = {
     },
 
     isQuiet(day, niDays, ranges) {
-        return !behindList.isSchoolDay(day, niDays || []) || this.isGradingDay(day, ranges);
+        return !isSchoolDate(day, niDays || []) || this.isGradingDay(day, ranges);
     },
 
     async load() {

@@ -548,8 +548,8 @@ function checkpointTimingFor(targetDate, completedOn, nonInstructionalDays, abse
     if (!isDate(target) || !isDate(done)) return { timing: 'noDate', schoolDaysDelta: null, targetDateAtCompletion: isDate(target) ? target : null };
     const ni = nonInstructionalDays || [];
     const absent = new Set((absentDates || []).map(d => String(d).slice(0, 10)));
-    const isSchoolDay = d => !!getSchoolDayPosition(d, d, d, ni);
-    const shift = (d, by) => { const p = d.split('-'); return formatDateString(new Date(p[0], p[1] - 1, Number(p[2]) + by)); };
+    const isSchoolDay = d => isSchoolDate(d, ni);   // s730: the one school-day check
+    const shift = (d, by) => addDaysToDateString(d, by);   // s730
     let t = target;
     for (let g = 0; g < 400 && !isSchoolDay(t); g++) t = shift(t, 1);
     let c = done;

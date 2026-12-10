@@ -4625,6 +4625,145 @@ const tests = [
         }
     },
     {
+        name: "students (i428): the CSV import strips Excel's start character, shows a preview before writing, matches by school email first, never matches a deleted student, and sets the Wildcat teacher email",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);   // Ada, Liam, Maya, Noah Tester-family: period 1, Wildcat teacher teacher@example.test
+            const extra = await page.evaluate(async () => {
+                const now = new Date().toISOString();
+                const goneId = await db.students.add({ firstName: 'Fake', lastName: 'Gone', name: 'Fake Gone', email: 'gone@example.test', status: 'active', deletedAt: now, anonId: 'STU-TEST-GONE', createdAt: now });
+                await db.teachers.add({ lastName: 'Fakewild', email: 'fakewild@example.test' });
+                return { goneId };
+            });
+            // Saved by Excel as "CSV UTF-8": a byte-order mark before the first header
+            const csv = '﻿' + [
+                'First Name,Last Name,Anonymous ID,Class,Period,Email,Wildcat Teacher,Wildcat Teacher Email',
+                'Adaline,Tester,,Test Engineering 1,1, ADA@Example.TEST ,,',             // email match (any case, spaces): a new first name
+                'Fake,Gone,,Test Engineering 1,1,gone@example.test,,',                   // only a deleted student has this email: a new student
+                'Maya,Sample,,test engineering 1,1,maya@example.test,,',                 // nothing new
+                'Fake,Newone,,Test Engineering 1,2,newone@example.test,Fakewild,',       // new; teacher from the teacher list by name
+                'Fake,Newone,,Test Engineering 1,3,NEWONE@example.test,,',               // the same new student, a second period
+                'Fake,Wildmail,,Test Engineering 1,1,wildmail@example.test,,fakewild@example.test',
+                'Noah,Fixture,,Test Engineering 1,1,noah@example.test,,FakeWild@example.test',
+                'Fake,Noclass,,No Such Class,1,noclass@example.test,,'
+            ].join('\r\n') + '\r\n';
+            const file = path.join(os.tmpdir(), `shopflow-test-${process.pid}-i428-roster.csv`);
+            fs.writeFileSync(file, csv);
+            const snap = () => page.evaluate(async () => JSON.stringify({ s: await db.students.toArray(), e: await db.enrollments.toArray() }));
+            const before = await snap();
+            await page.evaluate(() => router.navigate('students'));
+            await page.setInputFiles('#csv-file-input', file);
+            await page.waitForSelector('#modal-roster-import:not(.hidden)', { timeout: 8000 });
+            const preview = await page.evaluate(() => ({
+                counts: document.getElementById('roster-import-counts').textContent.replace(/\s+/g, ' ').trim(),
+                adds: [...document.querySelectorAll('#roster-add-list li')].map(li => li.textContent),
+                updates: [...document.querySelectorAll('#roster-update-list li')].map(li => li.textContent),
+                skipped: [...document.querySelectorAll('#roster-skip-list li')].map(li => li.textContent),
+                notes: [...document.querySelectorAll('#roster-note-list li')].map(li => li.textContent)
+            }));
+            assert(preview.counts === '3 will add · 2 will update · 1 unchanged · 1 skipped', 'counts: ' + preview.counts);
+            assert(preview.adds.length === 3 && /^Fake Gone/.test(preview.adds[0]) && /^Fake Newone \(newone@example\.test\); new enrollment: period 2, period 3$/.test(preview.adds[1]) && /^Fake Wildmail/.test(preview.adds[2]), 'adds: ' + JSON.stringify(preview.adds));
+            assert(/^Ada Tester: first name Ada → Adaline$/.test(preview.updates[0]), 'Ada: ' + preview.updates[0]);
+            assert(/^Noah Fixture: Wildcat teacher Teacher → Fakewild; Wildcat teacher email teacher@example\.test → fakewild@example\.test$/.test(preview.updates[1]), 'Noah: ' + preview.updates[1]);
+            assert(preview.skipped.length === 1 && /^Row 9 \(Fake Noclass\): no class named "No Such Class"$/.test(preview.skipped[0]), 'skipped: ' + JSON.stringify(preview.skipped));
+            assert(preview.notes.some(n => /^Row 3 \(Fake Gone\): a deleted student has this school email/.test(n)), 'notes: ' + JSON.stringify(preview.notes));
+            assert(await snap() === before, 'the preview wrote something');
+            // Import
+            await page.click('#roster-import-apply');
+            await page.waitForSelector('#modal-roster-import', { state: 'hidden' });
+            const r = await page.evaluate(async ({ ids, goneId }) => {
+                const year = await getActiveSchoolYear();
+                const students = await db.students.toArray(), enr = await db.enrollments.toArray();
+                const by = (f, l) => students.filter(s => s.firstName === f && s.lastName === l && !s.deletedAt);
+                const enrOf = id => enr.filter(e => e.studentId === id).map(e => `${e.period}|${e.schoolYear}|${e.classId || ''}`).sort();
+                const newGone = by('Fake', 'Gone')[0], newone = by('Fake', 'Newone'), wild = by('Fake', 'Wildmail')[0];
+                return {
+                    year, count: students.length,
+                    ada: students.find(s => s.id === ids.studentIds[0]),
+                    noah: students.find(s => s.id === ids.studentIds[3]),
+                    oldGone: students.find(s => s.id === goneId),
+                    newGone, newoneCount: newone.length, newone: newone[0], wild,
+                    enrGone: newGone ? enrOf(newGone.id) : null, enrNewone: newone[0] ? enrOf(newone[0].id) : null,
+                    enrAda: enrOf(ids.studentIds[0]),
+                    snapshot: ((await backupDb.backups.orderBy('createdAt').last()) || {}).label,
+                    log: (await db.activityLog.toArray()).map(l => l.description).filter(d => /CSV roster import/.test(d))
+                };
+            }, { ids, goneId: extra.goneId });
+            assert(r.count === 8, 'student count (4 + 1 deleted + 3 new): ' + r.count);
+            assert(r.ada.firstName === 'Adaline' && r.ada.name === 'Adaline Tester' && r.ada.email === 'ada@example.test', 'Ada (matched by email; her stored email kept): ' + JSON.stringify(r.ada));
+            assert(JSON.stringify(r.enrAda) === JSON.stringify([`1|${r.year}|`]), 'Ada got a second period-1 enrollment: ' + JSON.stringify(r.enrAda));
+            assert(r.noah.wildcatTeacher === 'Fakewild' && r.noah.wildcatTeacherEmail === 'fakewild@example.test', 'Noah: ' + JSON.stringify(r.noah));
+            assert(r.oldGone.deletedAt && r.oldGone.firstName === 'Fake' && r.oldGone.anonId === 'STU-TEST-GONE', 'the deleted student changed: ' + JSON.stringify(r.oldGone));
+            assert(r.newGone && r.newGone.id !== extra.goneId && r.newGone.uid && r.newGone.anonId && r.newGone.anonId !== 'STU-TEST-GONE' && r.newGone.status === 'active', 'new student: ' + JSON.stringify(r.newGone));
+            assert(JSON.stringify(r.enrGone) === JSON.stringify([`1|${r.year}|${ids.classId}`]), 'new student enrollment: ' + JSON.stringify(r.enrGone));
+            assert(r.newoneCount === 1 && r.newone.wildcatTeacher === 'Fakewild' && r.newone.wildcatTeacherEmail === 'fakewild@example.test', 'Newone: ' + JSON.stringify(r.newone));
+            assert(JSON.stringify(r.enrNewone) === JSON.stringify([`2|${r.year}|${ids.classId}`, `3|${r.year}|${ids.classId}`]), 'Newone enrollments: ' + JSON.stringify(r.enrNewone));
+            assert(r.wild && r.wild.wildcatTeacherEmail === 'fakewild@example.test' && r.wild.wildcatTeacher === 'Fakewild', 'Wildmail: ' + JSON.stringify(r.wild));
+            assert(/Before roster import/.test(r.snapshot || '') && r.log.length === 1 && /3 added, 2 updated, 1 unchanged, 1 skipped/.test(r.log[0]), 'snapshot and log: ' + JSON.stringify({ s: r.snapshot, l: r.log }));
+            // The Students page shows the new students
+            await page.waitForFunction(() => /Newone/.test(document.getElementById('students-grid').textContent) && /Adaline/.test(document.getElementById('students-grid').textContent), null, { timeout: 5000 })
+                .catch(async () => { throw new Error('students grid: ' + (await page.textContent('#students-grid')).slice(0, 300)); });
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: "students (i428): the CSV import's Cancel writes nothing; a failure part-way writes nothing (one transaction); a preview gone stale writes nothing; the legacy format still works",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const legacy = [
+                'Name,Class,Period,Email,Wildcat Teacher',
+                '"Placer, Fake",Test Engineering 1,1,placer@example.test,',             // legacy "Last, First"
+                'Fake Trialson,Test Engineering 1,1,trialson@example.test,',
+                'Liam O\'Brien,Test Engineering 1,2,LIAM@example.test,'                 // email match; a new period
+            ].join('\n') + '\n';
+            const file = path.join(os.tmpdir(), `shopflow-test-${process.pid}-i428-legacy.csv`);
+            fs.writeFileSync(file, legacy);
+            const snap = () => page.evaluate(async () => JSON.stringify({ s: await db.students.toArray(), e: await db.enrollments.toArray() }));
+            const before = await snap();
+            await page.evaluate(() => { router.navigate('students'); window.__toasts = []; const orig = ui.showToast.bind(ui); ui.showToast = (m, ...rest) => { window.__toasts.push(String(m)); return orig(m, ...rest); }; });
+            const open = async () => {
+                await page.setInputFiles('#csv-file-input', file);
+                await page.waitForSelector('#modal-roster-import:not(.hidden)', { timeout: 8000 });
+                return (await page.textContent('#roster-import-counts')).replace(/\s+/g, ' ').trim();
+            };
+            // Cancel
+            const counts = await open();
+            assert(counts === '2 will add · 1 will update · 0 unchanged · 0 skipped', 'legacy counts: ' + counts);
+            const upd = await page.textContent('#roster-update-list');
+            assert(/Liam O'Brien: new enrollment: period 2/.test(upd), 'Liam: ' + upd);
+            await page.click('#modal-roster-import .modal__footer .btn--secondary');
+            await page.waitForSelector('#modal-roster-import', { state: 'hidden' });
+            assert(await snap() === before, 'Cancel wrote something');
+            // A failure on an enrollment, after a student was added: everything is rolled back
+            await open();
+            await page.evaluate(() => { window.__origEnrAdd = db.enrollments.add; db.enrollments.add = () => Promise.reject(new Error('fake write failure')); });
+            await page.evaluate(() => pages.students.applyRosterImport());
+            const t1 = await page.evaluate(() => window.__toasts.slice(-1)[0]);
+            assert(await snap() === before, 'a failed import left changes behind');
+            assert(/failed, so nothing was changed/.test(t1 || ''), 'failure message: ' + t1);
+            await page.evaluate(() => { db.enrollments.add = window.__origEnrAdd; });
+            // The data changes between the preview and Import (as a sync would): nothing is written
+            await open();
+            await page.evaluate(async sid => { await db.students.update(sid, { email: 'liam.changed@example.test' }); }, ids.studentIds[1]);
+            const mid = await snap();
+            await page.evaluate(() => pages.students.applyRosterImport());
+            const t2 = await page.evaluate(() => window.__toasts.slice(-1)[0]);
+            assert(await snap() === mid, 'a stale preview wrote something');
+            assert(/changed since the preview/.test(t2 || ''), 'stale message: ' + t2);
+            // Legacy names split as before when it does go through
+            await page.evaluate(async sid => { await db.students.update(sid, { email: 'liam@example.test' }); }, ids.studentIds[1]);
+            await open();
+            await page.click('#roster-import-apply');
+            await page.waitForSelector('#modal-roster-import', { state: 'hidden' });
+            const r = await page.evaluate(async () => (await db.students.toArray()).filter(s => /^(Placer|Trialson)$/.test(s.lastName)).map(s => `${s.firstName}|${s.lastName}`).sort());
+            assert(JSON.stringify(r) === JSON.stringify(['Fake|Placer', 'Fake|Trialson']), 'legacy names: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: "i079: 'Import Equipment' skips a row with no name (and counts it) instead of stopping part-way, and adds a name listed twice in one file only once",
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);

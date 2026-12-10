@@ -3019,6 +3019,21 @@
         </div>
     </div>
 
+    <!-- i428 (s650): the student CSV import, preview first (nothing changes until Import) -->
+    <div id="modal-roster-import" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="roster-import-title">
+        <div class="modal">
+            <div class="modal__header">
+                <h3 id="roster-import-title">Import students from CSV: preview</h3>
+                <button class="modal__close" aria-label="Close" onclick="pages.students.cancelRosterImport()">&times;</button>
+            </div>
+            <div class="modal__body" id="roster-import-body"></div>
+            <div class="modal__footer">
+                <button class="btn btn--secondary" onclick="pages.students.cancelRosterImport()">Cancel</button>
+                <button class="btn btn--primary" id="roster-import-apply" onclick="pages.students.applyRosterImport()">Import</button>
+            </div>
+        </div>
+    </div>
+
     <!-- i300: Update existing equipment, preview first (nothing changes until Apply) -->
     <div id="modal-equipment-update" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="equipment-update-title">
         <div class="modal">

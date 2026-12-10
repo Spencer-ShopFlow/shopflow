@@ -720,9 +720,19 @@ pages.studentDetail = {
                 console.warn('Could not load period-year-map', e);
             }
         const niDays = niData || [];
-        const isNonInstructionalDay = (dateStr) => niDays.some(ni => {
-            if (ni.end) return dateStr >= ni.date && dateStr <= ni.end;
-            return ni.date === dateStr;
+        // i429 (H3): no-school days are stored as start (and end, for a range), as Settings saves
+        // them; this read ni.date, so no day was ever left out of the rate. A day counts as no-school
+        // when it falls inside any no-school range (ni.date is still read for an older row). Only the
+        // no-school types count, as in the school-day helpers (getSchoolDayPosition): a delay or an
+        // early dismissal is a school day, and its attendance counts. A local check for now; at
+        // assembly it can share one helper with i415's (js/ui/modals.js, the date warning).
+        const noSchoolTypes = ['holiday', 'break', 'no-school'];
+        const isNonInstructionalDay = (dateStr) => !!dateStr && niDays.some(ni => {
+            if (ni.type && !noSchoolTypes.includes(ni.type)) return false;
+            const first = ni.start || ni.date;
+            if (!first) return false;
+            if (ni.end) return dateStr >= first && dateStr <= ni.end;
+            return dateStr === first;
         });
 
         const studentAttendance = allAttendance.filter(r =>

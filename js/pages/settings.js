@@ -2455,7 +2455,7 @@ pages.settings = {
             else {
                 const count = r.hub.length;
                 parts.push(`<p style="font-weight: 600; margin: var(--space-sm) 0 var(--space-xs);">Sync ${count === 1 ? 'this assignment' : `these ${count} assignments`} to the Hub?</p>
-                 <p class="form-helper" style="margin: 0;">${count === 1 ? 'It is' : 'They are'} on the Student Hub with the old dates. Each one is synced as ShopFlow has it now, the same as its 📤 Sync to Hub. Nothing goes to the Hub until you tap Sync to the Hub.</p>`);
+                 <p class="form-helper" style="margin: 0;">${count === 1 ? 'It is' : 'They are'} on the Student Hub with the old dates. Each one is re-sent whole, as ShopFlow has it now, the same as its 📤 Sync to Hub, so any other change you made since its last sync goes to the Hub too. Nothing goes to the Hub until you tap Sync to the Hub.</p>`);
                 buttons.push(`<button class="btn btn--primary" style="min-height: 44px;" id="ripple-hub-btn" onclick="pages.settings.sendRippleToHub()">Sync to the Hub</button>`);
             }
         }

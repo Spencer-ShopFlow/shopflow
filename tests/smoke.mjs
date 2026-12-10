@@ -4568,7 +4568,7 @@ const tests = [
             }));
             assert(preview.counts === '2 will update · 1 will add · 1 unchanged · 2 duplicate names (not changed) · 1 in ShopFlow but not in the file (left alone)', 'counts: ' + preview.counts);
             assert(preview.updates.length === 2 && /Fake Hammer: quantity 3 → 5; unit \(blank\) → each; consumable \(blank\) → no; location Bin A → Shelf 2, left/.test(preview.updates[0]), 'updates: ' + JSON.stringify(preview.updates));
-            assert(/Fake Tape: low-stock threshold 2 → 4; unit \(blank\) → rolls; consumable \(blank\) → yes; notes \(blank\) → Blue "painter" tape$/.test(preview.updates[1]), 'tape: ' + preview.updates[1]);
+            assert(/Fake Tape: low-stock threshold 2 → 4; unit \(blank\) → rolls; consumable \(blank\) → yes; source \(blank\) → count; notes \(blank\) → Blue "painter" tape$/.test(preview.updates[1]), 'tape: ' + preview.updates[1]);
             assert(JSON.stringify(preview.adds) === JSON.stringify(['Fake Wire (electronics, 30 ft)']), 'adds: ' + JSON.stringify(preview.adds));
             assert(preview.dups.length === 2 && /Fake Saw \(1 in the file, 2 in ShopFlow\)/.test(preview.dups[0]) && /Fake Nut \(2 in the file, 0 in ShopFlow\)/.test(preview.dups[1]), 'duplicates: ' + JSON.stringify(preview.dups));
             assert(preview.cats.length === 1 && /Fake Tape: ShopFlow "materials", file "safety" \(category differs, not changed\)/.test(preview.cats[0]), 'category: ' + JSON.stringify(preview.cats));
@@ -4582,7 +4582,7 @@ const tests = [
             const by = id => after.items.find(i => i.id === id);
             const hammer = by(ids.hammer), tape = by(ids.tape), wire = after.items.find(i => i.name === 'Fake Wire');
             assert(hammer.name === 'Fake Hammer' && hammer.category === 'tools' && hammer.quantity === 5 && hammer.unit === 'each' && hammer.consumable === false && hammer.location === 'Shelf 2, left', 'hammer: ' + JSON.stringify(hammer));
-            assert(tape.category === 'materials' && tape.threshold === 4 && tape.quantity === 10 && tape.consumable === true && tape.notes === 'Blue "painter" tape', 'tape: ' + JSON.stringify(tape));
+            assert(tape.category === 'materials' && tape.threshold === 4 && tape.quantity === 10 && tape.consumable === true && tape.source === 'count' && tape.notes === 'Blue "painter" tape', 'tape: ' + JSON.stringify(tape));
             assert(wire && wire.category === 'electronics' && wire.quantity === 30 && wire.threshold === 10 && wire.unit === 'ft' && wire.location === 'Bin 4' && wire.consumable === true, 'wire: ' + JSON.stringify(wire));
             for (const k of ['glue', 'saw1', 'saw2', 'clamp']) assert(JSON.stringify(by(ids[k])) === JSON.stringify(before.find(i => i.id === ids[k])), k + ' changed: ' + JSON.stringify(by(ids[k])));
             assert(after.items.length === before.length + 1, 'item count: ' + after.items.length);

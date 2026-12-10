@@ -21,6 +21,8 @@ pages.inventory = {
         
         try {
             let items = excludeDeleted(await db.inventory.toArray());
+            // q12 (i458): every checkout, for the shared low rule (inventoryLow counts only unreturned ones)
+            const everyCheckout = await db.checkouts.toArray();
             
             // Apply search filter
             if (this.searchQuery) {
@@ -37,7 +39,8 @@ pages.inventory = {
             } else if (this.currentFilter === 'materials') {
                 items = items.filter(i => i.category === 'materials');
             } else if (this.currentFilter === 'low-stock') {
-                items = items.filter(i => i.quantity <= i.threshold);
+                // q12 (i458): the one rule for "low" (reorder-at above 0; checked-out items count as gone)
+                items = items.filter(i => inventoryLow(i, everyCheckout));
             } else if (this.currentFilter === 'checked-out') {
                 // Get all checkouts and filter for null returnedAt
                 const allCheckouts = await db.checkouts.toArray();
@@ -82,12 +85,146 @@ pages.inventory = {
         this.currentFilter = filter;
         this.render();
     },
+
+    // ── q12 (i458, B47): Shopping list. Teacher-only and READ-ONLY: it lists every consumable
+    // that is low (inventoryLow), grouped by source, then category, with a suggested amount, to
+    // copy or print. Opening, copying or printing it writes nothing; it never orders or spends.
+    // Consumable = consumable === true, or, where consumable isn't set, category 'materials'.
+    // Suggested amount = 2 × reorder-at − available, at least 1, in the item's unit.
+    NO_SOURCE: 'Source not listed',
+    _shoppingText: '',
+    _shoppingCount: 0,
+
+    isConsumable: function(item) {
+        if (item.consumable === true) return true;
+        if (item.consumable === undefined || item.consumable === null) return item.category === 'materials';
+        return false;
+    },
+
+    suggestedAmount: function(reorderAt, available) {
+        const n = Math.max(1, 2 * reorderAt - available);
+        return Math.round(n * 100) / 100;
+    },
+
+    // → { hasReorderAt, count, groups: [{ source, categories: [{ category, label, items: [...] }] }] }
+    shoppingListData: async function() {
+        const items = excludeDeleted(await db.inventory.toArray()).filter(i => this.isConsumable(i));
+        const checkouts = await db.checkouts.toArray();
+        const hasReorderAt = items.some(i => Number(i.threshold) > 0);
+        const low = items.filter(i => inventoryLow(i, checkouts)).map(i => {
+            const reorderAt = Number(i.threshold);
+            const available = inventoryAvailable(i, checkouts);
+            return {
+                id: i.id, name: String(i.name || ''), unit: i.unit ? String(i.unit).trim() : '',
+                location: i.location ? String(i.location).trim() : '',
+                source: i.source && String(i.source).trim() ? String(i.source).trim() : '',
+                category: String(i.category || 'other'),
+                available, reorderAt, suggested: this.suggestedAmount(reorderAt, available)
+            };
+        });
+        const az = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+        const sources = [...new Set(low.map(l => l.source))].sort((a, b) => (a === '') - (b === '') || az(a, b));
+        const groups = sources.map(source => {
+            const mine = low.filter(l => l.source === source);
+            const cats = [...new Set(mine.map(l => l.category))].sort(az);
+            return {
+                source: source || this.NO_SOURCE,
+                categories: cats.map(category => ({
+                    category,
+                    label: category.charAt(0).toUpperCase() + category.slice(1),
+                    items: mine.filter(l => l.category === category).sort((a, b) => az(a.name, b.name))
+                }))
+            };
+        });
+        return { hasReorderAt, count: low.length, groups };
+    },
+
+    // The plain text Copy puts on the clipboard: one heading per source, one line per item
+    shoppingListText: function(data) {
+        const withUnit = (n, unit) => (unit ? `${n} ${unit}` : String(n));
+        const today = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        const lines = [
+            `Shopping list (draft), ${today}`,
+            'Consumables at or below their reorder-at number. Suggested amount = 2 x reorder-at - available, at least 1. ShopFlow never orders anything.'
+        ];
+        for (const g of data.groups) {
+            lines.push('', g.source);
+            for (const c of g.categories) {
+                for (const l of c.items) {
+                    const parts = [`available ${withUnit(l.available, l.unit)}`, `reorder-at ${l.reorderAt}`];
+                    if (l.location) parts.push(l.location);
+                    lines.push(`- ${l.name}: Suggested: ${withUnit(l.suggested, l.unit)} (${parts.join(', ')})`);
+                }
+            }
+        }
+        return lines.join('\n');
+    },
+
+    showShoppingList: async function() {
+        const body = document.getElementById('shopping-list-body');
+        const copyBtn = document.getElementById('shopping-list-copy');
+        const printBtn = document.getElementById('shopping-list-print');
+        try {
+            const data = await this.shoppingListData();
+            const withUnit = (n, unit) => escapeHtml(unit ? `${n} ${unit}` : String(n));
+            this._shoppingCount = data.count;
+            this._shoppingText = data.count ? this.shoppingListText(data) : '';
+            if (!data.count) {
+                body.innerHTML = `<p class="shopping-list__empty">${escapeHtml(data.hasReorderAt
+                    ? 'Nothing is low. Items show here when they reach their reorder-at number.'
+                    : 'No consumable has a reorder-at number yet. Set them in the item or with Update existing equipment.')}</p>`;
+            } else {
+                body.innerHTML = `
+                    <p class="shopping-list__note">${escapeHtml(`${data.count} ${data.count === 1 ? 'consumable is' : 'consumables are'} at or below the reorder-at number. Suggested amount = 2 × reorder-at − available, at least 1. A draft to copy or print: ShopFlow never orders anything.`)}</p>
+                    ${data.groups.map(g => `
+                    <section class="shopping-list__group">
+                        <h4 class="shopping-list__source">${escapeHtml(g.source)}</h4>
+                        ${g.categories.map(c => `
+                        <div class="shopping-list__category">
+                            <h5 class="shopping-list__category-name">${escapeHtml(c.label)}</h5>
+                            <table class="shopping-list__table">
+                                <thead><tr><th>Item</th><th>Available</th><th>Reorder at</th><th>Suggested amount</th><th>Location</th></tr></thead>
+                                <tbody>${c.items.map(l => `<tr class="shopping-list__item"><td>${escapeHtml(l.name)}</td><td>${withUnit(l.available, l.unit)}</td><td>${escapeHtml(l.reorderAt)}</td><td>${withUnit(l.suggested, l.unit)}</td><td>${escapeHtml(l.location)}</td></tr>`).join('')}</tbody>
+                            </table>
+                        </div>`).join('')}
+                    </section>`).join('')}`;
+            }
+            copyBtn.disabled = !data.count;
+            printBtn.disabled = !data.count;
+            ui.showModal('modal-shopping-list');
+        } catch (error) {
+            console.error('Shopping list failed:', error);
+            ui.showToast('Could not build the shopping list: ' + (error && error.message ? error.message : error), 'error');
+        }
+    },
+
+    hideShoppingList: function() {
+        ui.hideModal('modal-shopping-list');
+    },
+
+    copyShoppingList: async function() {
+        if (!this._shoppingCount) return;
+        const n = this._shoppingCount;
+        try {
+            await navigator.clipboard.writeText(this._shoppingText);
+            ui.showToast(`Copied ${n} ${n === 1 ? 'item' : 'items'}`, 'success');
+        } catch (e) {
+            ui.showToast('Could not copy. Select the list and copy it by hand.', 'error');
+        }
+    },
+
+    // Prints only the list (css/pages.css, body.shopping-list-print)
+    printShoppingList: function() {
+        if (!this._shoppingCount) return;
+        document.body.classList.add('shopping-list-print');
+        try { window.print(); } finally { document.body.classList.remove('shopping-list-print'); }
+    },
     
     createItemCard: async function(item, allCheckouts) {
         const card = document.createElement('div');
         card.className = 'card';
         
-        const isLowStock = item.quantity <= item.threshold;
+        const isLowStock = inventoryLow(item, allCheckouts);   // q12 (i458): the one rule for "low"
         const activeCheckouts = allCheckouts.filter(c => c.itemId === item.id);
         const checkedOutQty = activeCheckouts.length;
         const available = item.quantity - checkedOutQty;

@@ -2724,7 +2724,7 @@ pages.settings = {
     // category, shopflow_category, consumable, quantity, unit, location, source, reorder_at, notes.
     // Matches ShopFlow's items by name (trimmed, any case). Name and category are never changed
     // (i088); a category difference is only listed. Quantity, location, notes, threshold (from
-    // reorder_at), unit and consumable may change; a blank cell changes nothing. Items not in the
+    // reorder_at), unit, consumable and source (q12, i458) may change; a blank cell changes nothing. Items not in the
     // file are left alone. Nothing is written until she presses Apply, and then in one transaction.
     _equipmentPlan: null,
     EQUIPMENT_CATEGORIES: ['tools', 'materials', 'electronics', 'safety', 'other'],
@@ -2775,6 +2775,7 @@ pages.settings = {
             unit: text(r.unit),
             consumable: bool(r.consumable),
             location: text(r.location),
+            source: text(r.source),   // q12 (i458): where she buys it; the Shopping list groups by it
             notes: text(r.notes)
         };
     },
@@ -2809,6 +2810,7 @@ pages.settings = {
                 const add = { name: r.name, category, quantity: r.quantity ?? 0, threshold: r.threshold ?? 0, location: r.location || '', notes: r.notes || '' };
                 if (r.unit !== null) add.unit = r.unit;
                 if (r.consumable !== null) add.consumable = r.consumable;
+                if (r.source !== null) add.source = r.source;   // q12 (i458)
                 plan.adds.push(add);
                 return;
             }
@@ -2816,7 +2818,7 @@ pages.settings = {
             matched.add(item.id);
             if (r.category && key(r.category) !== key(item.category)) plan.categoryDiffers.push(`${item.name}: ShopFlow "${item.category || ''}", file "${r.category}" (category differs, not changed)`);
             const changes = {};
-            for (const f of ['quantity', 'threshold', 'unit', 'consumable', 'location', 'notes']) {
+            for (const f of ['quantity', 'threshold', 'unit', 'consumable', 'location', 'source', 'notes']) {
                 if (r[f] === null) continue;
                 const now = item[f] === undefined ? null : item[f];
                 if (now !== r[f]) changes[f] = r[f];
@@ -2845,7 +2847,7 @@ pages.settings = {
             const list = (title, items, id) => items.length
                 ? `<p style="margin: var(--space-sm) 0 0;"><strong>${escapeHtml(title)}</strong></p><ul id="${id}" style="margin: 0; padding-left: 1.2em; max-height: 160px; overflow: auto;">${items.map(t => `<li>${escapeHtml(t)}</li>`).join('')}</ul>` : '';
             const show = v => (v === null || v === '' ? '(blank)' : v === true ? 'yes' : v === false ? 'no' : String(v));
-            const labels = { quantity: 'quantity', threshold: 'low-stock threshold', unit: 'unit', consumable: 'consumable', location: 'location', notes: 'notes' };
+            const labels = { quantity: 'quantity', threshold: 'low-stock threshold', unit: 'unit', consumable: 'consumable', location: 'location', source: 'source', notes: 'notes' };
             document.getElementById('equipment-update-body').innerHTML = `
                 <p id="equipment-update-counts"><strong>${plan.updates.length}</strong> will update · <strong>${plan.adds.length}</strong> will add · <strong>${plan.unchanged}</strong> unchanged · <strong>${plan.duplicates.length}</strong> duplicate names (not changed) · <strong>${plan.notInFile}</strong> in ShopFlow but not in the file (left alone)</p>
                 <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Names and categories are never changed. A blank cell in the file changes nothing. Nothing has been changed yet.</p>

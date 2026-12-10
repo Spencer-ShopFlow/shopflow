@@ -208,6 +208,22 @@ const alertsEngine = {
 // ============================================
 // Now only generates: absence follow-up tasks, low inventory, overdue checkouts.
 // Checkpoint/team/overdue-assignment alerts have moved to alertsEngine.
+
+// q12 (i458): one rule for "low", shared by the low-stock task below, the Inventory page's
+// Low Stock filter and badge, and its Shopping list, so the three always agree. An item is low
+// when it has a reorder-at number (threshold) above 0 and what is available (quantity minus
+// its active, unreturned checkouts) is at or below it. `checkouts` may hold any checkouts:
+// only this item's unreturned ones count.
+function inventoryAvailable(item, checkouts) {
+    const out = (checkouts || []).filter(co => co.itemId === item.id && !co.returnedAt).length;
+    return (Number(item.quantity) || 0) - out;
+}
+function inventoryLow(item, checkouts) {
+    const reorderAt = Number(item.threshold);
+    if (!(reorderAt > 0)) return false;
+    return inventoryAvailable(item, checkouts) <= reorderAt;
+}
+
 const autoTasks = {
     async generate() {
         try {
@@ -428,14 +444,9 @@ const autoTasks = {
         const allCheckouts = await db.checkouts.toArray();
 
         for (const item of items) {
-            if (!item.threshold || item.threshold <= 0) continue;
-
-            const activeCheckouts = allCheckouts.filter(
-                co => co.itemId === item.id && !co.returnedAt
-            ).length;
-            const available = (item.quantity || 0) - activeCheckouts;
-
-            if (available <= item.threshold) {
+            // q12 (i458): the shared rule (same as before: reorder-at above 0, available at or below it)
+            if (inventoryLow(item, allCheckouts)) {
+                const available = inventoryAvailable(item, allCheckouts);
                 const key = `low-inv-${item.id}`;
                 if (shouldAdd(key)) {
                     tasksToAdd.push({

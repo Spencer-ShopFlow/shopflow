@@ -1470,6 +1470,8 @@
                     <button class="btn btn--secondary inventory-filter-btn" data-filter="materials" onclick="pages.inventory.setFilter('materials')">Materials</button>
                     <button class="btn btn--secondary inventory-filter-btn" data-filter="low-stock" onclick="pages.inventory.setFilter('low-stock')">Low Stock</button>
                     <button class="btn btn--secondary inventory-filter-btn" data-filter="checked-out" onclick="pages.inventory.setFilter('checked-out')">Checked Out</button>
+                    <!-- q12 (i458): read-only shopping list of low consumables, to copy or print -->
+                    <button class="btn btn--secondary" id="inventory-shopping-list-btn" onclick="pages.inventory.showShoppingList()">Shopping list</button>
                 </div>
                 
                 <!-- Search Bar -->
@@ -2713,6 +2715,13 @@
                         <label class="form-label" for="inventory-location">Storage Location</label>
                         <input type="text" id="inventory-location" class="form-input" placeholder="e.g., Tool Cabinet A, Shelf 3">
                     </div>
+
+                    <!-- q12 (i458): where she buys it; the Shopping list groups by it -->
+                    <div class="form-group">
+                        <label class="form-label" for="inventory-source">Source</label>
+                        <input type="text" id="inventory-source" class="form-input" placeholder="e.g., the supplier or store">
+                        <p class="form-helper">Optional. The Shopping list groups items by source.</p>
+                    </div>
                 </form>
             </div>
             <div class="modal__footer">
@@ -3030,6 +3039,22 @@
             <div class="modal__footer">
                 <button class="btn btn--secondary" onclick="ui.hideModal('modal-equipment-update')">Cancel</button>
                 <button class="btn btn--primary" id="equipment-update-apply" onclick="pages.settings.applyEquipmentUpdate()">Apply</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- q12 (i458): Shopping list, read-only: copy or print only; nothing orders or spends -->
+    <div id="modal-shopping-list" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shopping-list-title">
+        <div class="modal shopping-list">
+            <div class="modal__header">
+                <h3 id="shopping-list-title">Shopping list (draft)</h3>
+                <button class="modal__close" aria-label="Close" onclick="pages.inventory.hideShoppingList()">&times;</button>
+            </div>
+            <div class="modal__body" id="shopping-list-body"></div>
+            <div class="modal__footer">
+                <button class="btn btn--secondary" onclick="pages.inventory.hideShoppingList()">Close</button>
+                <button class="btn btn--secondary" id="shopping-list-print" onclick="pages.inventory.printShoppingList()">Print</button>
+                <button class="btn btn--primary" id="shopping-list-copy" onclick="pages.inventory.copyShoppingList()">Copy</button>
             </div>
         </div>
     </div>

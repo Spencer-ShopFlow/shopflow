@@ -2312,6 +2312,7 @@ const modals = {
                 document.getElementById('inventory-quantity').value = item.quantity;
                 document.getElementById('inventory-threshold').value = item.threshold;
                 document.getElementById('inventory-location').value = item.location || '';
+                document.getElementById('inventory-source').value = item.source || '';   // q12 (i458)
                 
                 this._finishEdit('inventory', openToken, item.id);   // s360: Save writes to this item only
                 ui.showModal('modal-inventory');
@@ -2335,6 +2336,7 @@ const modals = {
         const quantity = parseInt(document.getElementById('inventory-quantity').value);
         const threshold = parseInt(document.getElementById('inventory-threshold').value);
         const location = document.getElementById('inventory-location').value.trim();
+        const source = document.getElementById('inventory-source').value.trim();   // q12 (i458): optional
         
         if (!name || !category || isNaN(quantity) || isNaN(threshold)) {
             ui.showToast('Please fill in all required fields', 'error');
@@ -2352,6 +2354,7 @@ const modals = {
                 quantity: quantity,
                 threshold: threshold,
                 location: location,
+                source: source,
             };
 
             if (formFor.mode === 'edit') {

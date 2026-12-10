@@ -258,6 +258,10 @@ const identity = {
 
     // Newer wins, with deletion one-way unless a restore is newer (#34's rule, kept)
     importWins: function(imp, loc) {
+        // s620 R5 fix 2d: a permanent delete always wins, whatever the timestamps (a named row must
+        // never come back over the name-free tombstone)
+        const lp = !!loc.permanentlyDeleted, ip = !!imp.permanentlyDeleted;
+        if (lp !== ip) return ip;
         const li = !!loc.deletedAt, ii = !!imp.deletedAt;
         if (li && !ii) return !!(imp.restoredAt && imp.restoredAt > loc.deletedAt);
         if (!li && ii) return !(loc.restoredAt && loc.restoredAt > imp.deletedAt);
@@ -522,9 +526,9 @@ const identity = {
         const senderDevice = this.fileDevice(data);
         const localSpace = await this.spaceToken();
         const senderSpace = (typeof data.syncSpace === 'string' && data.syncSpace) ? data.syncSpace : 'dev-' + senderDevice;
-        const s = { mode, added: 0, updated: 0, skipped: 0, unresolved: 0, skippedNoUid: 0, tombstonesStored: 0, deduped: 0, settings: 0, deletionsKept: 0, deletionsApplied: 0 };
+        const s = { mode, added: 0, updated: 0, skipped: 0, unresolved: 0, skippedNoUid: 0, tombstonesStored: 0, deduped: 0, settings: 0, deletionsKept: 0, deletionsApplied: 0, deletionsRefused: 0 };
         const dl = typeof deletionLog !== 'undefined' ? deletionLog : null;
-        let cascaded = [], newPerm = false;
+        let cascaded = [], cascadedPerm = [], newPerm = false;
         await this.fillMissingUids();
         const uidTables = db.tables.filter(t => this.carriesUid(t.name) && !this.LOCAL_IN_UID_MODE.includes(t.name));
 
@@ -648,21 +652,30 @@ const identity = {
             }
 
             // s620: this device's copies of rows on the list go, with their children
+            let refused = [];
             if (dl && gone.size) {
                 const r = await dl.applyLocal(gone);
                 s.deletionsApplied = r.removed;
                 cascaded = r.children;
+                refused = r.refused;
+                s.deletionsRefused = refused.length;
             }
             // and rows here that point at a student or team the other device permanently deleted
             if (dl) {
                 const more = await dl.cascadeTombstones();
-                s.deletionsApplied += more.length;
-                cascaded = cascaded.concat(more);
+                s.deletionsApplied += more.out.length + more.perm.length;
+                cascaded = cascaded.concat(more.out);
+                cascadedPerm = more.perm;
+                if (more.perm.length) newPerm = true;
             }
+            // R5 fix 1: a row a guard kept here goes back to the other device (its listing revoked)
+            if (dl && refused.length) await dl.revoke(refused);
         });
         // s620: children this device had of a row deleted elsewhere: on the list too (the other device
-        // may already have them from an earlier upload)
+        // may already have them from an earlier upload). Rows that pointed at a permanently deleted
+        // student are written with perm, so the stored snapshots drop them too (R5 fix 2c).
         if (dl && cascaded.length) await dl.flush(cascaded);
+        if (dl && cascadedPerm.length) await dl.flush(cascadedPerm, { perm: true });
         if (dl && newPerm && typeof autoBackup !== 'undefined') autoBackup.scrubSoon();
 
         s.deduped = await this.dedupe();

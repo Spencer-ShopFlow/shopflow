@@ -553,6 +553,14 @@ pages.settings = {
                 return;
             }
         }
+        // s620 (R5 note B): nor a student who holds an item (the item would then show as in stock)
+        if (table === 'students') {
+            const held = (await db.checkouts.toArray()).filter(c => String(c.studentId) === String(id) && !c.returnedAt && !c.deletedAt).length;
+            if (held > 0) {
+                ui.showToast(`${held} item${held === 1 ? '' : 's'} checked out to this student: check ${held === 1 ? 'it' : 'them'} in first, then delete.`, 'error', 8000);
+                return;
+            }
+        }
         if (!confirm(`Permanently delete "${name}"? This will remove all associated data and CANNOT be undone.`)) {
             return;
         }
@@ -575,6 +583,7 @@ pages.settings = {
             await saveTogether(db.tables.map(t => t.name), async () => {
             if (table === 'students') {
                 for (const [t, rows] of await deletionLog.rowsPointingAt('students', [id])) await del(t, rows);
+                await deletionLog.dropStudentLog([id]);   // R5 fix 2a: the log's "Added student <name>" lines
                 const current = await db.students.get(id);
                 await db.students.put({
                     ...deletionLog.studentTombstone(current || { id }),
@@ -602,8 +611,9 @@ pages.settings = {
                     deletedAt: now, permanentlyDeleted: true, permanentlyDeletedAt: now, updatedAt: now
                 });
             }
-            });
+            // R5 fix 6: the list entries in the same transaction as the deletes
             await deletionLog.flush(removed, { perm: table === 'students' });
+            });
             if (table === 'students') autoBackup.scrubSoon();
 
             ui.showToast('Permanently deleted', 'success');
@@ -1677,6 +1687,8 @@ pages.settings = {
             if (mode === 'replace') {
                 await db.transaction('rw', db.tables, async () => {
                     syncHooks.markBulk();   // 3-17: imported records keep the backup's timestamps
+                    // s620 (R5 fix 5): this device's deletion list before the file replaces it
+                    const oldDeletions = (await db.settings.toArray()).filter(r => deletionLog.isKey(r.key) && deletionLog.isActive(r));
                   for (const table of db.tables) {
                         const tableName = table.name;
                         if (tableName === 'activityLog') continue; 
@@ -1688,6 +1700,13 @@ pages.settings = {
                     }
                     // P20: after the cutover, the ids are now the file's, so this database gets a new id space, in this same transaction
                     if (identity.isUidEpoch(syncEpochOf(data))) await db.settings.put({ key: identity.SPACE_KEY, value: identity.newSpaceToken() });
+                    // s620 (R5 fixes 5 and 6): rows the file brings back that the list says were deleted get their
+                    // deletion revoked, in this transaction, so the other device keeps them and gets them back
+                    const fileUids = t => new Set((Array.isArray(data[t]) ? data[t] : []).map(r => r && r.uid).filter(Boolean));
+                    const uidsOf = {};
+                    const back = oldDeletions.filter(r => (uidsOf[r.value.table] = uidsOf[r.value.table] || fileUids(r.value.table)).has(r.value.uid))
+                        .map(r => ({ table: r.value.table, uid: r.value.uid, after: r.updatedAt }));
+                    if (back.length) await deletionLog.revoke(back);
                 });
                 ui.showToast('Data replaced successfully! Refreshing...', 'success');
 

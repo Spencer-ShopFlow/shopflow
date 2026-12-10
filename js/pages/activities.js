@@ -2768,9 +2768,29 @@ pages.activityEdit = {
         }
 
         // s620 (i233): a removed checkpoint takes its completions with it (they were left behind as
-        // orphans), and both go on the deletion list, so they stay gone on the other device
+        // orphans), and both go on the deletion list, so they stay gone on the other device.
+        // R5 fix 3: never silently. One with completion records goes only when its removal was
+        // confirmed (the ✕ question: noteCheckpointRemovalConfirmed); otherwise it is kept, with its
+        // completions, at the end of the list, and she is told.
         const removedIds = [...existingIds].filter(id => !keptIds.has(id));
-        if (removedIds.length) await deletionLog.removeWithChildren('checkpoints', removedIds);
+        const go = [], keptBack = [];
+        for (const id of removedIds) {
+            const n = await db.checkpointCompletions.where('checkpointId').anyOf(deletionLog.idKeys(id)).count();
+            if (n > 0 && !this._cpRemovalConfirmed.has(String(id))) keptBack.push(id); else go.push(id);
+        }
+        if (go.length) await deletionLog.removeWithChildren('checkpoints', go);
+        for (let i = 0; i < keptBack.length; i++) await db.checkpoints.update(keptBack[i], { number: cpRows.length + i + 1 });
+        this._cpRemovalConfirmed.clear();
+        if (keptBack.length && typeof ui !== 'undefined') {
+            ui.showToast(`${keptBack.length} checkpoint${keptBack.length === 1 ? '' : 's'} with completion records ${keptBack.length === 1 ? 'was' : 'were'} kept (added back at the end). To delete ${keptBack.length === 1 ? 'it' : 'them'} and ${keptBack.length === 1 ? 'its' : 'their'} completion records on both devices, remove ${keptBack.length === 1 ? 'it' : 'them'} with ✕, answer OK, then Save.`, 'warning', 12000);
+        }
+    },
+
+    // R5 fix 3: checkpoint ids whose removal she confirmed in this form (#136's ✕ question calls
+    // noteCheckpointRemovalConfirmed after OK). Cleared after each save.
+    _cpRemovalConfirmed: new Set(),
+    noteCheckpointRemovalConfirmed: function(cpId) {
+        if (cpId !== undefined && cpId !== null && cpId !== '') this._cpRemovalConfirmed.add(String(cpId));
     },
 
     _saveLinkedStandards: async function(activityId) {

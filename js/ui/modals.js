@@ -1435,9 +1435,13 @@ const modals = {
                 }
                 
                 // Delete extra checkpoints if count decreased
-                // (s620: with their completions, and on the synced deletion list)
+                // (s620: on the synced deletion list. R5 fix 3: this older form asks nothing, so a
+                // checkpoint with completion records is kept; s610 removes this unreachable path)
                 if (existingCheckpoints.length > checkpoints.length) {
-                    await deletionLog.removeWithChildren('checkpoints', existingCheckpoints.slice(checkpoints.length).map(cp => cp.id));
+                    for (const cp of existingCheckpoints.slice(checkpoints.length)) {
+                        if (await db.checkpointCompletions.where('checkpointId').anyOf(deletionLog.idKeys(cp.id)).count()) continue;
+                        await deletionLog.removeWithChildren('checkpoints', [cp.id]);
+                    }
                 }
                 
                 // Save standards links

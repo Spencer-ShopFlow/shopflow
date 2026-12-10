@@ -4852,8 +4852,15 @@ const tests = [
             const tp = await page.evaluate(async t => { await modals.autoAssignTeamPeriod(t); return (await db.teams.get(t)).period; }, setup.solo);
             assert(String(tp) === '2', 'team period: ' + tp);
             // The Students page chips show period 2 only
-            const chips = async () => { await page.evaluate(() => { const s = document.getElementById('period-select'); if (s) s.value = ''; router.navigate('students'); }); await page.waitForTimeout(400);
-                return page.evaluate(() => { const c = [...document.querySelectorAll('#students-grid .student-card')].find(c => /Maya/.test(c.textContent)); return c ? c.querySelector('.student-card__info p').textContent : null; }); };
+            const chips = async () => { await page.evaluate(() => router.navigate('students')); await page.waitForTimeout(300);
+                return page.evaluate(async () => {
+                    pages.students.currentFilter = 'active';
+                    const sel = document.getElementById('period-select');
+                    if (![...sel.options].some(o => o.value === '')) { const o = document.createElement('option'); o.value = ''; o.textContent = 'All'; sel.appendChild(o); }
+                    sel.value = '';
+                    await pages.students.render();
+                    const c = [...document.querySelectorAll('#students-grid .student-card')].find(c => /Maya/.test(c.querySelector('h4').textContent));
+                    return c ? c.querySelector('.student-card__info p').innerText.trim() : null; }); };
             const ch = await chips();
             assert(ch === 'Period 2', 'chips: ' + ch);
             // An end date still ahead counts as current until then

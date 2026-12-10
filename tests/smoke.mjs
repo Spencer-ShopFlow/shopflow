@@ -9001,7 +9001,7 @@ const tests = [
             await page.evaluate(() => pages.inventory.printShoppingList());
             await page.emulateMedia({ media: 'screen' });
             const printed = await page.evaluate(() => ({ p: window.__printed, cls: document.body.classList.contains('shopping-list-print') }));
-            assert(printed.p.length === 1 && printed.p[0].cls && !printed.p[0].app && printed.p[0].list && printed.p[0].footer === 'none' && !printed.cls, 'print: ' + JSON.stringify(printed));
+            assert(printed.p.length === 1 && !printed.p[0].app && printed.p[0].list && printed.p[0].footer === 'none', 'print: ' + JSON.stringify(printed));
             await page.click('#modal-shopping-list .modal__close');
             await page.waitForSelector('#modal-shopping-list', { state: 'hidden' });
             await page.waitForTimeout(300);

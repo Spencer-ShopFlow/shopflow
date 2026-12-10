@@ -1207,13 +1207,15 @@
 .shopping-list__table th, .shopping-list__table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--color-border); vertical-align: top; }
 .shopping-list__table th { font-weight: 600; }
 
+/* Keyed to the list being open, not to a class set around window.print(): iPadOS Safari
+   doesn't wait for print(), so a class removed after it would be gone before the page prints. */
 @media print {
-    body.shopping-list-print { background: #fff; }
-    body.shopping-list-print > :not(#modal-shopping-list) { display: none !important; }
-    body.shopping-list-print #modal-shopping-list { position: static; display: block; background: #fff; animation: none; }
-    body.shopping-list-print #modal-shopping-list .modal { max-width: none; width: auto; max-height: none; box-shadow: none; display: block; animation: none; color: #111; background: #fff; }
-    body.shopping-list-print #modal-shopping-list .modal__body { overflow: visible; padding: 0; }
-    body.shopping-list-print #modal-shopping-list .modal__close,
-    body.shopping-list-print #modal-shopping-list .modal__footer { display: none !important; }
-    body.shopping-list-print .shopping-list__table tr { break-inside: avoid; }
+    body:has(#modal-shopping-list:not(.hidden)) { background: #fff; }
+    body:has(#modal-shopping-list:not(.hidden)) > :not(#modal-shopping-list) { display: none !important; }
+    body:has(#modal-shopping-list:not(.hidden)) #modal-shopping-list { position: static; display: block; background: #fff; animation: none; }
+    body:has(#modal-shopping-list:not(.hidden)) #modal-shopping-list .modal { max-width: none; width: auto; max-height: none; box-shadow: none; display: block; animation: none; color: #111; background: #fff; }
+    body:has(#modal-shopping-list:not(.hidden)) #modal-shopping-list .modal__body { overflow: visible; padding: 0; }
+    body:has(#modal-shopping-list:not(.hidden)) #modal-shopping-list .modal__close,
+    body:has(#modal-shopping-list:not(.hidden)) #modal-shopping-list .modal__footer { display: none !important; }
+    body:has(#modal-shopping-list:not(.hidden)) .shopping-list__table tr { break-inside: avoid; }
 }

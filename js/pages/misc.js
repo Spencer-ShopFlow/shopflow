@@ -213,11 +213,11 @@ pages.inventory = {
         }
     },
 
-    // Prints only the list (css/pages.css, body.shopping-list-print)
+    // Prints only the list: css/pages.css hides the rest while the list is open (no class set
+    // around print(), which iPadOS Safari doesn't wait for)
     printShoppingList: function() {
         if (!this._shoppingCount) return;
-        document.body.classList.add('shopping-list-print');
-        try { window.print(); } finally { document.body.classList.remove('shopping-list-print'); }
+        window.print();
     },
     
     createItemCard: async function(item, allCheckouts) {

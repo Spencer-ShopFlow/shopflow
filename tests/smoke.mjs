@@ -9572,8 +9572,8 @@ const tests = [
             assert(JSON.stringify(stored) === JSON.stringify([{ start: '2026-12-14', end: '2026-12-15' }]), 'stored grading days: ' + JSON.stringify(stored));
             const listText = await page.evaluate(() => document.getElementById('quiet-grading-days-list').textContent.replace(/\s+/g, ' '));
             assert(/Dec 14, 2026/.test(listText) && /Dec 15, 2026/.test(listText), 'the list shows the range: ' + listText);
-            await page.evaluate(() => router.navigate('dashboard'));
-            await page.waitForTimeout(800);
+            // (No dashboard visit here: its refresh rebuilds the device-only alert rows from the data, and these
+            // fake ones would go. read() draws the board directly; the badge is in the sidebar.)
             // Monday 14 Dec, a marked grading day: same as Saturday; the missing-work pop-up doesn't open
             await page.clock.setSystemTime(new Date('2026-12-14T10:00:00-05:00'));
             v = await read();

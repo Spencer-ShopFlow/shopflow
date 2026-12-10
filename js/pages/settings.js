@@ -3019,6 +3019,26 @@ pages.settings = {
     // Level-description keys a guide may use, in any capitals (i176), and the name each is stored under
     CONTRACT_LEVELS: { beginning: 'Beginning', developing: 'Developing', proficient: 'Proficient', advanced: 'Advanced' },
 
+    // s1010 (i071): on a re-import whose guide lists skillsAssessed, the skills she ticked in Full Edit
+    // (entries marked addedInApp) that the guide doesn't list are kept, with their descriptors, as long
+    // as the skill is still visible and still linked. Before, a re-import dropped them. A new assignment,
+    // or a guide without skillsAssessed (which leaves the skills alone), returns [].
+    skillsAddedInAppToKeep: async function(guide, guideSkillIds) {
+        if (!Object.prototype.hasOwnProperty.call(guide, 'skillsAssessed')) return [];
+        const target = excludeDeleted(await db.activities.toArray()).find(a =>
+            typeof a.contractCode === 'string' && a.contractCode.toLowerCase() === String(guide.contractCode).toLowerCase());
+        if (!target || !Array.isArray(target.skillsAssessed)) return [];
+        const inGuide = new Set((guideSkillIds || []).map(String));
+        const linked = new Set((await getLiveSkillLinks(target.id)).map(l => String(l.skillId)));
+        const kept = [];
+        for (const e of target.skillsAssessed) {
+            if (!e || !e.addedInApp || e.skillId == null || inGuide.has(String(e.skillId)) || !linked.has(String(e.skillId))) continue;
+            if (kept.some(k => String(k.skillId) === String(e.skillId))) continue;
+            kept.push(e);
+        }
+        return kept;
+    },
+
     // One skill's levelDescriptors → { Beginning, Developing, Proficient, Advanced } (i176): keys in any
     // capitals, trimmed; an unknown key is warned about and left out; a level given twice keeps the last,
     // with a warning. `label` starts each warning. Used for skillsAssessed and for a checkpoint's
@@ -3414,6 +3434,13 @@ pages.settings = {
                     }
                     removedLinesNote = `checkpoint level lines removed from ${which}, because the guide doesn't include them`;
                 }
+            }
+
+            // s1010 (i071): skills added in Full Edit that the guide doesn't list stay (links and descriptors)
+            for (const e of await this.skillsAddedInAppToKeep(guide, resolvedSkillIds)) {
+                resolvedSkillIds.push(e.skillId);
+                resolvedSkillsAssessed.push(e);
+                warnings.push(`Kept the skill "${e.skillName}": it was added in the app (Full Edit) and the guide doesn't list it. Untick it in Full Edit to remove it.`);
             }
 
             // ── Step 5: Build activity data object ──

@@ -550,13 +550,13 @@ pages.activityEdit = {
             safeHide('fe-grade-cat-group');
             safeHide('fe-assignees-group');
             safeHide('fe-materials-group');
-            safeHide('fe-rubric-sync-group');
             safeSet('fe-classroom-cw', 'innerHTML', '<option value="">Select assignment...</option>');
             safeSet('fe-classroom-topic', 'innerHTML', '<option value="">No topic</option>');
             safeSet('fe-student-checklist', 'innerHTML', '');
             safeSet('fe-materials-list', 'innerHTML', '');
-            safeSet('fe-sync-rubric', 'checked', false);
             safeSet('fe-classroom-max-points', 'value', '100');
+            // s1010: the Grade Category list is filled per course when a course is chosen
+            safeSet('fe-grade-category', 'innerHTML', '<option value="">No category</option>');
             const publishRadio = document.querySelector('input[name="fe-publish-mode"][value="PUBLISHED"]');
             if (publishRadio) publishRadio.checked = true;
             const assigneeRadio = document.querySelector('input[name="fe-assignee-mode"][value="ALL_STUDENTS"]');
@@ -604,46 +604,27 @@ pages.activityEdit = {
             document.getElementById('fe-class-id').value = activity.classId || '';
             document.getElementById('fe-start-date').value = activity.startDate || '';
             document.getElementById('fe-end-date').value = activity.endDate || '';
-            safeSet('fe-scoring-type', 'value', activity.scoringType || 'complete-incomplete');
-            safeSet('fe-points', 'value', activity.defaultPoints || '');
-            // Keep Classroom Max Points in sync with the saved defaultPoints value
-            const feMaxPts = document.getElementById('fe-classroom-max-points');
-            if (feMaxPts) feMaxPts.value = activity.defaultPoints || 100;
+            // Classroom Max Points shows the saved defaultPoints (Save writes it back when she changes it, s1010)
+            safeSet('fe-classroom-max-points', 'value', activity.defaultPoints || 100);
             document.getElementById('fe-form-url').value = activity.formUrl || '';
             document.getElementById('fe-form-spreadsheet').value = activity.formSpreadsheetId || '';
-
-            if (activity.assignmentTypeId) {
-                safeSet('fe-type-select', 'value', activity.assignmentTypeId);
-            }
-
-            // Scoring field visibility
-            this.toggleScoringFields();
-
-            // Rubric levels + criteria
-            if (activity.rubric) {
-                safeSet('fe-rubric-levels', 'value', (activity.rubric.levels || []).join(', '));
-                const criteriaDiv = document.getElementById('fe-rubric-criteria');
-                if (criteriaDiv) {
-                    criteriaDiv.innerHTML = '';
-                    (activity.rubric.criteria || []).forEach(c => this.addRubricCriterion(c.name));
-                }
-            }
-
-            // Checkpoint grade weight
-            if (activity.checkpointGradeWeight > 0) {
-                safeSet('fe-cp-weight', 'value', activity.checkpointGradeWeight);
-                safeSet('fe-cp-weight-display', 'textContent', activity.checkpointGradeWeight + '%');
-            }
-            if (activity.checkpointGradeMode === 'timeliness') {
-                const radio = document.querySelector('input[name="fe-cp-grade-mode"][value="timeliness"]');
-                if (radio) radio.checked = true;
-            }
+            // s1010: the scoring type, rubric and checkpoint-weight fields left the form with the move to
+            // skills grading; their stored values (scoringType, rubric, checkpointGradeWeight/Mode) are kept
+            // as they are, since Save never writes them.
 
             // Load checkpoints
             const checkpoints = await db.checkpoints.where('activityId').equals(activityId).toArray();
             if (renderToken !== this._renderToken) return; // EP24
             checkpoints.sort((a, b) => a.number - b.number);
             this._data.checkpoints = checkpoints;
+            // s1010: how many completion records each checkpoint has, for the "remove this checkpoint?" question
+            this._data.cpCompletionCounts = {};
+            const cpIds = checkpoints.map(cp => cp.id);
+            if (cpIds.length) {
+                const comps = await db.checkpointCompletions.where('checkpointId').anyOf(cpIds).toArray();
+                if (renderToken !== this._renderToken) return; // EP24
+                for (const c of comps) this._data.cpCompletionCounts[c.checkpointId] = (this._data.cpCompletionCounts[c.checkpointId] || 0) + 1;
+            }
             this.renderCheckpoints(checkpoints);
 
             // Check linked standards
@@ -654,13 +635,26 @@ pages.activityEdit = {
                 if (cb) cb.checked = true;
             });
 
-            // Check linked skills
+            // Check linked skills. s1010 (i071): the boxes show every skill grading counts for this
+            // assignment: its live links, and any skill its skillsAssessed lists without a link (an
+            // older edit unticked the link but left the entry, so the grading engine still counted it).
             const linkedSkills = await getLiveSkillLinks(activityId);
             if (renderToken !== this._renderToken) return; // EP24
             linkedSkills.forEach(ls => {
                 const cb = skillsDiv.querySelector(`input[value="${ls.skillId}"]`);
                 if (cb) cb.checked = true;
             });
+            const linkedIds = new Set(linkedSkills.map(ls => String(ls.skillId)));
+            const unlinked = [];
+            for (const e of (Array.isArray(activity.skillsAssessed) ? activity.skillsAssessed : [])) {
+                if (!e || e.skillId == null || linkedIds.has(String(e.skillId))) continue;
+                const cb = skillsDiv.querySelector(`input[value="${e.skillId}"]`);
+                if (!cb || cb.checked) continue;   // a hidden skill has no box (grading skips it too)
+                cb.checked = true;
+                unlinked.push(skills.find(s => String(s.id) === String(e.skillId)));
+            }
+            this._showUnlinkedSkillsNote(unlinked.filter(Boolean));
+            this._data.skillsRepair = unlinked.length > 0;
 
             // Classroom links
             state._classroomLinksTemp = activity.classroomLinks || {};
@@ -762,10 +756,6 @@ pages.activityEdit = {
             // Update section summaries
             this.updateAllSummaries();
 
-            // Show the checkpoint grading section if checkpoints exist
-            const cpGradingSection = document.getElementById('fe-cp-grading-section');
-            if (cpGradingSection) cpGradingSection.style.display = checkpoints.length > 0 ? '' : 'none';
-
         } else {
             // --- CREATE MODE ---
             document.getElementById('activity-edit-title').textContent = 'Create Assignment';
@@ -799,15 +789,11 @@ pages.activityEdit = {
             safeSet('fe-class-id', 'value', '');
             safeSet('fe-start-date', 'value', '');
             safeSet('fe-end-date', 'value', '');
-            safeSet('fe-scoring-type', 'value', 'complete-incomplete');
-            safeSet('fe-points', 'value', '');
             safeSet('fe-form-url', 'value', '');
             safeSet('fe-form-spreadsheet', 'value', '');
-            safeSet('fe-rubric-criteria', 'innerHTML', '');
             safeSet('fe-checkpoints-list', 'innerHTML', '');
-            safeSet('fe-cp-weight', 'value', 0);
-            safeSet('fe-cp-weight-display', 'textContent', '0%');
-            safeHide('fe-cp-grading-section');
+            this._data.cpCompletionCounts = {};
+            this._showUnlinkedSkillsNote([]);
 
             state._classroomLinksTemp = {};
             state._classroomPendingCreate = {};
@@ -887,8 +873,6 @@ pages.activityEdit = {
             this._webxamCoverage = [];
             document.getElementById('fe-webxam-coverage-list').innerHTML = '';
 
-            this.toggleScoringFields();
-
             // Uncheck all standards/skills
             standardsDiv.querySelectorAll('input').forEach(cb => cb.checked = false);
             skillsDiv.querySelectorAll('input').forEach(cb => cb.checked = false);
@@ -920,9 +904,12 @@ pages.activityEdit = {
         // s370: the skills ticked when it opened (Save writes skillsAssessed only if these change), and,
         // in edit mode, the record's updatedAt (Save asks first if a sync changed it after that)
         const openedSkillIds = Array.from(document.querySelectorAll('.fe-skill-cb:checked')).map(cb => parseInt(cb.value));
+        // s1010: Max Points as it opened (Save writes defaultPoints only when she changed it)
+        const maxPtsEl = document.getElementById('fe-classroom-max-points');
+        const openedMaxPoints = maxPtsEl ? maxPtsEl.value : null;
         this._formFor = activityId
-            ? { mode: 'edit', id: this._data.activity.id, name: this._data.activity.name, contractCode: this._data.activity.contractCode || null, updatedAt: this._data.activity.updatedAt || null, tickedSkills: openedSkillIds }
-            : { mode: 'create', tickedSkills: openedSkillIds };
+            ? { mode: 'edit', id: this._data.activity.id, name: this._data.activity.name, contractCode: this._data.activity.contractCode || null, updatedAt: this._data.activity.updatedAt || null, tickedSkills: openedSkillIds, maxPoints: openedMaxPoints, skillsRepair: !!this._data.skillsRepair }
+            : { mode: 'create', tickedSkills: openedSkillIds, maxPoints: openedMaxPoints };
 
         // If editing and has Classroom links, auto-expand that section
         if (activityId) {
@@ -956,18 +943,14 @@ pages.activityEdit = {
     },
 
     updateAllSummaries: function() {
-        const scoringType = document.getElementById('fe-scoring-type')?.value || '';
-        const points = document.getElementById('fe-points')?.value || '';
+        // s1010: the Dates section's summary (it named a scoring type and points the form no longer has)
         const endDate = document.getElementById('fe-end-date')?.value || '';
-        const ptsLabel = points ? ` · ${points} pts` : '';
-        let scoringSummary = scoringType === 'points' ? `Points${points ? ` · ${points} pts` : ' · ? pts'}` :
-                            scoringType === 'rubric' ? `Rubric${ptsLabel}` :
-                            `Complete/Incomplete${ptsLabel}`;
-        if (endDate) scoringSummary += ` · Due ${endDate}`;
-        document.getElementById('edit-summary-scoring').textContent = scoringSummary;
+        const datesSummary = document.getElementById('edit-summary-scoring');
+        if (datesSummary) datesSummary.textContent = endDate ? `Due ${endDate}` : 'Not configured';
 
-        const cpCount = document.getElementById('fe-checkpoints-list').children.length;
-        document.getElementById('edit-summary-checkpoints').textContent =
+        const cpCount = document.getElementById('fe-checkpoints-list')?.children.length || 0;
+        const cpSummary = document.getElementById('edit-summary-checkpoints');
+        if (cpSummary) cpSummary.textContent =
             cpCount > 0 ? `${cpCount} checkpoint${cpCount !== 1 ? 's' : ''}` : 'No checkpoints';
 
         const linkCount = Object.keys(state._classroomLinksTemp || {}).length;
@@ -999,42 +982,38 @@ pages.activityEdit = {
             guideParts.length > 0 ? guideParts.join(', ') : 'Not configured';
     },
 
-    toggleScoringFields: function() {
-        const typeEl = document.getElementById('fe-scoring-type');
-        if (!typeEl) return;
-        const type = typeEl.value;
-        // Total Points is always visible — it's the Classroom max-points value for every scoring type
-        const pointsGroup = document.getElementById('fe-points-group');
-        if (pointsGroup) pointsGroup.style.display = '';
-        const rubricGroup = document.getElementById('fe-rubric-group');
-        if (rubricGroup) rubricGroup.style.display = type === 'rubric' ? '' : 'none';
-    },
-
-    // Keep fe-points and fe-classroom-max-points in sync — they represent the same value.
-    // activity.defaultPoints (from fe-points) is the single source of truth on save.
-    syncPointsToMaxPoints: function() {
-        const val = document.getElementById('fe-points').value;
-        const maxPtsEl = document.getElementById('fe-classroom-max-points');
-        if (maxPtsEl && val) maxPtsEl.value = val;
-        this.updateAllSummaries();
-    },
-
+    // Max Points (in the Classroom section) is the assignment's defaultPoints: Save writes it when she
+    // changes it (s1010; before, it went to a Total Points box the form no longer has, and was lost).
+    // Kept as a method so the unsaved-changes guard marks the form changed when she types here.
     syncMaxPointsToPoints: function() {
-        const val = document.getElementById('fe-classroom-max-points').value;
-        const pointsEl = document.getElementById('fe-points');
-        if (pointsEl && val) pointsEl.value = val;
         this.updateAllSummaries();
     },
 
-    addRubricCriterion: function(name) {
-        const div = document.getElementById('fe-rubric-criteria');
-        const row = document.createElement('div');
-        row.style.cssText = 'display: flex; gap: var(--space-sm); align-items: center; margin-bottom: var(--space-xs);';
-        row.innerHTML = `
-            <input type="text" class="form-input fe-rubric-criterion-name" value="${escapeHtml(name || '')}" placeholder="Criterion name" style="flex: 1;">
-            <button type="button" class="btn btn--secondary" style="padding: 4px 8px;" onclick="this.parentElement.remove()">✕</button>
-        `;
-        div.appendChild(row);
+    // s1010: Max Points → defaultPoints. { value } to write, {} to leave the stored value, { error }.
+    _maxPointsToSave: function(formFor) {
+        const el = document.getElementById('fe-classroom-max-points');
+        if (!el || !formFor || el.value === formFor.maxPoints) return {};
+        const raw = el.value.trim();
+        const n = Number(raw);
+        if (raw === '' || !Number.isFinite(n) || n <= 0) return { error: 'Max Points must be a number above 0.' };
+        return { value: Math.round(n * 100) / 100 };
+    },
+
+    // s1010 (i071): skills ticked here because skillsAssessed lists them, though they had no link
+    _showUnlinkedSkillsNote: function(skills) {
+        const box = document.getElementById('fe-skills-checkboxes');
+        if (!box) return;
+        let note = document.getElementById('fe-skills-unlinked-note');
+        if (!skills.length) { if (note) note.remove(); return; }
+        if (!note) {
+            note = document.createElement('p');
+            note.id = 'fe-skills-unlinked-note';
+            note.className = 'form-helper';
+            note.style.color = 'var(--color-warning)';
+            box.parentNode.insertBefore(note, box.nextSibling);
+        }
+        const names = skills.map(s => s.name).join(', ');
+        note.textContent = `Ticked because the contract guide lists ${skills.length === 1 ? 'it' : 'them'}, though ${skills.length === 1 ? 'it wasn\'t' : 'they weren\'t'} linked: ${names}. Grading already counts ${skills.length === 1 ? 'it' : 'them'}. Save links ${skills.length === 1 ? 'it' : 'them'}; untick to remove.`;
     },
 
     renderCheckpoints: function(checkpoints) {
@@ -1047,9 +1026,33 @@ pages.activityEdit = {
 
     addCheckpoint: function() {
         const list = document.getElementById('fe-checkpoints-list');
+        if (!list) return;
         const nextNum = list.children.length + 1;
         this.addCheckpointRow({ number: nextNum, title: '', description: '', suggestedDate: '' });
-        document.getElementById('fe-cp-grading-section').style.display = '';
+        this.updateAllSummaries();
+    },
+
+    // s1010: the ✕ on a checkpoint. A saved checkpoint asks first (saying how many completion records
+    // it has); a new row that was never saved goes at once. Nothing is deleted until Save.
+    confirmRemoveCheckpoint: function(btn) {
+        const row = btn && btn.closest ? btn.closest('.fe-checkpoint-row') : null;
+        if (!row) return;
+        const cpId = parseInt(row.dataset.cpId);
+        if (cpId) {
+            const rows = Array.from(document.querySelectorAll('.fe-checkpoint-row'));
+            const num = rows.indexOf(row) + 1;
+            const title = (row.querySelector('.fe-cp-title')?.value || '').trim();
+            const n = ((this._data && this._data.cpCompletionCounts) || {})[cpId] || 0;
+            // META, Dec 10 (with i233's deletion sync, #135): the records go too, on both devices
+            const records = n === 0 ? 'No students have completion records on it.'
+                : `Removing this checkpoint deletes its ${n} completion record${n === 1 ? '' : 's'} on both devices. This can't be undone.`;
+            if (!confirm(`Remove checkpoint ${num}${title ? ` ("${title}")` : ''}?\n\n${records}\n\nOK takes it off this form; it's deleted when you Save. Cancel keeps it.`)) return;
+            // R8: with records, her OK is what lets the deletion sync (#135, s620) remove them on Save
+            if (n > 0 && typeof this.noteCheckpointRemovalConfirmed === 'function') this.noteCheckpointRemovalConfirmed(cpId);
+        }
+        row.remove();
+        this.renumberCheckpoints();
+        if (typeof guards !== 'undefined') guards.markDirty('page-activity-edit');
     },
 
     addCheckpointRow: function(cp, idx) {
@@ -1071,7 +1074,7 @@ pages.activityEdit = {
             <div style="display: flex; gap: var(--space-sm); align-items: center; margin-bottom: var(--space-xs);">
                 <strong style="min-width: 20px;">#${cp.number || (list.children.length + 1)}</strong>
                 <input type="text" class="form-input fe-cp-title" value="${escapeHtml(cp.title || '')}" placeholder="Checkpoint title" style="flex: 1;">
-                <button type="button" class="btn btn--secondary" style="padding: 4px 8px;" onclick="this.closest('.fe-checkpoint-row').remove(); pages.activityEdit.renumberCheckpoints();">✕</button>
+                <button type="button" class="btn btn--secondary fe-cp-remove" style="min-width: 44px; min-height: 44px; padding: 4px 8px;" aria-label="Remove this checkpoint" onclick="pages.activityEdit.confirmRemoveCheckpoint(this)">✕</button>
             </div>
             <div style="display: flex; gap: var(--space-sm); margin-bottom: var(--space-xs);">
                 <input type="text" class="form-input fe-cp-desc" value="${escapeHtml(cp.description || '')}" placeholder="Description (optional)" style="flex: 1;">
@@ -1206,11 +1209,10 @@ pages.activityEdit = {
     renumberCheckpoints: function() {
         const rows = document.querySelectorAll('.fe-checkpoint-row');
         rows.forEach((row, i) => {
-            row.querySelector('strong').textContent = '#' + (i + 1);
+            const num = row.querySelector('strong');
+            if (num) num.textContent = '#' + (i + 1);
         });
-        if (rows.length === 0) {
-            document.getElementById('fe-cp-grading-section').style.display = 'none';
-        }
+        this.updateAllSummaries();
     },
 
     cancel: function() {
@@ -1241,6 +1243,9 @@ pages.activityEdit = {
         const storedForForm = (this._formFor && this._formFor.mode === 'edit' && this._formFor.id) ? await db.activities.get(this._formFor.id) : null;
         const formFields = formImport.cleanFormFields(document.getElementById('fe-form-url').value, document.getElementById('fe-form-spreadsheet').value, storedForForm);
         if (formFields.error) { ui.showToast(formFields.error + ' Nothing was saved.', 'error', 8000); return; }
+        // s1010: Max Points is saved as the assignment's points (defaultPoints) when she changed it
+        const maxPts = this._maxPointsToSave(this._formFor);
+        if (maxPts.error) { ui.showToast(maxPts.error + ' Nothing was saved.', 'error', 8000); return; }
 
         // EP24 guard: write only to the record this form was opened for; never fall back to creating.
         const formFor = this._formFor;
@@ -1371,13 +1376,14 @@ pages.activityEdit = {
             // i123: fields she didn't change keep their stored value exactly (objects, numbers, values
             // not in a dropdown, keys the form doesn't show)
             if (storedNow) this._keepUnchanged(activityData, storedNow);
+            if (maxPts.value !== undefined) activityData.defaultPoints = maxPts.value;   // s1010
             // i396: the Behind list choice. Written only when it isn't Automatic or the record already has one
             // (an assignment never switched keeps no field at all; missing means Automatic).
             const blmEl = document.getElementById('fe-behind-list-mode');
             const blmValue = blmEl && behindList.MODES.includes(blmEl.value) ? blmEl.value : 'auto';
             if (blmValue !== 'auto' || (storedNow && storedNow.behindListMode != null)) activityData.behindListMode = blmValue;
             // s370: Full Edit writes skillsAssessed too, when she changed which skills are ticked
-            const skillsAssessed = await this._skillsAssessedFor(storedNow, formFor.tickedSkills);
+            const skillsAssessed = await this._skillsAssessedFor(storedNow, formFor.tickedSkills, formFor.skillsRepair);
             if (skillsAssessed) activityData.skillsAssessed = skillsAssessed;
 
             // --- Handle pending Classroom creations ---
@@ -1701,13 +1707,17 @@ pages.activityEdit = {
     // An unticked skill's entry goes (by id; an entry without a usable id by name, as activity detail
     // matches); a newly ticked skill gets the contract import's shape with no descriptors yet. Every
     // other entry (descriptors, checkpoints, retired or merged skills) stays as it is, in order.
-    _skillsAssessedFor: async function(stored, openedIds) {
+    // s1010 (i071): one answer to "which skills": when it writes, every ticked skill ends up with an entry
+    // (the links and skillsAssessed agree), and an entry added here is marked addedInApp, so a re-import
+    // of the guide keeps it. `repair`: the two places disagreed when the form opened, so it writes even
+    // when the ticks didn't change.
+    _skillsAssessedFor: async function(stored, openedIds, repair) {
         const ticked = Array.from(document.querySelectorAll('.fe-skill-cb:checked')).map(cb => parseInt(cb.value));
         const before = new Set((openedIds || []).map(String));
         const after = new Set(ticked.map(String));
         const removed = new Set([...before].filter(id => !after.has(id)));
         const added = ticked.filter(id => !before.has(String(id)));
-        if (!removed.size && !added.length) return null;
+        if (!removed.size && !added.length && !repair) return null;
         const byId = new Map((await db.skills.toArray()).map(s => [String(s.id), s]));
         const removedNames = new Set([...removed].map(id => byId.get(id)).filter(s => s && typeof s.name === 'string').map(s => s.name.trim().toLowerCase()));
         const hasId = e => e.skillId != null && !identity.parseSentinel(e.skillId);
@@ -1716,10 +1726,12 @@ pages.activityEdit = {
             if (hasId(e)) return !removed.has(String(e.skillId));
             return !(typeof e.skillName === 'string' && removedNames.has(e.skillName.trim().toLowerCase()));
         });
-        for (const id of added) {
+        for (const id of ticked) {
             if (list.some(e => e && hasId(e) && String(e.skillId) === String(id))) continue;
             const s = byId.get(String(id));
-            list.push({ skillName: s ? s.name : '', skillId: id, checkpoints: [], levels: {} });
+            const name = s && typeof s.name === 'string' ? s.name.trim().toLowerCase() : null;
+            if (name && list.some(e => e && !hasId(e) && typeof e.skillName === 'string' && e.skillName.trim().toLowerCase() === name)) continue;
+            list.push({ skillName: s ? s.name : '', skillId: id, checkpoints: [], levels: {}, addedInApp: true });
         }
         return list;
     },
@@ -2268,6 +2280,7 @@ pages.activityEdit = {
 
         // Show all sub-fields
         [cwGroup, topicGroup, publishGroup, gradeCatGroup, assigneesGroup, materialsGroup].forEach(el => el.style.display = '');
+        this._fillGradeCategories(courseId);   // s1010
 
         // Set smart default for publish mode
         const startDate = document.getElementById('fe-start-date').value;
@@ -2283,6 +2296,22 @@ pages.activityEdit = {
             this._loadTopics(courseId),
             this._loadStudentChecklist(courseId)
         ]);
+    },
+
+    // s1010: the Grade Category list is the chosen course's own categories (Load Courses brings them
+    // from Classroom). It only had "No category" before, so a new Classroom assignment never got one.
+    _fillGradeCategories: function(courseId) {
+        const sel = document.getElementById('fe-grade-category');
+        if (!sel) return;
+        const course = (this._courseData || {})[courseId];
+        const cats = course && Array.isArray(course.gradeCategories) ? course.gradeCategories.filter(c => c && c.id) : [];
+        sel.innerHTML = '<option value="">No category</option>' + cats.map(c =>
+            `<option value="${escapeHtml(String(c.id))}">${escapeHtml(c.name || String(c.id))}</option>`).join('');
+        sel.value = '';
+        const helper = sel.parentNode ? sel.parentNode.querySelector('.form-helper') : null;
+        if (helper) helper.textContent = cats.length
+            ? 'Used when "+ Create in Classroom" makes the assignment. These are this course\'s categories in Classroom.'
+            : 'This course has no grade categories in Classroom (or Load Courses hasn\'t run), so a new assignment gets none.';
     },
 
     _loadCourseworkDropdown: async function(courseId) {
@@ -2559,6 +2588,11 @@ pages.activityEdit = {
         const publishMode = document.querySelector('input[name="fe-publish-mode"]:checked')?.value || 'PUBLISHED';
         const scheduledTime = publishMode === 'SCHEDULED' ? document.getElementById('fe-scheduled-time').value : null;
         const assigneeMode = document.querySelector('input[name="fe-assignee-mode"]:checked')?.value || 'ALL_STUDENTS';
+        // s1010: the chosen grade category, as the webhook takes it ({ id, name })
+        const catId = document.getElementById('fe-grade-category')?.value || '';
+        const course = (this._courseData || {})[courseId];
+        const cat = catId && course && Array.isArray(course.gradeCategories) ? course.gradeCategories.find(c => c && String(c.id) === catId) : null;
+        const gradeCategory = cat ? { id: cat.id, name: cat.name || '' } : null;
 
         // Collect selected student emails if assigning individually
         let studentEmails = [];
@@ -2592,6 +2626,7 @@ pages.activityEdit = {
             scheduledTime: finalScheduledTime,
             assigneeMode,
             studentEmails,
+            gradeCategory,
         };
 
         // Show visual confirmation

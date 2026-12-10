@@ -9298,6 +9298,54 @@ const tests = [
             for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
             await A.context.close(); await B.context.close();
         }
+    },
+    {
+        name: 's620 (i233) R5 v2: a restore keeps the deletion list\'s own stamps, so restoring an older snapshot after a newer one deletes nothing on the other device (D-046 B)',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            await A.page.evaluate(async ids => db.checkpoints.add({ activityId: ids.activityId, number: 5, title: 'Fake Twice Restored CP' }), ids);
+            const s0 = await A.page.evaluate(() => autoBackup.saveSafety('Fake S0 (checkpoint there)'));
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // A deletes the checkpoint; B gets the deletion; A then takes snapshot S (its list holds the deletion)
+            await A.page.evaluate(async () => { const c = (await db.checkpoints.toArray()).find(x => x.title === 'Fake Twice Restored CP'); await db.checkpoints.delete(c.id); });
+            await D.settle(A.page);
+            await T.pull(B.page, await T.syncFile(A.page));
+            await A.page.evaluate(() => new Promise(r => setTimeout(r, 20)));
+            const s = await A.page.evaluate(() => autoBackup.saveSafety('Fake S (checkpoint deleted)'));
+            // A restores S0 (the checkpoint comes back on both); B adds a completion on it
+            await A.page.evaluate(async id => { await new Promise(r => setTimeout(r, 20)); await autoBackup.restoreData(await backupDb.backups.get(id)); }, s0);
+            await D.settle(A.page);
+            await T.pull(B.page, await T.syncFile(A.page));
+            const sid = ids.studentIds[0];
+            const onB = await B.page.evaluate(async sid => {
+                const c = (await db.checkpoints.toArray()).find(x => x.title === 'Fake Twice Restored CP');
+                if (!c) return false;
+                await db.checkpointCompletions.add({ checkpointId: c.id, studentId: sid, completed: true });
+                return true;
+            }, sid);
+            assert(onB, 'the first restore did not bring the checkpoint back to B');
+            // A restores S (without the checkpoint): under B, nothing is deleted on the other device
+            await A.page.evaluate(async id => { await new Promise(r => setTimeout(r, 20)); await autoBackup.restoreData(await backupDb.backups.get(id)); }, s);
+            await D.settle(A.page);
+            await D.settle(B.page);
+            await T.pull(A.page, await T.syncFile(B.page));
+            await T.pull(B.page, await T.syncFile(A.page));
+            await T.pull(A.page, await T.syncFile(B.page));
+            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
+                const n = await X.page.evaluate(async () => {
+                    const c = (await db.checkpoints.toArray()).find(x => x.title === 'Fake Twice Restored CP');
+                    return { cp: !!c, done: c ? (await db.checkpointCompletions.toArray()).filter(x => String(x.checkpointId) === String(c.id)).length : 0 };
+                });
+                assert(n.cp && n.done === 1, `after the second restore, on ${who} (the checkpoint and B's completion stay): ` + JSON.stringify(n));
+            }
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
     }
 ];
 

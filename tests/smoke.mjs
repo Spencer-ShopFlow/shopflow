@@ -9488,8 +9488,9 @@ async function i455Seed(page) {
             createdAt: now });
         // R9: teacher-only rows about this assignment: a rating, a checkpoint completion and a note
         await db.skillObservations.add({ studentId: studentIds[0], skillId: 1, activityId: threeDays, rating: 'Advanced', note: 'SENTINEL-OBSERVATION-455', comment: 'SENTINEL-OBSERVATION-455', createdAt: now });
-        await db.checkpointCompletions.add({ checkpointId: cpId, studentId: studentIds[0], completed: true, completedAt: now, note: 'SENTINEL-COMPLETION-455', createdAt: now });
+        await db.checkpointCompletions.add({ checkpointId: cpId, studentId: studentIds[0], completed: true, completedAt: now, note: 'SENTINEL-COMPLETION-455', notes: 'SENTINEL-COMPLETION-455', createdAt: now });
         await db.notes.add({ entityType: 'activity', entityId: threeDays, content: 'SENTINEL-NOTE-455', text: 'SENTINEL-NOTE-455', createdAt: now });
+        await db.notes.add({ entityType: 'student', entityId: studentIds[0], content: 'SENTINEL-NOTE-455', text: 'SENTINEL-NOTE-455', createdAt: now });
         await db.submissions.add({ activityId: threeDays, studentId: studentIds[0], status: 'graded', score: 9, feedback: 'SENTINEL-FEEDBACK-455', createdAt: now });
         const oneList = await db.activities.add({ name: 'Fake One List', classId, startDate: '2026-12-01', endDate: '2026-12-04', status: 'active', scoringType: 'complete-incomplete',
             instructionSteps: [{ title: 'Fake A', time: '5 min', body: 'Fake a.' }, { kind: 'endofday', title: 'Fake not a day end (wrong capitals)', body: '' }, { title: 'Fake C', body: 'Fake c.' }],

@@ -7266,7 +7266,7 @@ const tests = [
         name: 'full edit: one home for an activity\'s skills: a skill skillsAssessed lists without a link opens ticked and Save links it; a skill ticked in Full Edit survives a re-import of the guide (s1010, i071)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
-            const { activityId } = await seedFakeData(page);
+            const { activityId, classId } = await seedFakeData(page);
             // Part A: the grading engine counts Fake Skill Two (in skillsAssessed), but it had no link
             const ids = await page.evaluate(async aid => {
                 const now = new Date().toISOString();
@@ -7300,7 +7300,7 @@ const tests = [
             assert(JSON.stringify(a1.links) === JSON.stringify([ids.s1, ids.s2].sort((x, y) => x - y)), 'Save did not link Fake Skill Two: ' + JSON.stringify(a1.links));
             assert(JSON.stringify(a1.sa) === JSON.stringify(ids.sa), 'the descriptors changed: ' + JSON.stringify(a1.sa));
             // Part B: a contract assignment; Fake Cutting is ticked in Full Edit, then the guide is re-imported
-            const r = await page.evaluate(async () => {
+            const r = await page.evaluate(async classId => {
                 const now = new Date().toISOString();
                 await db.skills.add({ name: 'Fake Welding', category: 'Fabrication', createdAt: now });
                 const cut = await db.skills.add({ name: 'Fake Cutting', category: 'Fabrication', createdAt: now });
@@ -7311,6 +7311,7 @@ const tests = [
                 router.navigate('settings');
                 await imp(guide);
                 const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-1010');
+                await db.activities.update(act.id, { classId, startDate: getTodayString(), endDate: getTodayString() });   // Full Edit needs a class and dates to save
                 modals.openFullEdit(act.id);
                 for (let i = 0; i < 80 && !(pages.activityEdit._formFor && pages.activityEdit._formFor.id === act.id); i++) await new Promise(res => setTimeout(res, 100));
                 document.querySelector(`.fe-skill-cb[value="${cut}"]`).checked = true;
@@ -7328,7 +7329,7 @@ const tests = [
                 const shown = [...document.querySelectorAll('#import-contract-warnings li')].map(li => li.textContent);
                 return { cut, midState, names: (a.skillsAssessed || []).map(e => e.skillName), links, shown,
                     welding: (a.skillsAssessed || []).find(e => e.skillName === 'Fake Welding') };
-            });
+            }, classId);
             assert(r.links.includes(r.cut) && r.names.includes('Fake Cutting'), 'the re-import dropped the skill ticked in Full Edit: ' + JSON.stringify(r));
             assert(r.names.includes('Fake Welding') && r.welding.levels && r.welding.levels.Proficient === 'Welds', 'the guide\'s own skill changed: ' + JSON.stringify(r.welding));
             assert(r.shown.some(t => /Kept the skill "Fake Cutting"/.test(t)), 'the import summary does not say it kept it: ' + JSON.stringify(r.shown));

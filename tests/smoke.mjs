@@ -1490,6 +1490,134 @@ const tests = [
         }
     },
     {
+        name: 'conclusion questions: Form scores become suggested skill ratings: 2-question minimum, 80/40 bands, never Advanced (s840, spec §7, tests 10-11)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            await seedFakeData(page);
+            const r = await page.evaluate(async () => {
+                const now = new Date().toISOString();
+                const add = name => db.skills.add({ name, category: 'Design', createdAt: now });
+                const sx = await add('Fake Skill X'), sy = await add('Fake Skill Y'), sz = await add('Fake Skill Z'), sw = await add('Fake Skill W');
+                await db.skills.add({ name: 'Fake Retired', category: 'Design', retiredAt: now, createdAt: now });
+                const q = (n, skill) => ({ question: 'Fake Q' + n + '?', optionA: 'a' + n, optionB: 'b' + n, optionC: 'c' + n, optionD: 'd' + n, correctAnswer: 'B', explanation: '', ...(skill ? { skill } : {}) });
+                const questions = [];
+                for (let i = 1; i <= 5; i++) questions.push(q(i, 'Fake Skill X'));      // 4 of 5 right: 80%
+                questions.push(q(6, 'Fake Skill Y'));                                   // one question only
+                for (let i = 7; i <= 9; i++) questions.push(q(i, 'fake skill z'));      // 3 of 3, name in any case
+                for (let i = 10; i <= 14; i++) questions.push(q(i, 'Fake Skill W'));    // 2 of 5: 40%
+                questions.push(q(15));                                                  // untagged
+                questions.push(q(16, 'Fake Retired'));                                  // a hidden skill
+                questions.push(q(17, 'Fake Skill X'));                                  // not in the Form at all
+                const right = new Set([1, 2, 3, 4, 6, 7, 8, 9, 10, 11]);
+                const answers = [];
+                for (let n = 1; n <= 16; n++) {
+                    // Scored quiz answers, except Q7-Q9, which have no score: checked against the correct option's text
+                    const scored = !(n >= 7 && n <= 9);
+                    answers.push({ question: ' Fake  Q' + n + '? ', answer: right.has(n) ? 'b' + n : 'a' + n, score: scored ? (right.has(n) ? 1 : 0) : null, maxPoints: scored ? 1 : null });
+                }
+                const activity = { assessmentQuestions: questions };
+                const skills = await db.skills.toArray();
+                const P = (cfg) => masteryEngine.conclusionProposals(activity, { answers }, skills, masteryEngine.mergeConfig(cfg));
+                const pick = res => Object.fromEntries(res.skills.map(s => [s.skillName, { asked: s.asked, correct: s.correct, level: s.level, reason: s.reason }]));
+                const d = P(null);
+                return {
+                    ids: { sx, sy, sz, sw },
+                    d: pick(d), untagged: d.untagged, unknown: d.unknownSkills, notFound: d.notInForm,
+                    capDev: pick(P({ mcq: { levelCap: 'developing' } })),
+                    min1: pick(P({ mcq: { minQuestions: 1 } })),
+                    allRight: pick(masteryEngine.conclusionProposals({ assessmentQuestions: questions.slice(0, 5) },
+                        { answers: answers.slice(0, 5).map(a => ({ ...a, score: 1 })) }, skills, masteryEngine.mergeConfig(null))),
+                    bands: [100, 80, 79.9, 40, 39.9, 0].map(p => masteryEngine.mcqLevel(p, masteryEngine.mergeConfig(null)))
+                };
+            });
+            assert(JSON.stringify(r.d['Fake Skill X']) === JSON.stringify({ asked: 5, correct: 4, level: 'Proficient', reason: null }), 'test 10 (4 of 5 = Proficient): ' + JSON.stringify(r.d));
+            assert(r.d['Fake Skill Y'] && r.d['Fake Skill Y'].level === null && r.d['Fake Skill Y'].reason === 'too-few', 'test 10 (1 question = no rating): ' + JSON.stringify(r.d['Fake Skill Y']));
+            assert(r.d['Fake Skill Z'] && r.d['Fake Skill Z'].correct === 3 && r.d['Fake Skill Z'].level === 'Proficient', 'test 11 (3 of 3 by the option text = Proficient, not Advanced): ' + JSON.stringify(r.d['Fake Skill Z']));
+            assert(r.d['Fake Skill W'] && r.d['Fake Skill W'].level === 'Developing', '2 of 5 (40%) = Developing: ' + JSON.stringify(r.d['Fake Skill W']));
+            assert(r.allRight['Fake Skill X'].level === 'Proficient', 'test 11 (100% = Proficient): ' + JSON.stringify(r.allRight));
+            assert(r.untagged === 1 && r.unknown.join() === 'Fake Retired' && r.notFound === 1, 'untagged / unknown / not in the Form: ' + JSON.stringify({ u: r.untagged, k: r.unknown, n: r.notFound }));
+            assert(Object.keys(r.d).length === 4, 'skills proposed: ' + Object.keys(r.d).join());
+            assert(r.capDev['Fake Skill X'].level === 'Developing' && r.capDev['Fake Skill Z'].level === 'Developing', 'the cap setting (developing): ' + JSON.stringify(r.capDev));
+            assert(r.min1['Fake Skill Y'].level === 'Proficient', 'the minimum setting (1): ' + JSON.stringify(r.min1['Fake Skill Y']));
+            assert(r.bands.join() === 'Proficient,Proficient,Developing,Developing,Beginning,Beginning', 'bands: ' + r.bands.join());
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'conclusion questions: the grading tab suggests Form ratings she can change or drop before saving; saving writes conclusion-question observations the engine counts (s840)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, aid, s0, s1 }) => {
+                const now = new Date().toISOString();
+                const sx = await db.skills.add({ name: 'Fake Skill X', category: 'Design', createdAt: now });
+                const sy = await db.skills.add({ name: 'Fake Skill Y', category: 'Design', createdAt: now });
+                const sz = await db.skills.add({ name: 'Fake Skill Z', category: 'Design', createdAt: now });
+                await db.activitySkills.add({ activityId: aid, skillId: sx });
+                const q = (n, skill) => ({ question: 'Fake Q' + n + '?', optionA: 'a', optionB: 'b', optionC: 'c', optionD: 'd', correctAnswer: 'A', skill });
+                await db.activities.update(aid, { assessmentQuestions: [q(1, 'Fake Skill X'), q(2, 'Fake Skill X'), q(3, 'Fake Skill X'), q(4, 'Fake Skill Y'), q(5, 'Fake Skill Y'), q(6, 'Fake Skill Z')] });
+                const ans = (n, ok) => ({ question: 'Fake Q' + n + '?', answer: ok ? 'a' : 'b', score: ok ? 1 : 0, maxPoints: 1 });
+                // s0: X 3/3 (Proficient), Y 1/2 (Developing), Z 1 question (not rated); s1: no Form response
+                await db.submissions.add({ activityId: aid, studentId: s0, status: 'submitted', statusSetBy: 'teacher', submittedAt: now, updatedAt: now,
+                    formResponses: { answers: [ans(1, true), ans(2, true), ans(3, true), ans(4, true), ans(5, false), ans(6, true)], importedAt: now } });
+                state.selectedActivity = aid;
+                const students = excludeDeleted(await db.students.toArray());
+                const render = async () => { await pages.activityDetail.renderSubmissions(await db.activities.get(aid), students); return document.getElementById('activity-submissions'); };
+                const cq = () => db.skillObservations.toArray().then(all => all.filter(o => o.evidenceType === 'conclusion-questions'));
+                const out = {};
+                let c = await render();
+                out.off = !!c.querySelector('#cq-proposals');
+                out.offObs = (await cq()).length;
+                await setClassMasteryMode(classId, 'weighted-average');
+                c = await render();
+                const panel = c.querySelector('#cq-proposals');
+                out.panel = !!panel;
+                out.studentsShown = panel ? [...panel.querySelectorAll('.cq-student')].map(e => Number(e.dataset.studentId)) : [];
+                const sel = skill => panel && panel.querySelector(`.cq-student[data-student-id="${s0}"] .cq-row[data-skill-id="${skill}"] select.cq-level`);
+                out.suggested = { x: sel(sx) && sel(sx).value, y: sel(sy) && sel(sy).value, z: !!sel(sz), zRow: !!(panel && panel.querySelector(`.cq-student[data-student-id="${s0}"] .cq-row[data-skill-id="${sz}"]`)) };
+                out.xOptions = sel(sx) ? [...sel(sx).options].map(o => o.value) : [];
+                out.beforeSave = (await cq()).length;
+                // She changes X to Developing and saves
+                if (sel(sx)) sel(sx).value = 'Developing';
+                await pages.activityDetail.saveConclusionRatings(aid, s0);
+                let o = await cq();
+                out.first = o.map(x => ({ skill: x.skillId, rating: x.rating, original: x.originalRating, act: x.activityId, st: x.studentId, uid: !!x.uid })).sort((a, b) => a.skill - b.skill);
+                const created = Object.fromEntries(o.map(x => [x.skillId, x.createdAt]));
+                out.engine = (await masteryEngine.recomputeAll(classId)).students.find(s => String(s.studentId) === String(s0)).technical.skills
+                    .filter(s => [String(sx), String(sy)].includes(s.skillId)).map(s => s.score);
+                // Saved again with Y dropped and X back to Proficient: X is updated in place, Y removed
+                c = await render();
+                const p2 = c.querySelector('#cq-proposals');
+                const sel2 = skill => p2.querySelector(`.cq-student[data-student-id="${s0}"] .cq-row[data-skill-id="${skill}"] select.cq-level`);
+                out.shownAfterSave = sel2(sx).value;
+                sel2(sx).value = 'Proficient'; sel2(sy).value = '';
+                await new Promise(res => setTimeout(res, 5));
+                await pages.activityDetail.saveConclusionRatings(aid, s0);
+                o = await cq();
+                const live = o.filter(x => !x.deletedAt);
+                out.second = { n: o.length, live: live.map(x => [x.skillId, x.rating]), xSameCreated: live.length === 1 && live[0].createdAt === created[sx], yRemoved: o.some(x => x.skillId === sy && x.deletedAt) };
+                out.otherStudents = (await db.skillObservations.toArray()).filter(x => x.studentId !== s0).length;
+                out.levels = (await db.skillLevels.toArray()).length;
+                return { out, sx, sy };
+            }, { classId: ids.classId, aid: ids.activityId, s0: ids.studentIds[0], s1: ids.studentIds[1] });
+            const { out, sx, sy } = r;
+            assert(!out.off && out.offObs === 0, 'a class not graded by skills shows the Form suggestions: ' + JSON.stringify(out));
+            assert(out.panel && out.studentsShown.length === 1 && out.studentsShown[0] === ids.studentIds[0], 'the panel lists only students with a Form response: ' + JSON.stringify(out.studentsShown));
+            assert(out.suggested.x === 'Proficient' && out.suggested.y === 'Developing' && !out.suggested.z && out.suggested.zRow, 'suggestions: ' + JSON.stringify(out.suggested));
+            assert(!out.xOptions.includes('Advanced') && out.xOptions.includes(''), 'the choices offer Advanced, or no way to drop it: ' + out.xOptions.join());
+            assert(out.beforeSave === 0, 'something was written before she saved');
+            assert(JSON.stringify(out.first.map(x => [x.skill, x.rating, x.original])) === JSON.stringify([[sx, 'Developing', 'Proficient'], [sy, 'Developing', 'Developing']]), 'first save: ' + JSON.stringify(out.first));
+            assert(out.first.every(x => x.act === ids.activityId && x.st === ids.studentIds[0] && x.uid), 'first save fields: ' + JSON.stringify(out.first));
+            assert(JSON.stringify(out.engine) === JSON.stringify([70, 70]), 'the engine does not count them: ' + JSON.stringify(out.engine));
+            assert(out.shownAfterSave === 'Developing', 'after saving, the tab shows the saved rating: ' + out.shownAfterSave);
+            assert(out.second.n === 2 && JSON.stringify(out.second.live) === JSON.stringify([[sx, 'Proficient']]) && out.second.xSameCreated && out.second.yRemoved, 'second save: ' + JSON.stringify(out.second));
+            assert(out.otherStudents === 0 && out.levels === 0, 'other students or skillLevels were written: ' + JSON.stringify({ o: out.otherStudents, l: out.levels }));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 'grading: a cleared score clears; a status she sets stays; feedback "sent today" is per activity (3-02, DL12, BUG8)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);

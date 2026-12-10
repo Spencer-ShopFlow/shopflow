@@ -392,11 +392,16 @@ pages.activityDetail = {
             else onTrack.push(teamInfo);
         });
 
+        // i369: these cards say where each team stands today ("Schedule now"); the "By date" line counts when
+        // each finished checkpoint was ticked against its target date (design v4, §4A)
         let statusHtml = '<div style="display: flex; gap: var(--space-base); flex-wrap: wrap; margin-bottom: var(--space-base);">';
-        if (ahead.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid #3b82f6;"><strong style="color: #3b82f6;">Ahead (${ahead.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${ahead.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
-        if (onTrack.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid var(--color-success);"><strong style="color: var(--color-success);">On Track (${onTrack.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${onTrack.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
-        if (behind.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid var(--color-error);"><strong style="color: var(--color-error);">Behind (${behind.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${behind.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
+        if (ahead.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid #3b82f6;"><strong style="color: #3b82f6;">Schedule now: Ahead (${ahead.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${ahead.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
+        if (onTrack.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid var(--color-success);"><strong style="color: var(--color-success);">Schedule now: On Track (${onTrack.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${onTrack.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
+        if (behind.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid var(--color-error);"><strong style="color: var(--color-error);">Schedule now: Behind (${behind.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${behind.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
         statusHtml += '</div>';
+        const teamStudentIds = new Set(teamMembers.filter(tm => teams.some(t => t.id === tm.teamId)).map(tm => tm.studentId));
+        const classByDate = byDateCountsText(completions.filter(c => teamStudentIds.has(c.studentId)));
+        statusHtml += `<p class="by-date-line" id="activity-detail-team-bydate" style="margin-bottom: var(--space-base);">${escapeHtml(classByDate)}</p>`;
         statusContainer.innerHTML = statusHtml;
 
         // Team breakdown cards
@@ -511,6 +516,23 @@ pages.activityDetail = {
             const currentCpText = currentCheckpoint 
                 ? `Working on CP ${currentCheckpoint.number}: ${currentCheckpoint.title}`
                 : '✅ All Checkpoints Complete';
+
+            // i369: one "By date" result per checkpoint the team has ticked (members' saved results)
+            const byDateRows = [];
+            for (const cp of checkpoints) {
+                const done = completions.filter(c => c.checkpointId === cp.id && c.completed && teamStudentIds.includes(c.studentId));
+                if (!done.length) continue;
+                const kinds = [...new Set(done.map(byDateTimingOf))];
+                let shown;
+                if (kinds.length === 1) {
+                    // All alike: one badge (for BEHIND, the most days)
+                    const worst = done.slice().sort((a, b) => (Number(b.schoolDaysDelta) || 0) - (Number(a.schoolDaysDelta) || 0))[0];
+                    shown = byDateBadgeHtml(worst);
+                } else {
+                    shown = `<span class="by-date-badge by-date-badge--none" data-by-date="mixed">${escapeHtml(byDateCountsText(done))}</span>`;
+                }
+                byDateRows.push(`<div class="team-bydate-row" style="display: flex; gap: var(--space-xs); align-items: center; flex-wrap: wrap; margin-top: 4px;"><span style="font-size: var(--font-size-body-small);">CP ${escapeHtml(String(cp.number))}</span>${shown}</div>`);
+            }
             
             const card = document.createElement('div');
             card.className = `card activity-detail__alert ${statusClass}`;
@@ -520,11 +542,12 @@ pages.activityDetail = {
                         <span style="font-size: 24px;">${escapeHtml(statusSymbol)}</span>
                         <div>
                             <strong>${escapeHtml(team.name)}</strong>
-                            <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">${statusText}</p>
+                            <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Schedule now: ${statusText}</p>
                         </div>
                     </div>
                     <p style="font-size: var(--font-size-body-small);">${escapeHtml(currentCpText)}</p>
                     <p style="font-size: var(--font-size-body-small); margin-top: var(--space-xs);">Progress: ${completedCount}/${checkpoints.length} checkpoints</p>
+                    ${byDateRows.length ? `<div class="team-bydate" style="margin-top: var(--space-xs);">${byDateRows.join('')}</div>` : ''}
                 </div>
             `;
             container.appendChild(card);
@@ -1211,9 +1234,11 @@ pages.activityDetail = {
                 if (pacingCounts['on-time'] > 0) pacingParts.push(pacingCounts['on-time'] + ' on time');
                 if (pacingCounts['behind'] > 0) pacingParts.push(pacingCounts['behind'] + ' behind');
                 if (pacingCounts['ahead'] > 0) pacingParts.push(pacingCounts['ahead'] + ' ahead');
+                // i369: her buttons and the computed result, each with its own label (design v4, §4A)
                 const pacingSummary = totalCPs > 0
-                    ? `${completedCPs}/${totalCPs} checkpoints complete` + (pacingParts.length > 0 ? ` • Pacing: ${pacingParts.join(', ')}` : '')
+                    ? `${completedCPs}/${totalCPs} checkpoints complete` + (pacingParts.length > 0 ? ` • Team pacing (your call): ${pacingParts.join(', ')}` : '')
                     : 'No checkpoints';
+                const byDateSummary = totalCPs > 0 && completedCPs > 0 ? byDateCountsText(cpCompletions) : '';
 
                 html += `<div class="mastery-prof-practice" style="margin-top: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-background-secondary);">
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-xs);">
@@ -1227,6 +1252,7 @@ pages.activityDetail = {
                         </select>
                     </div>
                     <div style="font-size: 11px; color: var(--color-text-tertiary); margin-top: 4px;">${pacingSummary}</div>
+                    ${byDateSummary ? `<div class="by-date-summary" style="font-size: 11px; color: var(--color-text-tertiary); margin-top: 2px;">${escapeHtml(byDateSummary)}</div>` : ''}
                 </div>`;
 
                 html += `</div>`; // close .mastery-obs-section

@@ -428,6 +428,71 @@ function nthSchoolDayDate(startDate, dayNumber, nonInstructionalDays) {
     return null;
 }
 
+// i369 (D-029 A): checkpoint timing "By date", worked out once when a checkpoint is ticked and frozen on the
+// completion row. Teacher-only: the Hub payload and the widget never carry these fields.
+// School days are the ones getSchoolDayPosition counts (weekends and holiday, break and no-school days are
+// skipped; delays and early dismissals count). A day the student was absent (in any period) doesn't count.
+// A target date on a day with no school moves to the next school day; a tick on a day with no school counts
+// as the school day before it. Delta = school days from the target to the tick: negative is early.
+// Strict rule: AHEAD at -1 or less, ON TIME at 0, BEHIND at 1 or more.
+// Returns { timing: 'ahead'|'onTime'|'behind'|'noDate', schoolDaysDelta, targetDateAtCompletion }.
+function checkpointTimingFor(targetDate, completedOn, nonInstructionalDays, absentDates) {
+    const isDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+    const target = targetDate ? String(targetDate).slice(0, 10) : '';
+    const done = completedOn ? String(completedOn).slice(0, 10) : '';
+    if (!isDate(target) || !isDate(done)) return { timing: 'noDate', schoolDaysDelta: null, targetDateAtCompletion: isDate(target) ? target : null };
+    const ni = nonInstructionalDays || [];
+    const absent = new Set((absentDates || []).map(d => String(d).slice(0, 10)));
+    const isSchoolDay = d => !!getSchoolDayPosition(d, d, d, ni);
+    const shift = (d, by) => { const p = d.split('-'); return formatDateString(new Date(p[0], p[1] - 1, Number(p[2]) + by)); };
+    let t = target;
+    for (let g = 0; g < 400 && !isSchoolDay(t); g++) t = shift(t, 1);
+    let c = done;
+    for (let g = 0; g < 400 && !isSchoolDay(c); g++) c = shift(c, -1);
+    let delta = 0;
+    if (c > t) {          // late: school days after the target, up to and including the tick day
+        for (let d = shift(t, 1), g = 0; d <= c && g < 3660; d = shift(d, 1), g++) if (isSchoolDay(d) && !absent.has(d)) delta++;
+    } else if (c < t) {   // early: school days from the tick day up to (not including) the target
+        for (let d = c, g = 0; d < t && g < 3660; d = shift(d, 1), g++) if (isSchoolDay(d) && !absent.has(d)) delta--;
+    }
+    return { timing: delta <= -1 ? 'ahead' : (delta === 0 ? 'onTime' : 'behind'), schoolDaysDelta: delta, targetDateAtCompletion: target };
+}
+
+// The stored "By date" result of a completion. A tick made before i369 (no stored timing) reads as NO DATE:
+// there is no backfill (design v4, risk 1).
+function byDateTimingOf(completion) {
+    const t = completion && completion.timing;
+    return ['ahead', 'onTime', 'behind', 'excused', 'noDate'].includes(t) ? t : 'noDate';
+}
+
+// Words, icon and colour together, always labelled "By date" (design v4, §4)
+function byDateBadgeHtml(completion) {
+    const t = byDateTimingOf(completion);
+    const n = Math.abs(Number(completion && completion.schoolDaysDelta) || 0);
+    const words = {
+        ahead: '▲ AHEAD',
+        onTime: '● ON TIME',
+        behind: `▼ BEHIND · ${n} day${n === 1 ? '' : 's'}`,
+        excused: '— EXCUSED',
+        noDate: '○ NO DATE'
+    }[t];
+    const cls = { ahead: 'ahead', onTime: 'ontime', behind: 'behind', excused: 'none', noDate: 'none' }[t];
+    return `<span class="by-date-badge by-date-badge--${cls}" data-by-date="${t}">By date: ${words}</span>`;
+}
+
+// "By date: 1 ahead · 2 on time · 1 behind · 3 no date" over the completed rows given (zero counts left out)
+function byDateCountsText(completions) {
+    const counts = { ahead: 0, onTime: 0, behind: 0, excused: 0, noDate: 0 };
+    (completions || []).filter(c => c && c.completed).forEach(c => { counts[byDateTimingOf(c)]++; });
+    const parts = [];
+    if (counts.ahead) parts.push(`${counts.ahead} ahead`);
+    if (counts.onTime) parts.push(`${counts.onTime} on time`);
+    if (counts.behind) parts.push(`${counts.behind} behind`);
+    if (counts.excused) parts.push(`${counts.excused} excused`);
+    if (counts.noDate) parts.push(`${counts.noDate} no date`);
+    return parts.length ? `By date: ${parts.join(' · ')}` : 'By date: nothing ticked yet';
+}
+
 async function getActiveNonInstructionalDays() {
     const niData = await db.settings.get('non-instructional-days');
     const allDays = niData?.value || [];

@@ -1454,10 +1454,12 @@
                     
                     <!-- Pacing selector -->
                     <div class="checkpoint__pacing" id="checkpoint-pacing">
-                        <span class="checkpoint__pacing-label">Team Pacing:</span>
+                        <span class="checkpoint__pacing-label">Team pacing (your call):</span>
                         <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ahead" data-pacing="ahead" onclick="pages.checkpoint.setPacing('ahead')">Ahead</button>
                         <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ontime" data-pacing="on-time" onclick="pages.checkpoint.setPacing('on-time')">On Time</button>
                         <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--behind" data-pacing="behind" onclick="pages.checkpoint.setPacing('behind')">Behind</button>
+                        <!-- i369: the computed result, worked out from the target date when she ticks; never her buttons' value -->
+                        <span id="checkpoint-bydate" class="checkpoint__bydate"></span>
                     </div>
                     
                     <div style="margin-top: var(--space-sm);">

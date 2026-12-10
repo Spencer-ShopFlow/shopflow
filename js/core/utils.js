@@ -610,6 +610,18 @@ async function getSkillCategories() {
     return setting?.value || ['Safety', 'Fabrication', 'Design', 'Measurement', 'Digital', 'Other'];
 }
 
+// s700: names typed or pasted from a word processor carry curly quotes (‘ ’ “ ”). Matching treats them as
+// the straight ' and ", so "Builder’s Vise" finds "Builder's Vise".
+function foldQuotes(s) {
+    return String(s ?? '').replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'").replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"');
+}
+
+// s700: a library record's natural key (a skill's or an inventory item's name, a standard's code): curly
+// quotes as straight ones, trimmed, runs of spaces as one, any capitals. '' for a blank one.
+function libraryKey(s) {
+    return foldQuotes(s).trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
 // This device's name in the Drive sync: 'iPad' or 'PC'
 function syncThisDevice() {
     const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||

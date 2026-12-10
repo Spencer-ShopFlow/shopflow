@@ -2625,7 +2625,8 @@ pages.settings = {
             const reader = new FileReader();
             reader.onload = (e) => {
                 try { resolve(JSON.parse(e.target.result)); }
-                catch (err) { reject(new Error('Invalid JSON file')); }
+                // s700: JSON copied from a word processor has curly quotes, which JSON doesn't accept
+                catch (err) { reject(new Error(/[\u201C\u201D]/.test(String(e.target.result)) ? 'Invalid JSON file: it has curly quotes (“ ”), which a word processor puts in. Use straight quotes (") instead' : 'Invalid JSON file')); }
             };
             reader.onerror = () => reject(new Error('Failed to read file'));
             reader.readAsText(file);
@@ -2639,20 +2640,34 @@ pages.settings = {
         try {
             const data = await this._readJsonFile(file);
             if (!Array.isArray(data)) throw new Error('Expected a JSON array');
-            let imported = 0, skipped = 0;
+            let imported = 0, skipped = 0, noName = 0;
             // 3-16: the skills and the category list are imported together, or not at all
             await saveTogether(['skills', 'settings'], async () => {
             const existing = await db.skills.toArray();
-            const existingNames = new Set(existing.map(s => s.name.toLowerCase()));
-            const categories = new Set();
+            // s700: names match as library records do (libraryKey: curly quotes as straight, trimmed, any
+            // capitals). A row with no name is skipped and counted; a name twice in the file is added once.
+            const existingNames = new Set(existing.map(s => libraryKey(s.name)));
+            // s700: the file's categories are added to the list she has; none is dropped
+            const categories = [...await getSkillCategories()];
+            const haveCategory = new Set(categories.map(c => libraryKey(c)));
             for (const item of data) {
-                categories.add(item.category);
-                if (existingNames.has(item.name.toLowerCase())) {
+                const name = item && typeof item.name === 'string' ? item.name.trim() : '';
+                if (!name) {
+                    noName++;
+                    continue;
+                }
+                const category = typeof item.category === 'string' ? item.category.trim() : '';
+                if (category && !haveCategory.has(libraryKey(category))) {
+                    haveCategory.add(libraryKey(category));
+                    categories.push(category);
+                }
+                if (existingNames.has(libraryKey(name))) {
                     skipped++;
                     continue;
                 }
+                existingNames.add(libraryKey(name));
                 await db.skills.add({
-                    name: item.name,
+                    name,
                     category: item.category,
                     description: item.description || '',
                     year: item.year || null,
@@ -2660,12 +2675,12 @@ pages.settings = {
                 });
                 imported++;
             }
-            // Update skill-categories setting
-            await db.settings.put({ key: 'skill-categories', value: [...categories] });
+            // Update skill-categories setting (s700: her list, with the file's new categories added)
+            await db.settings.put({ key: 'skill-categories', value: categories });
             await logAction('import', 'skills', null, `Imported ${imported} skills from library`);
             });
             driveSync.markDirty();
-            ui.showToast(`Imported ${imported} skills (${skipped} skipped as duplicates)`, 'success');
+            ui.showToast(`Imported ${imported} skills (${skipped} skipped as duplicates${noName ? `, ${noName} skipped with no name` : ''})`, 'success');
         } catch (err) {
             console.error('Skills import error:', err);
             ui.showToast('Failed to import skills: ' + err.message, 'error');
@@ -3212,7 +3227,8 @@ pages.settings = {
             try {
                 guide = JSON.parse(jsonText);
             } catch (e) {
-                ui.showToast('Invalid JSON — check for syntax errors.', 'error');
+                // s700: JSON copied from a word processor has curly quotes, which JSON doesn't accept
+                ui.showToast(/[\u201C\u201D]/.test(jsonText) ? 'Invalid JSON: it has curly quotes (“ ”), which a word processor puts in. Use straight quotes (") around every name and text, then import again.' : 'Invalid JSON — check for syntax errors.', 'error', 10000);
                 return;
             }
 
@@ -3278,12 +3294,17 @@ pages.settings = {
             // ── Step 2: Resolve skill names → skill IDs ──
             // Only visible skills can be linked. An old name that belongs to a retired or merged-away
             // skill gets a warning naming what happened to it, so the guide is fixed (P16 C3).
+            // s700: curly quotes match straight ones (foldQuotes); otherwise names match as before, capitals
+            // ignored and nothing trimmed. Every name that isn't linked is listed in the import summary.
+            const skillKey = n => foldQuotes(n).toLowerCase();
+            const droppedSkills = new Set();
             const allSkills = await db.skills.toArray();
-            const skillNameMap = new Map(allSkills.filter(s => !isSkillHidden(s)).map(s => [s.name.toLowerCase(), s]));
-            const hiddenSkillNameMap = new Map(allSkills.filter(isSkillHidden).map(s => [s.name.toLowerCase(), s]));
+            const skillNameMap = new Map(allSkills.filter(s => !isSkillHidden(s)).map(s => [skillKey(s.name), s]));
+            const hiddenSkillNameMap = new Map(allSkills.filter(isSkillHidden).map(s => [skillKey(s.name), s]));
             const skillByIdForWarn = new Map(allSkills.map(s => [s.id, s]));
             const skillMissingWarning = (name, where) => {
-                const hidden = hiddenSkillNameMap.get(String(name).toLowerCase());
+                droppedSkills.add(String(name));
+                const hidden = hiddenSkillNameMap.get(skillKey(name));
                 const prefix = where ? `${where}: ` : '';
                 if (hidden) {
                     const when = hidden.deletedAt || hidden.retiredAt;
@@ -3302,7 +3323,7 @@ pages.settings = {
 
             if (guide.skillsAssessed && Array.isArray(guide.skillsAssessed)) {
                 for (const sa of guide.skillsAssessed) {
-                    const match = skillNameMap.get(sa.skillName.toLowerCase());
+                    const match = skillNameMap.get(skillKey(sa.skillName));
                     if (match) {
                         resolvedSkillIds.push(match.id);
                         // levelDescriptors keys in any capitals (i176), stored under the names the grading
@@ -3323,12 +3344,31 @@ pages.settings = {
 
             // ── Step 3: Resolve equipment names → tool IDs ──
             const allTools = await db.inventory.toArray();
-            const toolNameMap = new Map(allTools.map(t => [t.name.toLowerCase(), t]));
+            const toolNameMap = new Map(allTools.map(t => [foldQuotes(t.name).toLowerCase(), t]));   // s700: curly quotes match
+
+            // s700: each required tool is checked against the equipment list (Inventory, the names E4 supplies),
+            // the way the Hub finds a tool's location (name trimmed, any capitals). Warnings only.
+            if (Array.isArray(guide.requiredTools)) {
+                const hubKey = n => String(n || '').toLowerCase().trim();
+                const invByHubKey = new Set(allTools.map(t => hubKey(t.name)));
+                const invByLibraryKey = new Map(allTools.filter(t => !t.deletedAt).map(t => [libraryKey(t.name), t]));
+                guide.requiredTools.forEach((tool, i) => {
+                    if (typeof tool === 'string') {
+                        warnings.push(`Required tool ${i + 1} ("${tool}") is plain text, so students would see a blank tool. Each tool needs "name" (and "quantity").`);
+                        return;
+                    }
+                    const name = tool && typeof tool.name === 'string' ? tool.name : '';
+                    if (!name.trim() || invByHubKey.has(hubKey(name))) return;
+                    const near = invByLibraryKey.get(libraryKey(name));
+                    warnings.push(`Tool not in the equipment list: "${name}". Students will see its location as "Unknown".`
+                        + (near ? ` Inventory has "${near.name}": use that spelling.` : ' Use the name as it is in Inventory, or add the item there.'));
+                });
+            }
 
             const resolvedCertsRequired = [];
             if (guide.certificationsRequired && Array.isArray(guide.certificationsRequired)) {
                 for (const certName of guide.certificationsRequired) {
-                    const match = toolNameMap.get(certName.toLowerCase());
+                    const match = toolNameMap.get(foldQuotes(certName).toLowerCase());
                     if (match) {
                         resolvedCertsRequired.push({ name: certName, toolId: match.id });
                     } else {
@@ -3341,7 +3381,7 @@ pages.settings = {
             const resolvedCertsAvailable = [];
             if (guide.certificationsAvailable && Array.isArray(guide.certificationsAvailable)) {
                 for (const certName of guide.certificationsAvailable) {
-                    const match = toolNameMap.get(certName.toLowerCase());
+                    const match = toolNameMap.get(foldQuotes(certName).toLowerCase());
                     if (match) {
                         resolvedCertsAvailable.push({ name: certName, toolId: match.id });
                     } else {
@@ -3376,7 +3416,7 @@ pages.settings = {
                 const where = `Checkpoint "${cp.title}"`;
                 const list = [];
                 for (const entry of cp.skillLevelDescriptors || []) {
-                    const match = skillNameMap.get(entry.skillName.toLowerCase());
+                    const match = skillNameMap.get(skillKey(entry.skillName));
                     if (!match) {
                         const w = skillMissingWarning(entry.skillName, where);
                         warnings.push(w.endsWith('(not linked)') ? w.replace(/\(not linked\)$/, '(its level lines were not imported)') : `${w} (its level lines were not imported)`);
@@ -3395,7 +3435,7 @@ pages.settings = {
                 const kept = list.filter(e => hasLevelLines(e.levels));
                 // Her point 1: lines for a skill this checkpoint doesn't rate are kept, never dropped silently.
                 // "Rates" = its resolved skillsAssessable, exactly the skills Mark Checkpoints lists.
-                const rated = new Set((cp.skillsAssessable || []).map(n => skillNameMap.get(String(n).toLowerCase())).filter(Boolean).map(s => s.id));
+                const rated = new Set((cp.skillsAssessable || []).map(n => skillNameMap.get(skillKey(n))).filter(Boolean).map(s => s.id));
                 for (const e of kept) {
                     if (!rated.has(e.skillId)) warnings.push(`${where}: level lines for "${e.skillName}" are saved, but this checkpoint doesn't rate that skill, so they won't show until "${e.skillName}" is added to its skillsAssessable.`);
                 }
@@ -3575,7 +3615,7 @@ pages.settings = {
                         const resolvedAssessable = [];
                         if (cp.skillsAssessable && Array.isArray(cp.skillsAssessable)) {
                             for (const skillName of cp.skillsAssessable) {
-                                const match = skillNameMap.get(skillName.toLowerCase());
+                                const match = skillNameMap.get(skillKey(skillName));
                                 if (match) {
                                     resolvedAssessable.push(match.id);
                                 } else {
@@ -3588,7 +3628,7 @@ pages.settings = {
                         const resolvedCertDemos = [];
                         if (cp.certificationDemos && Array.isArray(cp.certificationDemos)) {
                             for (const certName of cp.certificationDemos) {
-                                const match = toolNameMap.get(certName.toLowerCase());
+                                const match = toolNameMap.get(foldQuotes(certName).toLowerCase());
                                 if (match) {
                                     resolvedCertDemos.push(match.id);
                                 } else {
@@ -3703,6 +3743,14 @@ pages.settings = {
             }
             if (planFill.noStart) parts.push('target dates not filled: set the start date, then import again to fill them from the day plan');
             if (removedLinesNote) parts.push(removedLinesNote);
+            // s700: skill names that weren't linked, in the summary and the activity log, not only the warnings
+            if (droppedSkills.size) {
+                const names = [...droppedSkills].map(n => `"${n}"`);
+                const listed = names.length > 10 ? `${names.slice(0, 10).join(', ')} and ${names.length - 10} more` : names.join(', ');
+                const text = `${droppedSkills.size} skill name${droppedSkills.size === 1 ? '' : 's'} not linked (${listed})`;
+                parts.push(text);
+                await logAction('import', 'activity', activityId, `Contract guide import ${guide.contractCode}: ${text}`);
+            }
             // i388: the version imported, and that students don't have it until a Hub sync
             parts.push((activityData.guideVersion ? `guide ${activityData.guideVersion}` : 'no guide version in the file') + ', not synced to students yet');
 

@@ -3092,6 +3092,151 @@ const tests = [
         }
     },
     {
+        name: 'contract import: curly quotes match straight ones; skill names not linked are in the summary and the log; required tools are checked against the equipment list (s700)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            await seedFakeData(page);
+            const r = await page.evaluate(async () => {
+                const now = new Date().toISOString();
+                const skill = await db.skills.add({ name: "Fake Builder's Skill", category: 'Fabrication', createdAt: now });
+                const vise = await db.inventory.add({ name: "Fake Builder's Vise", category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+                await db.inventory.add({ name: 'Fake Band Saw', category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+                await db.inventory.add({ name: 'Fake  Drill Press', category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+                const toasts = [];
+                const show = ui.showToast.bind(ui);
+                ui.showToast = (m, ...rest) => { toasts.push(String(m)); return show(m, ...rest); };
+                router.navigate('settings');
+                document.getElementById('import-contract-json').value = JSON.stringify({
+                    contractCode: 'E9-FAKE-700',
+                    skillsAssessed: [{ skillName: 'Fake Builder\u2019s Skill', levelDescriptors: { proficient: 'p' } }, { skillName: 'Fake Missing Skill' }],
+                    certificationsRequired: ['Fake Builder\u2019s Vise'],
+                    requiredTools: [{ name: 'fake band saw ', quantity: '1' }, { name: 'Fake Laser Cutter', quantity: '1' }, { name: 'Fake Drill Press', quantity: '1' }, 'Fake Plain Tool'],
+                    checkpoints: [{ number: 1, title: 'Plan', skillsAssessable: ['fake builder\u2019s skill', 'Fake Other Missing'] }]
+                });
+                await pages.settings.importContractGuide('paste');
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-700');
+                const cp = (await db.checkpoints.where('activityId').equals(act.id).toArray())[0];
+                const links = (await db.activitySkills.where('activityId').equals(act.id).toArray()).map(l => l.skillId);
+                return {
+                    skill, vise, sa: act.skillsAssessed.map(x => x.skillId), links, cp: cp.skillsAssessable, cert: act.certificationsRequired,
+                    summary: toasts.find(t => t.startsWith('Imported Contract')) || '',
+                    shown: [...document.querySelectorAll('#import-contract-warnings li')].map(li => li.textContent),
+                    log: (await db.activityLog.toArray()).map(l => l.description).filter(d => /E9-FAKE-700/.test(d || ''))
+                };
+            });
+            assert(JSON.stringify(r.sa) === JSON.stringify([r.skill]) && JSON.stringify(r.links) === JSON.stringify([r.skill]) && JSON.stringify(r.cp) === JSON.stringify([r.skill]), 'a curly-quoted skill name was not linked: ' + JSON.stringify(r));
+            assert(r.cert.length === 1 && r.cert[0].toolId === r.vise, 'a curly-quoted equipment name was not matched: ' + JSON.stringify(r.cert));
+            assert(r.summary.includes('2 skill names not linked ("Fake Missing Skill", "Fake Other Missing")'), 'summary: ' + r.summary);
+            assert(r.log.some(d => d.includes('2 skill names not linked ("Fake Missing Skill", "Fake Other Missing")')), 'activity log: ' + JSON.stringify(r.log));
+            assert(r.shown.includes('Tool not in the equipment list: "Fake Laser Cutter". Students will see its location as "Unknown". Use the name as it is in Inventory, or add the item there.'), 'tool warning: ' + JSON.stringify(r.shown));
+            assert(r.shown.includes('Tool not in the equipment list: "Fake Drill Press". Students will see its location as "Unknown". Inventory has "Fake  Drill Press": use that spelling.'), 'near-miss tool warning: ' + JSON.stringify(r.shown));
+            assert(r.shown.includes('Required tool 4 ("Fake Plain Tool") is plain text, so students would see a blank tool. Each tool needs "name" (and "quantity").'), 'plain-text tool warning: ' + JSON.stringify(r.shown));
+            assert(!r.shown.some(w => /fake band saw/i.test(w)), 'a tool Inventory has was warned about: ' + JSON.stringify(r.shown));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'contract import: pasted JSON with curly quotes says so, and nothing is saved (s700)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            await seedFakeData(page);
+            const r = await page.evaluate(async () => {
+                const toasts = [];
+                const show = ui.showToast.bind(ui);
+                ui.showToast = (m, ...rest) => { toasts.push(String(m)); return show(m, ...rest); };
+                router.navigate('settings');
+                const acts = await db.activities.count();
+                document.getElementById('import-contract-json').value = '{\u201ccontractCode\u201d: \u201cE9-FAKE-700Q\u201d}';
+                await pages.settings.importContractGuide('paste');
+                return { toasts, same: acts === await db.activities.count() };
+            });
+            assert(r.same, 'something was saved');
+            assert(r.toasts.some(t => t.startsWith('Invalid JSON: it has curly quotes')), 'toast: ' + JSON.stringify(r.toasts));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'skills library import: her categories are kept and the file\'s new ones added; a nameless row is skipped and counted; names match with curly quotes, spaces and capitals aside (s700)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            await seedFakeData(page);
+            const r = await page.evaluate(async () => {
+                const now = new Date().toISOString();
+                await db.settings.put({ key: 'skill-categories', value: ['Fake Old Cat', 'Safety'] });
+                await db.skills.add({ name: 'Fake Lib Existing', category: 'Safety', createdAt: now });
+                await db.skills.add({ name: "Fake Lib 'Quoted'", category: 'Safety', createdAt: now });
+                const toasts = [];
+                const show = ui.showToast.bind(ui);
+                ui.showToast = (m, ...rest) => { toasts.push(String(m)); return show(m, ...rest); };
+                pages.settings._readJsonFile = async () => [
+                    { name: 'Fake Lib New', category: 'Fake New Cat' },
+                    { name: 'fake lib existing ', category: 'Safety' },
+                    { category: 'Fake Nameless Cat' },
+                    { name: 'Fake  Lib New', category: 'fake new cat' },
+                    { name: 'Fake Lib \u2018Quoted\u2019', category: 'Fake New Cat' }
+                ];
+                const before = await db.skills.count();
+                await pages.settings.importSkillsLibrary({ target: { files: [{}], value: 'x' } });
+                return { added: (await db.skills.toArray()).slice(before).map(s => s.name), cats: (await db.settings.get('skill-categories')).value, toasts };
+            });
+            assert(JSON.stringify(r.added) === JSON.stringify(['Fake Lib New']), 'skills added: ' + JSON.stringify(r.added));
+            assert(JSON.stringify(r.cats) === JSON.stringify(['Fake Old Cat', 'Safety', 'Fake New Cat']), 'categories: ' + JSON.stringify(r.cats));
+            assert(r.toasts.includes('Imported 1 skills (3 skipped as duplicates, 1 skipped with no name)'), 'toast: ' + JSON.stringify(r.toasts));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'P20 uid mode: the same library import on both devices leaves one skill, one inventory item and one standard; references follow the one kept; a deleted row is never matched (s700)',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // The same library rows made on each device; A also links its skill to an assignment
+            const linkUid = await A.page.evaluate(async activityId => {
+                const now = new Date().toISOString();
+                const sk = await db.skills.add({ name: 'Fake Lib Twin', category: 'Fake', createdAt: now });
+                await db.inventory.add({ name: "Fake Twin's Saw", category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+                await db.standards.add({ code: 'FAKE.TWIN', name: 'Fake twin standard', createdAt: now });
+                await db.skills.add({ name: 'Fake Lib Gone', category: 'Fake', createdAt: now });
+                const link = await db.activitySkills.add({ activityId, skillId: sk, createdAt: now });
+                return (await db.activitySkills.get(link)).uid;
+            }, ids.activityId);
+            const onB0 = await B.page.evaluate(async () => {
+                const now = new Date().toISOString();
+                const sk = await db.skills.add({ name: 'fake lib twin ', category: 'Fake', createdAt: now });
+                const inv = await db.inventory.add({ name: 'Fake Twin\u2019s Saw', category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+                const std = await db.standards.add({ code: 'FAKE.TWIN', name: 'Fake twin standard', createdAt: now });
+                await db.skills.add({ name: 'Fake Lib Gone', category: 'Fake', createdAt: now, deletedAt: now });
+                return { sk, inv, std };
+            });
+            const f = await T.syncFile(A.page);
+            await B.page.evaluate(f => identity.merge(f, { mode: 'pull' }), f);
+            const onB = await B.page.evaluate(async linkUid => {
+                const live = rows => rows.filter(r => !r.deletedAt);
+                const skills = live(await db.skills.toArray()).filter(s => /^fake lib twin/i.test(s.name.trim()));
+                const inv = live(await db.inventory.toArray()).filter(i => /^Fake Twin/.test(i.name));
+                const std = live(await db.standards.toArray()).filter(x => x.code === 'FAKE.TWIN');
+                const gone = (await db.skills.toArray()).filter(s => s.name === 'Fake Lib Gone');
+                const links = (await db.activitySkills.toArray()).filter(l => l.uid === linkUid);
+                return { skills: skills.map(s => s.id), inv: inv.map(i => i.id), std: std.map(x => x.id), gone: gone.map(s => !!s.deletedAt).sort(), links: links.map(l => l.skillId) };
+            }, linkUid);
+            assert(JSON.stringify(onB.skills) === JSON.stringify([onB0.sk]), 'skills on B: ' + JSON.stringify(onB));
+            assert(JSON.stringify(onB.inv) === JSON.stringify([onB0.inv]), 'inventory on B: ' + JSON.stringify(onB));
+            assert(JSON.stringify(onB.std) === JSON.stringify([onB0.std]), 'standards on B: ' + JSON.stringify(onB));
+            assert(JSON.stringify(onB.links) === JSON.stringify([onB0.sk]), 'A\'s skill link does not point at the skill B kept: ' + JSON.stringify(onB));
+            assert(JSON.stringify(onB.gone) === JSON.stringify([false, true]), 'a deleted row was matched: ' + JSON.stringify(onB.gone));
+            assert(real(A.errors).length === 0 && real(B.errors).length === 0, 'page errors: ' + real(A.errors).concat(real(B.errors)).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
         name: 'contract import: a fake v6-shaped guide shows 3 warnings, and Full Edit opens it cleanly (1-12)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);

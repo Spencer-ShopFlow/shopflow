@@ -2198,6 +2198,10 @@ pages.activityDetail = {
     // s810: the Professional Practice skills a rating on this activity applies to: the professional
     // skills in the class's opportunity set (the engine's §6, today), plus the professional skills
     // the activity itself lists. Retired and merged skills, and skills closed for the student, are left out.
+    // THE ONE PLACE that decides which PP skills a rating reaches. Amendment 6's rule (a) would put all 11 PP
+    // skills in the opportunity set all year, so one rating would set all 11; its rule (d) (her decision,
+    // row 21: only the professional skills the activity names) is a change here only: return just the
+    // activitySkillIds part. s810 must not ship with (a) unless (d) ships too.
     professionalPracticeSkillsFor: async function(activity, studentId) {
         const [snap, config, overrides] = await Promise.all([
             masteryEngine.snapshot(activity.classId), masteryEngine.configFor(activity.classId), masteryEngine.overridesFor(activity.classId)

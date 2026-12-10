@@ -8803,6 +8803,60 @@ const tests = [
             for (const X of [A, B, C]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
             await A.context.close(); await B.context.close(); await C.context.close();
         }
+    },
+    {
+        name: 'auto-backups (i419, b101): a start-up step that fails no longer skips the backup check or the one-minute backup timer',
+        fn: async ({ browser, base }) => {
+            // A real start-up step (requestStoragePersistence) fails before the backup check
+            const initScript = () => { if (navigator.storage) navigator.storage.persisted = () => Promise.reject(new Error('Fake start-up failure')); };
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T12:30:00-05:00', initScript });
+            await page.waitForTimeout(1500);
+            const slots = () => page.evaluate(async () => (await backupDb.backups.toArray()).map(b => b.localDate + ' ' + b.slot).sort().join(', '));
+            assert(await slots() === '2026-12-01 noon', 'opened at 12:30 with a failed start-up step: ' + (await slots() || 'no backups'));
+            await page.clock.runFor(3 * 3600 * 1000 + 32 * 60 * 1000);   // 16:02: the one-minute timer still runs
+            await page.waitForTimeout(1500);
+            assert(await slots() === '2026-12-01 4pm, 2026-12-01 noon', 'at 16:02 after a failed start-up step: ' + await slots());
+            assert(!(await page.evaluate(() => localStorage.getItem('auto-backup-last-failure'))), 'a backup failure was recorded');
+            const others = real(errors).filter(e => !/Fake start-up failure/.test(e));
+            assert(others.length === 0, 'page errors: ' + others.join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'auto-backups (i419, b102): a stored backup failure shows on the dashboard behind the PIN screen, and the next good backup clears it',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T09:00:00-05:00', localStorageInit: { 'auto-backup-last-failure': '2026-11-30T21:05:00.000Z Fake quota exceeded' } });
+            await page.evaluate(() => router.navigate('dashboard'));
+            await page.waitForTimeout(500);
+            const line = () => page.evaluate(() => {
+                const el = document.getElementById('dashboard-backup-failure');
+                return { exists: !!el, shown: !!el && el.offsetParent !== null, text: el ? el.textContent.replace(/\s/g, ' ') : '', stored: localStorage.getItem('auto-backup-last-failure') };
+            });
+            const l1 = await line();
+            assert(l1.shown && l1.text.startsWith('Last automatic backup failed: Mon, Nov 30, 4:05 PM (Fake quota exceeded).'), 'a failure stored before start-up: ' + JSON.stringify(l1));
+            // A failure while the dashboard is open shows at once, without a re-render
+            await page.evaluate(async () => {
+                const orig = ui.showToast; ui.showToast = () => {};
+                const add = backupDb.backups.add; backupDb.backups.add = () => Promise.reject(new Error('Fake disk full'));
+                await autoBackup.save('noon');
+                backupDb.backups.add = add; ui.showToast = orig;
+            });
+            const l2 = await line();
+            assert(l2.shown && /^Last automatic backup failed: .*\(Fake disk full\)\./.test(l2.text), 'a failure while open: ' + JSON.stringify(l2));
+            // A good backup clears the line and the stored failure
+            await page.evaluate(() => autoBackup.save('noon'));
+            const l3 = await line();
+            assert(!l3.shown && !l3.stored, 'after a good backup: ' + JSON.stringify(l3));
+            // A check that fails before save() (reading the stored snapshots) is stored and shown too, and never throws
+            const threw = await page.evaluate(async () => {
+                const orig = autoBackup.runIfDue; autoBackup.runIfDue = () => Promise.reject(new Error('Fake read failure'));
+                try { await autoBackup.checkSafely(); return false; } catch (e) { return true; } finally { autoBackup.runIfDue = orig; }
+            });
+            const l4 = await line();
+            assert(!threw && l4.shown && /Fake read failure/.test(l4.stored || '') && /\(Fake read failure\)/.test(l4.text), 'a failed check: ' + JSON.stringify({ threw, l4 }));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

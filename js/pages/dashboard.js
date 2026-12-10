@@ -1,8 +1,39 @@
 // ----------------------------------------
 // DASHBOARD PAGE
 // ----------------------------------------
+
+// s920: privacy mode, for when her screen is on the projector. Counts only: no student names or
+// emails anywhere on the dashboard (team names are fine). Off by default; remembered on this
+// device only (localStorage, never synced). Every dashboard part that shows a name checks isOn()
+// when it draws, and draws a count instead; parts added later (R2's "For you") must not render.
+const privacyMode = {
+    KEY: 'dashboard-privacy-mode',
+
+    isOn: function() {
+        try { return localStorage.getItem(this.KEY) === 'on'; } catch (e) { return false; }
+    },
+
+    set: function(on) {
+        try {
+            if (on) localStorage.setItem(this.KEY, 'on');
+            else localStorage.removeItem(this.KEY);
+        } catch (e) { /* storage unavailable: stays as it was for this visit */ }
+    },
+
+    // "3 students absent" style line, counts only
+    countHtml: function(text) {
+        return `<p class="privacy-count">${escapeHtml(text)}</p>`;
+    },
+
+    plural: function(n, one, many) {
+        return `${n} ${n === 1 ? one : many}`;
+    }
+};
+
 pages.dashboard = {
     render: async function() {
+        // s920: the privacy-mode toggle and banner reflect this device's setting on every render
+        this.renderPrivacyState();
         // Update the date displayed on the dashboard
         const dateElement = document.getElementById('dashboard-date');
         const today = new Date();
@@ -88,7 +119,9 @@ pages.dashboard = {
             // Display absent students (deduplicated by student ID)
             const absentListContainer = document.getElementById('dashboard-absent-list');
 
-            if (uniqueAbsentStudentIds.size > 0) {
+            if (uniqueAbsentStudentIds.size > 0 && privacyMode.isOn()) {
+                absentListContainer.innerHTML = privacyMode.countHtml(`${privacyMode.plural(uniqueAbsentStudentIds.size, 'student', 'students')} absent`);
+            } else if (uniqueAbsentStudentIds.size > 0) {
                 absentListContainer.innerHTML = '';
 
                 const absentStudentObjects = await db.students
@@ -445,6 +478,10 @@ loadWildcatTasks: async function() {
         if (section) section.classList.remove('hidden');
         if (!hasPendingTasks) {
             container.innerHTML = `<p style="color: var(--color-text-tertiary); font-style: italic;">No pending ${escapeHtml(state.flexPeriodName)} emails</p>`;
+        } else if (privacyMode.isOn()) {
+            // s920: counts only (the rows carry names); turn privacy mode off to tick them
+            const n = container.children.length;
+            container.innerHTML = privacyMode.countHtml(`${privacyMode.plural(n, 'email', 'emails')} needed`);
         }
 
     } catch (error) {
@@ -722,6 +759,11 @@ loadWildcatRoster: async function() {
             `;
             container.appendChild(div);
         });
+
+        // s920: counts only
+        if (privacyMode.isOn()) {
+            container.innerHTML = privacyMode.countHtml(`${privacyMode.plural(renderedStudentIds.size, 'drop-in', 'drop-ins')} today`);
+        }
         
     } catch (error) {
         console.error('Error loading Wildcat roster:', error);
@@ -840,13 +882,20 @@ sendRosterNotifications: async function() {
         let summary = alreadyCount > 0
             ? `Send Wildcat emails for ${newCount} new student(s)?\n${alreadyCount} student(s) on today's list were already emailed today and get nothing.\n\n`
             : `Send Wildcat roster emails?\n\n`;
-        groups.forEach(g => {
+        // s920: the confirm is a native dialog, so on the projector too: counts only in privacy mode
+        if (privacyMode.isOn()) {
+            summary = `Send Wildcat emails for ${newCount} student(s) to ${groups.length} teacher(s)?`;
+            if (alreadyCount > 0) summary += `\n${alreadyCount} student(s) on today's list were already emailed today and get nothing.`;
+            if (followUps > 0) summary += `\n${followUps} of the teachers get a short follow-up.`;
+        } else groups.forEach(g => {
             summary += `${g.teacherName} (${g.teacherEmail})${g.followUp ? ' — short follow-up, new students only' : ''}:\n`;
             g.students.forEach(s => { summary += `  • ${s.name}\n`; });
             summary += '\n';
         });
-        summary += `${newCount} new student(s). ${groups.length} teacher(s) will get an email`;
-        summary += followUps > 0 ? ` (${followUps} of them a short follow-up).` : '.';
+        if (!privacyMode.isOn()) {
+            summary += `${newCount} new student(s). ${groups.length} teacher(s) will get an email`;
+            summary += followUps > 0 ? ` (${followUps} of them a short follow-up).` : '.';
+        }
 
         if (!confirm(summary)) return;
 
@@ -1357,7 +1406,7 @@ _renderAssignmentLevel2: function(teamsData, unaffiliatedProgress, totalCps, act
             </div>
 
             <div id="team-expand-${activityId}-${teamId}" style="display: none; padding-left: 22px;">
-                ${td.memberProgress.map(mp => {
+                ${privacyMode.isOn() ? privacyMode.countHtml(privacyMode.plural(td.memberProgress.length, 'student', 'students')) : td.memberProgress.map(mp => {
                     const pct = totalCps > 0 ? Math.round((mp.completed / totalCps) * 100) : 0;
                     return `
                     <div style="display: flex; align-items: center; gap: var(--space-sm); padding: 2px 0;">
@@ -1372,8 +1421,11 @@ _renderAssignmentLevel2: function(teamsData, unaffiliatedProgress, totalCps, act
         </div>`;
     }
 
-    // Render unaffiliated students
-    if (unaffiliatedProgress.length > 0) {
+    // Render unaffiliated students (s920: a count only in privacy mode)
+    if (unaffiliatedProgress.length > 0 && privacyMode.isOn()) {
+        html += `<div style="margin-top: var(--space-xs); padding-top: var(--space-xs); border-top: 1px solid var(--color-border);">
+            ${privacyMode.countHtml(`Individual students: ${unaffiliatedProgress.length}`)}</div>`;
+    } else if (unaffiliatedProgress.length > 0) {
         html += `<div style="margin-top: var(--space-xs); padding-top: var(--space-xs); border-top: 1px solid var(--color-border);">
             <div style="font-size: var(--font-size-body-small); font-weight: 500; color: var(--color-text-secondary); margin-bottom: 4px;">Individual Students</div>`;
 
@@ -1454,6 +1506,16 @@ loadTasks: async function() {
         const otherAutoTasks = pendingTasks.filter(t => t.type === 'auto' && t.subtype !== 'absence-followup');
         
         container.innerHTML = '';
+
+        // s920: counts only (task text can carry names)
+        if (privacyMode.isOn()) {
+            const lines = [];
+            if (manualTasks.length) lines.push(`Tasks: ${manualTasks.length}`);
+            if (absenceFollowUps.length) lines.push(`Absence follow-ups: ${absenceFollowUps.length}`);
+            if (otherAutoTasks.length) lines.push(`Auto-generated: ${otherAutoTasks.length}`);
+            container.innerHTML = lines.map(l => privacyMode.countHtml(l)).join('');
+            return;
+        }
 
         // Render manual tasks directly (always visible)
         if (manualTasks.length > 0) {
@@ -1673,86 +1735,149 @@ loadAlerts: async function() {
     if (!container) return;
 
     try {
-        const alerts = await db.alerts.toArray();
+        // s910: alerts and the D16 auto tasks in one list, in her order (alertOrder.compare)
+        const items = alertOrder.sort(alertOrder.collect(await db.alerts.toArray(), await db.tasks.toArray()));
+        this.updateNavBadge(items.length);
 
-        if (alerts.length === 0) {
+        if (items.length === 0) {
             container.innerHTML = '';
             return;
         }
 
-        // Build accordion
-        const details = document.createElement('details');
-        details.className = 'action-accordion';
-        details.innerHTML = `<summary>📡 Live Alerts <span class="action-accordion__count${alerts.length > 10 ? ' action-accordion__count--urgent' : ''}">${alerts.length}</span></summary>`;
+        // s920: counts only, by kind (alert titles name students)
+        if (privacyMode.isOn()) {
+            container.innerHTML = this.privacyAlertCounts(items);
+            return;
+        }
 
-        // Sort alerts by type
-        const typeOrder = ['overdue', 'team', 'checkpoint'];
-        const typeLabels = { checkpoint: '⚠️', team: '🏁', overdue: '🔴' };
-
-        alerts.sort((a, b) => {
-            const ai = typeOrder.indexOf(a.type);
-            const bi = typeOrder.indexOf(b.type);
-            if (ai !== bi) return ai - bi;
-            return (a.title || '').localeCompare(b.title || '');
-        });
+        const board = document.createElement('div');
+        board.className = 'alert-board';
+        board.innerHTML = `<h4 class="alert-board__title">Needs you <span class="action-accordion__count${items.length > 10 ? ' action-accordion__count--urgent' : ''}">${items.length}</span></h4>`;
 
         const content = document.createElement('div');
+        content.className = 'alert-board__list';
+        const top = alertOrder.TOP_COUNT;
+        const groupCounts = {};
+        items.forEach(it => { groupCounts[it.group] = (groupCounts[it.group] || 0) + 1; });
+        const groupLabel = Object.fromEntries(alertOrder.GROUPS.map(g => [g.id, g.label]));
 
-        // Show first 8, collapse the rest
-        const visibleCount = 8;
-        alerts.forEach((alert, i) => {
-            const hasLink = (alert.linkedEntityType === 'student' || alert.linkedEntityType === 'team') && alert.linkedEntityId;
+        let lastGroup = null;
+        let header = null;
+        items.forEach((it, i) => {
+            if (it.group !== lastGroup) {
+                lastGroup = it.group;
+                header = document.createElement('div');
+                header.className = `alert-group-header alert-group-header--${it.group}`;
+                header.dataset.group = it.group;
+                header.textContent = `${groupLabel[it.group] || it.group} (${groupCounts[it.group]})`;
+                // A group whose rows are all past the top N starts hidden with them
+                if (i >= top) header.hidden = true;
+                content.appendChild(header);
+            }
+
+            const hasLink = it.source === 'task'
+                ? !!it.linkedEntityType
+                : (it.linkedEntityType === 'student' || it.linkedEntityType === 'team') && it.linkedEntityId;
             const row = document.createElement(hasLink ? 'button' : 'div');
-            row.className = 'alert-row';
-            if (i >= visibleCount) row.style.display = 'none';
-            row.classList.add('alert-board-row');
+            row.className = 'alert-row alert-board-row';
+            row.dataset.kind = it.kind;
+            row.dataset.group = it.group;
+            if (i >= top) row.hidden = true;
 
             if (hasLink) {
                 row.type = 'button';
-                row.setAttribute('aria-label', alert.title);
+                row.setAttribute('aria-label', it.title);
                 row.style.cssText = 'cursor: pointer; background: none; border: none; width: 100%; text-align: left; font: inherit;';
                 row.onclick = () => {
-                    if (alert.linkedEntityType === 'student') {
-                        router.navigate('student-detail', alert.linkedEntityId);
-                    } else if (alert.linkedEntityType === 'team') {
-                        router.navigate('team-detail', alert.linkedEntityId);
+                    if (it.source === 'task') {
+                        this.navigateToTask(it.row.id);
+                    } else if (it.linkedEntityType === 'student') {
+                        router.navigate('student-detail', it.linkedEntityId);
+                    } else if (it.linkedEntityType === 'team') {
+                        router.navigate('team-detail', it.linkedEntityId);
                     }
                 };
             }
 
-            const iconEmoji = typeLabels[alert.type] || '⚠️';
-
             row.innerHTML = `
-                <div class="alert-row__icon">${iconEmoji}</div>
+                <div class="alert-row__kind">${escapeHtml(alertOrder.LABEL[it.kind] || '')}</div>
                 <div class="alert-row__body">
-                    <div class="alert-row__title">${escapeHtml(alert.title)}</div>
-                    <div class="alert-row__detail">${escapeHtml(alert.detail || '')}</div>
+                    <div class="alert-row__title">${escapeHtml(it.title)}</div>
+                    <div class="alert-row__detail">${escapeHtml(it.detail || '')}</div>
                 </div>
             `;
 
             content.appendChild(row);
         });
 
-        if (alerts.length > visibleCount) {
+        if (items.length > top) {
             const showMore = document.createElement('button');
-            showMore.className = 'btn btn--secondary';
-            showMore.style.cssText = 'font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm); margin: var(--space-sm) 0;';
-            showMore.textContent = `Show All ${alerts.length} Alerts`;
+            showMore.type = 'button';
+            showMore.className = 'btn btn--secondary alert-board__more';
+            showMore.textContent = `Show ${items.length - top} more`;
             showMore.onclick = () => {
-                content.querySelectorAll('.alert-board-row').forEach(r => r.style.display = '');
+                content.querySelectorAll('[hidden]').forEach(r => { r.hidden = false; });
                 showMore.remove();
             };
             content.appendChild(showMore);
         }
 
-        details.appendChild(content);
+        board.appendChild(content);
         container.innerHTML = '';
-        container.appendChild(details);
+        container.appendChild(board);
 
     } catch (error) {
         console.error('Error loading alerts:', error);
         container.innerHTML = '';
     }
+},
+
+// s910: the alert count on the sidebar's Dashboard link (a count only, no names). Hidden at 0.
+updateNavBadge: function(count) {
+    const link = document.querySelector('.sidebar__nav a[data-page="dashboard"]');
+    if (!link) return;
+    let badge = link.querySelector('.nav-badge');
+    if (!badge) {
+        badge = document.createElement('b');
+        badge.className = 'nav-badge';
+        badge.id = 'nav-dashboard-badge';
+        link.appendChild(badge);
+    }
+    const n = Number(count) || 0;
+    badge.textContent = n > 99 ? '99+' : String(n);
+    badge.hidden = n === 0;
+    badge.setAttribute('aria-label', `${n} alert${n === 1 ? '' : 's'}`);
+},
+
+// s920: the alert list as counts by kind (alerts name students). items: alertOrder.collect() rows
+privacyAlertCounts: function(items) {
+    const counts = {};
+    items.forEach(it => { counts[it.kind] = (counts[it.kind] || 0) + 1; });
+    const lines = Object.keys(alertOrder.RANK).filter(k => counts[k]).map(k => `${alertOrder.LABEL[k]}: ${counts[k]}`);
+    return `<div class="alert-board privacy-alerts"><div class="privacy-alerts__title">Needs you: ${items.length}</div>${lines.map(l => privacyMode.countHtml(l)).join('')}</div>`;
+},
+
+// s920: the toggle and the banner
+renderPrivacyState: function() {
+    const on = privacyMode.isOn();
+    const btn = document.getElementById('privacy-toggle');
+    if (btn) {
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.textContent = on ? 'Privacy mode: ON' : 'Privacy mode: off';
+        btn.classList.toggle('privacy-toggle--on', on);
+    }
+    const banner = document.getElementById('privacy-banner');
+    if (banner) banner.hidden = !on;
+    const page = document.getElementById('page-dashboard');
+    if (page) page.classList.toggle('dashboard--private', on);
+},
+
+togglePrivacy: async function() {
+    privacyMode.set(!privacyMode.isOn());
+    this.renderPrivacyState();
+    // Hide the open pop-up's names at once, then draw everything again
+    if (this._behindPopup) this.renderBehindPopup();
+    await this.render();
 },
 
 // ---- i335: who is behind, per class period (reads only; adds no alerts) ----
@@ -1777,8 +1902,9 @@ renderBehindList: function() {
     if (!container || !this._behind) return;
     const { today, periods } = this._behind;
     const anyBehind = periods.some(p => p.missing.length || p.teams.length);
+    if (privacyMode.isOn()) this._behindNames = false;   // s920: never names in privacy mode
     if (btn) {
-        btn.style.display = anyBehind ? '' : 'none';
+        btn.style.display = (anyBehind && !privacyMode.isOn()) ? '' : 'none';
         btn.textContent = this._behindNames ? 'Hide names' : 'Show names';
     }
     if (!periods.length) {
@@ -1793,6 +1919,7 @@ renderBehindList: function() {
 },
 
 toggleBehindNames: function() {
+    if (privacyMode.isOn()) return;
     this._behindNames = !this._behindNames;
     this.renderBehindList();
 },
@@ -1828,13 +1955,14 @@ renderBehindPopup: function() {
     const body = document.getElementById('behind-popup-body');
     if (!pop || !body) return;
     document.getElementById('behind-popup-title').textContent = `Period ${pop.entry.period}: who is behind`;
+    if (privacyMode.isOn()) pop.names = false;   // s920
     body.innerHTML = behindList.periodHtml(pop.entry, pop.today, pop.names);
     const btn = document.getElementById('behind-popup-names-btn');
-    if (btn) btn.style.display = pop.names ? 'none' : '';
+    if (btn) btn.style.display = (pop.names || privacyMode.isOn()) ? 'none' : '';
 },
 
 showBehindPopupNames: function() {
-    if (!this._behindPopup) return;
+    if (!this._behindPopup || privacyMode.isOn()) return;
     this._behindPopup.names = true;
     this.renderBehindPopup();
 },
@@ -1882,7 +2010,7 @@ loadTodaysEvents: async function() {
             div.onclick = () => modals.showEditEvent(event.id);
             div.innerHTML = `
                 <div style="font-weight: 600;">${escapeHtml(event.title)}</div>
-                ${escapeHtml(event.description) ? `<div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs);">${escapeHtml(event.description)}</div>` : ''}
+                ${escapeHtml(event.description) && !privacyMode.isOn() ? `<div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs);">${escapeHtml(event.description)}</div>` : ''}
             `;
             container.appendChild(div);
         });

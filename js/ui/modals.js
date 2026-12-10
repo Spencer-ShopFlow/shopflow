@@ -72,8 +72,7 @@ const modals = {
             const activeYear = await getActiveSchoolYear();
             const enrollments = await db.enrollments.where('studentId').equals(studentId).toArray();
             const activeEnrollments = enrollments.filter(e => e.schoolYear === activeYear || !e.schoolYear);
-            // i430: an ended enrollment isn't ticked (Undo end on the student page brings it back)
-            const studentPeriods = activeEnrollments.filter(e => !enrollmentEnded(e)).map(e => e.period);
+            const studentPeriods = activeEnrollments.map(e => e.period);
 
             // Build enrollment history for display
             const historicEnrollments = enrollments.filter(e => e.schoolYear && e.schoolYear !== activeYear);
@@ -245,9 +244,7 @@ const modals = {
                 // Only delete enrollments for the ACTIVE school year — preserve history
                 const existingEnrollments = await db.enrollments
                     .where('studentId').equals(studentId).toArray();
-                // i430: an enrollment with an end date is kept as it is (Edit Student never un-ends it;
-                // a ticked period that has one is left to it: ensureEnrollment finds the row)
-                const activeYearEnrollments = existingEnrollments.filter(e => e.schoolYear === activeYear && !e.endedOn);
+                const activeYearEnrollments = existingEnrollments.filter(e => e.schoolYear === activeYear);
                 for (const e of activeYearEnrollments) {
                     await db.enrollments.delete(e.id);
                 }
@@ -591,12 +588,9 @@ const modals = {
 
             let teamId;
             const editing = formFor.mode === 'edit';
-            // i429 (H1): the school year is read before the transaction (settings isn't part of it)
-            const activeYear = await getActiveSchoolYear();
 
             // 3-16: the team, its members and their history rows are saved together, or not at all
-            // (students is read inside, for the team's period: i429 H1)
-            await saveTogether(['teams', 'teamMembers', 'teamHistory', 'enrollments', 'students'], async () => {
+            await saveTogether(['teams', 'teamMembers', 'teamHistory', 'enrollments'], async () => {
             if (editing) {
                 // Update existing team
                 await db.teams.update(formFor.id, teamData);
@@ -669,7 +663,7 @@ const modals = {
             }
 
             // Auto-assign period based on team members
-            await this.autoAssignTeamPeriod(teamId, activeYear);
+            await this.autoAssignTeamPeriod(teamId);
             });
             driveSync.markDirty();
             ui.showToast(editing ? 'Team updated successfully' : 'Team created successfully', 'success');
@@ -682,31 +676,15 @@ const modals = {
         }
     },
 
-    // i429 (H1): the team's period comes from this school year's enrollments only (a row with no
-    // school year counts as this year), not deleted ones, of members who exist and aren't deleted:
-    // the rule End Class uses (i392, PR #101; i402, PR #112). Prior-year rows are history. Each
-    // member's period counts once, so a doubled sync row can't tip the count. A caller inside a
-    // transaction that doesn't include settings passes activeYear in.
-    autoAssignTeamPeriod: async function(teamId, activeYear) {
-        if (!activeYear) activeYear = await getActiveSchoolYear();
+    autoAssignTeamPeriod: async function(teamId) {
         const teamMembers = await db.teamMembers.where('teamId').equals(teamId).toArray();
         const enrollments = await db.enrollments.toArray();
-        const liveStudentIds = new Set(excludeDeleted(await db.students.toArray())
-            .filter(s => s.status !== 'deleted').map(s => s.id));
         
-        // Get the live students on this team
-        const memberIds = teamMembers.map(tm => tm.studentId).filter(id => liveStudentIds.has(id));
+        // Get all students on this team
+        const memberIds = teamMembers.map(tm => tm.studentId);
         
-        // Get this year's live enrollments for these students (each student and period once)
-        const seen = new Set();
-        const memberEnrollments = enrollments.filter(e => {
-            if (!memberIds.includes(e.studentId)) return false;
-            if (e.deletedAt || enrollmentEnded(e) || (e.schoolYear && e.schoolYear !== activeYear)) return false;
-            const key = e.studentId + '|' + e.period;
-            if (seen.has(key)) return false;
-            seen.add(key);
-            return true;
-        });
+        // Get enrollments for these students
+        const memberEnrollments = enrollments.filter(e => memberIds.includes(e.studentId));
         
         // Count which period appears most
         const periodCounts = {};
@@ -1155,7 +1133,7 @@ const modals = {
                 title: title,
                 maxPoints: maxPoints
             };
-            if (endDate && endDate > getTodayString()) payload.dueDate = endDate;   // s730: today on her calendar, not UTC
+            if (endDate && endDate > new Date().toISOString().split('T')[0]) payload.dueDate = endDate;
 
             const resp = await webhookFetch(webhook, {
                 method: 'POST',
@@ -1305,14 +1283,10 @@ const modals = {
         // Checkpoints are optional (e.g., tests don't need them)
 
         // Warn if any dates fall on non-instructional days
-        // i415 (b099): the days are stored as start (and end, for a range), as Settings saves them;
-        // this read ni.date, so the warning never showed. ni.date is still read for any older row.
         const niDays = await getActiveNonInstructionalDays();
-        const isNonInstructional = (dateStr) => !!dateStr && niDays.some(ni => {
-            const first = ni.start || ni.date;
-            if (!first) return false;
-            if (ni.end) return dateStr >= first && dateStr <= ni.end;
-            return first === dateStr;
+        const isNonInstructional = (dateStr) => niDays.some(ni => {
+            if (ni.end) return dateStr >= ni.date && dateStr <= ni.end;
+            return ni.date === dateStr;
         });
         const badDates = [];
         if (isNonInstructional(startDate)) badDates.push('Start date');
@@ -1379,7 +1353,7 @@ const modals = {
                                 maxPoints: pendingCreates[courseId].maxPoints
                             };
                             if (description) payload.description = description;
-                            if (endDate && endDate > getTodayString()) payload.dueDate = endDate;   // s730: today on her calendar, not UTC
+                            if (endDate && endDate > new Date().toISOString().split('T')[0]) payload.dueDate = endDate;
                             // Her links request (1 Oct): the assignment's links, as Full Edit's create sends them
                             let linksLeft = 0;
                             if (storedForLinks) {
@@ -1882,26 +1856,26 @@ const modals = {
         try {
             // Load students enrolled in this period
             const allEnrollments = await db.enrollments.toArray();
-            const periodEnrollments = allEnrollments.filter(e => e.period === period && !enrollmentEnded(e));
+            const periodEnrollments = allEnrollments.filter(e => e.period === period);
+            const studentIds = periodEnrollments.map(e => e.studentId);
+            
             const allStudents = excludeDeleted(await db.students.toArray());
-            
-            // i392 / i402: a student is in this period's lists (teams and Wildcat) only
-            // through this school year's enrollments (no school year counts as this year)
-            // that aren't deleted, of students who exist and aren't deleted.
-            // Prior-year rows are history (the student detail page still shows them).
-            const activeYear = await getActiveSchoolYear();
-            const liveStudentIds = new Set(allStudents.filter(s => s.status !== 'deleted').map(s => s.id));
-            const teamPeriodStudentIds = new Set(periodEnrollments
-                .filter(e => !e.deletedAt && (!e.schoolYear || e.schoolYear === activeYear) && liveStudentIds.has(e.studentId))
-                .map(e => e.studentId));
-            
             const periodStudents = allStudents
-                .filter(s => teamPeriodStudentIds.has(s.id))
+                .filter(s => studentIds.includes(s.id))
                 .sort(sortByStudentName);
             
             // Load teams for this period (get teams with students in this period)
             const allTeams = await db.teams.toArray();
             const allTeamMembers = await db.teamMembers.toArray();
+            
+            // i392: a team belongs in this period's list only through this school
+            // year's enrollments (no school year counts as this year) of students
+            // who exist and aren't deleted. Prior-year rows are history.
+            const activeYear = await getActiveSchoolYear();
+            const liveStudentIds = new Set(allStudents.filter(s => s.status !== 'deleted').map(s => s.id));
+            const teamPeriodStudentIds = new Set(periodEnrollments
+                .filter(e => !e.deletedAt && (!e.schoolYear || e.schoolYear === activeYear) && liveStudentIds.has(e.studentId))
+                .map(e => e.studentId));
             
             const periodTeams = allTeams.filter(team => {
                 if (team.deletedAt) return false;
@@ -2010,8 +1984,8 @@ const modals = {
             return;
         }
 
-        // Local date helper — avoids UTC offset bug (s730: the one helper, formatDateString)
-        const localDateStr = (d) => formatDateString(d);
+        // Local date helper — avoids UTC offset bug
+        const localDateStr = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
         const now = new Date();
         const todayStr = localDateStr(now);
@@ -2036,8 +2010,10 @@ const modals = {
         const findNextWildcatDay = async (fromDate) => {
             const niDays = await getActiveNonInstructionalDays();
 
-            // s730: the one range check; any type (no Wildcat on a delay or early-dismissal day either)
-            const isNonInstructional = (dateStr) => !!nonInstructionalDayOn(dateStr, niDays);
+            const isNonInstructional = (dateStr) => niDays.some(ni => {
+                if (ni.end) return dateStr >= ni.start && dateStr <= ni.end;
+                return ni.start === dateStr;
+            });
 
             const candidate = new Date(fromDate);
             candidate.setDate(candidate.getDate() + 1);
@@ -2452,7 +2428,7 @@ const modals = {
             
             if (currentPeriod) {
                 enrollments.forEach(e => {
-                    if (String(e.period) === String(currentPeriod) && !enrollmentEnded(e)) {   // i430
+                    if (String(e.period) === String(currentPeriod)) {
                         studentsInCurrentPeriod.add(e.studentId);
                     }
                 });
@@ -2560,8 +2536,7 @@ const modals = {
                 if (!student) continue;
                 
                 const checkedOutDate = new Date(checkout.checkedOutAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                // s730: the due date is a date ('YYYY-MM-DD'): overdue once that day ends, shown as that day
-                const isOverdue = checkout.dueDate && dueMoment(checkout.dueDate) < new Date();
+                const isOverdue = checkout.dueDate && new Date(checkout.dueDate) < new Date();
                 
                 const div = document.createElement('div');
                 div.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs);';
@@ -2570,7 +2545,7 @@ const modals = {
                         <strong>${escapeHtml(displayName(student))}</strong>
                         <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">
                             Checked out ${checkedOutDate}
-                            ${checkout.dueDate ? ` • Due ${(parseDateString(checkout.dueDate) || new Date(checkout.dueDate)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}
+                            ${checkout.dueDate ? ` • Due ${new Date(checkout.dueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}
                         </p>
                         ${checkout.notes ? `<p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">${escapeHtml(checkout.notes)}</p>` : ''}
                     </div>

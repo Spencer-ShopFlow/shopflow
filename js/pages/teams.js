@@ -99,12 +99,12 @@ pages.teams = {
             if (!confirm(`Delete the team "${team.name}"? Undo appears for a few seconds, and Settings → Deleted Items can restore it later.`)) return;
 
             await db.teams.update(id, { deletedAt: new Date().toISOString() });
-            driveSync.markDirty(); await logAction('delete', 'team', id, `Deleted group ${team.name}`);
+            driveSync.markDirty(); await logAction('delete', 'team', id, `Deleted group ${id}`);
             this.render();
 
             ui.showUndoToast(`Team "${team.name}" deleted`, async () => {
                 await db.teams.update(id, { deletedAt: null });
-                driveSync.markDirty(); await logAction('undo', 'team', id, `Undid delete of group ${team.name}`);
+                driveSync.markDirty(); await logAction('undo', 'team', id, `Undid delete of group ${id}`);
                 this.render();
             });
         } catch (error) {

@@ -488,12 +488,12 @@ pages.activities = {
             if (!confirm(`Delete the assignment "${activity.name}"? Undo appears for a few seconds, and Settings → Deleted Items can restore it later.`)) return;
 
             await db.activities.update(id, { deletedAt: new Date().toISOString() });
-            driveSync.markDirty(); await logAction('delete', 'activity', id, `Deleted assignment ${activity.name}`);
+            driveSync.markDirty(); await logAction('delete', 'activity', id, `Deleted assignment ${id}`);
             this.render();
 
             ui.showUndoToast(`Assignment "${activity.name}" deleted`, async () => {
                 await db.activities.update(id, { deletedAt: null });
-                driveSync.markDirty(); await logAction('undo', 'activity', id, `Undid delete of assignment ${activity.name}`);
+                driveSync.markDirty(); await logAction('undo', 'activity', id, `Undid delete of assignment ${id}`);
                 this.render();
             });
         } catch (error) {
@@ -1394,12 +1394,12 @@ pages.activityEdit = {
                 activityData.updatedAt = new Date().toISOString();
                 await db.activities.update(formFor.id, activityData);
                 activityId = formFor.id;
-                logAction('update', 'activity', activityId, 'Full edit: ' + name);
+                logAction('update', 'activity', activityId, 'Full edit: assignment ' + activityId);
             } else {
                 activityData.createdAt = new Date().toISOString();
                 activityData.updatedAt = activityData.createdAt;
                 activityId = await db.activities.add(activityData);
-                logAction('create', 'activity', activityId, name);
+                logAction('create', 'activity', activityId, 'Created assignment ' + activityId);
             }
 
             // --- Save checkpoints ---

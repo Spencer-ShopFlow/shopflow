@@ -25,6 +25,8 @@ const dashKeepers = {
     TOP_PER_PERIOD: 3,    // K2
 
     // ---- school days (the app's own helpers: weekends and no-school days skipped, Q10) ----
+    // TODO (merge note, R7): once s730 (#133) is in this branch's base, point isSchoolDay and addDays at
+    // s730's isSchoolDate and addDaysToDateString (R2 Q10: never a second helper). Same results today.
     addDays: function(d, n) {
         const p = String(d).split('-');
         return formatDateString(new Date(p[0], p[1] - 1, Number(p[2]) + n));
@@ -194,6 +196,7 @@ const dashKeepers = {
         const periodMap = (mapRow && mapRow.value) || {};
         const students = excludeDeleted(await db.students.toArray()).filter(s => (s.status || 'active') === 'active');
         const live = new Map(students.map(s => [String(s.id), s]));
+        // TODO (merge note, R7): once i430 (#128) is in this branch's base, add && !enrollmentEnded(e, today)
         const enrollments = (await db.enrollments.toArray()).filter(e => !e.deletedAt && (!e.schoolYear || e.schoolYear === activeYear) && String(e.period) !== 'wildcat');
         const classPeriods = Object.keys(periodMap).filter(p => p !== 'wildcat' && periodMap[p] != null)
             .sort((a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0) || a.localeCompare(b));

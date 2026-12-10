@@ -9350,6 +9350,11 @@ const tests = [
                     await db.enrollments.add({ studentId: id, period: '1', schoolYear: year, createdAt: now });
                     s.push(id);
                 }
+                // K4b: an archived and a soft-deleted fake student, both enrolled, never rated or noted
+                for (const [f, extra] of [['Archfake', { status: 'archived' }], ['Delfake', { status: 'active', deletedAt: now }]]) {
+                    const id = await db.students.add({ firstName: f, lastName: 'Student', classId: ids.classId, createdAt: now, ...extra });
+                    await db.enrollments.add({ studentId: id, period: '1', schoolYear: year, createdAt: now });
+                }
                 await db.settings.put({ key: 'mastery-mode-' + ids.classId, value: 'weighted-average' });
                 const weld = await db.skills.add({ name: 'Fake Welding', category: 'Fabrication', createdAt: now });
                 const paint = await db.skills.add({ name: 'Fake Painting', category: 'Fabrication', createdAt: now });
@@ -9395,6 +9400,14 @@ const tests = [
                 await db.alerts.bulkAdd([al('overdue-a', 'overdue', '2026-12-01', s[0]), al('cp-behind-b', 'checkpoint', '2026-12-02', s[1]), al('overdue-c', 'overdue', '2026-12-05', s[2]),
                     al('cp-behind-d', 'checkpoint', '2026-12-04', s[3]), al('overdue-e', 'overdue', '2026-12-03', s[4])]);
             }, { s: seeded.s });
+            // 3.3: no request leaves the app's origin and no console error through render, Checked in, Snoozed, Undo and the X change
+            const origin = new URL(base).origin;
+            const offOrigin = [];
+            const consoleErrors = [];
+            const onReq = r => { const u = r.url(); if (!/^(data|blob):/.test(u) && new URL(u).origin !== origin) offOrigin.push(u); };
+            const onCon = m => { if (m.type() === 'error') consoleErrors.push(m.text()); };
+            page.on('request', onReq);
+            page.on('console', onCon);
             await draw();
             let v = await read();
             assert(v && JSON.stringify(v.cards) === '["k1","k2","k3","k4"]', 'four cards: ' + JSON.stringify(v));
@@ -9408,6 +9421,7 @@ const tests = [
             assert(/Fake Welding: below Proficient \(94\.8 to 76\.9\)/.test(v.k3), 'K3 card: ' + v.k3);
             // K4: Liam has a note today, Ada was rated today; the 4 others never: listed. Sketching/Painting never rated this semester; Unused not assessable
             assert(/^ ?4 students/.test(v.k4students) && !/Liam|Ada/.test(v.k4students) && /Maya/.test(v.k4students), 'K4a: ' + v.k4students);
+            assert(!/Archfake|Delfake/.test(v.k4students), 'K4b: an archived or soft-deleted student in the Mirror list: ' + v.k4students);
             assert(/2 skills/.test(v.k4skills) && /Design: Fake Sketching/.test(v.k4skills) && /Fabrication: Fake Painting/.test(v.k4skills) && !/Welding|Unused/.test(v.k4skills), 'K4c: ' + v.k4skills);
             // K2b: Checked in on #1: #4 moves up; the row is dashSnooze:<uid>, until = the 3rd school day after today
             await page.click(`#dashboard-for-you [data-student="${S[3]}"] button.for-you__btn`);
@@ -9440,6 +9454,10 @@ const tests = [
             await page.selectOption('#for-you-mirror-days', '5');
             await page.waitForTimeout(300);
             assert((await page.evaluate(() => db.settings.get('mirrorDays'))).value === 5, 'mirrorDays not stored');
+            page.off('request', onReq);
+            page.off('console', onCon);
+            assert(offOrigin.length === 0, 'requests left the origin: ' + JSON.stringify(offOrigin));
+            assert(real(consoleErrors).length === 0, 'console errors: ' + JSON.stringify(consoleErrors));
             await page.reload({ waitUntil: 'load' });
             await waitForStartup(page);
             await page.evaluate(() => router.navigate('dashboard'));
@@ -9502,6 +9520,90 @@ const tests = [
             assert(sb.n === 2 && JSON.stringify(sb.snoozed) === JSON.stringify([uy]), 'iPad after the Undo: ' + JSON.stringify(sb));
             assert(real(a.errors).length === 0 && real(b.errors).length === 0, 'page errors: ' + real(a.errors).concat(real(b.errors)).join(' | '));
             await a.context.close(); await b.context.close();
+        }
+    },
+    {
+        name: 'R2 K2d: a snooze survives a reload, and a Replace All from a backup made after the snooze',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers;
+            const { context, page, errors } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const sid = ids.studentIds[2];
+            const snoozed = () => page.evaluate(async sid => {
+                const s = await db.students.get(sid);
+                const row = await db.settings.get('dashSnooze:' + s.uid);
+                const d = await dashKeepers.load();
+                return { row: row ? row.value : null, listed: d.snoozedStudents.map(x => x.id) };
+            }, sid);
+            await page.evaluate(async sid => { await dashKeepers.checkIn(await db.students.get(sid), getTodayString(), await getActiveNonInstructionalDays()); }, sid);
+            let v = await snoozed();
+            assert(v.row && v.row.until && JSON.stringify(v.listed) === JSON.stringify([sid]), 'after Checked in: ' + JSON.stringify(v));
+            await page.reload({ waitUntil: 'load' });
+            await waitForStartup(page);
+            v = await snoozed();
+            assert(v.row && v.row.until && JSON.stringify(v.listed) === JSON.stringify([sid]), 'after a reload: ' + JSON.stringify(v));
+            // A backup made after the snooze, then Replace All from it
+            const backup = await T.exportFile(page);
+            assert((backup.settings || []).some(r => String(r.key).startsWith('dashSnooze:')), 'the backup has no dashSnooze row');
+            await T.reseed(page, backup);
+            await page.waitForTimeout(500);
+            v = await snoozed();
+            assert(v.row && v.row.until && JSON.stringify(v.listed) === JSON.stringify([sid]), 'after Replace All: ' + JSON.stringify(v));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R2 K2c (uid mode) and K4d (sync): after the cutover, a snooze reaches the same fake student on the other device under a different local id (not the student holding that id there); mirrorDays is 10 with no row and X = 15 set on one device shows on the other',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // One new fake student on each device between syncs: the local ids collide
+            const add = (page, who) => page.evaluate(async ({ who, classId }) => {
+                const year = await getActiveSchoolYear();
+                const sid = await db.students.add({ firstName: 'Fake', lastName: 'Snooze' + who, classId, status: 'active', anonId: await getNextAnonId() });
+                await db.enrollments.add({ studentId: sid, period: '1', schoolYear: year });
+                return sid;
+            }, { who, classId: ids.classId });
+            const aId = await add(A.page, 'PC');
+            const bId = await add(B.page, 'iPad');
+            assert(aId === bId, 'the local ids did not collide, so the test proves nothing: ' + JSON.stringify({ aId, bId }));
+            await T.pull(A.page, await T.syncFile(B.page));
+            await T.pull(B.page, await T.syncFile(A.page));
+            const local = (page, last) => page.evaluate(async last => { const s = (await db.students.toArray()).find(x => x.lastName === last); return s ? { id: s.id, uid: s.uid } : null; }, last);
+            const pcOnA = await local(A.page, 'SnoozePC'), pcOnB = await local(B.page, 'SnoozePC'), ipadOnB = await local(B.page, 'SnoozeiPad');
+            assert(pcOnA && pcOnB && ipadOnB && pcOnA.uid === pcOnB.uid && pcOnA.id !== pcOnB.id && ipadOnB.id === pcOnA.id, 'set-up: ' + JSON.stringify({ pcOnA, pcOnB, ipadOnB }));
+            // K4d: 10 with no mirrorDays row
+            const md = page => page.evaluate(async () => ({ days: await dashKeepers.mirrorDays(), row: (await db.settings.get('mirrorDays')) || null }));
+            const a0 = await md(A.page);
+            assert(a0.days === 10 && a0.row === null, 'default X: ' + JSON.stringify(a0));
+            // Snooze SnoozePC and set X = 15 on A; sync A, then B
+            await A.page.evaluate(async () => {
+                const s = (await db.students.toArray()).find(x => x.lastName === 'SnoozePC');
+                await dashKeepers.checkIn(s, getTodayString(), await getActiveNonInstructionalDays());
+                await dashKeepers.setMirrorDays(15);
+            });
+            await T.pull(B.page, await T.syncFile(A.page));
+            await T.pull(A.page, await T.syncFile(B.page));
+            const onB = await B.page.evaluate(async () => {
+                const d = await dashKeepers.load();
+                return { snoozed: d.snoozedStudents.map(s => s.lastName + ':' + s.id), keys: (await db.settings.toArray()).filter(r => String(r.key).startsWith('dashSnooze:')).map(r => r.key) };
+            });
+            assert(JSON.stringify(onB.snoozed) === JSON.stringify(['SnoozePC:' + pcOnB.id]) && JSON.stringify(onB.keys) === JSON.stringify(['dashSnooze:' + pcOnA.uid]), 'B resolves the snooze by uid: ' + JSON.stringify({ onB, pcOnB, ipadOnB }));
+            const b1 = await md(B.page);
+            assert(b1.days === 15 && b1.row && b1.row.value === 15, "B's mirrorDays after sync: " + JSON.stringify(b1));
+            await B.page.evaluate(() => router.navigate('dashboard'));
+            await B.page.waitForTimeout(2000);
+            await B.page.evaluate(() => pages.dashboard.loadForYou());
+            const sel = await B.page.evaluate(() => (document.getElementById('for-you-mirror-days') || {}).value);
+            assert(sel === '15', "B's select shows " + sel);
+            assert(real(A.errors).length === 0 && real(B.errors).length === 0, 'page errors: ' + real(A.errors).concat(real(B.errors)).join(' | '));
+            await A.context.close(); await B.context.close();
         }
     }
 ];

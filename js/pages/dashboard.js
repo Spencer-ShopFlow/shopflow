@@ -37,7 +37,12 @@ pages.dashboard = {
         // Update the date displayed on the dashboard
         const dateElement = document.getElementById('dashboard-date');
         const today = new Date();
-        dateElement.textContent = ui.formatDate(today);
+        // R2 header: the day of the week as a small label, the date as h1, the sync line
+        dateElement.textContent = today.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+        const dayElement = document.getElementById('dashboard-day');
+        if (dayElement) dayElement.textContent = today.toLocaleDateString('en-US', { weekday: 'long' });
+        this.renderSyncLine();
+        this.loadNowCard();
 
         // Sprint 13.3: Render quick action buttons
         await this.renderQuickActions();
@@ -219,7 +224,7 @@ renderSetupCard: async function() {
         checklist.innerHTML = '';
         const banner = document.createElement('div');
         banner.className = 'setup-card__done-banner';
-        banner.textContent = '✅ You\'re all set! Your classroom is configured.';
+        banner.textContent = 'You\'re all set! Your classroom is configured.';
         checklist.appendChild(banner);
         dismissBtn.style.display = '';
         card.style.display = '';
@@ -236,7 +241,7 @@ renderSetupCard: async function() {
 
         const icon = document.createElement('span');
         icon.className = 'setup-card__icon';
-        icon.textContent = step.done ? '☑' : '☐';
+        icon.textContent = step.done ? 'Done' : 'To do';
 
         const label = document.createElement('span');
         label.textContent = step.label;
@@ -431,7 +436,7 @@ loadWildcatTasks: async function() {
                     <div style="font-size: 0.8em; color: var(--color-text-tertiary);">Sign-up Notification · ${escapeHtml(state.flexPeriodName)} on ${escapeHtml(record.targetDate)}</div>
                 </label>
                 <span class="badge badge--warning">Email Needed</span>
-                <button onclick="pages.dashboard.cancelWildcatSignup(${record.id})" style="margin-left: var(--space-xs); background: none; border: 1px solid var(--color-error); color: var(--color-error); border-radius: var(--radius-sm); padding: 2px 8px; cursor: pointer; font-size: 0.8em;">✕ Cancel</button>
+                <button onclick="pages.dashboard.cancelWildcatSignup(${record.id})" style="margin-left: var(--space-xs); background: none; border: 1px solid var(--color-error); color: var(--color-error); border-radius: var(--radius-sm); padding: 2px 8px; cursor: pointer; font-size: 0.8em;">Cancel</button>
             `;
             container.appendChild(div);
         });
@@ -571,7 +576,7 @@ loadStationIssues: async function() {
                     <strong>${escapeHtml(team.name)}</strong>
                     <span style="color: var(--color-text-secondary); margin-left: var(--space-sm);">Period ${escapeHtml(checkout.period)}</span>
                 </div>
-                <button class="badge badge--warning" style="cursor: pointer; border: none;" onclick="pages.dashboard.resolveStationIssue(${checkout.id})">✓ Mark Resolved</button>
+                <button class="badge badge--warning" style="cursor: pointer; border: none;" onclick="pages.dashboard.resolveStationIssue(${checkout.id})">Mark Resolved</button>
             `;
             container.appendChild(div);
         }
@@ -723,12 +728,12 @@ loadWildcatRoster: async function() {
                 borderColor = '#f59e0b'; 
                 bgColor = 'rgba(245, 158, 11, 0.1)';
             } else if (record.status === 'present' || record.status === 'late') {
-                statusText = '✓ Showed Up';
+                statusText = 'Showed up';
                 badgeClass = 'badge--success';
                 borderColor = 'var(--color-success)';
                 bgColor = 'rgba(22, 163, 74, 0.1)';
             } else {
-                statusText = '✗ No-Show';
+                statusText = 'No-show';
                 badgeClass = 'badge--error';
                 borderColor = 'var(--color-error)';
                 bgColor = 'rgba(220, 38, 38, 0.1)';
@@ -755,7 +760,7 @@ loadWildcatRoster: async function() {
             div.style.cssText = `display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid #f59e0b; border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: rgba(245, 158, 11, 0.1);`;
             div.innerHTML = `
                 <strong>${escapeHtml(displayName(student))}</strong>
-                <span class="badge badge--warning">⏳ Expected (Pending)</span>
+                <span class="badge badge--warning">Expected (pending)</span>
             `;
             container.appendChild(div);
         });
@@ -902,7 +907,7 @@ sendRosterNotifications: async function() {
         // Step 5: Send the grouped data to your webhook
         const btn = document.getElementById('btn-send-roster-emails');
         btn.disabled = true;
-        btn.textContent = '⏳ Sending...';
+        btn.textContent = 'Sending...';
 
         const sentIds = [];
         groups.forEach(g => g.students.forEach(s => { sentIds.push(s.id); delete s.id; }));
@@ -932,18 +937,18 @@ sendRosterNotifications: async function() {
             const note = pages.dashboard.rosterResultText(result);
             if (recorded) ui.showToast(note.text, note.ok ? 'success' : 'warning', note.ok ? 5000 : 10000);
             else ui.showToast(note.text + ' But this device could not note who was emailed. Check Sent mail before pressing Notify Teachers again today.', 'warning', 10000);
-            btn.textContent = '✅ Sent!';
+            btn.textContent = 'Sent';
             btn.style.background = 'var(--color-success)';
             setTimeout(() => {
                 btn.disabled = false;
-                btn.textContent = '📧 Notify Teachers';
+                btn.textContent = 'Notify teachers';
                 btn.style.background = '';
             }, 5000);
         }).catch(err => {
             console.error('Roster notification error:', err);
             ui.showToast('Failed to send roster emails: ' + err.message, 'error');
             btn.disabled = false;
-            btn.textContent = '📧 Notify Teachers';
+            btn.textContent = 'Notify teachers';
         });
 
     } catch (err) {
@@ -951,7 +956,7 @@ sendRosterNotifications: async function() {
         ui.showToast('Failed to send roster emails: ' + err.message, 'error');
         const btn = document.getElementById('btn-send-roster-emails');
         btn.disabled = false;
-        btn.textContent = '📧 Notify Teachers';
+        btn.textContent = 'Notify teachers';
     }
 },
 
@@ -1091,6 +1096,7 @@ updateCurrentPeriod: async function() {
         indicator.className = 'badge badge--secondary';
         state.currentPeriod = null;
     }
+    this.loadNowCard();
 },
 
 loadActiveSchedule: async function() {
@@ -1202,7 +1208,9 @@ renderQuickActions: async function() {
     enabledActions.forEach(action => {
         const reg = QUICK_ACTION_REGISTRY.find(r => r.id === action.id);
         if (!reg) return;
-        html += `<button class="btn ${reg.btnClass}" onclick="${reg.onclick}" style="${reg.style || ''}">${escapeHtml(reg.label)}</button>`;
+        // R2: the Now card holds the screen's one red button; quick actions are secondary here
+        const cls = reg.btnClass === 'btn--primary' ? 'btn--secondary' : reg.btnClass;
+        html += `<button class="btn ${cls}" onclick="${reg.onclick}">${escapeHtml(reg.label)}</button>`;
     });
 
     if (html === '') {
@@ -1529,7 +1537,7 @@ loadTasks: async function() {
             const details = document.createElement('details');
             details.className = 'action-accordion';
             details.open = true;
-            details.innerHTML = `<summary>🏠 Absence Follow-Ups <span class="action-accordion__count action-accordion__count--warning">${absenceFollowUps.length}</span></summary>`;
+            details.innerHTML = `<summary>Absence follow-ups <span class="action-accordion__count action-accordion__count--warning">${absenceFollowUps.length}</span></summary>`;
             const content = document.createElement('div');
             absenceFollowUps.forEach(task => {
                 content.appendChild(this.renderTaskRow(task));
@@ -1542,7 +1550,7 @@ loadTasks: async function() {
         if (otherAutoTasks.length > 0) {
             const details = document.createElement('details');
             details.className = 'action-accordion';
-            details.innerHTML = `<summary>⚡ Auto-Generated <span class="action-accordion__count">${otherAutoTasks.length}</span></summary>`;
+            details.innerHTML = `<summary>Auto-generated <span class="action-accordion__count">${otherAutoTasks.length}</span></summary>`;
             const content = document.createElement('div');
             otherAutoTasks.forEach(task => {
                 content.appendChild(this.renderTaskRow(task));
@@ -1639,7 +1647,7 @@ checkAllFormSubmissions: async function(btn) {
 
     for (let i = 0; i < activities.length; i++) {
         const activity = activities[i];
-        btn.textContent = `⏳ Checking ${i + 1} of ${activities.length}...`;
+        btn.textContent = `Checking ${i + 1} of ${activities.length}...`;
 
         try {
             // One import for both Check Submissions buttons (plan row 3-02)
@@ -1720,7 +1728,7 @@ startAutoCheckTimer: function() {
                 const fakeBtn = { 
                     textContent: '', 
                     disabled: false, 
-                    _original: '📋 Check Submissions' 
+                    _original: 'Check Submissions' 
                 };
                 this.checkAllFormSubmissions(fakeBtn).then(() => {
                     ui.showToast('⏰ Scheduled submission check complete!', 'success', 5000);
@@ -1879,6 +1887,92 @@ togglePrivacy: async function() {
     // Hide the open pop-up's names at once, then draw everything again
     if (this._behindPopup) this.renderBehindPopup();
     await this.render();
+},
+
+// ---- R2 header: the sync line (Blueprint 3.5), from the existing last upload / download times ----
+syncLineState: function() {
+    const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+    const fmt = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    if (get('drive-sync-enabled') !== 'true') return { kind: 'off', text: 'Sync is off on this device' };
+    const push = get('last-drive-sync-push');
+    const pull = get('last-drive-sync-received');
+    const last = [push, pull].filter(Boolean).sort().pop();
+    if (get('drive-sync-paused') || get('drive-sync-format-refused')) {
+        return { kind: 'failed', text: last ? `Last synced ${fmt(last)} · tap to retry` : 'Not synced yet · tap to retry' };
+    }
+    if (!last) return { kind: 'never', text: 'Not synced yet' };
+    const other = syncThisDevice() === 'iPad' ? 'PC' : 'iPad';
+    return { kind: 'ok', text: pull && pull === last ? `Synced ${fmt(last)} from ${other}` : `Synced ${fmt(last)}` };
+},
+
+renderSyncLine: function() {
+    const el = document.getElementById('dashboard-sync-line');
+    if (!el) return;
+    const st = this.syncLineState();
+    el.className = `sync-line sync-line--${st.kind}`;
+    el.innerHTML = `${st.kind === 'ok' ? '<span class="sync-line__dot" aria-hidden="true"></span>' : ''}${escapeHtml(st.text)}`;
+    el.disabled = st.kind !== 'failed';
+},
+
+syncLineRetry: async function() {
+    if (this.syncLineState().kind !== 'failed') return;
+    try { await driveSyncNow(); } catch (e) { console.error('Sync retry failed:', e); }
+    this.renderSyncLine();
+},
+
+// ---- R2: the Now card and the day's period ruler ----
+loadNowCard: async function() {
+    const card = document.getElementById('dashboard-now-card');
+    if (!card) return;
+    try {
+        const scheduleSelector = document.getElementById('schedule-selector');
+        const scheduleName = scheduleSelector ? scheduleSelector.value : 'normal';
+        const bell = await db.settings.get('bell-schedules');
+        const times = (bell && bell.value && bell.value[scheduleName]) || {};
+        const now = new Date();
+        const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const current = state.currentPeriod ? String(state.currentPeriod) : null;
+        const flex = state.flexPeriodName || 'Wildcat';
+        const label = p => (p === 'wildcat' ? flex : `P${p}`);
+        const periods = Object.entries(times).filter(([p, t]) => p !== 'activePeriods' && t && t.start && t.end);
+        const ruler = periods.map(([p, t]) => {
+            const st = String(p) === current ? 'now' : (hm > t.end ? 'done' : 'ahead');
+            return `<div class="ruler__seg ruler__seg--${st}" data-period="${escapeHtml(p)}" data-state="${st}"><span class="ruler__bar"></span><span class="ruler__label">${escapeHtml(label(p))}${st === 'now' ? ' · now' : ''}</span></div>`;
+        }).join('');
+
+        let red = 'Between periods';
+        let hero = 'No class right now';
+        let line = '';
+        if (current) {
+            red = current === 'wildcat' ? `Now · ${flex}` : `Now · Period ${current}`;
+            const mapRow = await db.settings.get('period-year-map');
+            const classId = mapRow && mapRow.value ? mapRow.value[current] : null;
+            const cls = classId != null ? await db.classes.get(Number(classId)) : null;
+            hero = cls ? cls.name : (current === 'wildcat' ? flex : `Period ${current}`);
+            if (cls) {
+                const today = getTodayString();
+                const act = excludeDeleted(await db.activities.toArray())
+                    .filter(a => String(a.classId) === String(cls.id) && a.startDate && a.endDate && a.startDate <= today && today <= a.endDate)
+                    .sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)))[0];
+                if (act) {
+                    const pos = getSchoolDayPosition(today, act.startDate, act.endDate, await getActiveNonInstructionalDays());
+                    line = [act.contractCode, act.name, pos ? `Day ${pos.currentDay} of ${pos.totalDays}` : ''].filter(Boolean).join(' · ');
+                }
+            }
+        }
+        card.innerHTML = `
+            <p class="now-card__label">${escapeHtml(red)}</p>
+            <h2 class="now-card__hero">${escapeHtml(hero)}</h2>
+            ${line ? `<p class="now-card__line">${escapeHtml(line)}</p>` : ''}
+            <div class="now-card__actions">
+                <button type="button" class="btn btn--primary" onclick="router.navigate('attendance')">Take attendance</button>
+                <button type="button" class="btn btn--secondary" onclick="state.updateCurrentPage('checkpoint')">Checkpoints</button>
+                <button type="button" class="btn btn--secondary" onclick="modals.showEndClass()">End class</button>
+            </div>
+            ${ruler ? `<div class="ruler now-card__ruler" style="grid-template-columns: repeat(${periods.length}, 1fr);" aria-label="Today's periods">${ruler}</div>` : ''}`;
+    } catch (error) {
+        console.error('Error loading the Now card:', error);
+    }
 },
 
 // ---- R2 keepers K1-K4: "For you" (teacher view only). Never drawn in privacy mode (K0): the

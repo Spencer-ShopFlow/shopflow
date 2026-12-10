@@ -2260,7 +2260,7 @@ pages.settings = {
             // Update header display
             const year = await getActiveSchoolYear();
             const el = document.getElementById('header-school-year');
-            if (el) el.textContent = `📅 ${year}`;
+            if (el) el.textContent = `School year ${year}`;
 
         } catch (error) {
             console.error('Error saving active school year:', error);

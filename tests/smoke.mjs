@@ -9407,6 +9407,66 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    {
+        name: 'R2 shell: sidebar wordmark; header with the day, the date as h1 and the sync line; the Now card with the period ruler; three columns; one red button; no emoji on the dashboard, sidebar or header; new controls 44 px',
+        fn: async ({ browser, base }) => {
+            const ls = { 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-10T13:00:00.000Z', 'last-drive-sync-received': '2026-12-10T14:41:00.000Z' };
+            const { context, page, errors } = await openApp(browser, base, { localStorageInit: ls });
+            await page.setViewportSize({ width: 1180, height: 820 });
+            const ids = await seedFakeData(page);
+            await page.evaluate(async ({ ids }) => {
+                await db.activities.update(ids.activityId, { contractCode: 'E9-FAKE-1' });
+                await db.settings.put({ key: 'bell-schedules', value: { normal: { 1: { start: '00:00', end: '23:58' }, 2: { start: '23:58', end: '23:59' }, wildcat: { start: '00:00', end: '00:00' } } } });
+                await pages.dashboard.updateCurrentPeriod();
+                pages.dashboard.hideBehindPopup();
+            }, { ids });
+            await page.evaluate(() => router.navigate('dashboard'));
+            await page.waitForTimeout(2000);
+            await page.evaluate(() => pages.dashboard.loadNowCard());
+            await page.waitForTimeout(300);
+            const v = await page.evaluate(() => {
+                const q = s => document.querySelector(s);
+                const vis = el => !!el && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden';
+                const card = q('#dashboard-now-card');
+                const reds = [...document.querySelectorAll('#page-dashboard .btn--primary')].filter(vis);
+                const emoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B50}\u{23F0}-\u{23FF}]/u;
+                const scan = ['#page-dashboard', '#sidebar', 'header.header'].map(s => { const el = q(s); const m = el ? el.textContent.match(emoji) : null; return m ? s + ': ' + m[0] : null; }).filter(Boolean);
+                const cols = getComputedStyle(q('.dashboard__row-split')).gridTemplateColumns.split(' ').length;
+                const controls = [...card.querySelectorAll('button')].concat([q('#global-search')]).filter(vis).map(b => Math.round(b.getBoundingClientRect().height));
+                return {
+                    brand: (q('.sidebar__wordmark') || {}).textContent + ' | ' + (q('.sidebar__subline') || {}).textContent,
+                    sidebarBg: getComputedStyle(q('#sidebar')).backgroundColor,
+                    sidebarW: Math.round(q('#sidebar').getBoundingClientRect().width),
+                    day: q('#dashboard-day').textContent, h1: q('#dashboard-date').tagName + ':' + q('#dashboard-date').textContent,
+                    sync: q('#dashboard-sync-line').textContent.trim(), syncCls: q('#dashboard-sync-line').className,
+                    label: card.querySelector('.now-card__label').textContent, hero: card.querySelector('.now-card__hero').textContent,
+                    line: (card.querySelector('.now-card__line') || {}).textContent || '',
+                    buttons: [...card.querySelectorAll('.now-card__actions button')].map(b => b.className.replace('btn ', '') + ':' + b.textContent),
+                    ruler: [...card.querySelectorAll('.ruler__seg')].map(x => x.dataset.period + ':' + x.dataset.state),
+                    reds: reds.map(b => b.textContent.trim()), scan, cols, controls,
+                    needs: q('.dashboard__action-panel .dashboard__section-title').textContent,
+                    notify: q('#btn-send-roster-emails').className
+                };
+            });
+            assert(v.brand === 'ShopFlow | Room 118 · 2026–27' && v.sidebarBg === 'rgb(26, 26, 24)' && v.sidebarW === 200, 'sidebar: ' + JSON.stringify([v.brand, v.sidebarBg, v.sidebarW]));
+            const today = await page.evaluate(() => new Date());
+            assert(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/.test(v.day) && /^H1:[A-Z][a-z]+ \d{1,2}, \d{4}$/.test(v.h1), 'header: ' + JSON.stringify([v.day, v.h1, today]));
+            assert(/^Synced \d{1,2}:\d{2} [AP]M from iPad$/.test(v.sync) && /sync-line--ok/.test(v.syncCls), 'sync line: ' + JSON.stringify([v.sync, v.syncCls]));
+            assert(v.label === 'Now · Period 1' && v.hero === 'Test Engineering 1' && /^E9-FAKE-1 · Test Activity 1( · Day 1 of 1)?$/.test(v.line), 'Now card: ' + JSON.stringify([v.label, v.hero, v.line]));
+            assert(JSON.stringify(v.buttons) === JSON.stringify(['btn--primary:Take attendance', 'btn--secondary:Checkpoints', 'btn--secondary:End class']), 'Now buttons: ' + JSON.stringify(v.buttons));
+            assert(JSON.stringify(v.ruler) === JSON.stringify(['1:now', '2:ahead', 'wildcat:done']), 'ruler: ' + JSON.stringify(v.ruler));
+            assert(JSON.stringify(v.reds) === JSON.stringify(['Take attendance']), 'one red button: ' + JSON.stringify(v.reds));
+            assert(v.scan.length === 0, 'emoji: ' + JSON.stringify(v.scan));
+            assert(v.cols === 3 && v.needs === 'Needs you today', 'three columns: ' + JSON.stringify([v.cols, v.needs]));
+            assert(v.controls.length >= 4 && v.controls.every(h => h >= 44), 'controls under 44 px: ' + JSON.stringify(v.controls));
+            assert(/btn--dark/.test(v.notify), 'Notify teachers should be .btn--dark: ' + v.notify);
+            // A failed sync: the line turns to caution and offers a retry
+            const failed = await page.evaluate(() => { localStorage.setItem('drive-sync-paused', 'fake pause'); pages.dashboard.renderSyncLine(); const el = document.getElementById('dashboard-sync-line'); const t = [el.textContent.trim(), el.className, el.disabled]; localStorage.removeItem('drive-sync-paused'); return t; });
+            assert(/^Last synced \d{1,2}:\d{2} [AP]M · tap to retry$/.test(failed[0]) && /sync-line--failed/.test(failed[1]) && failed[2] === false, 'failed sync line: ' + JSON.stringify(failed));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

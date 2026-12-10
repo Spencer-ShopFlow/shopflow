@@ -9679,6 +9679,84 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    {
+        name: 'R2 shell (3.3): every new text colour pair (sidebar, header, sync line ok and failed, Now card, ruler) is a row of the Blueprint 3.2 contrast table; no request leaves the origin and no console error through render, a sync-line retry and the privacy toggle',
+        fn: async ({ browser, base }) => {
+            const ls = { 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-10T13:00:00.000Z', 'last-drive-sync-received': '2026-12-10T14:41:00.000Z' };
+            const { context, page, errors } = await openApp(browser, base, { localStorageInit: ls });
+            await page.setViewportSize({ width: 1180, height: 820 });
+            const origin = new URL(base).origin;
+            const offOrigin = [];
+            const consoleErrors = [];
+            page.on('request', r => { const u = r.url(); if (!/^(data|blob):/.test(u) && new URL(u).origin !== origin) offOrigin.push(u); });
+            page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+            const ids = await seedFakeData(page);
+            await page.evaluate(async () => {
+                await db.settings.put({ key: 'bell-schedules', value: { normal: { 1: { start: '00:00', end: '23:58' }, 2: { start: '23:58', end: '23:59' }, wildcat: { start: '00:00', end: '00:00' } } } });
+                await pages.dashboard.updateCurrentPeriod();
+                pages.dashboard.hideBehindPopup();
+                router.navigate('dashboard');
+            });
+            await page.waitForTimeout(2000);
+            await page.evaluate(() => pages.dashboard.loadNowCard());
+            await page.waitForTimeout(300);
+            // 3.2's table (text on background), plus tertiary = muted (R1's fix)
+            const allowed = new Set([
+                '1a1a18/f4f1ea', '1a1a18/ffffff', '5e5a52/f4f1ea', '5e5a52/ffffff',
+                'ffffff/b8142b', 'b8142b/ffffff', 'b8142b/f4f1ea', 'ffffff/1f4e79', '1f4e79/e3ecf5',
+                '2f6b2f/ffffff', '2f6b2f/e6efe3', '8a5a00/ffffff', '8a5a00/fbefd9', '5c3c00/fbefd9', 'b8142b/f9e2e5',
+                'e8e3d8/1a1a18', 'b9b3a6/1a1a18', 'e8a3ae/1a1a18'
+            ]);
+            const pairs = () => page.evaluate(() => {
+                const hex = c => { const m = c.match(/\d+(\.\d+)?/g); if (!m) return c; if (m.length > 3 && Number(m[3]) === 0) return 'transparent'; return m.slice(0, 3).map(x => Number(x).toString(16).padStart(2, '0')).join(''); };
+                const bgOf = el => { for (let e = el; e; e = e.parentElement) { const b = hex(getComputedStyle(e).backgroundColor); if (b !== 'transparent') return b; } return 'ffffff'; };
+                const out = {};
+                const add = (label, sel) => { const el = document.querySelector(sel); if (el && el.offsetParent !== null) out[label] = hex(getComputedStyle(el).color) + '/' + bgOf(el); else out[label] = 'missing'; };
+                add('sidebar link', '.sidebar__nav-item:not(.sidebar__nav-item--active) a');
+                add('sidebar active link', '.sidebar__nav-item--active a');
+                add('wordmark', '.sidebar__wordmark');
+                add('subline', '.sidebar__subline');
+                add('header day', '#dashboard-day');
+                add('header date', '#dashboard-date');
+                add('sync line', '#dashboard-sync-line');
+                add('now label', '.now-card__label');
+                add('now hero', '.now-card__hero');
+                add('now line', '.now-card__line');
+                add('now primary', '.now-card__actions .btn--primary');
+                add('now secondary', '.now-card__actions .btn--secondary');
+                add('ruler label', '.ruler__seg--ahead .ruler__label');
+                add('ruler now label', '.ruler__seg--now .ruler__label');
+                return out;
+            });
+            const ok = await pairs();
+            await page.evaluate(() => { localStorage.setItem('drive-sync-paused', 'fake pause'); pages.dashboard.renderSyncLine(); });
+            const failed = (await pairs())['sync line'];
+            const bad = Object.entries({ ...ok, 'sync line failed': failed }).filter(([, p]) => !allowed.has(p));
+            assert(bad.length === 0, 'colour pairs not in the 3.2 table: ' + JSON.stringify(bad) + ' all: ' + JSON.stringify(ok));
+            // A sync-line retry (driveSyncNow stubbed: nothing is sent) and the privacy toggle, on and off
+            const retried = await page.evaluate(async () => {
+                let n = 0;
+                const keep = window.driveSyncNow;
+                window.driveSyncNow = async () => { n++; };
+                document.getElementById('dashboard-sync-line').click();
+                await new Promise(r => setTimeout(r, 200));
+                window.driveSyncNow = keep;
+                localStorage.removeItem('drive-sync-paused');
+                pages.dashboard.renderSyncLine();
+                return n;
+            });
+            assert(retried === 1, 'the failed sync line did not retry: ' + retried);
+            await page.click('#privacy-toggle');
+            await page.waitForTimeout(2000);
+            await page.click('#privacy-toggle');
+            await page.waitForTimeout(2000);
+            assert(offOrigin.length === 0, 'requests left the origin: ' + JSON.stringify(offOrigin));
+            assert(real(consoleErrors).length === 0, 'console errors: ' + JSON.stringify(consoleErrors));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            assert(ids.classId, 'seed');
+            await context.close();
+        }
     }
 ];
 

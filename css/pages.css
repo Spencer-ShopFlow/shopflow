@@ -1241,8 +1241,9 @@
     color: var(--bp-muted);
 }
 .sync-line:disabled { cursor: default; opacity: 1; }
-.sync-line--ok { color: var(--bp-good); }
-.sync-line--failed { color: var(--bp-caution); cursor: pointer; text-decoration: underline; }
+.sync-line--ok, .sync-line--failed { padding: 0 10px; border-radius: 3px; }
+.sync-line--ok { color: var(--bp-good); background: var(--bp-good-tint); }      /* good on good-tint: 5.5 (3.2) */
+.sync-line--failed { color: var(--bp-caution); background: var(--bp-caution-tint); cursor: pointer; text-decoration: underline; }   /* caution on caution-tint: 5.2 */
 .sync-line__dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bp-good-dot); }
 
 .now-card { border: 1px solid var(--bp-rule); border-radius: 4px; background: var(--bp-card); }

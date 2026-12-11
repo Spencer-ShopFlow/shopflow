@@ -5,6 +5,9 @@
 // Only fake students are ever created here.
 // ============================================
 
+// CI CHECK ONLY (do not merge): the whole suite in Tokyo time, the node process and the browser (i564)
+process.env.TZ = 'Asia/Tokyo';
+process.env.SHOPFLOW_TEST_TZ = 'Asia/Tokyo';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';

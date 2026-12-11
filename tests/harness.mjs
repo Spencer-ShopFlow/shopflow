@@ -104,10 +104,18 @@ async function routeExternals(context, stub) {
     await context.route('https://script.googleusercontent.com/**', route => stub.handle(route));
 }
 
+// i564: the browser's time zone. Her devices use New York time, so that is the default; a CI check
+// sets SHOPFLOW_TEST_TZ (e.g. Asia/Tokyo) to run every other test in another zone. A test whose
+// expected values are New York wall-clock times (her school day, her calendar, the backup slots)
+// passes timezoneId: NEW_YORK and keeps New York in any run.
+export const NEW_YORK = 'America/New_York';
+export function testTimeZone() { return process.env.SHOPFLOW_TEST_TZ || NEW_YORK; }
+
 // Opens the app with a fresh, empty database. Returns { page, errors, logs, stub }.
 // initScript (optional): a function run in the page before the app's scripts, e.g. to make a start-up step fail (i419)
-export async function openApp(browser, base, { stub = new WebhookStub(), localStorageInit = {}, clockTime = null, initScript = null } = {}) {
-    const context = await browser.newContext({ serviceWorkers: 'block', timezoneId: 'America/New_York' });
+// timezoneId (optional): the browser's zone; testTimeZone() when not given (i564)
+export async function openApp(browser, base, { stub = new WebhookStub(), localStorageInit = {}, clockTime = null, initScript = null, timezoneId = null } = {}) {
+    const context = await browser.newContext({ serviceWorkers: 'block', timezoneId: timezoneId || testTimeZone() });
     await routeExternals(context, stub);
     await context.addInitScript(init => {
         for (const [k, v] of Object.entries(init)) localStorage.setItem(k, v);

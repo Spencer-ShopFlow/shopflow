@@ -4,7 +4,7 @@
 //       node tests/smoke.mjs attendance (only tests whose name contains "attendance")
 // ============================================
 
-import { run, openApp, seedFakeData, assert, WebhookStub, waitForStartup, startServer } from './harness.mjs';
+import { run, openApp, seedFakeData, assert, WebhookStub, waitForStartup, startServer, NEW_YORK } from './harness.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1686,7 +1686,7 @@ const tests = [
         name: 'auto-check: fires once when its time has passed, not only on the exact minute (3-02, BUG21)',
         fn: async ({ browser, base }) => {
             const ls = { 'automations-enabled': 'true', 'auto-check-time-1': '08:00', 'auto-check-time-2': '12:00' };
-            const { page, errors, context } = await openApp(browser, base, { localStorageInit: ls, clockTime: '2026-10-01T16:30:00.000Z' });   // 12:30 in New York
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, localStorageInit: ls, clockTime: '2026-10-01T16:30:00.000Z' });   // 12:30 in New York
             await page.evaluate(() => { window.__checks = 0; pages.dashboard.checkAllFormSubmissions = async () => { window.__checks++; }; pages.dashboard.startAutoCheckTimer(); });
             await page.clock.runFor(61000);
             const first = await page.evaluate(() => window.__checks);
@@ -1822,7 +1822,7 @@ const tests = [
         name: 'an evening reload does not add more auto-backups (0-08)',
         fn: async ({ browser, base }) => {
             // 9:30 PM in New York is already the next day in UTC
-            const { page, context } = await openApp(browser, base, { clockTime: '2026-10-06T21:30:00-04:00' });
+            const { page, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-10-06T21:30:00-04:00' });
             const first = await page.evaluate(() => backupDb.backups.count());
             await page.reload(); await waitForStartup(page);
             await page.reload(); await waitForStartup(page);
@@ -1837,7 +1837,7 @@ const tests = [
         name: 's730: one set of date helpers (New York time, the Mar 14 clock change, start-end no-school ranges)',
         fn: async ({ browser, base }) => {
             // 8:30 PM in New York on Thu Dec 10 is already Dec 11 in UTC
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T20:30:00-05:00' });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-10T20:30:00-05:00' });
             const r = await page.evaluate(() => {
                 const ni = [
                     { name: 'Fake break', type: 'break', start: '2026-12-21', end: '2027-01-01' },
@@ -1886,7 +1886,7 @@ const tests = [
     {
         name: 's730: Classroom "On start date" and "Scheduled" are 6:00 AM / the picked time after the Mar 14 clock change',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2027-03-10T09:00:00-05:00' });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2027-03-10T09:00:00-05:00' });
             const pick = async (mode, start, scheduled) => page.evaluate(async ([mode, start, scheduled]) => {
                 const course = document.getElementById('fe-classroom-course');
                 course.innerHTML = '<option value="FAKE-COURSE">Fake course</option>';
@@ -1914,7 +1914,7 @@ const tests = [
         name: 's730: after 8 PM, today is still today (Snooze Tomorrow, Classroom due date, tasks due today, checkouts due today)',
         fn: async ({ browser, base }) => {
             const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
-            const { page, errors, stub, context } = await openApp(browser, base, { localStorageInit: ls, clockTime: '2026-12-10T20:30:00-05:00' });
+            const { page, errors, stub, context } = await openApp(browser, base, { timezoneId: NEW_YORK, localStorageInit: ls, clockTime: '2026-12-10T20:30:00-05:00' });
             const { studentIds } = await seedFakeData(page);
 
             // Snooze: "Tomorrow" is Fri Dec 11, and "Mon" is Dec 14
@@ -4518,7 +4518,7 @@ const tests = [
         name: "certifications (i295): the Certify form's 'Passed on' date is kept (an earlier day stays that day), the save still stamps and uploads; a future day is refused",
         fn: async ({ browser, base }) => {
             const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass' };
-            const { page, errors, context } = await openApp(browser, base, { localStorageInit: ls });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, localStorageInit: ls });
             const ids = await seedFakeData(page);
             const toolId = await page.evaluate(() => db.inventory.add({ name: 'Fake Drill Press', category: 'tools', location: 'Fake bench', quantity: 1 }));
             await page.evaluate(() => { window.__toasts = []; const orig = ui.showToast.bind(ui); ui.showToast = (m, ...rest) => { window.__toasts.push(String(m)); return orig(m, ...rest); }; router.navigate('skills'); });
@@ -8628,7 +8628,7 @@ const tests = [
         name: 'i335: dashboard behind card and period pop-up show counts only until Show names; the pop-up shows once per period start (device-only)',
         fn: async ({ browser, base }) => {
             // Wednesday 4 Nov 2026, 7:50 in New York, before period 1 (8:00-8:50)
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-11-04T07:50:00-05:00' });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-11-04T07:50:00-05:00' });
             const ids = await seedFakeData(page);
             await page.evaluate(async ({ classId, teamId, s }) => {
                 const now = new Date().toISOString();
@@ -8708,7 +8708,7 @@ const tests = [
     {
         name: 'i334: progress report: each rated skill with its level and dated trend oldest first; marks equal the Progressbook export; three lowest (ties by name); next steps never read contract teacher-only descriptors (i410 amendment); comment shown, not stored; nothing written',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK });
             const ids = await i334Seed(page);
             const dump = () => page.evaluate(async () => {
                 const out = {};
@@ -8805,7 +8805,7 @@ const tests = [
     {
         name: 'i334: progress report build(): trend follows observedAt, removed and retired ratings left out, Advanced is the top, class not graded by skills shows no marks',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK });
             const r = await page.evaluate(() => {
                 const student = { id: 7, firstName: 'Fake', lastName: 'Pupil' };
                 const skills = [{ id: 1, name: 'Fake A', category: 'Design' }, { id: 2, name: 'Fake B', category: 'Professional' }, { id: 3, name: 'Fake Gone', category: 'Design', retiredAt: '2026-10-01' }];
@@ -9318,7 +9318,7 @@ const tests = [
     {
         name: 'auto-backups (i412): a page opened at 9 AM and left open saves the noon and 4 PM snapshots, and checks each slot once a day',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T09:00:00-05:00' });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-01T09:00:00-05:00' });
             await seedFakeData(page);
             await page.evaluate(() => { window.__runs = 0; const orig = autoBackup.runIfDue.bind(autoBackup); autoBackup.runIfDue = async () => { window.__runs++; return orig(); }; });
             const slots = () => page.evaluate(async () => (await backupDb.backups.toArray()).map(b => b.localDate + ' ' + b.slot).sort().join(', '));
@@ -9342,7 +9342,7 @@ const tests = [
     {
         name: 'auto-backups (i412): at her data size (about 20.9 million characters) a page left open since morning saves the noon snapshot',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T11:58:00-05:00' });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-01T11:58:00-05:00' });
             const size = await page.evaluate(async () => {
                 const pad = 'x'.repeat(10000); const rows = [];
                 for (let i = 0; i < 2050; i++) rows.push({ entityType: 'fake', entityId: i, content: 'Fake note ' + i + ' ' + pad, createdAt: new Date().toISOString() });
@@ -9452,7 +9452,7 @@ const tests = [
     {
         name: 'i410: progress report: a skill name differing only in capitals still gets its Now / Next lines; an unknown, old or spaced-differently name shows level and trend with no description lines',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK });
             const r = await page.evaluate(() => {
                 const student = { id: 7, firstName: 'Fake', lastName: 'Pupil' };
                 const skills = [
@@ -10912,7 +10912,7 @@ const tests = [
         fn: async ({ browser, base }) => {
             // A real start-up step (requestStoragePersistence) fails before the backup check
             const initScript = () => { if (navigator.storage) navigator.storage.persisted = () => Promise.reject(new Error('Fake start-up failure')); };
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T12:30:00-05:00', initScript });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-01T12:30:00-05:00', initScript });
             await page.waitForTimeout(1500);
             const slots = () => page.evaluate(async () => (await backupDb.backups.toArray()).map(b => b.localDate + ' ' + b.slot).sort().join(', '));
             assert(await slots() === '2026-12-01 noon', 'opened at 12:30 with a failed start-up step: ' + (await slots() || 'no backups'));
@@ -10928,7 +10928,7 @@ const tests = [
     {
         name: 'auto-backups (i419, b102): a stored backup failure shows on the dashboard behind the PIN screen, and the next good backup clears it',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T09:00:00-05:00', localStorageInit: { 'auto-backup-last-failure': '2026-11-30T21:05:00.000Z Fake quota exceeded' } });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-01T09:00:00-05:00', localStorageInit: { 'auto-backup-last-failure': '2026-11-30T21:05:00.000Z Fake quota exceeded' } });
             await page.evaluate(() => router.navigate('dashboard'));
             await page.waitForTimeout(500);
             const line = () => page.evaluate(() => {
@@ -11157,7 +11157,7 @@ const tests = [
         fn: async ({ browser, base }) => {
             const stub = new WebhookStub();
             const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
-            const a = await openApp(browser, base, { stub, localStorageInit: ls });
+            const a = await openApp(browser, base, { timezoneId: NEW_YORK, stub, localStorageInit: ls });
             await seedFakeData(a.page);
             const rules = await a.page.evaluate(() => {
                 const now = new Date('2026-12-10T17:00:00Z');
@@ -11191,7 +11191,7 @@ const tests = [
                 return { v: act.guideVersion, at: act.importedAt };
             });
             assert(before.v === 'v7' && before.at, 'device A did not store the fields: ' + JSON.stringify(before));
-            const b = await openApp(browser, base, { stub, localStorageInit: ls });
+            const b = await openApp(browser, base, { timezoneId: NEW_YORK, stub, localStorageInit: ls });
             await b.page.evaluate(() => {
                 Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)' });
             });
@@ -11265,7 +11265,7 @@ const tests = [
     {
         name: 'i369 by-date: Mark Checkpoints stores the result beside "Team pacing (your call)", frozen when ticked; un-ticking removes it; an older tick isn\'t backfilled; never in the Hub payload',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T10:00:00-05:00' });   // Thu 10 Dec
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-10T10:00:00-05:00' });   // Thu 10 Dec
             const ids = await seedFakeData(page);
             const r = await page.evaluate(async ({ classId, activityId, teamId, cp, s0, s1 }) => {
                 const P = pages.checkpoint;

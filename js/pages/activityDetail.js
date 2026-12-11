@@ -679,6 +679,11 @@ pages.activityDetail = {
 
         students = gradingSortStudents(students, submissionMap);
 
+        // i411: the contract's deliverable marks, below the grading list (report only; never feeds a grade)
+        if (typeof contractReport !== 'undefined') {
+            try { await contractReport.renderPanel(activity, students); } catch (err) { console.error('Deliverables panel failed', err); }
+        }
+
         if (students.length === 0) {
             container.innerHTML = '<p style="color: var(--color-text-tertiary);">No students found for this class.</p>';
             return;

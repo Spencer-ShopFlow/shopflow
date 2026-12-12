@@ -1,6 +1,18 @@
 // ----------------------------------------
 // CHECKPOINT MARKING PAGE
 // ----------------------------------------
+
+// R3-4 (i390): the observation chips. PLACEHOLDER wording for her to confirm: change a line here and
+// nothing else. `suggests` marks that rating "Suggested" on the skill row in focus; it never sets it.
+// null = the chip only adds its words to the quick note.
+const CHECKPOINT_OBSERVATION_CHIPS = [   // PLACEHOLDER
+    { text: 'Worked independently', suggests: 'Proficient' },
+    { text: 'Needed a hint', suggests: 'Developing' },
+    { text: 'Needed step-by-step help', suggests: 'Beginning' },
+    { text: 'Explained it to a teammate', suggests: 'Advanced' },
+    { text: 'Safety reminder given', suggests: null }
+];
+
 pages.checkpoint = {
     selectedClass: null,
     selectedActivity: null,
@@ -19,6 +31,9 @@ pages.checkpoint = {
     _loadedComplete: {},        // R3: { studentId: true/false } as drawn, for the save-state line
     _loadedPacing: null,        // R3: the pacing as drawn
     _savedAt: null,             // R3: when this checkpoint was last saved on this screen (for "Saved · 2:44 PM")
+    _periodFilter: null,        // R3-1: the period whose team tiles show ('all' = every period)
+    _focusSkill: {},            // R3-4: { studentId: skillId } the skill row a chip suggests for
+    _teamStatus: null,          // R3-2/3/5: the open team's context (last note, back after absence, flags)
     _openAt: null,              // q10: { classId, activityId, teamId, checkpointId } to open at instead of auto-picking
 
     render: async function() {
@@ -256,23 +271,29 @@ pages.checkpoint = {
 
             if (teams.length === 0) {
                 container.innerHTML = '<p style="color: var(--color-text-tertiary);">No groups found for this class.</p>';
+                this._renderPeriodChips([]);
             } else {
+                // R3-1 (i390): one tile per team for the chosen period (default: the period now, from the bell
+                // schedule). A team with no period saved shows under every period. One tap opens the team.
+                this._renderPeriodChips(teams);
                 teams.forEach(team => {
                     const btn = document.createElement('button');
-                    btn.className = 'btn btn--secondary checkpoint-team-btn';
-                    btn.style.marginRight = 'var(--space-sm)';
-                    btn.style.marginBottom = 'var(--space-sm)';
-                    btn.textContent = team.name;
+                    btn.type = 'button';
+                    btn.className = 'checkpoint-team-btn cp-tile';
                     btn.dataset.teamId = team.id;
-                    btn.onclick = () => pages.checkpoint.selectTeam(team);
+                    btn.dataset.period = team.period != null ? String(team.period) : '';
+                    btn.innerHTML = `<span class="cp-tile__name">${escapeHtml(team.name)}</span><span class="cp-tile__step"></span><span class="cp-tile__flags"></span>`;
+                    btn.onclick = () => pages.checkpoint.openTeam(team);
                     container.appendChild(btn);
                 });
+                this._applyPeriodFilter();
             }
 
             document.getElementById('checkpoint-step-team').classList.remove('hidden');
 
             // Sprint 19.2: Pre-load all skill/cert/completion data for this activity (started above)
             await this._preloadPromise;
+            if (this.selectedActivity === activity) await this._fillTiles();
 
         } catch (error) {
             console.error('Error loading teams:', error);
@@ -483,6 +504,7 @@ pages.checkpoint = {
                         <div class="checkpoint__student-actions">
                             ${actionsHtml}
                         </div>
+                        <span class="cp-flags" id="flags-${student.id}"></span>
                     </div>
                 `;
 
@@ -492,6 +514,9 @@ pages.checkpoint = {
                 // ── Skills panel (collapsed by default) ──
                 if (assessableSkills.length > 0) {
                     let skillsHtml = `<div class="checkpoint__skills-panel" id="skills-panel-${student.id}">`;
+                    // R3-4 (i390): chips add words to the quick note and only suggest a rating
+                    skillsHtml += `<div class="cp-chips" role="group" aria-label="Observation chips">${CHECKPOINT_OBSERVATION_CHIPS.map((c, i) =>
+                        `<button type="button" class="btn btn--ghost cp-chip" aria-pressed="false" data-chip="${i}" onclick="pages.checkpoint.applyChip(${student.id}, ${i})">${escapeHtml(c.text)}</button>`).join('')}</div>`;
                     assessableSkills.forEach(skill => {
                         // Find current level from preloaded skillLevels
                         const currentLevel = (preloaded.skillLevels || []).find(
@@ -522,7 +547,7 @@ pages.checkpoint = {
 
                         const chevron = '<svg class="checkpoint__rubric-chevron" id="chevron-' + rubricId + '" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
                         skillsHtml += `
-                            <div class="checkpoint__skill-row-wrapper">
+                            <div class="checkpoint__skill-row-wrapper" id="skill-row-${student.id}-${skill.id}" onclick="pages.checkpoint.focusSkill(${student.id}, ${skill.id})">
                                 <div class="checkpoint__skill-row">
                                     <div class="checkpoint__skill-head">
                                         ${hasRubric
@@ -530,6 +555,7 @@ pages.checkpoint = {
                                             : `<span class="checkpoint__skill-name">${escapeHtml(skill.name)}</span>`}
                                         <span class="checkpoint__skill-current" id="skill-current-${student.id}-${skill.id}">${escapeHtml(levelText)}</span>
                                         <span class="checkpoint__skill-preview" id="skill-preview-${student.id}-${skill.id}">${escapeHtml(this._previewText(student.id, skill.id, activeRating))}</span>
+                                        <span class="cp-suggested" id="suggest-${student.id}-${skill.id}"></span>
                                     </div>
                                     <div class="checkpoint__skill-buttons" role="group" aria-label="${escapeHtml(skill.name)} rating">
                                         ${['Beginning', 'Developing', 'Proficient', 'Advanced'].map(r => {
@@ -619,6 +645,9 @@ pages.checkpoint = {
             document.getElementById('checkpoint-step-students').classList.remove('hidden');
             this._renderedCheckpointId = checkpoint.id;
             this._renderByDate(checkpoint);
+            this._focusSkill = {};
+            if (assessableSkills.length) this.teamMembers.forEach(s => this.focusSkill(s.id, assessableSkills[0].id));
+            this._renderTeamContext();
             this._updateSaveState();
 
         } catch (error) {
@@ -969,6 +998,7 @@ pages.checkpoint = {
 
             // ── 7. Refresh preloaded data and alerts ──
             await this._preloadActivityData(activity);
+            await this._refreshTeamFlags();   // R3: Needs Observation, back after absence and cert warnings, as saved
             // i369: the badges show what was just saved; a 4-second banner names the new results
             if (this.selectedCheckpoint && this.selectedCheckpoint.id === checkpointId) this._renderByDate(this.selectedCheckpoint);
             if (newlyTimed.length) ui.showToast(`Checkpoint ${checkpoint.number}: ${byDateCountsText(newlyTimed)}`, 'info', 4000);
@@ -1034,6 +1064,227 @@ pages.checkpoint = {
         line.textContent = `${byDateCountsText(mine)} (${targetText})`;
     },
 
+    // ═══════════════════════════════════════════
+    // R3 keepers (i390): team tiles, context card, Needs Observation, chips, cert warning. Teacher view only.
+    // ═══════════════════════════════════════════
+
+    // R3-1: the period chips. Default: the period now (bell schedule) when this class has it, else All.
+    _renderPeriodChips: function(teams) {
+        const box = document.getElementById('checkpoint-period-chips');
+        if (!box) return;
+        const periods = [...new Set(((this.selectedClass && this.selectedClass.periods) || []).map(String)
+            .concat(teams.map(t => t.period).filter(p => p != null && p !== '').map(String)))];
+        const now = state.currentPeriod != null ? String(state.currentPeriod) : null;
+        if (!this._periodFilter || (this._periodFilter !== 'all' && !periods.includes(this._periodFilter))) {
+            this._periodFilter = now && periods.includes(now) ? now : 'all';
+        }
+        if (periods.length < 2) { box.innerHTML = ''; this._periodFilter = 'all'; return; }
+        const label = p => (p === 'all' ? 'All periods' : (/^\d+$/.test(p) ? `Period ${p}` : p));
+        box.innerHTML = ['all'].concat(periods).map(p =>
+            `<button type="button" class="btn btn--ghost btn--sm cp-period" data-period="${escapeHtml(p)}" aria-pressed="${p === this._periodFilter}" onclick="pages.checkpoint.setPeriodFilter(this.dataset.period)">${escapeHtml(label(p))}</button>`).join('');
+    },
+
+    setPeriodFilter: function(period) {
+        this._periodFilter = String(period);
+        document.querySelectorAll('#checkpoint-period-chips .cp-period').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.period === this._periodFilter)));
+        this._applyPeriodFilter();
+    },
+
+    _applyPeriodFilter: function() {
+        const f = this._periodFilter || 'all';
+        document.querySelectorAll('#checkpoint-teams-list .checkpoint-team-btn').forEach(b => {
+            b.hidden = !(f === 'all' || !b.dataset.period || b.dataset.period === f);
+        });
+    },
+
+    // R3-1: one tap on a tile opens the team at its current checkpoint (the first one not every member has done)
+    openTeam: async function(team) {
+        await this.selectTeam(team);
+        if (this.selectedTeam !== team) return;
+        const st = this._statusFor(team.id, this.teamMembers.map(s => s.id));
+        if (st && st.current) await this.selectCheckpoint(st.current);
+        const head = document.getElementById('checkpoint-team-title');
+        if (head && head.scrollIntoView) head.scrollIntoView({ block: 'start' });
+    },
+
+    // R3-1: each tile's "Checkpoint n of m" and its flags, as counts in words
+    _fillTiles: async function() {
+        const tiles = [...document.querySelectorAll('#checkpoint-teams-list .checkpoint-team-btn')];
+        if (!tiles.length || !this._preloadedData) return;
+        const members = await db.teamMembers.toArray();
+        for (const tile of tiles) {
+            const teamId = parseInt(tile.dataset.teamId);
+            const ids = members.filter(m => m.teamId === teamId).map(m => Number(m.studentId));
+            const st = this._statusFor(teamId, ids);
+            const step = tile.querySelector('.cp-tile__step');
+            const flags = tile.querySelector('.cp-tile__flags');
+            if (!st || !step || !flags) continue;
+            step.textContent = st.m === 0 ? 'No checkpoints' : (st.allDone ? `All ${st.m} checkpoints done` : `Checkpoint ${st.n} of ${st.m}`);
+            flags.innerHTML = this._flagWords(st).map(w => `<span class="cp-tile__flag">${escapeHtml(w)}</span>`).join('');
+        }
+    },
+
+    _flagWords: function(st) {
+        const out = [];
+        if (st.back.length) out.push(`${st.back.length} back from absence`);
+        if (st.needObs.length) out.push(`${st.needObs.length} need${st.needObs.length === 1 ? 's' : ''} observation`);
+        if (st.certMissingList.length) out.push(`${st.certMissingList.length} cert missing`);
+        return out;
+    },
+
+    // R3-2/3/5: one team's status, from the loaded data only (reads, never writes)
+    _statusFor: function(teamId, memberIds) {
+        const p = this._preloadedData;
+        if (!p || !p.checkpoints) return null;
+        const ids = memberIds.map(Number);
+        const cps = p.checkpoints.slice().sort((a, b) => a.number - b.number);
+        const rows = (p.completions || []).filter(c => ids.includes(Number(c.studentId)) && c.completed);
+        const doneBy = cp => rows.filter(c => c.checkpointId === cp.id);
+        const allDoneCp = cp => ids.length > 0 && ids.every(sid => doneBy(cp).some(c => Number(c.studentId) === sid));
+        const firstOpen = cps.findIndex(cp => !allDoneCp(cp));
+        const allDone = cps.length > 0 && firstOpen < 0;
+        const current = cps.length ? (allDone ? cps[cps.length - 1] : cps[firstOpen]) : null;
+        const n = current ? cps.indexOf(current) + 1 : 0;
+
+        // R3-3: the two most recently completed checkpoints for this team (a checkpoint counts once any member
+        // is marked complete there; newest completion first). 0 ratings across them = Needs Observation.
+        const lastAt = cp => doneBy(cp).map(c => c.completedAt || '').sort().pop() || '';
+        const recent = cps.filter(cp => doneBy(cp).length > 0).sort((a, b) => lastAt(b).localeCompare(lastAt(a)) || b.number - a.number).slice(0, 2).map(cp => cp.id);
+        const obs = p.skillObservations || [];
+        const needObs = recent.length ? ids.filter(sid => !obs.some(o => Number(o.studentId) === sid && recent.includes(o.checkpointId) && !o.deletedAt)) : [];
+
+        // R3-2: back after an absence: absent on a school day since the team's last completion (or in the last
+        // 5 school days if it has none), and present, late or not marked yet today
+        const today = getTodayString();
+        const last = rows.map(c => c.completedAt || '').filter(Boolean).sort().pop();
+        const sinceDate = last ? formatDateString(new Date(last)) : null;
+        const absWindow = [];
+        if (sinceDate) {
+            for (let d = this._addDays(today, -1), i = 0; d > sinceDate && i < 400; d = this._addDays(d, -1), i++) if (isSchoolDate(d, p.niDays || [])) absWindow.push(d);
+        } else {
+            for (let d = this._addDays(today, -1), i = 0; absWindow.length < 5 && i < 60; d = this._addDays(d, -1), i++) if (isSchoolDate(d, p.niDays || [])) absWindow.push(d);
+        }
+        const att = p.attendance || [];
+        const back = [];
+        ids.forEach(sid => {
+            const mine = att.filter(a => Number(a.studentId) === sid);
+            const days = [...new Set(mine.filter(a => a.status === 'absent' && absWindow.includes(a.date)).map(a => a.date))].sort();
+            if (!days.length) return;
+            const todayMarks = mine.filter(a => a.date === today);
+            if (todayMarks.length && todayMarks.every(a => a.status === 'absent')) return;   // still away today
+            back.push({ studentId: sid, days });
+        });
+
+        // R3-5: the team's next checkpoint (the current one) lists tool ids in certificationDemos (META, Dec 11:
+        // that counts as "needs a certification"). A member with no certification for a tool lacks it.
+        const certs = (p.certifications || []).filter(c => !c.deletedAt);
+        const tools = (p.inventory || []).concat(p.tools || []);
+        const certNeeds = [];
+        const certMissingList = new Set();
+        if (current && !allDone) {
+            (current.certificationDemos || []).forEach(toolId => {
+                const missing = ids.filter(sid => !certs.some(c => Number(c.studentId) === sid && c.toolId === toolId));
+                if (!missing.length) return;
+                const tool = tools.find(t => t.id === toolId);
+                certNeeds.push({ toolId, name: tool ? tool.name : `Tool ${toolId}`, missing });
+                missing.forEach(sid => certMissingList.add(sid));
+            });
+        }
+
+        // R3-2: the team's newest checkpoint note in this assignment
+        const note = (p.notes || []).filter(x => ids.includes(Number(x.entityId)))
+            .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).shift() || null;
+
+        return { cps, current, n, m: cps.length, allDone, needObs, back, certNeeds, certMissingList: [...certMissingList], note };
+    },
+
+    _addDays: function(dateStr, delta) {
+        const [y, m, d] = dateStr.split('-').map(Number);
+        return formatDateString(new Date(y, m - 1, d + delta));
+    },
+
+    _shortDate: function(dateStr) {
+        const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
+        return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    },
+
+    // R3-2/3/5: the context card, the cert banner and each member row's flags, for the open team
+    _renderTeamContext: function() {
+        const card = document.getElementById('checkpoint-context');
+        const banner = document.getElementById('checkpoint-cert-banner');
+        if (!card || !this.selectedTeam) return;
+        const st = this._statusFor(this.selectedTeam.id, this.teamMembers.map(s => s.id));
+        this._teamStatus = st;
+        if (!st) { card.innerHTML = ''; if (banner) banner.hidden = true; return; }
+        const nameOf = sid => { const s = this.teamMembers.find(x => x.id === sid); return s ? displayName(s) : `Student ${sid}`; };
+        const noteDate = st.note ? this._shortDate(formatDateString(new Date(st.note.createdAt))) : '';
+        const noteHtml = st.note
+            ? `<p class="cp-context__line" id="checkpoint-last-note"><span class="cp-context__label">Last note</span> <span class="cp-context__date">${escapeHtml(noteDate)}</span> ${escapeHtml(st.note.content || '')}</p>`
+            : '<p class="cp-context__line" id="checkpoint-last-note"><span class="cp-context__label">Last note</span> No notes yet</p>';
+        const backHtml = st.back.length
+            ? `<div class="cp-context__line"><span class="cp-context__label">Back after an absence</span><ul class="cp-context__list" id="checkpoint-back-list">${st.back.map(b =>
+                `<li data-student-id="${b.studentId}">${escapeHtml(nameOf(b.studentId))}: absent ${escapeHtml(b.days.map(d => this._shortDate(d)).join(', '))}</li>`).join('')}</ul></div>`
+            : '<p class="cp-context__line"><span class="cp-context__label">Back after an absence</span> <span id="checkpoint-back-list">Nobody</span></p>';
+        card.innerHTML = noteHtml + backHtml;
+        if (banner) {
+            banner.hidden = !st.certNeeds.length;
+            banner.innerHTML = st.certNeeds.map(c =>
+                `<p class="cp-banner__line">Checkpoint ${st.n} needs ${escapeHtml(c.name)} certification: ${c.missing.length} member${c.missing.length === 1 ? '' : 's'} not certified</p>`).join('');
+        }
+        this.teamMembers.forEach(s => {
+            const slot = document.getElementById(`flags-${s.id}`);
+            if (!slot) return;
+            const words = [];
+            if (st.needObs.includes(s.id)) words.push(['obs', 'Needs observation']);
+            st.certNeeds.filter(c => c.missing.includes(s.id)).forEach(c => words.push(['cert', `Not certified: ${c.name}`]));
+            slot.innerHTML = words.map(([k, w]) => `<span class="cp-flag cp-flag--${k}">${escapeHtml(w)}</span>`).join('');
+        });
+    },
+
+    // After a save: the open team's context and every tile, from the saved data
+    _refreshTeamFlags: async function() {
+        if (this.selectedTeam && this._renderedCheckpointId != null) this._renderTeamContext();
+        await this._fillTiles();
+    },
+
+    // R3-4: the skill row a chip suggests for (the row she last tapped; the first one to start)
+    focusSkill: function(studentId, skillId) {
+        this._focusSkill[studentId] = skillId;
+        document.querySelectorAll(`#skills-panel-${studentId} .checkpoint__skill-row-wrapper`).forEach(row => {
+            row.classList.toggle('checkpoint__skill-row-wrapper--focus', row.id === `skill-row-${studentId}-${skillId}`);
+        });
+    },
+
+    // R3-4: a chip adds its words to the member's quick note (never replacing what she typed) and marks
+    // its rating "Suggested" on the row in focus. It never sets a rating: no change to the pending ratings.
+    applyChip: function(studentId, index) {
+        const chip = CHECKPOINT_OBSERVATION_CHIPS[index];
+        if (!chip) return;
+        const note = document.getElementById(`note-${studentId}`);
+        if (note) {
+            const was = note.value.trim();
+            note.value = (was ? `${was}; ${chip.text}` : chip.text).slice(0, 200);
+        }
+        const skillId = this._focusSkill[studentId];
+        if (chip.suggests && skillId != null) {
+            this._clearSuggestion(studentId, skillId);
+            const btn = document.getElementById(`skill-btn-${studentId}-${skillId}-${chip.suggests.charAt(0)}`);
+            if (btn) btn.classList.add('checkpoint__skill-btn--suggested');
+            const word = document.getElementById(`suggest-${studentId}-${skillId}`);
+            if (word) word.textContent = `Suggested: ${chip.suggests}`;
+        }
+        this._updateSaveState();
+    },
+
+    _clearSuggestion: function(studentId, skillId) {
+        ['B', 'D', 'P', 'A'].forEach(a => {
+            const b = document.getElementById(`skill-btn-${studentId}-${skillId}-${a}`);
+            if (b) b.classList.remove('checkpoint__skill-btn--suggested');
+        });
+        const word = document.getElementById(`suggest-${studentId}-${skillId}`);
+        if (word) word.textContent = '';
+    },
+
     setPacing: function(pacing) {
         this._selectedPacing = pacing;
         document.querySelectorAll('.checkpoint__pacing-btn').forEach(btn => {
@@ -1092,6 +1343,8 @@ pages.checkpoint = {
 
     // R3: after a rating tap, the preview line and the save-state line
     _afterRating: function(studentId, skillId) {
+        this._clearSuggestion(studentId, skillId);
+        this.focusSkill(studentId, skillId);
         const preview = document.getElementById(`skill-preview-${studentId}-${skillId}`);
         if (preview) preview.textContent = this._previewText(studentId, skillId, this._pendingSkillRatings[`${studentId}-${skillId}`] || null);
         this._updateSaveState();
@@ -1164,9 +1417,24 @@ pages.checkpoint = {
                 }
             } catch (e) { engine = null; history = []; }
 
+            // R3-2 (i390): attendance marks and checkpoint notes for this class's students, and the no-school
+            // days. Teacher view only: none of it goes into any request.
+            const idKeys = [...new Set(studentIds.flatMap(id => [id, String(id)]))];
+            const attendance = (await db.attendance.where('studentId').anyOf(idKeys).toArray()).filter(a => !a.deletedAt);
+            const notes = (await db.notes.where('entityType').equals('checkpoint-observation').toArray())
+                .filter(n => !n.deletedAt && n.activityId === activityId);
+            const niDays = await getActiveNonInstructionalDays();
+            // R3-5: certificationDemos and certifications hold inventory ids; names for the warning come from there
+            const inventory = excludeDeleted(await db.inventory.toArray()).map(i => ({ id: i.id, name: i.name }));
+
             // A slower load for an activity she has since left must not replace the current one's
             if (this.selectedActivity && this.selectedActivity.id !== activityId) return;
             this._preloadedData = {
+                checkpoints,
+                inventory,
+                attendance,
+                notes,
+                niDays,
                 activityId,
                 completions,
                 skillLevels,

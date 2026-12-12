@@ -1437,40 +1437,55 @@
                     <div id="checkpoint-checkpoints-list" style="margin-top: var(--space-base);"></div>
                 </div>
                 
-                <!-- Step 5: Mark Students (Sprint 19.2 Enhanced) -->
+                <!-- Step 5: Mark Students. R3 (s940, §3.6): header, checkpoint ruler, two cards, footer -->
                 <div id="checkpoint-step-students" class="checkpoint-step hidden">
-                    <h3 id="checkpoint-current-title"></h3>
-                    
-                    <!-- Milestone display (hidden if checkpoint has no milestone) -->
-                    <div id="checkpoint-milestone" class="checkpoint__milestone" style="display: none;"></div>
-                    
-                    <!-- LookFor collapsible (hidden if checkpoint has no lookFor) -->
-                    <details id="checkpoint-lookfor" class="checkpoint__lookfor" style="display: none;">
-                        <summary>What to Look For</summary>
-                        <div class="checkpoint__lookfor-body" id="checkpoint-lookfor-body"></div>
-                    </details>
-                    
-                    <div id="checkpoint-questions" style="background: var(--color-background-tertiary); padding: var(--space-base); border-radius: var(--radius-md); margin-top: var(--space-base);"></div>
-                    
-                    <!-- Pacing selector -->
-                    <div class="checkpoint__pacing" id="checkpoint-pacing">
-                        <span class="checkpoint__pacing-label">Team pacing (your call):</span>
-                        <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ahead" data-pacing="ahead" onclick="pages.checkpoint.setPacing('ahead')">Ahead</button>
-                        <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ontime" data-pacing="on-time" onclick="pages.checkpoint.setPacing('on-time')">On Time</button>
-                        <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--behind" data-pacing="behind" onclick="pages.checkpoint.setPacing('behind')">Behind</button>
-                        <!-- i369: the computed result, worked out from the target date when she ticks; never her buttons' value -->
-                        <span id="checkpoint-bydate" class="checkpoint__bydate"></span>
+                    <div class="cp-head">
+                        <div class="cp-head__titles">
+                            <p class="cp-head__crumb" id="checkpoint-breadcrumb"></p>
+                            <h1 class="cp-head__team" id="checkpoint-team-title"></h1>
+                        </div>
+                        <!-- Pacing: a segmented control; what Save writes is unchanged (pacing on each member's completion row) -->
+                        <div class="checkpoint__pacing" id="checkpoint-pacing">
+                            <span class="checkpoint__pacing-label" id="checkpoint-pacing-label">Team pacing (your call)</span>
+                            <div class="cp-seg" role="group" aria-labelledby="checkpoint-pacing-label">
+                                <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ahead" data-pacing="ahead" aria-pressed="false" onclick="pages.checkpoint.setPacing('ahead')">Ahead</button>
+                                <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ontime" data-pacing="on-time" aria-pressed="false" onclick="pages.checkpoint.setPacing('on-time')">On time</button>
+                                <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--behind" data-pacing="behind" aria-pressed="false" onclick="pages.checkpoint.setPacing('behind')">Behind</button>
+                            </div>
+                            <!-- i369: the computed result, worked out from the target date when she ticks; never her buttons' value -->
+                            <span id="checkpoint-bydate" class="checkpoint__bydate"></span>
+                        </div>
                     </div>
-                    
-                    <div style="margin-top: var(--space-sm);">
-                        <button class="btn btn--primary" onclick="pages.checkpoint.markAllComplete()">Mark All Complete</button>
+
+                    <div class="ruler cp-ruler" id="checkpoint-ruler" aria-label="Checkpoints in this assignment"></div>
+
+                    <div class="cp-grid">
+                        <section class="cp-card cp-card--info" aria-labelledby="checkpoint-title">
+                            <p class="cp-card__label" id="checkpoint-label"></p>
+                            <h2 class="cp-card__title" id="checkpoint-title"></h2>
+                            <!-- Milestone (hidden if the checkpoint has none) -->
+                            <div id="checkpoint-milestone" class="checkpoint__milestone" style="display: none;"></div>
+                            <!-- LookFor (hidden if the checkpoint has none) -->
+                            <details id="checkpoint-lookfor" class="checkpoint__lookfor" style="display: none;">
+                                <summary>What to look for</summary>
+                                <div class="checkpoint__lookfor-body" id="checkpoint-lookfor-body"></div>
+                            </details>
+                            <div id="checkpoint-skills-here" class="cp-card__skills"></div>
+                            <div id="checkpoint-questions" class="cp-questions"></div>
+                        </section>
+                        <section class="cp-card cp-card--members" aria-labelledby="checkpoint-members-heading">
+                            <h2 class="cp-card__heading" id="checkpoint-members-heading">Team members</h2>
+                            <div id="checkpoint-students-list"></div>
+                        </section>
                     </div>
-                    
-                    <div id="checkpoint-students-list" style="margin-top: var(--space-base);"></div>
-                    
-                    <div style="margin-top: var(--space-lg); display: flex; gap: var(--space-sm);">
-                        <button class="btn btn--primary" id="checkpoint-save-btn" onclick="pages.checkpoint.saveProgress()">Save Progress</button>
-                        <button class="btn btn--secondary" onclick="pages.checkpoint.reset()">Start Over</button>
+
+                    <div class="cp-footer">
+                        <button type="button" class="btn btn--secondary" id="checkpoint-mark-all-btn" onclick="pages.checkpoint.markAllComplete()">Mark whole team complete</button>
+                        <span id="checkpoint-save-state" class="cp-save-state" role="status" aria-live="polite"></span>
+                        <span class="cp-footer__end">
+                            <button type="button" class="btn btn--ghost" onclick="pages.checkpoint.reset()">Start over</button>
+                            <button type="button" class="btn btn--primary" id="checkpoint-save-btn" onclick="pages.checkpoint.saveAndNext()">Save &amp; next team</button>
+                        </span>
                     </div>
                 </div>
             </section>

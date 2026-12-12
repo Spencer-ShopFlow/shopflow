@@ -495,7 +495,6 @@ pages.checkpoint = {
                         </label>`;
                 // i369: the saved "By date" result for this student (filled by _renderByDate)
                 actionsHtml += `<span class="by-date-slot" id="bydate-${student.id}"></span>`;
-                actionsHtml += `<span class="cp-flags" id="flags-${student.id}"></span>`;
 
                 let mainHtml = `
                     <div class="checkpoint__student-main">
@@ -505,6 +504,7 @@ pages.checkpoint = {
                         <div class="checkpoint__student-actions">
                             ${actionsHtml}
                         </div>
+                        <span class="cp-flags" id="flags-${student.id}"></span>
                     </div>
                 `;
 

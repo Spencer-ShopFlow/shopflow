@@ -139,7 +139,7 @@ const behindList = {
                 const reply = await res.json();
                 answer = reply && reply.replyLost ? 'lost' : (reply && reply.status === 'success' ? 'stored' : 'not stored');
             } catch (e) { answer = 'lost'; }
-            if (typeof logAction === 'function') await logAction('sync', 'missingWorkPlan', null, `Missing-work plan (${why}): ${plan.classes.length} classes, ${nA} assignments, ${nE} excused; ${answer}`);
+            await logAction('sync', 'missingWorkPlan', null, `Missing-work plan (${why}): ${plan.classes.length} classes, ${nA} assignments, ${nE} excused; ${answer}`);
             return answer;
         } catch (e) {
             console.warn('Missing-work plan not sent:', e && e.message);

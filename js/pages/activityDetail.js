@@ -1308,7 +1308,7 @@ pages.activityDetail = {
 
     // i435: the Excused mark for one student on one assignment (Grading tab). Teacher-only: a separate
     // field on the student's submission row, never a status. With no row yet, one is made that the Hub
-    // treats as no row (excusedPlaceholder), so nothing students see changes. Unticking keeps the row.
+    // treats as no row (markOnly), so nothing students see changes. Unticking keeps the row.
     excusedHtml: function(activityId, student, sub) {
         const on = !!(sub && sub.excused);
         return `<label class="excused-toggle" title="Excused from this assignment: left off the Behind card and the missing-work email">
@@ -1325,7 +1325,7 @@ pages.activityDetail = {
                 await db.submissions.update(existing.id, { excused: !!on, excusedAt: on ? now : null, updatedAt: now });
             } else if (on) {
                 await db.submissions.add({ activityId, studentId, status: 'not-started', excused: true, excusedAt: now,
-                    excusedPlaceholder: true, submittedAt: now, createdAt: now, updatedAt: now });
+                    markOnly: true, submittedAt: now, createdAt: now, updatedAt: now });
             }
             driveSync.markDirty();
             await logAction('update', 'submission', studentId, `${on ? 'Excused' : 'No longer excused'}: student ${studentId} on assignment ${activityId}`);

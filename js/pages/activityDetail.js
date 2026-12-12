@@ -783,6 +783,7 @@ pages.activityDetail = {
                         <option value="submitted" ${status === 'submitted' ? 'selected' : ''}>Submitted</option>
                         <option value="graded" ${status === 'graded' ? 'selected' : ''}>Complete</option>
                     </select>
+                    ${this.extensionHtml(activity, student, sub)}
                     ${(() => { const attemptCount = (sub?.attempts?.length || 0) + 1; return attemptCount > 1 ? `<div style="margin-top: var(--space-xs); font-size: var(--font-size-body-small); color: var(--color-text-secondary);"><strong>Attempt ${attemptCount} of ${attemptCount}</strong> <button class="btn btn--secondary" style="padding: 2px 8px; font-size: 11px; margin-left: var(--space-sm);" onclick="pages.activityDetail.showAttemptHistory(${activity.id}, ${student.id}, event)">View History</button></div>` : ''; })()}
                 </td>
             </tr>`;
@@ -868,6 +869,7 @@ pages.activityDetail = {
                         <option value="submitted" ${status === 'submitted' ? 'selected' : ''}>Submitted</option>
                         <option value="graded" ${status === 'graded' ? 'selected' : ''}>Graded</option>
                     </select>
+                    ${this.extensionHtml(activity, student, sub)}
                     ${(() => { const attemptCount = (sub?.attempts?.length || 0) + 1; return attemptCount > 1 ? `<div style="margin-top: var(--space-xs); font-size: var(--font-size-body-small); color: var(--color-text-secondary);"><strong>Attempt ${attemptCount} of ${attemptCount}</strong> <button class="btn btn--secondary" style="padding: 2px 8px; font-size: 11px; margin-left: var(--space-sm);" onclick="pages.activityDetail.showAttemptHistory(${activity.id}, ${student.id}, event)">View History</button></div>` : ''; })()}
                 </td>
             </tr>`;
@@ -1078,6 +1080,7 @@ pages.activityDetail = {
                         <option value="submitted" ${currentStatus === 'submitted' ? 'selected' : ''}>Submitted</option>
                         <option value="graded" ${currentStatus === 'graded' ? 'selected' : ''}>Graded</option>
                     </select>
+                    <span onclick="event.stopPropagation()">${this.extensionHtml(activity, student, sub)}</span>
                 </summary>
                 <div style="padding: 0 var(--space-base) var(--space-base);">`;
 
@@ -1303,6 +1306,88 @@ pages.activityDetail = {
         });
 
         container.innerHTML = html;
+    },
+
+    // i445 (q22): one student's own due date for this assignment (an extension). Teacher-only: stored on
+    // the student's submission row (dueDate, extendedAt); never sent to Classroom, the Hub or the
+    // Progressbook export. With no row yet, one is made that the Hub treats as no row (markOnly).
+    extensionHtml: function(activity, student, sub) {
+        const own = sub && sub.dueDate ? String(sub.dueDate).slice(0, 10) : '';
+        const label = d => { const p = parseDateString(d); return p ? p.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : d; };
+        if (own) {
+            return `<div class="extension" id="extension-${student.id}"><span class="extension__due">Due ${escapeHtml(label(own))} (extended)</span>
+                <button type="button" class="btn btn--ghost btn--sm extension__btn" onclick="pages.activityDetail.removeExtension(${activity.id}, ${student.id})">Remove extension</button></div>`;
+        }
+        return `<div class="extension" id="extension-${student.id}">
+            <button type="button" class="btn btn--ghost btn--sm extension__btn" onclick="pages.activityDetail.showExtend(${activity.id}, ${student.id})">Extend…</button>
+            <span class="extension__form" id="extend-form-${student.id}" hidden>
+                <input type="date" class="extension__date" id="extend-date-${student.id}" aria-label="New due date">
+                <button type="button" class="btn btn--secondary btn--sm extension__btn" onclick="pages.activityDetail.setExtension(${activity.id}, ${student.id}, document.getElementById('extend-date-${student.id}').value)">Save date</button>
+            </span></div>`;
+    },
+
+    // Opens the date field at the assignment's due date + 1 school day (s730's calendar)
+    showExtend: async function(activityId, studentId) {
+        const activity = await db.activities.get(activityId);
+        const form = document.getElementById(`extend-form-${studentId}`);
+        const input = document.getElementById(`extend-date-${studentId}`);
+        if (!activity || !form || !input) return;
+        input.value = nextSchoolDateAfter(String(activity.endDate || getTodayString()).slice(0, 10), await getActiveNonInstructionalDays()) || '';
+        form.hidden = false;
+        input.focus();
+    },
+
+    // Saves the extension; a date that isn't a school day is refused with the reason. Returns true when saved.
+    setExtension: async function(activityId, studentId, dateStr) {
+        try {
+            const day = String(dateStr || '').slice(0, 10);
+            if (!parseDateString(day)) { ui.showToast('Pick a date for the extension.', 'warning'); return false; }
+            const ni = await getActiveNonInstructionalDays();
+            if (!isSchoolDate(day, ni)) {
+                const row = nonInstructionalDayOn(day, ni);
+                const why = row ? `it's a no-school day${row.name || row.label ? ` (${row.name || row.label})` : ''}` : "it's a weekend";
+                ui.showToast(`Not saved: ${day} isn't a school day — ${why}. Pick another date.`, 'warning', 6000);
+                return false;
+            }
+            const now = new Date().toISOString();
+            const existing = await db.submissions.where('activityId').equals(activityId)
+                .filter(s => s.studentId === studentId && !s.deletedAt).first();
+            if (existing) {
+                await db.submissions.update(existing.id, { dueDate: day, extendedAt: now, updatedAt: now });
+            } else {
+                await db.submissions.add({ activityId, studentId, status: 'not-started', dueDate: day, extendedAt: now,
+                    markOnly: true, submittedAt: now, createdAt: now, updatedAt: now });
+            }
+            driveSync.markDirty();
+            await logAction('update', 'submission', studentId, `Extension: student ${studentId} on assignment ${activityId} due ${day}`);
+            await this._redrawGrading(activityId);
+            return true;
+        } catch (err) {
+            console.error('Error saving the extension:', err);
+            ui.showToast('Failed to save the extension', 'error');
+            return false;
+        }
+    },
+
+    removeExtension: async function(activityId, studentId) {
+        try {
+            const now = new Date().toISOString();
+            const existing = await db.submissions.where('activityId').equals(activityId)
+                .filter(s => s.studentId === studentId && !s.deletedAt).first();
+            if (existing && existing.dueDate) await db.submissions.update(existing.id, { dueDate: null, extendedAt: null, updatedAt: now });
+            driveSync.markDirty();
+            await logAction('update', 'submission', studentId, `Extension removed: student ${studentId} on assignment ${activityId}`);
+            await this._redrawGrading(activityId);
+        } catch (err) {
+            console.error('Error removing the extension:', err);
+            ui.showToast('Failed to remove the extension', 'error');
+        }
+    },
+
+    _redrawGrading: async function(activityId) {
+        if (!this._data || !this._data.activity || this._data.activity.id !== activityId) return;
+        const fresh = await db.activities.get(activityId);
+        if (fresh) await this.renderSubmissions(fresh, this._data.allStudents);
     },
 
     saveSubmission: async function(activityId, studentId, status, score) {

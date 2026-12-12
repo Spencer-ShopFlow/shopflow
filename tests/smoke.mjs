@@ -11761,7 +11761,153 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
-    }
+    },
+    // ── i445 (q22): per-student extensions. Fake data only; teacher-only. ──
+    {
+        name: 'i445: extensions: set from the Grading tab (default the next school day), reload, remove; the row says "Due <date> (extended)"; a no-school date is refused',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const x = await i445Seed(page, ids);
+            const toasts = [];
+            await page.exposeFunction('recordToast', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToast(String(m)); return orig.call(this, m, ...rest); }; });
+            const sid = ids.studentIds[0];
+            await i445Grading(page, x.a1);
+            await page.click(`#extension-${sid} button`);
+            await page.waitForFunction(sid => !!(document.getElementById(`extend-date-${sid}`) || {}).value, sid, { timeout: 5000 });
+            const def = await page.inputValue(`#extend-date-${sid}`);
+            // A no-school day (the seeded break) is refused, with the reason
+            await page.fill(`#extend-date-${sid}`, x.breakDay);
+            await page.click(`#extend-form-${sid} button`);
+            await page.waitForTimeout(300);
+            const refused = await page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid).toArray(), { a1: x.a1, sid });
+            // A school day is saved
+            await page.fill(`#extend-date-${sid}`, x.own);
+            await page.click(`#extend-form-${sid} button`);
+            await page.waitForFunction(sid => /extended/.test((document.getElementById(`extension-${sid}`) || {}).textContent || ''), sid, { timeout: 5000 });
+            const shown = await page.evaluate(sid => document.getElementById(`extension-${sid}`).textContent.replace(/\s+/g, ' ').trim(), sid);
+            const btnH = await page.evaluate(sid => Math.round(document.querySelector(`#extension-${sid} button`).getBoundingClientRect().height), sid);
+            await page.reload(); await waitForStartup(page);
+            await i445Grading(page, x.a1);
+            const kept = await page.evaluate(sid => document.getElementById(`extension-${sid}`).textContent.replace(/\s+/g, ' ').trim(), sid);
+            await page.click(`#extension-${sid} button`);   // Remove extension
+            await page.waitForFunction(sid => /Extend…/.test((document.getElementById(`extension-${sid}`) || {}).textContent || ''), sid, { timeout: 5000 });
+            const row = await page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid).first(), { a1: x.a1, sid });
+            assert(def === x.nextSchool, `default date ${def}, expected ${x.nextSchool}`);
+            assert(refused.length === 0 && toasts.some(t => /isn't a school day/.test(t) && /Fake Break/.test(t)), 'no-school refusal: ' + JSON.stringify({ refused, toasts }));
+            assert(shown.startsWith(`Due ${x.ownLabel} (extended)`) && /Remove extension/.test(shown), 'shown: ' + shown);
+            assert(btnH >= 44, 'button height: ' + btnH);
+            assert(kept.startsWith(`Due ${x.ownLabel} (extended)`), 'after reload: ' + kept);
+            assert(row && !row.dueDate && row.status === 'not-started', 'removed: ' + JSON.stringify(row));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i445: the Behind card counts a student from their own due date; a classmate without one is unaffected; the overdue alert waits too',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, s0, s1 }) => {
+                const now = new Date().toISOString();
+                const a = await db.activities.add({ name: 'Fake Ext Lab', classId, startDate: '2026-11-30', endDate: '2026-12-01', status: 'active', scoringType: 'points', defaultPoints: 10, createdAt: now, updatedAt: now });
+                await db.submissions.add({ activityId: a, studentId: s0, status: 'not-started', dueDate: '2026-12-08', extendedAt: now, markOnly: true, createdAt: now, updatedAt: now });
+                const at = async today => (await behindList.load(today)).periods.flatMap(p => p.missing).filter(m => m.activityId === a)
+                    .map(m => `${m.studentId}:${m.daysLate}:${m.dueDate}${m.extended ? ':ext' : ''}`).sort();
+                return { a, fri: await at('2026-12-04'), wed: await at('2026-12-09'), dueOwn: await at('2026-12-08') };
+            }, { classId: ids.classId, s0: ids.studentIds[0], s1: ids.studentIds[1] });
+            const s0 = ids.studentIds[0], s1 = ids.studentIds[1];
+            assert(!r.fri.some(x => x.startsWith(s0 + ':')) && r.fri.includes(`${s1}:3:2026-12-01`), 'Fri Dec 4: ' + r.fri);
+            assert(!r.dueOwn.some(x => x.startsWith(s0 + ':')), 'on their own due date: ' + r.dueOwn);
+            assert(r.wed.includes(`${s0}:1:2026-12-08:ext`) && r.wed.includes(`${s1}:6:2026-12-01`), 'Wed Dec 9: ' + r.wed);
+            // The overdue alert (autoTasks, alert type 3) for a past-due assignment with checkpoints: the classmate
+            // gets one, the student whose own date is still ahead doesn't
+            const al = await page.evaluate(async ({ classId, s0, s1 }) => {
+                const now = new Date().toISOString();
+                const today = getTodayString();
+                const past = addDaysToDateString(today, -10), ahead = addDaysToDateString(today, 10);
+                const a = await db.activities.add({ name: 'Fake Ext Overdue', classId, startDate: past, endDate: addDaysToDateString(today, -2), status: 'active', scoringType: 'points', createdAt: now, updatedAt: now });
+                await db.checkpoints.add({ activityId: a, number: 1, title: 'Fake CP', createdAt: now });
+                await db.submissions.add({ activityId: a, studentId: s0, status: 'not-started', dueDate: ahead, extendedAt: now, markOnly: true, createdAt: now, updatedAt: now });
+                await alertsEngine.refresh();
+                const keys = (await db.alerts.toArray()).map(x => x.alertKey).filter(k => /^overdue-/.test(k) && k.endsWith('-' + a));
+                return keys.sort();
+            }, { classId: ids.classId, s0, s1 });
+            assert(!al.includes(`overdue-${s0}-${al.length ? al[0].split('-').pop() : ''}`) && al.some(k => k.startsWith(`overdue-${s1}-`)), 'overdue alerts: ' + al);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i445: dueDateFor: no row, a row without its own date, a row with one, a deleted row',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const r = await page.evaluate(() => {
+                const a = { endDate: '2026-12-01' };
+                return [dueDateFor(a, null), dueDateFor(a, undefined), dueDateFor(a, { status: 'graded' }), dueDateFor(a, { dueDate: '2026-12-08' }),
+                    dueDateFor(a, { dueDate: '2026-12-08T05:00:00.000Z' }), dueDateFor(a, { dueDate: '2026-12-08', deletedAt: '2026-12-09' }), dueDateFor({}, null), dueDateFor(a, { dueDate: null })];
+            });
+            assert(JSON.stringify(r) === JSON.stringify(['2026-12-01', '2026-12-01', '2026-12-01', '2026-12-08', '2026-12-08', '2026-12-01', null, '2026-12-01']), 'dueDateFor: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i445: an extension never reaches the Hub payload, the Progressbook export or Classroom',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const x = await i445Seed(page, ids);
+            const outputs = () => page.evaluate(async ({ classId, a1 }) => {
+                const hub = JSON.stringify(await hubSync.buildPayload(await db.activities.get(a1), 'test-token', {}));
+                await progressbookExport.open(classId);
+                const L = progressbookExport._last;
+                const pb = JSON.stringify(L.rows) + JSON.stringify(L.gaps) + progressbookExport.buildCsv(L.rows, 'technical') + progressbookExport.buildCsv(L.rows, 'professional');
+                progressbookExport.close();
+                return { hub, pb };
+            }, { classId: ids.classId, a1: x.a1 });
+            const before = await outputs();
+            stub.calls = [];
+            const ok = await page.evaluate(({ a1, s0, s1, own }) => Promise.all([pages.activityDetail.setExtension(a1, s0, own), pages.activityDetail.setExtension(a1, s1, own)]), { a1: x.a1, s0: ids.studentIds[0], s1: ids.studentIds[1], own: x.own });
+            await page.evaluate(async ({ a1, s1 }) => { const r = await db.submissions.where('activityId').equals(a1).filter(s => s.studentId === s1).first(); await db.submissions.update(r.id, { status: 'graded', score: 8, markOnly: false }); }, { a1: x.a1, s1: ids.studentIds[1] });
+            const withExt = await outputs();
+            await page.evaluate(async ({ a1, s1 }) => { const r = await db.submissions.where('activityId').equals(a1).filter(s => s.studentId === s1).first(); await db.submissions.update(r.id, { dueDate: null }); }, { a1: x.a1, s1: ids.studentIds[1] });
+            const graded = await outputs();
+            assert(ok.every(Boolean), 'not saved: ' + ok);
+            assert(!/extended/.test(withExt.hub) && !withExt.hub.includes(x.own) && JSON.parse(withExt.hub).activities[0].dueDate === x.due, 'the Hub payload carries the extension: ' + JSON.parse(withExt.hub).activities[0].dueDate);
+            assert(JSON.stringify(JSON.parse(withExt.hub).activities[0].students.find(s => /^Ada/.test(s.displayName))) === JSON.stringify(JSON.parse(before.hub).activities[0].students.find(s => /^Ada/.test(s.displayName))), 'the Hub row of a student with only an extension changed');
+            assert(withExt.hub === graded.hub, 'the Hub payload differs with and without an extension on a graded row');
+            assert(withExt.pb === graded.pb, 'the Progressbook export differs with and without an extension');
+            assert(stub.calls.filter(c => /classroom/.test(c.action || '')).length === 0, 'a Classroom call: ' + stub.calls.map(c => c.action));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i445: an extension set on one device arrives on the other',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const a = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(a.page);
+            const x = await i445Seed(a.page, ids);
+            await a.page.evaluate(async () => { driveSync._dirty = true; await driveSync.push(); });
+            const b = await openApp(browser, base, { stub, localStorageInit: ls });
+            await b.page.evaluate(() => { Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)' }); });
+            const pull = p => p.evaluate(async () => { await driveSyncPull.checkOnLoad(); if (driveSyncPull.applyPending) await driveSyncPull.applyPending(); });
+            await pull(b.page); await b.page.waitForTimeout(300);
+            await a.page.evaluate(({ a1, sid, own }) => pages.activityDetail.setExtension(a1, sid, own), { a1: x.a1, sid: ids.studentIds[0], own: x.own });
+            await a.page.evaluate(async () => { driveSync._dirty = true; await driveSync.push(); });
+            await pull(b.page); await b.page.waitForTimeout(300);
+            const onB = await b.page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid && !s.deletedAt).toArray().then(r => r.map(s => s.dueDate)), { a1: x.a1, sid: ids.studentIds[0] });
+            assert(JSON.stringify(onB) === JSON.stringify([x.own]), 'B: ' + JSON.stringify(onB));
+            assert(real(a.errors).length === 0 && real(b.errors).length === 0, 'page errors');
+            await a.context.close(); await b.context.close();
+        }
+    },
 ];
 
 
@@ -12060,4 +12206,35 @@ async function i455Seed(page) {
 async function i455Open(page, id) {
     await page.evaluate(id => { const i = document.getElementById('activity-detail-info'); if (i) i.innerHTML = ''; pages.activityDetail.open(id); }, id);
     await page.waitForFunction(() => /Class:/.test((document.getElementById('activity-detail-info') || {}).textContent || ''), null, { timeout: 8000 });
+}
+
+// i445: a graded assignment due on a past school day, with a one-day "Fake Break" no-school day after the next
+// school day; returns the dates the extension tests use
+async function i445Seed(page, ids) {
+    return page.evaluate(async ({ classId }) => {
+        const now = new Date().toISOString();
+        await setClassMasteryMode(classId, 'weighted-average');   // so the Progressbook export runs
+        const year = await getActiveSchoolYear();
+        const today = getTodayString();
+        const school = (from, step) => { let d = from; for (let i = 0; i < 30; i++) { d = addDaysToDateString(d, step); if (isSchoolDate(d, [])) return d; } return null; };
+        const due = school(school(today, -1), -1);
+        const nextSchool = school(due, 1);
+        const breakDay = school(nextSchool, 1);
+        await db.settings.put({ key: 'non-instructional-days', value: [{ name: 'Fake Break', type: 'holiday', start: breakDay, end: null, schoolYear: year }] });
+        const own = school(breakDay, 1);
+        const a1 = await db.activities.add({ name: 'Fake Ext One', classId, startDate: due, endDate: due, status: 'active', scoringType: 'points', defaultPoints: 10, createdAt: now, updatedAt: now });
+        const p = own.split('-').map(Number);
+        return { a1, due, nextSchool, breakDay, own, ownLabel: new Date(p[0], p[1] - 1, p[2]).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) };
+    }, ids);
+}
+
+// i445: draws an assignment's Grading tab
+async function i445Grading(page, activityId) {
+    await page.evaluate(async aid => {
+        state.selectedActivity = aid;
+        router.navigate('activity-detail');
+        await new Promise(r => setTimeout(r, 400));
+        pages.activityDetail.setTab('grading', document.querySelector('.tab-btn[onclick*="grading"]'));
+        await new Promise(r => setTimeout(r, 400));
+    }, activityId);
 }

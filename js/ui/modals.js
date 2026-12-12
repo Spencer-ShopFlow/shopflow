@@ -2307,6 +2307,8 @@ const modals = {
                 }
             }
         }
+        // i435: the missing-work plan for the webhook; quiet, and End Class never waits for it
+        behindList.pushMissingPlan('end-class');
         ui.showToast('End of class checklist complete!', 'success');
         this.hideEndClassModal();
         

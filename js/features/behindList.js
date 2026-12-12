@@ -12,8 +12,9 @@
 //            once an assignment is past due its missing work shows instead.
 // Lateness counts school days only (getSchoolDayPosition and the no-school calendar), so a
 // checkpoint due Friday is 1 school day late on Monday. Students absent today (attendance) and
-// archived students are skipped. The app has no "excused" status today; an attendance status of
-// 'excused' is skipped too, should one ever be recorded.
+// archived students are skipped. An attendance status of 'excused' is skipped too, should one ever
+// be recorded. i435: a student marked Excused for an assignment (submission.excused, Grading tab)
+// is left out of that assignment's missing work only.
 // i396 (her request, Nov 19): an assignment counts only while it is active (status missing or
 // 'active'; never 'archived' or 'completed', never deleted) and, by default, only up to and
 // including WINDOW_SCHOOL_DAYS school days after its due date (endDate). Each assignment can
@@ -79,6 +80,73 @@ const behindList = {
         return isSchoolDate(day, niDays || []);   // s730: the one school-day check
     },
 
+    // ── i435 (B11): the missing-work plan for the webhook (spec ShopFlow_Spec_MissingWorkEmail_v2 §1, §3, §5) ──
+    // Pure: no db reads or writes. d: { classes, students, activities, submissions }. One entry per live class
+    // with its assignments that count (the Behind card's rule: active, graded, a Classroom link or a Form, not
+    // "Leave off"). Each carries the assignment's uid, due date, Classroom course + coursework ids, its Form
+    // reference, the switch value and the school emails of students marked Excused for it. No names, no
+    // attendance, no grades. The app stores no class-to-Classroom-course link, so formCourse is always null
+    // (the webhook logs a Form-only assignment as "no roster", spec §5).
+    buildMissingPlan: function(d, pushedAt) {
+        const S = x => String(x);
+        const live = r => r && !r.deletedAt;
+        const emailOf = new Map((d.students || []).filter(live).map(s => [S(s.id), String(s.email || '').trim().toLowerCase()]));
+        const excusedBy = new Map();   // activity id -> Set of emails
+        for (const sub of (d.submissions || [])) {
+            if (!live(sub) || !sub.excused) continue;
+            const email = emailOf.get(S(sub.studentId));
+            if (!email) continue;
+            if (!excusedBy.has(S(sub.activityId))) excusedBy.set(S(sub.activityId), new Set());
+            excusedBy.get(S(sub.activityId)).add(email);
+        }
+        const classes = (d.classes || []).filter(c => live(c) && c.status !== 'archived').map(cls => {
+            const assignments = (d.activities || [])
+                .filter(a => S(a.classId) === S(cls.id) && this.isActiveActivity(a) && this.isGradedActivity(a)
+                    && (this.hasClassroomLinks(a) || this.hasForm(a)) && this.modeOf(a) !== 'off')
+                .sort((x, y) => S(x.endDate || '').localeCompare(S(y.endDate || '')) || S(x.uid || x.id).localeCompare(S(y.uid || y.id)))
+                .map(a => ({
+                    uid: a.uid || null,
+                    dueDate: a.endDate ? S(a.endDate).slice(0, 10) : null,
+                    classroom: Object.entries(a.classroomLinks || {})
+                        .filter(([course, work]) => course && work && work !== 'PENDING_CREATE')
+                        .map(([course, work]) => ({ courseId: S(course), courseWorkId: S(work) })),
+                    form: this.hasForm(a) ? { formUrl: a.formUrl || null, formSpreadsheetId: a.formSpreadsheetId || null } : null,
+                    formCourse: null,
+                    mode: this.modeOf(a),
+                    excusedEmails: [...(excusedBy.get(S(a.id)) || [])].sort()
+                }));
+            return { classUid: cls.uid || null, pushedAt, assignments };
+        });
+        return { pushedAt, classes };
+    },
+
+    // i435: send the plan (action queue_missing_plan). One request for all classes, each class stamped
+    // with pushedAt (the webhook's staleness rule is per class). Quiet: never a toast, a banner or a wait
+    // for the caller; one counts-only line in the activity log. `why` is 'end-class' or 'assignment-save'.
+    pushMissingPlan: async function(why) {
+        try {
+            const url = localStorage.getItem('webhook_wildcat');
+            if (localStorage.getItem('automations-enabled') !== 'true' || !url) return 'off';
+            const [classes, students, activities, submissions] = await Promise.all([
+                db.classes.toArray(), db.students.toArray(), db.activities.toArray(), db.submissions.toArray()
+            ]);
+            const plan = this.buildMissingPlan({ classes, students, activities, submissions }, new Date().toISOString());
+            const nA = plan.classes.reduce((n, c) => n + c.assignments.length, 0);
+            const nE = plan.classes.reduce((n, c) => n + c.assignments.reduce((m, a) => m + a.excusedEmails.length, 0), 0);
+            let answer = 'lost';
+            try {
+                const res = await webhookFetch(url, { method: 'POST', body: JSON.stringify({ action: 'queue_missing_plan', token: localStorage.getItem('webhook_token') || '', ...plan }) });
+                const reply = await res.json();
+                answer = reply && reply.replyLost ? 'lost' : (reply && reply.status === 'success' ? 'stored' : 'not stored');
+            } catch (e) { answer = 'lost'; }
+            if (typeof logAction === 'function') await logAction('sync', 'missingWorkPlan', null, `Missing-work plan (${why}): ${plan.classes.length} classes, ${nA} assignments, ${nE} excused; ${answer}`);
+            return answer;
+        } catch (e) {
+            console.warn('Missing-work plan not sent:', e && e.message);
+            return 'error';
+        }
+    },
+
     // Pure. d: { periodYearMap, classes, students, enrollments, activities, checkpoints, completions,
     // submissions, teams, teamMembers, attendanceToday, activeYear, yearStart? }
     // Returns one entry per class period that has a class, in period order:
@@ -129,6 +197,7 @@ const behindList = {
                 if (away.has(S(s.id))) continue;
                 for (const { a, late } of graded) {
                     const sub = subBy.get(S(a.id) + '|' + S(s.id));
+                    if (sub && sub.excused) continue;   // i435: Excused for this assignment
                     let reason = null;
                     // The app can't see Classroom turn-ins, so the words say what it knows: no turn-in
                     // recorded here. A Classroom-only assignment (links, no Form) says Classroom wasn't checked.

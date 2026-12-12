@@ -1422,6 +1422,7 @@ pages.activityEdit = {
             }
 
             if (typeof driveSync !== 'undefined') driveSync.markDirty();
+            behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
             // i302: a save still waiting on Classroom when another assignment was opened leaves that
             // other form alone (its links, its "create on Save" choice, and the screen she's on).
             // The same assignment opened again loaded the record from before this save, so it is closed as before.

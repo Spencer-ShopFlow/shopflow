@@ -19,7 +19,8 @@ const WEBHOOK_RETRY_SAFE = new Set([
     'load_from_drive', 'save_to_drive',            // sync: a read, and a whole-file overwrite
     'check_form_submissions', 'sync_to_hub_sheet', // a read, and a tab rewritten with the same data
     'list_classroom_courses', 'list_classroom_coursework', 'list_classroom_topics', 'list_classroom_students',
-    'cancel_absence', 'update_absence_missed'      // repeating changes nothing
+    'cancel_absence', 'update_absence_missed',     // repeating changes nothing
+    'queue_missing_plan'                           // i435: the webhook stores the plan by overwrite (mwStorePlan_)
 ]);
 const WEBHOOK_SYNC_ACTIONS = new Set(['save_to_drive', 'load_from_drive']);
 const WEBHOOK_EMAIL_ACTIONS = {

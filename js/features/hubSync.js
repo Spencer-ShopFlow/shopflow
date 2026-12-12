@@ -139,7 +139,9 @@ const hubSync = {
             const last = (s.lastName || '').trim();
             const dName = last ? first + ' ' + last.charAt(0) + '.' : first || 'Unknown';
 
-            const sub = subByStudent[s.id];
+            // i435: a row made only to hold an Excused mark (still not started) is no row: students see no change
+            const rawSub = subByStudent[s.id];
+            const sub = rawSub && rawSub.excusedPlaceholder && (rawSub.status || 'not-started') === 'not-started' ? undefined : rawSub;
             const submissionStatus = sub ? (sub.status || 'submitted') : 'missing';
             const graded = sub ? sub.status === 'graded' : false;
 

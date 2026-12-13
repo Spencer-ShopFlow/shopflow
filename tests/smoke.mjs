@@ -12134,6 +12134,72 @@ const tests = [
             await context.close();
         }
     },
+    {
+        name: 'R5c (i399, R5-4): absence-aware punctuality helper: the five outcomes, school days only, absent on the due date is always excused (held, unwired)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const loaded = await page.addScriptTag({ url: 'js/features/absencePunctuality.js' }).then(() => page.evaluate(() => typeof absencePunctuality === 'object' ? 'ok' : 'not defined'), e => 'missing: ' + String(e.message || e).slice(0, 80));
+            assert(loaded === 'ok', 'js/features/absencePunctuality.js could not be loaded: ' + loaded);
+            const r = await page.evaluate(() => {
+                const P = absencePunctuality;
+                // Fake calendar, Dec 2026: due Thu Dec 17; no school Fri Dec 18 and Fri Dec 25; weekends Dec 19-20, 26-27
+                const ni = [{ type: 'no-school', start: '2026-12-18' }, { type: 'holiday', start: '2026-12-25' }, { type: 'delay', start: '2026-12-22' }];
+                const c = (o) => P.classify(Object.assign({ dueDate: '2026-12-17', nonInstructionalDays: ni, today: '2026-12-29' }, o));
+                return {
+                    early: c({ submittedDate: '2026-12-16', attendanceOnDue: 'Present' }),
+                    onDue: c({ submittedDate: '2026-12-17T14:30:00', attendanceOnDue: 'Present' }),
+                    late1: c({ submittedDate: '2026-12-21', attendanceOnDue: 'Present' }),
+                    late6: c({ submittedDate: '2026-12-29', attendanceOnDue: 'Late' }),
+                    lateWeekend: c({ submittedDate: '2026-12-20', attendanceOnDue: 'Present' }),
+                    missing6: c({ submittedDate: null, attendanceOnDue: 'Present' }),
+                    missing0: c({ submittedDate: null, attendanceOnDue: 'Present', today: '2026-12-17' }),
+                    missingWeekend: c({ submittedDate: null, attendanceOnDue: 'Present', today: '2026-12-20' }),
+                    absentLate: c({ submittedDate: '2027-01-07', attendanceOnDue: 'Absent' }),
+                    absentNever: c({ submittedDate: null, attendanceOnDue: 'absent' }),
+                    noMark: c({ submittedDate: '2026-12-21', attendanceOnDue: null }),
+                    dueOnNoSchool: c({ dueDate: '2026-12-18', submittedDate: '2026-12-21', attendanceOnDue: null }),
+                    noDue: c({ dueDate: '', submittedDate: '2026-12-21' })
+                };
+            });
+            const eq = (got, want, what) => assert(JSON.stringify(got) === JSON.stringify(want), what + ': ' + JSON.stringify(got));
+            eq(r.early, { result: 'early' }, 'before the due date');
+            eq(r.onDue, { result: 'on-due' }, 'on the due date');
+            eq(r.late1, { result: 'late', schoolDaysLate: 1 }, 'next school day across a no-school Friday and a weekend');
+            eq(r.late6, { result: 'late', schoolDaysLate: 6 }, '6 school days late (a delay counts; the no-school days and weekends do not)');
+            eq(r.lateWeekend, { result: 'on-due' }, 'handed in on the Sunday after: counts as the school day before it, the due date');
+            eq(r.missing6, { result: 'not-submitted', schoolDaysSinceDue: 6 }, 'not submitted, 6 school days since due');
+            eq(r.missing0, { result: 'not-submitted', schoolDaysSinceDue: 0 }, 'not submitted, due today');
+            eq(r.missingWeekend, { result: 'not-submitted', schoolDaysSinceDue: 0 }, 'not submitted, only no-school days and a weekend since due');
+            eq(r.absentLate, { result: 'excused-absent', reason: 'Absent on the due date' }, 'absent, submitted three weeks later');
+            eq(r.absentNever, { result: 'excused-absent', reason: 'Absent on the due date' }, 'absent, never submitted');
+            eq(r.noMark, { result: 'late', schoolDaysLate: 1 }, 'no attendance mark counts as not absent');
+            eq(r.dueOnNoSchool, { result: 'on-due' }, 'a due date with no school moves to the next school day');
+            eq(r.noDue, { result: 'no-due-date' }, 'no due date');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R5c (i399, R5-4): the punctuality helper is held: nothing in the app loads or calls it, and its source has no DOM, database or network',
+        fn: async () => {
+            const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+            const file = path.join(ROOT, 'js/features/absencePunctuality.js');
+            assert(fs.existsSync(file), 'js/features/absencePunctuality.js is missing');
+            const src = fs.readFileSync(file, 'utf8').replace(/\/\/.*$/gm, '');
+            for (const bad of ['fetch(', 'XMLHttpRequest', 'indexedDB', 'Dexie', 'db.', 'document', 'window', 'localStorage', 'import(']) {
+                assert(!src.includes(bad), 'the helper uses ' + bad);
+            }
+            const users = [];
+            const walk = dir => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+                const p = path.join(dir, e.name);
+                if (e.isDirectory()) walk(p);
+                else if (/\.(js|html)$/.test(e.name) && p !== file && fs.readFileSync(p, 'utf8').includes('absencePunctuality')) users.push(path.relative(ROOT, p));
+            } };
+            walk(path.join(ROOT, 'js'));
+            for (const f of ['index.html', 'sw.js']) if (fs.readFileSync(path.join(ROOT, f), 'utf8').includes('absencePunctuality')) users.push(f);
+            assert(users.length === 0, 'the held helper is used by: ' + users.join(', '));
+        }
+    },
 ];
 
 

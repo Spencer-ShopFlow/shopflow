@@ -54,6 +54,59 @@ const skillsSummary = {
         }));
     },
 
+    // R5-3 (her keeper): the summary sentences. PLACEHOLDER wording: META sets the final words (her
+    // staging-look answer) by editing these lines and nothing else. {first} is "first" for a skill not
+    // shown yet and "next" for one with ratings.
+    SUMMARY_TEMPLATES: {   // PLACEHOLDER
+        evidence: '{n} of {N} skills in the opportunity set have evidence so far.',
+        averages: 'Engineering skills average {E}. Professional practice averages {P}.',
+        rising: 'Rising: {skills}.',
+        slipping: 'Slipping: {skills}.',
+        notShown: 'Not shown yet, so counting as Beginning: {skills}.',
+        fastest: 'Fastest way up: a {first} Proficient in {skill} would raise {category} from {a} to {b}.',
+        noSkills: 'No skills in the opportunity set yet.',
+        noAverage: 'none yet',
+        andMore: ' and {k} more'
+    },
+
+    _fill: function(template, values) {
+        return String(template).replace(/\{(\w+)\}/g, (m, k) => (k in values ? String(values[k]) : m));
+    },
+
+    // R5-3: one student's summary, built by plain code from the engine's entry (entryFor) and the
+    // fastestWayUp result. Pure: no DOM, no database, no network, no dates, no stored text, no AI.
+    // Templates in order; skills A-Z by name, then id; whole numbers; no student name anywhere.
+    sentences: function(entry, fastest) {
+        const T = this.SUMMARY_TEMPLATES;
+        const all = entry ? [...((entry.technical && entry.technical.skills) || []), ...((entry.professional && entry.professional.skills) || [])] : [];
+        if (!all.length) return [T.noSkills];
+        const sorted = all.slice().sort((a, b) => this.byName(a, b));
+        const names = list => list.map(s => s.name || '').join(', ');
+        const out = [];
+        out.push(this._fill(T.evidence, { n: all.filter(s => s.assessed).length, N: all.length }));
+        const avg = key => { const v = this.average(entry[key]); return v == null ? T.noAverage : v; };
+        out.push(this._fill(T.averages, { E: avg('technical'), P: avg('professional') }));
+        const rising = sorted.filter(s => s.assessed && this.trendOf(s.steps) === 'rising').slice(0, 2);
+        if (rising.length) out.push(this._fill(T.rising, { skills: names(rising) }));
+        const slipping = sorted.filter(s => s.assessed && this.trendOf(s.steps) === 'slipping').slice(0, 2);
+        if (slipping.length) out.push(this._fill(T.slipping, { skills: names(slipping) }));
+        const unshown = sorted.filter(s => !s.assessed);
+        if (unshown.length) {
+            const more = unshown.length > 3 ? this._fill(T.andMore, { k: unshown.length - 3 }) : '';
+            out.push(this._fill(T.notShown, { skills: names(unshown.slice(0, 3)) + more }));
+        }
+        const f = (fastest || [])[0];
+        if (f) out.push(this._fill(T.fastest, { first: f.first ? 'first' : 'next', skill: f.name, category: f.categoryLabel, a: f.from, b: f.to }));
+        return out;
+    },
+
+    // The sentences for one student from a compute() result (the screen and the report both call this)
+    summaryFor: function(result, studentId) {
+        if (!result) return [];
+        const entry = this.entryFor(result, studentId);
+        return this.sentences(entry, this.fastestWayUp(entry, result.config, result.mode, 2));
+    },
+
     // R5-2 (spec §12, "what would move this most"): the skills whose next Proficient would raise a
     // category average the most. Only skills below Proficient are candidates. The new score comes from
     // masteryEngine.scoreHistory replaying the skill's own ratings plus one Proficient (not saved).

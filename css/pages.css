@@ -1642,3 +1642,27 @@
 #page-checkpoint .checkpoint__skill-btn--suggested { outline: 2px dashed var(--bp-ink); outline-offset: 2px; }
 #page-checkpoint .cp-suggested { font-size: 13px; font-weight: 600; color: var(--bp-ink); }
 #page-checkpoint .cp-suggested:empty { display: none; }
+
+/* R5 (i399, s950, spec §3.6): the teacher's Skills tab. Two category numbers, never one combined mark.
+   No shadows, no emoji, the §3.2 pairs only (ink on card, red for "Not shown yet", pink on ink). */
+#student-skills-portfolio .sk5 { margin-bottom: var(--space-lg); }
+#student-skills-portfolio .sk5__class { margin: 0 0 var(--space-sm); color: var(--bp-red); font-weight: 600; font-size: var(--font-size-body-small); text-transform: uppercase; letter-spacing: 0.04em; }
+#student-skills-portfolio .sk5__none { color: var(--bp-muted); }
+#student-skills-portfolio .sk5__h3 { margin: var(--space-lg) 0 var(--space-sm); font-family: var(--font-family-display); font-weight: 700; font-size: 20px; }
+#student-skills-portfolio .sk5__cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-md); }
+#student-skills-portfolio .sk5-card { background: var(--bp-card); border: 1px solid var(--bp-rule); border-radius: var(--radius-md); padding: var(--space-base); box-shadow: none; min-width: 0; }
+#student-skills-portfolio .sk5-card__label { font-size: var(--font-size-body-small); font-weight: 600; color: var(--bp-muted); }
+#student-skills-portfolio .sk5-card__num { font-family: var(--font-family-display); font-weight: 700; font-size: 48px; line-height: 1.05; color: var(--bp-ink); }
+#student-skills-portfolio .sk5-card__sub { font-size: var(--font-size-body-small); color: var(--bp-muted); }
+#student-skills-portfolio .sk5-card--ink { background: var(--bp-ink); border-color: var(--bp-ink); color: var(--bp-paper); }
+#student-skills-portfolio .sk5-card__label--pink { color: #E8A3AE; }
+#student-skills-portfolio .sk5-fast { margin: var(--space-sm) 0 0; padding-left: 1.2em; }
+#student-skills-portfolio .sk5-fast__item { margin-bottom: var(--space-xs); }
+#student-skills-portfolio .sk5-fast__nums { font-family: var(--font-family-display); font-weight: 700; font-size: 18px; white-space: nowrap; }
+#student-skills-portfolio .sk5-fast__none { margin: var(--space-sm) 0 0; }
+#student-skills-portfolio .sk5-table { width: 100%; border-collapse: collapse; table-layout: auto; font-size: var(--font-size-body); }
+#student-skills-portfolio .sk5-table th { text-align: left; font-size: var(--font-size-body-small); color: var(--bp-muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--bp-rule); }
+#student-skills-portfolio .sk5-table td { padding: 8px; border-bottom: 1px solid var(--bp-rule-soft); vertical-align: top; overflow-wrap: anywhere; }
+#student-skills-portfolio .sk5-table__score { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#student-skills-portfolio .sk5-row__unshown { color: var(--bp-red); font-weight: 600; }
+#student-skills-portfolio .sk5-row__history { color: var(--bp-muted); }

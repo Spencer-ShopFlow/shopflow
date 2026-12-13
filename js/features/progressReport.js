@@ -104,6 +104,8 @@ const progressReport = {
             technical: skills.filter(s => s.category === 'technical'),
             professional: skills.filter(s => s.category === 'professional'),
             marks, lowest,
+            // R5-3 (i399): the same sentences as the Skills tab, from the same function (none when not graded)
+            summary: d.result && typeof skillsSummary !== 'undefined' ? skillsSummary.summaryFor(d.result, sid) : [],
             comment: this.cleanComment(d.comment)
         };
     },
@@ -131,6 +133,7 @@ const progressReport = {
                 <div class="progress-report__mark" id="progress-report-mark-professional"><span>${E(r.marks.professional.label)}</span><strong>${markCell(r.marks.professional)}</strong></div>
             </section>
             ${r.marks.graded ? '' : '<p class="progress-report__none">This class is not graded by skills, so there are no category marks.</p>'}
+            ${r.summary && r.summary.length ? `<section class="progress-report__summary" id="progress-report-summary"><h3 class="progress-report__h3">Summary</h3><ul class="progress-report__summary-list">${r.summary.map(t => `<li>${E(t)}</li>`).join('')}</ul></section>` : ''}
             ${section(r.marks.technical.label, r.technical)}
             ${section(r.marks.professional.label, r.professional)}
             <h3 class="progress-report__h3">Next steps</h3>

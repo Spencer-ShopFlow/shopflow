@@ -1739,6 +1739,10 @@ pages.studentDetail = {
                     ${fastHtml}
                 </div>
             </div>
+            <section class="sk5-summary" id="sk5-summary" aria-label="Summary">
+                <h3 class="sk5__h3">Summary</h3>
+                <ul class="sk5-summary__list">${skillsSummary.summaryFor(result, studentId).map(t => `<li>${E(t)}</li>`).join('')}</ul>
+            </section>
             ${table('technical')}
             ${table('professional')}
         </section>`;

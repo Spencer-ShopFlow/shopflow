@@ -12134,6 +12134,108 @@ const tests = [
             await context.close();
         }
     },
+    {
+        name: 'R5a (i399, R5-1, R5-2): Skills tab shows the engine\'s two category numbers (69, 74), the history, "Not shown yet" rows and the Fastest way up card (69 → 78, 74 → 81); no combined grade; nothing written',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await r5Seed(page);
+            const counts = () => page.evaluate(async () => JSON.stringify(Object.fromEntries(await Promise.all(db.tables.map(async t => [t.name, await t.count()])))));
+            const before = await counts();
+            await page.evaluate(id => viewStudent(id), ids.studentIds[0]);
+            await page.waitForSelector('#student-print-progress');
+            await page.evaluate(() => pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')));
+            await page.waitForSelector('#sk5-num-technical', { timeout: 8000 });
+            const r = await page.evaluate(() => {
+                const row = name => { const tr = [...document.querySelectorAll('#sk5 .sk5-row')].find(t => t.cells[0].textContent.trim() === name); return tr ? { cells: [...tr.cells].map(c => c.textContent.trim()), title: tr.cells[2].getAttribute('title') || '' } : null; };
+                return {
+                    tech: document.getElementById('sk5-num-technical').textContent.trim(),
+                    prof: document.getElementById('sk5-num-professional').textContent.trim(),
+                    subs: [...document.querySelectorAll('#sk5 .sk5-card__sub')].map(e => e.textContent.trim()),
+                    measuring: row('Fake Measuring'), systems: row('Systems Thinking'), written: row('Written Communication'), outside: row('Fake Outside'),
+                    fast: [...document.querySelectorAll('#sk5-card-fastest .sk5-fast__item')].map(li => li.textContent.replace(/\s+/g, ' ').trim()),
+                    combined: /\b(overall|total|combined)\b/i.test(document.getElementById('sd-tab-skills').textContent),
+                    primary: [...document.querySelectorAll('#sd-tab-skills .btn--primary')].filter(b => b.offsetParent !== null).length,
+                    oldBar: !!document.querySelector('#sd-tab-skills .sp-summary-bar')
+                };
+            });
+            assert(r.tech === '69' && r.prof === '74', `category numbers ${r.tech} / ${r.prof}, want 69 / 74`);
+            assert(JSON.stringify(r.subs) === JSON.stringify(['4 skills open so far · 70% in Progressbook', '5 skills open so far · 30% in Progressbook']), 'card lines: ' + JSON.stringify(r.subs));
+            assert(r.measuring && JSON.stringify(r.measuring.cells) === JSON.stringify(['Fake Measuring', 'Proficient', '83', 'D → P → P · rising']), 'Fake Measuring row: ' + JSON.stringify(r.measuring));
+            assert(r.measuring.title === 'Score after each rating: 70.0, 79.8, 83.2', 'score detail: ' + r.measuring.title);
+            for (const x of [r.systems, r.written]) assert(x && JSON.stringify(x.cells.slice(1)) === JSON.stringify(['Not shown yet', '50', 'Counts as Beginning until shown']), 'not shown row: ' + JSON.stringify(x));
+            assert(r.outside === null, 'a skill outside the opportunity set is listed');
+            assert(JSON.stringify(r.fast) === JSON.stringify(['Systems Thinking: a first Proficient moves Engineering skills 69 → 78', 'Written Communication: a first Proficient moves Professional practice 74 → 81']), 'fastest way up: ' + JSON.stringify(r.fast));
+            assert(!r.combined, 'the Skills tab names an overall, total or combined number');
+            assert(r.primary === 0, 'red buttons on the Skills tab: ' + r.primary);
+            assert(!r.oldBar, 'the old Skill Mastery bar is still drawn');
+            assert(await counts() === before, 'opening the Skills tab changed the database');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R5a (i399, R5-2): fastestWayUp uses the engine (70 → 79.75, spec §11 D,P,P,A → 70.0, 79.8, 83.2, 94.1), skips skills at Proficient or above, ties by name then id, and says nothing when no skill would move',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const r = await page.evaluate(() => {
+                const skills = [{ id: 1, name: 'Fake Zeta', category: 'Design' }, { id: 2, name: 'Fake Alpha', category: 'Design' }, { id: 3, name: 'Fake Top', category: 'Design' }, { id: 4, name: 'Fake Seq', category: 'Design' }];
+                const at = d => new Date(Date.UTC(2026, 9, d, 16)).toISOString();
+                const obs = [
+                    { id: 1, studentId: 7, skillId: 3, rating: 'Advanced', createdAt: at(1) },
+                    { id: 2, studentId: 7, skillId: 4, rating: 'Developing', createdAt: at(1) }, { id: 3, studentId: 7, skillId: 4, rating: 'Proficient', createdAt: at(2) },
+                    { id: 4, studentId: 7, skillId: 4, rating: 'Proficient', createdAt: at(3) }, { id: 5, studentId: 7, skillId: 4, rating: 'Advanced', createdAt: at(4) },
+                    { id: 6, studentId: 7, skillId: 1, rating: 'Developing', createdAt: at(1) }
+                ];
+                const activity = { id: 1, classId: 1, endDate: '2026-10-12', skillsAssessed: skills.map(s => ({ skillId: s.id })) };
+                const res = masteryEngine.compute({ skills, skillObservations: obs, activities: [activity], activitySkills: [], checkpoints: [], studentIds: [7] }, 1, { today: '2026-11-01' });
+                const entry = skillsSummary.entryFor(res, 7);
+                const all = skillsSummary.fastestWayUp(entry, res.config, res.mode, 10);
+                const seq = skillsSummary.rows(entry.technical).find(x => x.name === 'Fake Seq');
+                const top = { technical: { skills: [{ skillId: '3', name: 'Fake Top', raw: 100, assessed: true, level: 'Advanced', steps: [{ rating: 'Advanced', score: 100 }] }] }, professional: { skills: [] } };
+                const tie = { technical: { skills: [{ skillId: '9', name: 'Fake B', raw: 50, assessed: false, steps: [] }, { skillId: '8', name: 'Fake A', raw: 50, assessed: false, steps: [] }, { skillId: '10', name: 'Fake A', raw: 50, assessed: false, steps: [] }] }, professional: { skills: [] } };
+                return {
+                    all: all.map(f => [f.name, f.first, Math.round(f.skillTo * 100) / 100]),
+                    seq: seq.stepScores, seqHistory: seq.history,
+                    none: skillsSummary.fastestWayUp(top, null, 'weighted-average').length,
+                    tie: skillsSummary.fastestWayUp(tie, null, 'weighted-average', 3).map(f => f.skillId)
+                };
+            });
+            assert(JSON.stringify(r.all) === JSON.stringify([['Fake Alpha', true, 85], ['Fake Zeta', false, 79.75]]), 'candidates: ' + JSON.stringify(r.all));
+            assert(JSON.stringify(r.seq) === JSON.stringify([70, 79.8, 83.2, 94.1]), 'spec §11 test 2 scores: ' + JSON.stringify(r.seq));
+            assert(r.seqHistory === 'D → P → P → A · rising', 'history: ' + r.seqHistory);
+            assert(r.none === 0, 'a skill at Advanced was offered');
+            assert(JSON.stringify(r.tie) === JSON.stringify(['8', '10', '9']), 'tie order: ' + JSON.stringify(r.tie));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R5a (i399, R5-1): Skills tab with 20 skills: no sideways scroll at 1180 x 820 or 820 x 1180; a student with no evidence shows 50 / 50 and "Not shown yet" rows',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await r5Seed(page, 11);
+            for (const [w, h] of [[1180, 820], [820, 1180]]) {
+                await page.setViewportSize({ width: w, height: h });
+                for (const sid of [ids.studentIds[0], ids.studentIds[1]]) {
+                    await page.evaluate(id => { const h = document.getElementById('student-detail-header'); if (h) h.innerHTML = ''; viewStudent(id); }, sid);
+                    await page.waitForSelector('#student-print-progress');
+                    await page.evaluate(() => { const p = document.getElementById('student-skills-portfolio'); if (p) p.innerHTML = ''; pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')); });
+                    await page.waitForSelector('#sk5-num-technical', { timeout: 8000 });
+                    const m = await page.evaluate(() => ({
+                        scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                        rows: document.querySelectorAll('#sk5 .sk5-row').length,
+                        unshown: document.querySelectorAll('#sk5 .sk5-row--unshown').length,
+                        nums: [document.getElementById('sk5-num-technical').textContent.trim(), document.getElementById('sk5-num-professional').textContent.trim()]
+                    }));
+                    assert(m.scroll <= 0, `${w}x${h}: sideways scroll ${m.scroll}px`);
+                    assert(m.rows === 20, `${w}x${h}: ${m.rows} rows, want 20`);
+                    if (sid === ids.studentIds[1]) assert(m.unshown === 20 && m.nums.join('/') === '50/50', `no evidence: ${JSON.stringify(m)}`);
+                }
+            }
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
 ];
 
 
@@ -12466,4 +12568,36 @@ async function r3Open(page, ids, teamId, cpId) {
         await P.selectTeam(await db.teams.get(teamId));
         await P.selectCheckpoint(await db.checkpoints.get(cpId));
     }, { classId: ids.classId, activityId: ids.activityId, teamId, cpId });
+}
+
+// R5 (i399): spec §3.6 fixture A for the first fake student. Engineering: Fake Measuring D,P,P (83.2),
+// Fake Welding B,P (72.75), Fake Layout D (70), Systems Thinking not shown (50) -> 69. Professional:
+// Fake Teamwork P (85), Fake Safety Habits D,P (79.75), Fake Punctuality D (70), Fake Craft P (85),
+// Written Communication not shown (50) -> 74. Fake Outside is not in the opportunity set. `extra` adds that
+// many more unrated technical skills to the set (for 20-skill layout checks: 11 makes 15 + 5).
+async function r5Seed(page, extra) {
+    const ids = await seedFakeData(page);
+    await page.evaluate(async ({ classId, activityId, s, extra }) => {
+        const now = new Date().toISOString();
+        const yesterday = formatDateString(new Date(Date.now() - 86400000));
+        const add = (name, category) => db.skills.add({ name, category, createdAt: now });
+        const k = {};
+        for (const [name, cat] of [['Fake Measuring', 'Fabrication'], ['Fake Welding', 'Fabrication'], ['Fake Layout', 'Design'], ['Systems Thinking', 'Design'],
+            ['Fake Teamwork', 'Professional'], ['Fake Safety Habits', 'Professional'], ['Fake Punctuality', 'Professional'], ['Fake Craft', 'Professional'], ['Written Communication', 'Professional']]) k[name] = await add(name, cat);
+        await add('Fake Outside', 'Design');
+        const set = Object.values(k);
+        for (let i = 0; i < (extra || 0); i++) set.push(await add('Fake Extra Skill With A Longer Name ' + (i + 1), 'Design'));
+        await db.activities.update(activityId, { endDate: yesterday, skillsAssessed: set.map(skillId => ({ skillId })) });
+        let day = 1;
+        const rate = (skill, rating) => db.skillObservations.add({ studentId: s[0], skillId: k[skill], activityId, checkpointId: null, rating, evidenceType: 'checkpoint_conversation', createdAt: new Date(Date.UTC(2026, 9, day++, 16)).toISOString(), updatedAt: now });
+        await rate('Fake Measuring', 'Developing'); await rate('Fake Measuring', 'Proficient'); await rate('Fake Measuring', 'Proficient');
+        await rate('Fake Welding', 'Beginning'); await rate('Fake Welding', 'Proficient');
+        await rate('Fake Layout', 'Developing');
+        await rate('Fake Teamwork', 'Proficient');
+        await rate('Fake Safety Habits', 'Developing'); await rate('Fake Safety Habits', 'Proficient');
+        await rate('Fake Punctuality', 'Developing');
+        await rate('Fake Craft', 'Proficient');
+        await setClassMasteryMode(classId, 'weighted-average');
+    }, { classId: ids.classId, activityId: ids.activityId, s: ids.studentIds, extra: extra || 0 });
+    return ids;
 }

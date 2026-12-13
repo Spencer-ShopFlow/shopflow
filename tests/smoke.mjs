@@ -12217,7 +12217,7 @@ const tests = [
             for (const [w, h] of [[1180, 820], [820, 1180]]) {
                 await page.setViewportSize({ width: w, height: h });
                 for (const sid of [ids.studentIds[0], ids.studentIds[1]]) {
-                    await page.evaluate(id => viewStudent(id), sid);
+                    await page.evaluate(id => { const h = document.getElementById('student-detail-header'); if (h) h.innerHTML = ''; viewStudent(id); }, sid);
                     await page.waitForSelector('#student-print-progress');
                     await page.evaluate(() => { const p = document.getElementById('student-skills-portfolio'); if (p) p.innerHTML = ''; pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')); });
                     await page.waitForSelector('#sk5-num-technical', { timeout: 8000 });

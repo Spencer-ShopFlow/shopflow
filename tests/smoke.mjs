@@ -4,7 +4,7 @@
 //       node tests/smoke.mjs attendance (only tests whose name contains "attendance")
 // ============================================
 
-import { run, openApp, seedFakeData, assert, WebhookStub, waitForStartup, startServer } from './harness.mjs';
+import { run, openApp, seedFakeData, assert, WebhookStub, waitForStartup, startServer, NEW_YORK } from './harness.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1686,7 +1686,7 @@ const tests = [
         name: 'auto-check: fires once when its time has passed, not only on the exact minute (3-02, BUG21)',
         fn: async ({ browser, base }) => {
             const ls = { 'automations-enabled': 'true', 'auto-check-time-1': '08:00', 'auto-check-time-2': '12:00' };
-            const { page, errors, context } = await openApp(browser, base, { localStorageInit: ls, clockTime: '2026-10-01T16:30:00.000Z' });   // 12:30 in New York
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, localStorageInit: ls, clockTime: '2026-10-01T16:30:00.000Z' });   // 12:30 in New York
             await page.evaluate(() => { window.__checks = 0; pages.dashboard.checkAllFormSubmissions = async () => { window.__checks++; }; pages.dashboard.startAutoCheckTimer(); });
             await page.clock.runFor(61000);
             const first = await page.evaluate(() => window.__checks);
@@ -1822,7 +1822,7 @@ const tests = [
         name: 'an evening reload does not add more auto-backups (0-08)',
         fn: async ({ browser, base }) => {
             // 9:30 PM in New York is already the next day in UTC
-            const { page, context } = await openApp(browser, base, { clockTime: '2026-10-06T21:30:00-04:00' });
+            const { page, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-10-06T21:30:00-04:00' });
             const first = await page.evaluate(() => backupDb.backups.count());
             await page.reload(); await waitForStartup(page);
             await page.reload(); await waitForStartup(page);
@@ -1837,7 +1837,7 @@ const tests = [
         name: 's730: one set of date helpers (New York time, the Mar 14 clock change, start-end no-school ranges)',
         fn: async ({ browser, base }) => {
             // 8:30 PM in New York on Thu Dec 10 is already Dec 11 in UTC
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T20:30:00-05:00' });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-10T20:30:00-05:00' });
             const r = await page.evaluate(() => {
                 const ni = [
                     { name: 'Fake break', type: 'break', start: '2026-12-21', end: '2027-01-01' },
@@ -1886,7 +1886,7 @@ const tests = [
     {
         name: 's730: Classroom "On start date" and "Scheduled" are 6:00 AM / the picked time after the Mar 14 clock change',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2027-03-10T09:00:00-05:00' });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2027-03-10T09:00:00-05:00' });
             const pick = async (mode, start, scheduled) => page.evaluate(async ([mode, start, scheduled]) => {
                 const course = document.getElementById('fe-classroom-course');
                 course.innerHTML = '<option value="FAKE-COURSE">Fake course</option>';
@@ -1914,7 +1914,7 @@ const tests = [
         name: 's730: after 8 PM, today is still today (Snooze Tomorrow, Classroom due date, tasks due today, checkouts due today)',
         fn: async ({ browser, base }) => {
             const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
-            const { page, errors, stub, context } = await openApp(browser, base, { localStorageInit: ls, clockTime: '2026-12-10T20:30:00-05:00' });
+            const { page, errors, stub, context } = await openApp(browser, base, { timezoneId: NEW_YORK, localStorageInit: ls, clockTime: '2026-12-10T20:30:00-05:00' });
             const { studentIds } = await seedFakeData(page);
 
             // Snooze: "Tomorrow" is Fri Dec 11, and "Mon" is Dec 14
@@ -1981,6 +1981,350 @@ const tests = [
             });
             assert(r.schedule === '2-hour-delay', `the schedule auto-detect missed the delay row: ${r.schedule}`);
             assert(r.calendar, 'the calendar does not label the older delay row');
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    // ---- q06 (i447, B36): snow-day ripple, teacher-side. Fake data only; New York time, fixed clock. ----
+    {
+        name: 'q06 snow-day ripple: a Wednesday snow day moves Friday\'s due date to Monday and Wednesday\'s checkpoint to Thursday; earlier dates stay; the preview and Cancel write nothing',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const act = await db.activities.add({ name: 'Fake Snow Bridge', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active', createdAt: now, updatedAt: now });
+                const cpTue = await db.checkpoints.add({ activityId: act, number: 1, title: 'Fake CP Tue', suggestedDate: '2026-12-15', createdAt: now });
+                const cpWed = await db.checkpoints.add({ activityId: act, number: 2, title: 'Fake CP Wed', suggestedDate: '2026-12-16', createdAt: now });
+                const cpThu = await db.checkpoints.add({ activityId: act, number: 3, title: 'Fake CP Thu', suggestedDate: '2026-12-17', createdAt: now });
+                await db.activities.add({ name: 'Fake Draft Not Active', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'draft', createdAt: now, updatedAt: now });
+                const dump = async () => {
+                    const out = {};
+                    for (const t of db.tables) out[t.name] = await t.toArray();
+                    out._backups = await backupDb.backups.count();
+                    return JSON.stringify(out);
+                };
+                const addDay = async (name, type, start, end) => {
+                    pages.settings.showAddNonInstructionalDay();
+                    document.getElementById('non-instructional-name').value = name;
+                    document.getElementById('non-instructional-type').value = type;
+                    document.getElementById('non-instructional-start').value = start;
+                    document.getElementById('non-instructional-end').value = end || '';
+                    await pages.settings.saveNonInstructionalDay();
+                };
+                const modal = () => document.getElementById('modal-snow-day-ripple');
+                const shown = () => !!modal() && !modal().classList.contains('hidden');
+                // A day in the past is saved as before, and no shift is offered
+                await addDay('Fake past day', 'no-school', '2026-12-09');
+                const pastOffered = shown();
+                // A 2-hour delay removes no school day, so no shift is offered
+                await addDay('Fake delay', 'delay-2hr', '2026-12-15');
+                const delayOffered = shown();
+                // The snow day: Wed Dec 16
+                await addDay('Fake snow day', 'no-school', '2026-12-16');
+                const offered = shown();
+                const offerText = offered ? modal().textContent : '';
+                const before = await dump();
+                await pages.settings.previewRipple();
+                const plan = pages.settings._ripple && pages.settings._ripple.plan;
+                const row = plan ? plan.rows.find(x => x.activityId === act) : null;
+                const cps = row ? Object.fromEntries(row.checkpoints.map(c => [c.id, c])) : {};
+                const counts = (document.getElementById('ripple-counts') || {}).textContent || '';
+                const bodyText = (document.getElementById('ripple-body') || {}).textContent || '';
+                const listedDraft = /Fake Draft Not Active/.test(bodyText);
+                const afterPreview = await dump();
+                await pages.settings.cancelRipple();
+                const afterCancel = await dump();
+                const a = await db.activities.get(act);
+                const ni = (await db.settings.get('non-instructional-days')).value.map(d => d.name);
+                return {
+                    pastOffered, delayOffered, offered, offerText, counts, bodyText, listedDraft,
+                    end: row && row.endDate, start: row && row.startDate,
+                    tue: cps[cpTue] || null, wed: cps[cpWed] || null, thu: cps[cpThu] || null,
+                    previewSame: before === afterPreview, cancelSame: before === afterCancel,
+                    endAfterCancel: a.endDate, hiddenAfterCancel: !shown(), ni
+                };
+            }, { classId: ids.classId });
+            assert(!r.pastOffered, 'a no-school day in the past offered a shift');
+            assert(!r.delayOffered, 'a 2-hour delay offered a shift');
+            assert(r.offered, 'saving a new snow day today or later did not offer "Shift the dates for this day?"');
+            assert(/Shift the dates for this day\?/.test(r.offerText), `the offer does not ask "Shift the dates for this day?": ${r.offerText.replace(/\s+/g, ' ').trim().slice(0, 160)}`);
+            assert(r.end && r.end.from === '2026-12-18' && r.end.to === '2026-12-21', `Friday's due date should move to Monday Dec 21: ${JSON.stringify(r.end)}`);
+            assert(r.start === null, `a start date before the snow day must not move: ${JSON.stringify(r.start)}`);
+            assert(r.tue === null, `a checkpoint target before the snow day (Tue) must not move: ${JSON.stringify(r.tue)}`);
+            assert(r.wed && r.wed.from === '2026-12-16' && r.wed.to === '2026-12-17' && r.wed.tick === true, `the Wednesday checkpoint should move to Thursday, ticked: ${JSON.stringify(r.wed)}`);
+            assert(r.thu && r.thu.to === '2026-12-18', `the Thursday checkpoint should move to Friday: ${JSON.stringify(r.thu)}`);
+            assert(/1 assignment/.test(r.counts) && /1 due date/.test(r.counts) && /2 checkpoint targets/.test(r.counts), `the counts at the top: ${r.counts}`);
+            assert(/→/.test(r.bodyText) && /Fake Snow Bridge/.test(r.bodyText), 'the preview does not list old → new for the assignment');
+            assert(!r.listedDraft, 'an assignment that is not active is listed');
+            assert(r.previewSame, 'the preview wrote something');
+            assert(r.cancelSame && r.endAfterCancel === '2026-12-18', 'Cancel wrote something');
+            assert(r.hiddenAfterCancel, 'Cancel did not close the preview');
+            assert(r.ni.includes('Fake snow day') && r.ni.includes('Fake past day') && r.ni.includes('Fake delay'), 'the new days were not saved as before');
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q06 snow-day ripple: a range across a weekend and a holiday counts school days with the s730 calendar; a start date inside the range moves, one before it stays',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const mlk = { name: 'Fake holiday', type: 'holiday', start: '2027-01-18', end: null, schoolYear: year };
+                await db.settings.put({ key: 'non-instructional-days', value: [mlk] });
+                // Thu Jan 14 through Tue Jan 19: Thu, Fri, Tue are school days; the weekend and the Monday holiday already aren't
+                const newDay = { name: 'Fake ice week', type: 'no-school', start: '2027-01-14', end: '2027-01-19', schoolYear: year };
+                const s = pages.settings;
+                const shift = d => s.rippleShiftDate(d, [mlk], newDay);
+                const inside = await db.activities.add({ name: 'Fake Range Inside', classId, startDate: '2027-01-14', endDate: '2027-01-22', status: 'active', createdAt: now, updatedAt: now });
+                const earlier = await db.activities.add({ name: 'Fake Range Earlier', classId, startDate: '2027-01-11', endDate: '2027-01-15', status: 'active', createdAt: now, updatedAt: now });
+                const plan = await s.planRipple(newDay, [mlk]);
+                const byId = id => plan.rows.find(x => x.activityId === id) || null;
+                return {
+                    removed: s.rippleSchoolDaysRemoved([mlk], newDay),
+                    weekendOnly: s.rippleSchoolDaysRemoved([mlk], { type: 'no-school', start: '2027-01-16', end: '2027-01-17' }),
+                    before: shift('2027-01-13'), thu: shift('2027-01-14'), fri: shift('2027-01-15'), sat: shift('2027-01-16'),
+                    tue: shift('2027-01-19'), wed: shift('2027-01-20'), fri22: shift('2027-01-22'), feb: shift('2027-02-26'),
+                    inside: byId(inside), earlier: byId(earlier), removedInPlan: plan.removed
+                };
+            }, { classId: ids.classId });
+            assert(r.removed === 3 && r.removedInPlan === 3, `the range removes three school days (Thu, Fri, Tue): ${r.removed} / ${r.removedInPlan}`);
+            assert(r.weekendOnly === 0, `a weekend-only range removes no school day: ${r.weekendOnly}`);
+            assert(r.before === '2027-01-13', `the day before the range must not move: ${r.before}`);
+            assert(r.thu === '2027-01-20' && r.fri === '2027-01-21' && r.tue === '2027-01-22', `days inside the range keep their order on the next school days: ${r.thu} ${r.fri} ${r.tue}`);
+            assert(r.sat === '2027-01-21', `a weekend day inside the range lands on a school day: ${r.sat}`);
+            assert(r.wed === '2027-01-25' && r.fri22 === '2027-01-27', `dates after the range move three school days, past the weekend: ${r.wed} ${r.fri22}`);
+            assert(r.feb === '2027-03-03', `a date weeks later moves three school days too: ${r.feb}`);
+            assert(r.inside && r.inside.startDate && r.inside.startDate.from === '2027-01-14' && r.inside.startDate.to === '2027-01-20', `a start date inside the range moves: ${JSON.stringify(r.inside && r.inside.startDate)}`);
+            assert(r.inside.endDate.to === '2027-01-27', `its due date moves to Jan 27: ${JSON.stringify(r.inside.endDate)}`);
+            assert(r.earlier && r.earlier.startDate === null && r.earlier.endDate.from === '2027-01-15' && r.earlier.endDate.to === '2027-01-21', `a start date before the range stays and its due date inside the range moves: ${JSON.stringify(r.earlier)}`);
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q06 snow-day ripple: a checkpoint with a completion is unticked and keeps its date; Approve takes a snapshot first, writes the ticked dates and logs one line',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, s }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const act = await db.activities.add({ name: 'Fake Done Check', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active', createdAt: now, updatedAt: now });
+                const cpDone = await db.checkpoints.add({ activityId: act, number: 1, title: 'Fake CP done', suggestedDate: '2026-12-16', createdAt: now });
+                const cpOpen = await db.checkpoints.add({ activityId: act, number: 2, title: 'Fake CP open', suggestedDate: '2026-12-17', createdAt: now });
+                await db.checkpointCompletions.add({ checkpointId: cpDone, studentId: s[0], completed: true, completedAt: now, createdAt: now });
+                const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                const backupsBefore = await backupDb.backups.count();
+                const logBefore = await db.activityLog.count();
+                await pages.settings.offerRipple(newDay, []);
+                await pages.settings.previewRipple();
+                const box = id => document.querySelector(`[data-ripple-checkpoint="${id}"]`);
+                const doneBox = box(cpDone), openBox = box(cpOpen);
+                const actBox = document.querySelector(`[data-ripple-activity="${act}"]`);
+                const bodyText = document.getElementById('ripple-body').textContent;
+                const ticks = { done: doneBox ? doneBox.checked : null, open: openBox ? openBox.checked : null, act: actBox ? actBox.checked : null };
+                await pages.settings.applyRipple();
+                const backups = await backupDb.backups.toArray();
+                const snap = backups.length > backupsBefore ? backups[backups.length - 1] : null;
+                const snapAct = snap ? JSON.parse(snap.data).activities.find(a => a.id === act) : null;
+                const logs = (await db.activityLog.toArray()).slice(logBefore);
+                return {
+                    ticks, bodyText,
+                    done: (await db.checkpoints.get(cpDone)).suggestedDate,
+                    open: (await db.checkpoints.get(cpOpen)).suggestedDate,
+                    end: (await db.activities.get(act)).endDate,
+                    snapLabel: snap ? snap.label : null, snapEnd: snapAct ? snapAct.endDate : null,
+                    logs: logs.map(l => l.description)
+                };
+            }, { classId: ids.classId, s: ids.studentIds });
+            assert(r.ticks.done === false, `a checkpoint with a completion must be unticked by default: ${r.ticks.done}`);
+            assert(r.ticks.open === true && r.ticks.act === true, `the other checkpoint and the assignment are ticked: ${JSON.stringify(r.ticks)}`);
+            assert(/completed by 1 team/.test(r.bodyText) && /By date/.test(r.bodyText), 'the unticked checkpoint does not say why (completed by n teams: By date)');
+            assert(r.done === '2026-12-16', `the unticked checkpoint must keep its date: ${r.done}`);
+            assert(r.open === '2026-12-18', `the ticked checkpoint moves to Friday: ${r.open}`);
+            assert(r.end === '2026-12-21', `the due date moves to Monday: ${r.end}`);
+            assert(r.snapLabel && /^Before snow-day shift/.test(r.snapLabel), `no "Before snow-day shift" safety snapshot: ${r.snapLabel}`);
+            assert(r.snapEnd === '2026-12-18', `the snapshot was not taken before the writes: ${r.snapEnd}`);
+            assert(r.logs.length === 1 && /Snow-day shift/.test(r.logs[0]) && /1 assignment/.test(r.logs[0]), `one activity-log line with counts: ${JSON.stringify(r.logs)}`);
+            assert(!r.logs.some(l => /Ada|Liam|Maya|Noah|Tester/.test(l)), 'the log line names a student');
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q06 snow-day ripple: Approve is one transaction (a thrown write leaves every date as it was) and still takes its snapshot first',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const a1 = await db.activities.add({ name: 'Fake Tx One', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active', createdAt: now, updatedAt: now });
+                const a2 = await db.activities.add({ name: 'Fake Tx Two', classId, startDate: '2026-12-15', endDate: '2026-12-17', status: 'active', createdAt: now, updatedAt: now });
+                const cp = await db.checkpoints.add({ activityId: a1, number: 1, title: 'Fake CP tx', suggestedDate: '2026-12-16', createdAt: now });
+                const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                const backupsBefore = await backupDb.backups.count();
+                await pages.settings.offerRipple(newDay, []);
+                await pages.settings.previewRipple();
+                // The checkpoint write fails, after the assignments' writes in the same transaction
+                const realUpdate = db.checkpoints.update;
+                db.checkpoints.update = async () => { throw new Error('Fake write failure'); };
+                try { await pages.settings.applyRipple(); } finally { db.checkpoints.update = realUpdate; }
+                const toasts = Array.from(document.querySelectorAll('.toast')).map(t => t.textContent).join(' | ');
+                return {
+                    e1: (await db.activities.get(a1)).endDate, e2: (await db.activities.get(a2)).endDate,
+                    cp: (await db.checkpoints.get(cp)).suggestedDate,
+                    snapshots: (await backupDb.backups.count()) - backupsBefore, toasts
+                };
+            }, { classId: ids.classId });
+            assert(r.e1 === '2026-12-18' && r.e2 === '2026-12-17' && r.cp === '2026-12-16', `a failed write left some dates moved: ${JSON.stringify(r)}`);
+            assert(r.snapshots === 1, `the snapshot was not taken first: ${r.snapshots}`);
+            assert(/nothing was changed/i.test(r.toasts), `the failure does not say nothing was changed: ${r.toasts.slice(0, 200)}`);
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q06 snow-day ripple: the Classroom step sends nothing until tapped, then one update_classroom_coursework (due date only) per ticked linked assignment; a failure is listed and the app keeps its dates',
+        fn: async ({ browser, base }) => {
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
+            const { page, errors, stub, context } = await openApp(browser, base, { localStorageInit: ls, clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            // Sent in the preview's order (earlier due date first): Two answers success, One is refused
+            stub.sequence('update_classroom_coursework', [
+                { status: 'success', courseworkId: 'FAKE-CW-2', title: 'Fake Linked Two', maxPoints: 100 },
+                { status: 'error', message: 'Fake Classroom refusal' }
+            ]);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const add = (name, endDate, links) => db.activities.add({ name, classId, startDate: '2026-12-14', endDate, status: 'active', classroomLinks: links, createdAt: now, updatedAt: now });
+                const one = await add('Fake Linked One', '2026-12-18', { 'FAKE-COURSE-1': 'FAKE-CW-1' });
+                const two = await add('Fake Linked Two', '2026-12-17', { 'FAKE-COURSE-2': 'FAKE-CW-2' });
+                const plain = await add('Fake Not Linked', '2026-12-18', null);
+                const unticked = await add('Fake Linked Unticked', '2026-12-18', { 'FAKE-COURSE-3': 'FAKE-CW-3' });
+                const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                await pages.settings.offerRipple(newDay, []);
+                await pages.settings.previewRipple();
+                document.querySelector(`[data-ripple-activity="${unticked}"]`).checked = false;
+                await pages.settings.applyRipple();
+                const prompt = document.getElementById('ripple-body').textContent;
+                return { one, two, plain, unticked, prompt };
+            }, { classId: ids.classId });
+            assert(stub.callsFor('update_classroom_coursework').length === 0, 'something was sent to Classroom before the tap');
+            assert(/Classroom has 2 assignments with these due dates\. Update them in Classroom\?/.test(r.prompt), `the Classroom question: ${r.prompt.replace(/\s+/g, ' ').trim().slice(0, 200)}`);
+            const after = await page.evaluate(async ({ one, two, unticked }) => {
+                await pages.settings.sendRippleToClassroom();
+                return {
+                    text: document.getElementById('ripple-body').textContent,
+                    failed: (document.getElementById('ripple-classroom-failed') || {}).textContent || '',
+                    one: (await db.activities.get(one)).endDate, two: (await db.activities.get(two)).endDate,
+                    unticked: (await db.activities.get(unticked)).endDate
+                };
+            }, r);
+            const calls = stub.callsFor('update_classroom_coursework');
+            assert(calls.length === 2, `expected two Classroom updates (the ticked, linked assignments), got ${calls.length}`);
+            const byCw = Object.fromEntries(calls.map(c => [c.body.courseWorkId, c.body]));
+            assert(byCw['FAKE-CW-1'] && byCw['FAKE-CW-1'].courseId === 'FAKE-COURSE-1' && byCw['FAKE-CW-1'].dueDate === '2026-12-21', `the first update: ${JSON.stringify(byCw['FAKE-CW-1'])}`);
+            assert(byCw['FAKE-CW-2'] && byCw['FAKE-CW-2'].dueDate === '2026-12-18', `the second update: ${JSON.stringify(byCw['FAKE-CW-2'])}`);
+            assert(calls.every(c => c.body.title === undefined && c.body.maxPoints === undefined && c.body.materials === undefined && c.body.token === 'test-token'), 'a ripple update must send the due date only (no title, points or links)');
+            assert(!byCw['FAKE-CW-3'], 'an unticked assignment was sent to Classroom');
+            assert(/didn't update/i.test(after.text) && /Fake Linked One/.test(after.failed) && !/Fake Linked Two/.test(after.failed) && /Fake Classroom refusal/.test(after.failed), `the failure is not listed: ${after.text.replace(/\s+/g, ' ').trim().slice(0, 200)}`);
+            assert(after.one === '2026-12-21' && after.two === '2026-12-18', `the app's dates must stay applied: ${JSON.stringify(after)}`);
+            assert(after.unticked === '2026-12-18', `an unticked assignment kept its date: ${after.unticked}`);
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q06 snow-day ripple: a start date after the snow day moves too, with its own tick box; unticked, it keeps its date while the due date moves',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const s1 = await db.activities.add({ name: 'Fake Starts Thu', classId, startDate: '2026-12-17', endDate: '2026-12-22', status: 'active', createdAt: now, updatedAt: now });
+                const s2 = await db.activities.add({ name: 'Fake Starts Fri', classId, startDate: '2026-12-18', endDate: '2026-12-21', status: 'active', createdAt: now, updatedAt: now });
+                const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                await pages.settings.offerRipple(newDay, []);
+                await pages.settings.previewRipple();
+                const row = id => pages.settings._ripple.plan.rows.find(x => x.activityId === id) || null;
+                const p1 = row(s1), p2 = row(s2);
+                const box = id => document.querySelector(`[data-ripple-start="${id}"]`);
+                const boxes = { s1: box(s1) ? box(s1).checked : null, s2: box(s2) ? box(s2).checked : null };
+                const counts = (document.getElementById('ripple-counts') || {}).textContent || '';
+                if (box(s2)) box(s2).checked = false;
+                await pages.settings.applyRipple();
+                const a1 = await db.activities.get(s1), a2 = await db.activities.get(s2);
+                return { p1: p1 && p1.startDate, p2: p2 && p2.startDate, boxes, counts, a1: [a1.startDate, a1.endDate], a2: [a2.startDate, a2.endDate] };
+            }, { classId: ids.classId });
+            assert(r.p1 && r.p1.from === '2026-12-17' && r.p1.to === '2026-12-18', `a start date after the snow day (Thu) moves to Fri: ${JSON.stringify(r.p1)}`);
+            assert(r.p2 && r.p2.from === '2026-12-18' && r.p2.to === '2026-12-21', `a Friday start moves to Monday: ${JSON.stringify(r.p2)}`);
+            assert(r.boxes.s1 === true && r.boxes.s2 === true, `each start date has its own tick box, ticked: ${JSON.stringify(r.boxes)}`);
+            assert(/2 start dates/.test(r.counts), `the counts include the start dates: ${r.counts}`);
+            assert(r.a1[0] === '2026-12-18' && r.a1[1] === '2026-12-23', `the ticked start and due date moved: ${JSON.stringify(r.a1)}`);
+            assert(r.a2[0] === '2026-12-18' && r.a2[1] === '2026-12-22', `an unticked start keeps its date, the due date still moves: ${JSON.stringify(r.a2)}`);
+            assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q06 snow-day ripple: after Approve, "Sync these n assignments to the Hub?" sends nothing until tapped, then one Hub sync per ticked assignment already on the Hub, with the new dates; a failure is listed',
+        fn: async ({ browser, base }) => {
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
+            const { page, errors, stub, context } = await openApp(browser, base, { localStorageInit: ls, clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            // Sent in the preview's order (earlier due date first): Hub Two answers success, Hub One is refused
+            stub.sequence('sync_to_hub_sheet', [{ status: 'success' }, { status: 'error', message: 'Fake Hub refusal' }]);
+            const synced = '2026-12-01T12:00:00.000Z';
+            const r = await page.evaluate(async ({ classId, synced }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const add = (name, endDate, lastHubSync) => db.activities.add({ name, classId, startDate: '2026-12-14', endDate, status: 'active', lastHubSync, createdAt: now, updatedAt: now });
+                const one = await add('Fake Hub One', '2026-12-18', synced);
+                const two = await add('Fake Hub Two', '2026-12-17', synced);
+                await db.checkpoints.add({ activityId: two, number: 1, title: 'Fake CP hub', suggestedDate: '2026-12-16', createdAt: now });
+                const never = await add('Fake Never Synced', '2026-12-18', undefined);
+                const unticked = await add('Fake Hub Unticked', '2026-12-18', synced);
+                const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                await pages.settings.offerRipple(newDay, []);
+                await pages.settings.previewRipple();
+                document.querySelector(`[data-ripple-activity="${unticked}"]`).checked = false;
+                await pages.settings.applyRipple();
+                return { one, two, never, unticked, prompt: document.getElementById('ripple-body').textContent };
+            }, { classId: ids.classId, synced });
+            assert(stub.callsFor('sync_to_hub_sheet').length === 0, 'something was sent to the Hub before the tap');
+            assert(/Sync these 2 assignments to the Hub\?/.test(r.prompt), `the Hub question: ${r.prompt.replace(/\s+/g, ' ').trim().slice(0, 200)}`);
+            assert(/re-sent whole/.test(r.prompt) && /any other change you made since its last sync/.test(r.prompt), `the Hub question does not say each assignment is re-sent whole, other changes included: ${r.prompt.replace(/\s+/g, ' ').trim().slice(0, 300)}`);
+            const after = await page.evaluate(async ({ one, two, unticked }) => {
+                await pages.settings.sendRippleToHub();
+                const a = id => db.activities.get(id);
+                return {
+                    text: document.getElementById('ripple-body').textContent,
+                    failed: (document.getElementById('ripple-hub-failed') || {}).textContent || '',
+                    one: await a(one), two: await a(two), unticked: await a(unticked)
+                };
+            }, r);
+            const calls = stub.callsFor('sync_to_hub_sheet');
+            assert(calls.length === 2, `expected two Hub syncs (the ticked assignments already on the Hub), got ${calls.length}`);
+            const byName = Object.fromEntries(calls.map(c => [c.body.activities[0].name, c.body.activities[0]]));
+            assert(byName['Fake Hub Two'] && byName['Fake Hub Two'].dueDate === '2026-12-18' && byName['Fake Hub Two'].checkpoints[0].suggestedDate === '2026-12-17', `Hub Two's payload carries the new dates: ${JSON.stringify(byName['Fake Hub Two'] && { d: byName['Fake Hub Two'].dueDate, c: byName['Fake Hub Two'].checkpoints })}`);
+            assert(byName['Fake Hub One'] && byName['Fake Hub One'].dueDate === '2026-12-21', 'Hub One\'s payload does not carry its new due date');
+            assert(!byName['Fake Never Synced'] && !byName['Fake Hub Unticked'], 'an assignment never synced, or unticked, was sent to the Hub');
+            assert(calls.every(c => c.body.token === 'test-token'), 'the Hub sync did not send the token');
+            assert(after.two.lastHubSync !== synced && after.one.lastHubSync === synced, `lastHubSync is written only on success: ${after.two.lastHubSync} / ${after.one.lastHubSync}`);
+            assert(/didn't sync/i.test(after.text) && /Fake Hub One/.test(after.failed) && !/Fake Hub Two/.test(after.failed) && /Fake Hub refusal/.test(after.failed), `the failure is not listed: ${after.text.replace(/\s+/g, ' ').trim().slice(0, 200)}`);
+            assert(after.one.endDate === '2026-12-21' && after.two.endDate === '2026-12-18' && after.unticked.endDate === '2026-12-18', 'the app\'s dates must stay applied');
             assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
             await context.close();
         }
@@ -4518,7 +4862,7 @@ const tests = [
         name: "certifications (i295): the Certify form's 'Passed on' date is kept (an earlier day stays that day), the save still stamps and uploads; a future day is refused",
         fn: async ({ browser, base }) => {
             const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass' };
-            const { page, errors, context } = await openApp(browser, base, { localStorageInit: ls });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, localStorageInit: ls });
             const ids = await seedFakeData(page);
             const toolId = await page.evaluate(() => db.inventory.add({ name: 'Fake Drill Press', category: 'tools', location: 'Fake bench', quantity: 1 }));
             await page.evaluate(() => { window.__toasts = []; const orig = ui.showToast.bind(ui); ui.showToast = (m, ...rest) => { window.__toasts.push(String(m)); return orig(m, ...rest); }; router.navigate('skills'); });
@@ -4921,7 +5265,7 @@ const tests = [
             }));
             assert(preview.counts === '2 will update · 1 will add · 1 unchanged · 2 duplicate names (not changed) · 1 in ShopFlow but not in the file (left alone)', 'counts: ' + preview.counts);
             assert(preview.updates.length === 2 && /Fake Hammer: quantity 3 → 5; unit \(blank\) → each; consumable \(blank\) → no; location Bin A → Shelf 2, left/.test(preview.updates[0]), 'updates: ' + JSON.stringify(preview.updates));
-            assert(/Fake Tape: low-stock threshold 2 → 4; unit \(blank\) → rolls; consumable \(blank\) → yes; notes \(blank\) → Blue "painter" tape$/.test(preview.updates[1]), 'tape: ' + preview.updates[1]);
+            assert(/Fake Tape: low-stock threshold 2 → 4; unit \(blank\) → rolls; consumable \(blank\) → yes; source \(blank\) → count; notes \(blank\) → Blue "painter" tape$/.test(preview.updates[1]), 'tape: ' + preview.updates[1]);
             assert(JSON.stringify(preview.adds) === JSON.stringify(['Fake Wire (electronics, 30 ft)']), 'adds: ' + JSON.stringify(preview.adds));
             assert(preview.dups.length === 2 && /Fake Saw \(1 in the file, 2 in ShopFlow\)/.test(preview.dups[0]) && /Fake Nut \(2 in the file, 0 in ShopFlow\)/.test(preview.dups[1]), 'duplicates: ' + JSON.stringify(preview.dups));
             assert(preview.cats.length === 1 && /Fake Tape: ShopFlow "materials", file "safety" \(category differs, not changed\)/.test(preview.cats[0]), 'category: ' + JSON.stringify(preview.cats));
@@ -4935,7 +5279,7 @@ const tests = [
             const by = id => after.items.find(i => i.id === id);
             const hammer = by(ids.hammer), tape = by(ids.tape), wire = after.items.find(i => i.name === 'Fake Wire');
             assert(hammer.name === 'Fake Hammer' && hammer.category === 'tools' && hammer.quantity === 5 && hammer.unit === 'each' && hammer.consumable === false && hammer.location === 'Shelf 2, left', 'hammer: ' + JSON.stringify(hammer));
-            assert(tape.category === 'materials' && tape.threshold === 4 && tape.quantity === 10 && tape.consumable === true && tape.notes === 'Blue "painter" tape', 'tape: ' + JSON.stringify(tape));
+            assert(tape.category === 'materials' && tape.threshold === 4 && tape.quantity === 10 && tape.consumable === true && tape.source === 'count' && tape.notes === 'Blue "painter" tape', 'tape: ' + JSON.stringify(tape));
             assert(wire && wire.category === 'electronics' && wire.quantity === 30 && wire.threshold === 10 && wire.unit === 'ft' && wire.location === 'Bin 4' && wire.consumable === true, 'wire: ' + JSON.stringify(wire));
             for (const k of ['glue', 'saw1', 'saw2', 'clamp']) assert(JSON.stringify(by(ids[k])) === JSON.stringify(before.find(i => i.id === ids[k])), k + ' changed: ' + JSON.stringify(by(ids[k])));
             assert(after.items.length === before.length + 1, 'item count: ' + after.items.length);
@@ -8628,7 +8972,7 @@ const tests = [
         name: 'i335: dashboard behind card and period pop-up show counts only until Show names; the pop-up shows once per period start (device-only)',
         fn: async ({ browser, base }) => {
             // Wednesday 4 Nov 2026, 7:50 in New York, before period 1 (8:00-8:50)
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-11-04T07:50:00-05:00' });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-11-04T07:50:00-05:00' });
             const ids = await seedFakeData(page);
             await page.evaluate(async ({ classId, teamId, s }) => {
                 const now = new Date().toISOString();
@@ -8708,7 +9052,7 @@ const tests = [
     {
         name: 'i334: progress report: each rated skill with its level and dated trend oldest first; marks equal the Progressbook export; three lowest (ties by name); next steps never read contract teacher-only descriptors (i410 amendment); comment shown, not stored; nothing written',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK });
             const ids = await i334Seed(page);
             const dump = () => page.evaluate(async () => {
                 const out = {};
@@ -8805,7 +9149,7 @@ const tests = [
     {
         name: 'i334: progress report build(): trend follows observedAt, removed and retired ratings left out, Advanced is the top, class not graded by skills shows no marks',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK });
             const r = await page.evaluate(() => {
                 const student = { id: 7, firstName: 'Fake', lastName: 'Pupil' };
                 const skills = [{ id: 1, name: 'Fake A', category: 'Design' }, { id: 2, name: 'Fake B', category: 'Professional' }, { id: 3, name: 'Fake Gone', category: 'Design', retiredAt: '2026-10-01' }];
@@ -9318,7 +9662,7 @@ const tests = [
     {
         name: 'auto-backups (i412): a page opened at 9 AM and left open saves the noon and 4 PM snapshots, and checks each slot once a day',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T09:00:00-05:00' });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-01T09:00:00-05:00' });
             await seedFakeData(page);
             await page.evaluate(() => { window.__runs = 0; const orig = autoBackup.runIfDue.bind(autoBackup); autoBackup.runIfDue = async () => { window.__runs++; return orig(); }; });
             const slots = () => page.evaluate(async () => (await backupDb.backups.toArray()).map(b => b.localDate + ' ' + b.slot).sort().join(', '));
@@ -9342,7 +9686,7 @@ const tests = [
     {
         name: 'auto-backups (i412): at her data size (about 20.9 million characters) a page left open since morning saves the noon snapshot',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T11:58:00-05:00' });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-01T11:58:00-05:00' });
             const size = await page.evaluate(async () => {
                 const pad = 'x'.repeat(10000); const rows = [];
                 for (let i = 0; i < 2050; i++) rows.push({ entityType: 'fake', entityId: i, content: 'Fake note ' + i + ' ' + pad, createdAt: new Date().toISOString() });
@@ -9452,7 +9796,7 @@ const tests = [
     {
         name: 'i410: progress report: a skill name differing only in capitals still gets its Now / Next lines; an unknown, old or spaced-differently name shows level and trend with no description lines',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK });
             const r = await page.evaluate(() => {
                 const student = { id: 7, firstName: 'Fake', lastName: 'Pupil' };
                 const skills = [
@@ -10912,7 +11256,7 @@ const tests = [
         fn: async ({ browser, base }) => {
             // A real start-up step (requestStoragePersistence) fails before the backup check
             const initScript = () => { if (navigator.storage) navigator.storage.persisted = () => Promise.reject(new Error('Fake start-up failure')); };
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T12:30:00-05:00', initScript });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-01T12:30:00-05:00', initScript });
             await page.waitForTimeout(1500);
             const slots = () => page.evaluate(async () => (await backupDb.backups.toArray()).map(b => b.localDate + ' ' + b.slot).sort().join(', '));
             assert(await slots() === '2026-12-01 noon', 'opened at 12:30 with a failed start-up step: ' + (await slots() || 'no backups'));
@@ -10928,7 +11272,7 @@ const tests = [
     {
         name: 'auto-backups (i419, b102): a stored backup failure shows on the dashboard behind the PIN screen, and the next good backup clears it',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T09:00:00-05:00', localStorageInit: { 'auto-backup-last-failure': '2026-11-30T21:05:00.000Z Fake quota exceeded' } });
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-01T09:00:00-05:00', localStorageInit: { 'auto-backup-last-failure': '2026-11-30T21:05:00.000Z Fake quota exceeded' } });
             await page.evaluate(() => router.navigate('dashboard'));
             await page.waitForTimeout(500);
             const line = () => page.evaluate(() => {
@@ -11157,7 +11501,7 @@ const tests = [
         fn: async ({ browser, base }) => {
             const stub = new WebhookStub();
             const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
-            const a = await openApp(browser, base, { stub, localStorageInit: ls });
+            const a = await openApp(browser, base, { timezoneId: NEW_YORK, stub, localStorageInit: ls });
             await seedFakeData(a.page);
             const rules = await a.page.evaluate(() => {
                 const now = new Date('2026-12-10T17:00:00Z');
@@ -11191,7 +11535,7 @@ const tests = [
                 return { v: act.guideVersion, at: act.importedAt };
             });
             assert(before.v === 'v7' && before.at, 'device A did not store the fields: ' + JSON.stringify(before));
-            const b = await openApp(browser, base, { stub, localStorageInit: ls });
+            const b = await openApp(browser, base, { timezoneId: NEW_YORK, stub, localStorageInit: ls });
             await b.page.evaluate(() => {
                 Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)' });
             });
@@ -11265,7 +11609,7 @@ const tests = [
     {
         name: 'i369 by-date: Mark Checkpoints stores the result beside "Team pacing (your call)", frozen when ticked; un-ticking removes it; an older tick isn\'t backfilled; never in the Hub payload',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T10:00:00-05:00' });   // Thu 10 Dec
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-10T10:00:00-05:00' });   // Thu 10 Dec
             const ids = await seedFakeData(page);
             const r = await page.evaluate(async ({ classId, activityId, teamId, cp, s0, s1 }) => {
                 const P = pages.checkpoint;
@@ -11761,9 +12105,1028 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    {
+        name: 'i411: deliverable marks: save and reload; team copy sets status only and asks before overwriting (Cancel writes nothing); no deliverables shows the Full Edit line; the submission row is untouched',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i411Seed(page);
+            const [ada, liam, maya] = ids.studentIds;
+            await i411OpenGrading(page, ids.activityId);
+            const D = ['Fake sketch with three views', 'Fake prototype photo', 'Fake one-page reflection'];
+            const heads = await page.evaluate(() => [...document.querySelectorAll('#activity-deliverables tr[data-d-index] td.deliv-table__d')].map(td => td.textContent.trim()));
+            assert(JSON.stringify([...new Set(heads)]) === JSON.stringify(D), 'deliverables shown: ' + JSON.stringify(heads));
+            // Ada: Missing with a comment on the first deliverable
+            await page.selectOption(`#activity-deliverables select.deliv-status[data-student-id="${ada}"][data-d-index="0"]`, 'missing');
+            await page.fill(`#activity-deliverables input.deliv-comment[data-student-id="${ada}"][data-d-index="0"]`, 'Fake: only two views');
+            await page.press(`#activity-deliverables input.deliv-comment[data-student-id="${ada}"][data-d-index="0"]`, 'Tab');
+            await page.waitForFunction(async ({ aid, a }) => { const m = await contractReport.load(aid); const x = m.get(String(a)) && m.get(String(a)).get('Fake sketch with three views'); return !!x && x.comment === 'Fake: only two views'; }, { aid: ids.activityId, a: ada });
+            const m1 = await page.evaluate(async aid => { const m = await contractReport.load(aid); return Object.fromEntries([...m].map(([s, x]) => [s, Object.fromEntries([...x].map(([d, v]) => [d, [v.status, v.comment]]))])); }, ids.activityId);
+            assert(JSON.stringify(m1[String(ada)]) === JSON.stringify({ [D[0]]: ['missing', 'Fake: only two views'] }), 'after marking: ' + JSON.stringify(m1));
+            // Reload: the mark is still there and the select shows it
+            await page.reload(); await waitForStartup(page);
+            await i411OpenGrading(page, ids.activityId);
+            // From here (the start-up's own submission rows are in), marking never touches a submission row
+            await page.waitForTimeout(500);
+            const subBefore = await page.evaluate(async aid => JSON.stringify(await db.submissions.where('activityId').equals(aid).toArray()), ids.activityId);
+            const shown = await page.evaluate(a => ({ st: document.querySelector(`#activity-deliverables select.deliv-status[data-student-id="${a}"][data-d-index="0"]`).value,
+                c: document.querySelector(`#activity-deliverables input.deliv-comment[data-student-id="${a}"][data-d-index="0"]`).value }), ada);
+            assert(shown.st === 'missing' && shown.c === 'Fake: only two views', 'after reload: ' + JSON.stringify(shown));
+            // Team copy (Test Team A = Ada and Liam): Ada already Missing, so it asks; Cancel writes nothing
+            await page.evaluate(() => { window.__asked = []; window.__answer = false; window.confirm = q => { window.__asked.push(q); return window.__answer; }; });
+            const dumpNotes = () => page.evaluate(async () => JSON.stringify(await db.notes.toArray()));
+            const n0 = await dumpNotes();
+            await page.selectOption('#activity-deliverables details[data-deliv-team] select.deliv-copy[data-d-index="0"]', 'complete');
+            await page.waitForFunction(() => window.__asked.length === 1);
+            await page.waitForTimeout(300);
+            const q1 = await page.evaluate(() => window.__asked[0]);
+            assert(q1 === '1 student on this team already has a different status for "Fake sketch with three views". Replace it with Complete?', 'question: ' + q1);
+            assert(await dumpNotes() === n0, 'Cancel changed the notes');
+            // OK: both get Complete; Ada's comment stays; no comment copied to Liam
+            await page.evaluate(() => { window.__answer = true; });
+            await page.selectOption('#activity-deliverables details[data-deliv-team] select.deliv-copy[data-d-index="0"]', 'complete');
+            await page.waitForFunction(() => window.__asked.length === 2);
+            await page.waitForFunction(async ({ aid, l }) => { const m = await contractReport.load(aid); const x = m.get(String(l)); return !!(x && x.get('Fake sketch with three views')); }, { aid: ids.activityId, l: liam });
+            await page.waitForTimeout(300);
+            const m2 = await page.evaluate(async aid => { const m = await contractReport.load(aid); return Object.fromEntries([...m].map(([s, x]) => [s, Object.fromEntries([...x].map(([d, v]) => [d, [v.status, v.comment]]))])); }, ids.activityId);
+            assert(JSON.stringify(m2[String(ada)]) === JSON.stringify({ [D[0]]: ['complete', 'Fake: only two views'] }) && JSON.stringify(m2[String(liam)]) === JSON.stringify({ [D[0]]: ['complete', ''] }) && !m2[String(maya)], 'after team copy: ' + JSON.stringify(m2));
+            // A copy where nobody differs asks nothing
+            await page.selectOption('#activity-deliverables details[data-deliv-team] select.deliv-copy[data-d-index="1"]', 'incomplete');
+            await page.waitForFunction(async aid => { const m = await contractReport.load(aid); return [...m.values()].filter(x => x.get('Fake prototype photo')).length === 2; }, ids.activityId);
+            assert(await page.evaluate(() => window.__asked.length) === 2, 'asked when nothing differed');
+            // Each mark is its own notes row; the submission rows are untouched
+            const rows = await page.evaluate(async () => (await db.notes.where('entityType').equals('deliverable-mark').toArray()).map(r => [r.deliverable, r.status]));
+            assert(rows.length === 4, 'mark rows: ' + JSON.stringify(rows));
+            assert(await page.evaluate(async aid => JSON.stringify(await db.submissions.where('activityId').equals(aid).toArray()), ids.activityId) === subBefore, 'submissions changed: ' + subBefore + ' → ' + await page.evaluate(async aid => JSON.stringify(await db.submissions.where('activityId').equals(aid).toArray()), ids.activityId));
+            // No deliverables: the one line
+            await page.evaluate(async aid => { await db.activities.update(aid, { contractBrief: { clientName: 'Fake client', deliverables: [] } }); }, ids.activityId);
+            await i411OpenGrading(page, ids.activityId);
+            const empty = await page.evaluate(() => (document.getElementById('deliv-empty') || {}).textContent);
+            assert(empty === 'This assignment lists no deliverables. Add them in Full Edit, Contract Brief.', 'empty line: ' + empty);
+            // A non-contract assignment shows no panel
+            await page.evaluate(async aid => { await db.activities.update(aid, { contractBrief: null, contractCode: '' }); }, ids.activityId);
+            await i411OpenGrading(page, ids.activityId, false);
+            assert(await page.evaluate(() => document.getElementById('activity-deliverables').classList.contains('hidden')), 'panel shown on a non-contract assignment');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i411: deliverable marks sync (uid mode): each device marks a different student and both marks are kept; the same mark, newer wins on both; a student made after the cutover keeps their mark on the other device',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers;
+            const stub = new WebhookStub();
+            const A = await openApp(browser, base, { stub });
+            const ids = await i411Seed(A.page);
+            const [ada, liam] = ids.studentIds;
+            await T.cutover(A.page);
+            const B = await openApp(browser, base, { stub });
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // Offset ids: B makes a student of its own first, then A makes one; A's lands on a different id on B
+            const yul = await B.page.evaluate(async () => db.students.add({ firstName: 'Yul', lastName: 'Fakeb', classId: 1, status: 'active' }));
+            const zed = await A.page.evaluate(async () => db.students.add({ firstName: 'Zed', lastName: 'Fakea', classId: 1, status: 'active' }));
+            assert(String(yul) === String(zed), 'setup: expected the same raw id on both devices, got ' + yul + ' / ' + zed);
+            const D0 = 'Fake sketch with three views';
+            const mark = (P, sid, st, c) => P.page.evaluate(({ aid, sid, d, st, c }) => contractReport.setMark(aid, sid, d, { status: st, comment: c }), { aid: ids.activityId, sid, d: D0, st, c });
+            await mark(A, ada, 'missing', 'Fake A');
+            await mark(A, zed, 'complete', '');
+            await mark(B, liam, 'incomplete', 'Fake B');
+            const view = P => P.page.evaluate(async ({ aid }) => {
+                const m = await contractReport.load(aid);
+                const studs = await db.students.toArray();
+                const nm = id => { const s = studs.find(x => String(x.id) === String(id)); return s ? s.firstName : '?' + id; };
+                return Object.fromEntries([...m].map(([s, x]) => [nm(s), [...x].map(([d, v]) => v.status + '/' + v.comment).join(';')]));
+            }, { aid: ids.activityId });
+            const pullFrom = async (from, to) => { const r = await T.pull(to.page, await T.syncFile(from.page)); return r; };
+            await pullFrom(A, B); await pullFrom(B, A);
+            const srt = o => JSON.stringify(Object.fromEntries(Object.entries(o).sort()));
+            const va = await view(A), vb = await view(B);
+            const want = { Ada: 'missing/Fake A', Liam: 'incomplete/Fake B', Zed: 'complete/' };
+            assert(srt(va) === srt(want), 'A after sync: ' + JSON.stringify(va));
+            assert(JSON.stringify(Object.fromEntries(Object.entries(vb).sort())) === JSON.stringify(Object.fromEntries(Object.entries(want).sort())), 'B after sync: ' + JSON.stringify(vb));
+            assert(!('Yul' in vb), 'B: Zed\'s mark landed on Yul');
+            // Same student and deliverable on both devices: the newer one wins everywhere
+            await mark(B, ada, 'incomplete', 'Fake B older');
+            await new Promise(r => setTimeout(r, 30));
+            await mark(A, ada, 'complete', 'Fake A newer');
+            await pullFrom(A, B); await pullFrom(B, A);
+            const va2 = await view(A), vb2 = await view(B);
+            assert(va2.Ada === 'complete/Fake A newer' && vb2.Ada === 'complete/Fake A newer', 'newer wins: ' + JSON.stringify({ va2, vb2 }));
+            assert(va2.Liam === 'incomplete/Fake B' && vb2.Liam === 'incomplete/Fake B', 'Liam kept: ' + JSON.stringify({ va2, vb2 }));
+            assert(await A.page.evaluate(() => identity.unresolvedCount()) === 0 && await B.page.evaluate(() => identity.unresolvedCount()) === 0, 'unresolved references');
+            assert(real(A.errors).length === 0 && real(B.errors).length === 0, 'page errors: ' + real(A.errors).concat(real(B.errors)).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 'i411: a renamed deliverable keeps its old mark under "No longer on the list" in the Grading tab; it never moves to the new text and never prints',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i411Seed(page);
+            const ada = ids.studentIds[0];
+            await page.evaluate(({ aid, s }) => contractReport.setMark(aid, s, 'Fake prototype photo', { status: 'missing', comment: 'Fake old' }), { aid: ids.activityId, s: ada });
+            await page.evaluate(async aid => {
+                const a = await db.activities.get(aid);
+                await db.activities.update(aid, { contractBrief: { ...a.contractBrief, deliverables: ['Fake sketch with three views', 'Fake prototype photo, labelled', 'Fake one-page reflection'] } });
+            }, ids.activityId);
+            await i411OpenGrading(page, ids.activityId);
+            const r = await page.evaluate(a => ({
+                old: [...document.querySelectorAll('#activity-deliverables .deliv-old__item')].map(li => li.textContent.trim()),
+                newSel: document.querySelector(`#activity-deliverables select.deliv-status[data-student-id="${a}"][data-d-index="1"]`).value
+            }), ada);
+            assert(r.old.length === 1 && /Fake prototype photo/.test(r.old[0]) && /Missing/.test(r.old[0]) && /Fake old/.test(r.old[0]), 'old list: ' + JSON.stringify(r.old));
+            assert(r.newSel === '', 'the old mark moved to the renamed deliverable: ' + r.newSel);
+            await page.evaluate(() => { window.print = () => {}; });
+            await page.click(`#activity-deliverables th[data-student-id="${ada}"] .deliv-print-one`);
+            await page.waitForSelector('#contract-report-sheet .contract-report__page');
+            const sheet = await page.evaluate(() => document.getElementById('contract-report-sheet').textContent);
+            assert(!/Fake old/.test(sheet) && !/Fake prototype photo(?!, labelled)/.test(sheet), 'the old mark printed');
+            assert(/0 of 3 deliverables complete/.test(sheet), 'count: ' + sheet.replace(/\s+/g, ' ').slice(0, 400));
+            await page.click('#contract-report-close');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i411: marking deliverables leaves the mastery engine output, both Progressbook CSVs and the Hub payload byte-identical',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i411Seed(page);
+            await page.evaluate(c => setClassMasteryMode(c, 'weighted-average'), ids.classId);
+            const outputs = () => page.evaluate(async ({ cid, aid }) => {
+                const result = await masteryEngine.recomputeAll(cid, '2026-12-09');
+                const byId = new Map((await db.students.toArray()).map(s => [String(s.id), s]));
+                const rows = progressbookExport.rowsFor(result, byId);
+                const hub = await hubSync.buildPayload(await db.activities.get(aid), 'test-token', { classroomDetails: true });
+                return JSON.stringify({ result, t: progressbookExport.buildCsv(rows, 'technical'), p: progressbookExport.buildCsv(rows, 'professional'), hub });
+            }, { cid: ids.classId, aid: ids.activityId });
+            const before = await outputs();
+            for (const [i, s] of ids.studentIds.entries()) {
+                await page.evaluate(({ aid, s, st }) => contractReport.setMark(aid, s, 'Fake sketch with three views', { status: st, comment: 'Fake comment' }), { aid: ids.activityId, s, st: ['complete', 'incomplete', 'missing', 'complete'][i] });
+            }
+            assert(await page.evaluate(async () => db.notes.where('entityType').equals('deliverable-mark').count()) === 4, 'marks not stored');
+            assert(await outputs() === before, 'an output changed after marking deliverables');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i411: overall contract level: latest ratings on this contract P, P, A → Proficient; B, D → Developing; none → "Not rated yet"; each equals masteryEngine.levelFor of the 50/70/85/100 average; another contract\'s rating is left out',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i411Seed(page);
+            const [ada, liam, maya] = ids.studentIds;
+            const r = await page.evaluate(async ({ aid, cid, s }) => {
+                const now = new Date().toISOString();
+                const sk = [];
+                for (const n of ['Precision Measurement', 'Shop & Electrical Safety', 'Teamwork & Collaboration']) sk.push(await db.skills.add({ name: n, category: n === 'Teamwork & Collaboration' ? 'Professional' : 'Design', createdAt: now }));
+                const other = await db.activities.add({ name: 'Fake other contract', classId: cid, startDate: '2026-11-01', endDate: '2026-11-20', status: 'active', createdAt: now });
+                const rate = (studentId, skillId, rating, day, activityId = aid) => db.skillObservations.add({ studentId, skillId, activityId, checkpointId: null, rating, evidenceType: 'checkpoint_conversation', createdAt: new Date(Date.UTC(2026, 10, day, 16)).toISOString(), updatedAt: now });
+                // Ada: P, P, A (latest each); an older Beginning on skill 0 and another contract's Beginning don't count
+                await rate(s[0], sk[0], 'Beginning', 2); await rate(s[0], sk[0], 'Proficient', 5);
+                await rate(s[0], sk[1], 'Proficient', 3);
+                await rate(s[0], sk[2], 'Advanced', 4);
+                await rate(s[0], sk[1], 'Beginning', 9, other);
+                // Liam: B, D
+                await rate(s[1], sk[0], 'Beginning', 3); await rate(s[1], sk[1], 'Developing', 4);
+                const cfg = await masteryEngine.configFor(cid);
+                const obs = await db.skillObservations.toArray(), skills = await db.skills.toArray();
+                const o = id => contractReport.overall(obs, id, aid, skills, cfg);
+                return { ada: o(s[0]), liam: o(s[1]), maya: o(s[2]), lvPPA: masteryEngine.levelFor((85 + 85 + 100) / 3, cfg), lvBD: masteryEngine.levelFor((50 + 70) / 2, cfg),
+                    values: cfg.levelValues };
+            }, { aid: ids.activityId, cid: ids.classId, s: ids.studentIds });
+            assert(JSON.stringify(r.values) === JSON.stringify({ beginning: 50, developing: 70, proficient: 85, advanced: 100 }), 'level values: ' + JSON.stringify(r.values));
+            assert(r.ada.level === 'Proficient' && r.lvPPA === 'Proficient' && r.ada.skills.map(x => x.rating).join(',') === 'Proficient,Proficient,Advanced', 'P,P,A: ' + JSON.stringify(r.ada));
+            assert(Math.abs(r.ada.average - 90) < 1e-9, 'P,P,A average: ' + r.ada.average);
+            assert(r.liam.level === 'Developing' && r.lvBD === 'Developing' && r.liam.average === 60, 'B,D: ' + JSON.stringify(r.liam));
+            assert(r.maya.level === null && r.maya.skills.length === 0, 'none: ' + JSON.stringify(r.maya));
+            // On the printout
+            await i411OpenGrading(page, ids.activityId);
+            await page.evaluate(() => { window.print = () => {}; });
+            await page.click('#contract-report-print-all');
+            await page.waitForSelector('#contract-report-sheet .contract-report__page');
+            const levels = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#contract-report-sheet .contract-report__page')].map(p => [p.querySelector('.progress-report__name').textContent.trim(), p.querySelector('.contract-report__overall strong').textContent.trim()])));
+            assert(levels['Ada Tester'] === 'Proficient' && levels["Liam O'Brien"] === 'Developing' && levels['Maya Sample'] === 'Not rated yet', 'printed levels: ' + JSON.stringify(levels));
+            const lines = await page.evaluate(a => [...document.querySelector(`#contract-report-sheet .contract-report__page[data-student-id="${a}"]`).querySelectorAll('.progress-report__now, .progress-report__next-level')].map(x => x.textContent.trim()), ada);
+            assert(lines.some(l => /^Now \(Proficient\): /.test(l)) && lines.some(l => /^Now \(Advanced\): /.test(l)), 'Now / Next lines: ' + JSON.stringify(lines));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i411: printing the contract report for one student and for the whole class writes nothing (tables, rows, localStorage); one student per page in the tab\'s order; Missing and Incomplete stand out; comment shown, not stored',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i411Seed(page);
+            const [ada] = ids.studentIds;
+            await page.evaluate(async ({ aid, s }) => {
+                await contractReport.setMark(aid, s, 'Fake sketch with three views', { status: 'complete' });
+                await contractReport.setMark(aid, s, 'Fake prototype photo', { status: 'missing', comment: 'Fake: not uploaded' });
+                await contractReport.setMark(aid, s, 'Fake one-page reflection', { status: 'incomplete' });
+            }, { aid: ids.activityId, s: ada });
+            await i411OpenGrading(page, ids.activityId);
+            const dump = () => page.evaluate(async () => { const out = {}; for (const t of db.tables) out[t.name] = await t.toArray(); return JSON.stringify(out); });
+            const dumpObj = () => page.evaluate(async () => { const out = {}; for (const t of db.tables) out[t.name] = JSON.stringify(await t.toArray()); return out; });
+            const beforeObj = await dumpObj();
+            const before = await dump();
+            const lsBefore = await page.evaluate(() => JSON.stringify(Object.fromEntries(Object.keys(localStorage).sort().map(k => [k, localStorage.getItem(k)]))));
+            const order = await page.evaluate(() => contractReport._panel.studentIds.map(String));
+            await page.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
+            // One student
+            await page.click(`#activity-deliverables th[data-student-id="${ada}"] .deliv-print-one`);
+            await page.waitForSelector('#contract-report-sheet .contract-report__page');
+            await page.fill('#contract-report-comment', 'Fake comment for the printout');
+            const one = await page.evaluate(() => {
+                const pg = document.querySelectorAll('#contract-report-sheet .contract-report__page');
+                const rows = [...pg[0].querySelectorAll('tr.contract-report__deliv')].map(tr => ({ mark: tr.cells[0].textContent.trim(), status: tr.cells[2].textContent.trim(), bold: !!tr.cells[2].querySelector('strong'), weight: getComputedStyle(tr.cells[1]).fontWeight }));
+                return { pages: pg.length, rows, count: pg[0].querySelector('.contract-report__count').textContent.trim(), comment: pg[0].querySelector('.contract-report__comment-text').textContent, meta: pg[0].querySelector('.progress-report__meta').textContent };
+            });
+            assert(one.pages === 1 && one.count === '1 of 3 deliverables complete', 'one: ' + JSON.stringify(one));
+            assert(JSON.stringify(one.rows.map(r => [r.mark, r.status, r.bold])) === JSON.stringify([['✓', 'Complete', false], ['✗', 'MISSING', true], ['!', 'INCOMPLETE', true]]), 'rows: ' + JSON.stringify(one.rows));
+            assert(Number(one.rows[1].weight) >= 700 && Number(one.rows[0].weight) < 700, 'bold: ' + JSON.stringify(one.rows));
+            assert(one.comment === 'Fake comment for the printout' && /Contract report · Fake Contract C9/.test(one.meta) && /Period 1/.test(one.meta), 'header/comment: ' + JSON.stringify(one));
+            await page.click('#contract-report-print');
+            await page.click('#contract-report-close');
+            // Whole class: one page per student, in the tab's order, each breaks after
+            await page.click('#contract-report-print-all');
+            await page.waitForSelector('#contract-report-sheet .contract-report__page');
+            await page.click('#contract-report-print');
+            await page.emulateMedia({ media: 'print' });
+            const all = await page.evaluate(() => [...document.querySelectorAll('#contract-report-sheet .contract-report__page')].map(p => ({ id: p.dataset.studentId, brk: getComputedStyle(p).breakAfter })));
+            await page.emulateMedia({ media: 'screen' });
+            assert(JSON.stringify(all.map(x => x.id)) === JSON.stringify(order) && all.length === 4, 'order: ' + JSON.stringify(all) + ' vs ' + JSON.stringify(order));
+            assert(all.slice(0, -1).every(x => x.brk === 'page') && all[all.length - 1].brk === 'auto', 'page breaks: ' + JSON.stringify(all));
+            await page.click('#contract-report-close');
+            assert(await page.evaluate(() => window.__printed) === 2, 'print calls');
+            const afterObj = await dumpObj();
+            assert(await dump() === before, 'the database changed: ' + Object.keys(afterObj).filter(k => afterObj[k] !== beforeObj[k]).join(', '));
+            assert(await page.evaluate(() => JSON.stringify(Object.fromEntries(Object.keys(localStorage).sort().map(k => [k, localStorage.getItem(k)])))) === lsBefore, 'localStorage changed');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i411 (Dec 9 condition): the contract report never prints a checkpoint\'s teacher-only level lines (skillLevels, skillLevelDescriptors) or the contract\'s skillsAssessed levels; its Skills lines equal i410\'s Now/Next lines; the overall line is a level name only (no average, points or percent)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i411Seed(page);
+            const [ada, liam] = ids.studentIds;
+            const LV = ['Beginning', 'Developing', 'Proficient', 'Advanced'];
+            await page.evaluate(async ({ aid, s, LV }) => {
+                const now = new Date().toISOString();
+                const sk = [];
+                for (const n of ['Precision Measurement', 'Shop & Electrical Safety']) sk.push(await db.skills.add({ name: n, category: 'Design', createdAt: now }));
+                const lines = tag => Object.fromEntries(LV.map(l => [l, `SENTINEL-${tag}-${l.toUpperCase()}-411`]));
+                // The contract's own skillsAssessed level lines (teacher-only)
+                await db.activities.update(aid, { skillsAssessed: sk.map((id, i) => ({ skillId: id, skillName: i ? 'Shop & Electrical Safety' : 'Precision Measurement', levels: lines('ASSESSED'), levelDescriptors: lines('ASSESSEDDESC') })) });
+                // A checkpoint with i422's teacher-only level lines per skill
+                const cp = await db.checkpoints.add({ activityId: aid, number: 1, title: 'Fake CP 1', createdAt: now,
+                    skillLevels: sk.map((id, i) => ({ skillId: id, skillName: i ? 'Shop & Electrical Safety' : 'Precision Measurement', levels: lines('CPLEVEL') })),
+                    skillLevelDescriptors: sk.map((id, i) => ({ skillName: i ? 'Shop & Electrical Safety' : 'Precision Measurement', levelDescriptors: lines('CPDESC') })) });
+                // Ratings as the two paths store them: a checkpoint rating (checkpointId set) and a Grading-tab rating (no checkpoint)
+                const rate = (studentId, skillId, rating, day, checkpointId) => db.skillObservations.add({ studentId, skillId, activityId: aid, checkpointId, rating,
+                    evidenceType: checkpointId ? 'checkpoint_conversation' : 'teacher_observation', createdAt: new Date(Date.UTC(2026, 11, day, 16)).toISOString(), updatedAt: now });
+                await rate(s[0], sk[0], 'Proficient', 2, cp);
+                await rate(s[0], sk[1], 'Advanced', 3, null);
+                await rate(s[1], sk[0], 'Developing', 2, cp);
+                await rate(s[1], sk[1], 'Beginning', 3, null);
+                // The seed really holds every sentinel
+                const all = JSON.stringify({ a: await db.activities.get(aid), c: await db.checkpoints.get(cp) });
+                for (const t of ['ASSESSED', 'ASSESSEDDESC', 'CPLEVEL', 'CPDESC']) for (const l of LV) if (!all.includes(`SENTINEL-${t}-${l.toUpperCase()}-411`)) throw new Error('seed is missing ' + t + ' ' + l);
+            }, { aid: ids.activityId, s: ids.studentIds, LV });
+            await i411OpenGrading(page, ids.activityId);
+            await page.evaluate(() => { window.print = () => {}; });
+            // Reads the printed sheet: any sentinel, each page's Now/Next lines next to i410's own, and the overall line
+            const read = () => page.evaluate(() => {
+                const sheet = document.getElementById('contract-report-sheet');
+                const pages = [...sheet.querySelectorAll('.contract-report__page')].map(p => ({
+                    id: p.dataset.studentId,
+                    overall: p.querySelector('.contract-report__overall').textContent.replace(/\s+/g, ' ').trim(),
+                    level: p.querySelector('.contract-report__overall strong').textContent.trim(),
+                    skills: [...p.querySelectorAll('tbody.progress-report__block')].map(b => {
+                        const name = b.querySelector('.contract-report__skill td').textContent.trim();
+                        const rating = b.querySelector('.progress-report__level').textContent.trim();
+                        const a = progressReport.anchorsFor(name, rating);
+                        const want = a.now ? [`Now (${rating}): ${a.now}`].concat(a.next && a.nextText ? [`Next (${a.next}): ${a.nextText}`] : []) : [];
+                        const got = [...b.querySelectorAll('.progress-report__now, .progress-report__next-level')].map(x => x.textContent.trim());
+                        return { name, rating, want, got };
+                    })
+                }));
+                return { sentinels: (sheet.innerHTML.match(/SENTINEL-[A-Z]+-[A-Z]+-411/g) || []), pages };
+            });
+            const check = r => {
+                assert(r.pages.length >= 2, 'pages: ' + r.pages.length);
+                for (const p of r.pages.filter(x => x.skills.length)) for (const s of p.skills) {
+                    assert(s.want.length > 0, 'no i410 anchor for ' + s.name + ' ' + s.rating);
+                    assert(JSON.stringify(s.got) === JSON.stringify(s.want), 'Skills lines are not i410\'s Now/Next lines: ' + JSON.stringify(s));
+                }
+            };
+            // One student, then the whole class
+            await page.click(`#activity-deliverables th[data-student-id="${ada}"] .deliv-print-one`);
+            await page.waitForSelector('#contract-report-sheet .contract-report__page');
+            const one = await read();
+            assert(one.sentinels.length === 0, 'one student: teacher-only level lines printed: ' + one.sentinels.join(', '));
+            assert(one.pages.length === 1 && one.pages[0].skills.length === 2, 'one student page: ' + JSON.stringify(one.pages));
+            await page.click('#contract-report-close');
+            await page.click('#contract-report-print-all');
+            await page.waitForSelector('#contract-report-sheet .contract-report__page');
+            const cls = await read();
+            assert(cls.sentinels.length === 0, 'whole class: teacher-only level lines printed: ' + cls.sentinels.join(', '));
+            check(cls);
+            // Fix 3: the overall line is the level name only
+            for (const p of cls.pages) {
+                assert(/^(Beginning|Developing|Proficient|Advanced|Not rated yet)$/.test(p.level), 'overall shows more than a level: ' + JSON.stringify(p.overall));
+                assert(p.overall.startsWith('Overall contract rating') && p.overall.slice('Overall contract rating'.length).trim() === p.level, 'overall line: ' + JSON.stringify(p.overall));
+                assert(!/\d|%|point|average/i.test(p.overall), 'overall line has a number, points or an average: ' + JSON.stringify(p.overall));
+            }
+            const lv = Object.fromEntries(cls.pages.map(p => [p.id, p.level]));
+            assert(lv[String(ada)] === 'Advanced' && lv[String(liam)] === 'Developing', 'levels (P+A = 92.5 → Advanced; D+B = 60 → Developing): ' + JSON.stringify(lv));
+            await page.click('#contract-report-close');
+            // The check would catch a report pointed at either field: with the anchors read from the checkpoint's
+            // skillLevels, then from the contract's skillsAssessed, the same print shows their sentinels
+            for (const [field, tag] of [['checkpoint', 'CPLEVEL'], ['skillsAssessed', 'ASSESSED']]) {
+                await page.evaluate(async ({ aid, field }) => {
+                    const src = field === 'checkpoint' ? (await db.checkpoints.where('activityId').equals(aid).toArray()).find(c => c.title === 'Fake CP 1').skillLevels : (await db.activities.get(aid)).skillsAssessed;
+                    window.__keepAnchors = progressReport.anchorsFor;
+                    progressReport.anchorsFor = (name, level) => { const e = src.find(x => x.skillName === name); return { now: e ? e.levels[level] : '', next: null, nextText: '' }; };
+                }, { aid: ids.activityId, field });
+                await page.evaluate(() => contractReport.openForClass());
+                await page.waitForSelector('#contract-report-sheet .contract-report__page', { state: 'attached' });
+                const bad = await read();
+                assert(bad.sentinels.some(x => x.includes(tag)), `pointed at ${field}, the check found no sentinel: ` + JSON.stringify(bad.sentinels));
+                await page.click('#contract-report-close');
+                await page.evaluate(() => { progressReport.anchorsFor = window.__keepAnchors; });
+            }
+            // contractReport.js itself names neither field
+            const src = await page.evaluate(async () => (await fetch('js/features/contractReport.js')).text());
+            assert(!/skillLevels|skillLevelDescriptors|skillsAssessed|levelDescriptors/.test(src), 'contractReport.js reads a teacher-only level field');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    // ---- q12 (i458, B47): low-stock shopping list on the Inventory page (teacher-only, fake data) ----
+    {
+        name: 'q12 (i458): the Shopping list shows exactly the low consumables (a checked-out one included), grouped by source then category, with the suggested amount; no tool, zero reorder-at, above-reorder-at or deleted item',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00-05:00' });
+            const ids = await i458Fixture(page);
+            await page.evaluate(() => router.navigate('inventory'));
+            await page.waitForTimeout(400);
+            const btn = await page.$('#inventory-shopping-list-btn');
+            assert(btn, 'no Shopping list button on the Inventory page');
+            const box = await btn.boundingBox();
+            assert(box && box.height >= 44, 'the Shopping list button is under 44 px: ' + JSON.stringify(box));
+            assert((await btn.textContent()).trim() === 'Shopping list', 'button text: ' + await btn.textContent());
+            await btn.click();
+            await page.waitForSelector('#modal-shopping-list:not(.hidden)');
+            await page.waitForSelector('#shopping-list-body .shopping-list__group');
+            const list = await i458ReadList(page);
+            const want = [
+                { source: 'Fake Supplier A', categories: [{ category: 'Materials', items: [
+                    ['Fake Glue Sticks', '3 each', '5', '7 each', 'Bin 1'],
+                    ['Fake Sandpaper', '4 sheets', '4', '4 sheets', 'Bin 2']] }] },
+                { source: 'Source not listed', categories: [{ category: 'Electronics', items: [
+                    ['Fake Zip Ties', '0 each', '10', '20 each', '']] }] }
+            ];
+            assert(JSON.stringify(list) === JSON.stringify(want), 'the list: ' + JSON.stringify(list));
+            const text = await page.textContent('#modal-shopping-list');
+            for (const absent of ['Fake Coping Saw', 'Fake Tape Roll', 'Fake Wood Screws', 'Fake Deleted Glue']) assert(!text.includes(absent), absent + ' is on the list');
+            assert(/suggested/i.test(text), 'the amount is not labelled suggested');
+            assert(/never orders/i.test(text), 'the list does not say ShopFlow never orders');
+            // Nothing on it orders, sends or links out
+            const outs = await page.evaluate(() => [...document.querySelectorAll('#modal-shopping-list a, #modal-shopping-list form')].length);
+            assert(outs === 0, 'links or forms in the shopping list: ' + outs);
+            assert(ids.sandpaper, 'fixture');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q12 (i458): Copy puts the list on the clipboard as plain text (one heading per source, one line per item, "Suggested: n unit") and says "Copied 3 items"',
+        fn: async ({ browser, base }) => {
+            // New York wall clock (i564): the list's heading date is the device's local date, Dec 10 at 3 PM in New York
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-10T15:00:00-05:00' });
+            await i458Fixture(page);
+            await page.evaluate(() => {
+                window.__clip = [];
+                Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: t => { window.__clip.push(t); return Promise.resolve(); } } });
+                window.__toasts = [];
+                const orig = ui.showToast.bind(ui);
+                ui.showToast = (m, ...rest) => { window.__toasts.push(String(m)); return orig(m, ...rest); };
+                router.navigate('inventory');
+            });
+            await page.waitForTimeout(400);
+            await page.click('#inventory-shopping-list-btn');
+            await page.waitForSelector('#shopping-list-copy:not([disabled])');
+            await page.click('#shopping-list-copy');
+            await page.waitForFunction(() => window.__clip.length > 0);
+            const out = await page.evaluate(() => ({ clip: window.__clip, toasts: window.__toasts }));
+            const want = [
+                'Shopping list (draft), Dec 10, 2026',
+                'Consumables at or below their reorder-at number. Suggested amount = 2 x reorder-at - available, at least 1. ShopFlow never orders anything.',
+                '',
+                'Fake Supplier A',
+                '- Fake Glue Sticks: Suggested: 7 each (available 3 each, reorder-at 5, Bin 1)',
+                '- Fake Sandpaper: Suggested: 4 sheets (available 4 sheets, reorder-at 4, Bin 2)',
+                '',
+                'Source not listed',
+                '- Fake Zip Ties: Suggested: 20 each (available 0 each, reorder-at 10)'
+            ].join('\n');
+            assert(out.clip.length === 1 && out.clip[0] === want, 'clipboard: ' + JSON.stringify(out.clip));
+            assert(out.toasts.includes('Copied 3 items'), 'toast: ' + JSON.stringify(out.toasts));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q12 (i458): one rule for "low": the Low Stock filter, its badge and the low-stock task agree with the Shopping list (zero reorder-at is out, a checked-out item is in); task text and key unchanged',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00-05:00' });
+            const ids = await i458Fixture(page);
+            await page.evaluate(() => { router.navigate('inventory'); });
+            await page.waitForTimeout(400);
+            await page.evaluate(() => pages.inventory.setFilter('low-stock'));
+            await page.waitForTimeout(400);
+            const shown = await page.evaluate(() => [...document.querySelectorAll('#inventory-grid .card .card__title')].map(h => h.textContent.trim()));
+            const wantLow = ['Fake Coping Saw', 'Fake Glue Sticks', 'Fake Sandpaper', 'Fake Zip Ties'];
+            assert(JSON.stringify(shown) === JSON.stringify(wantLow), 'Low Stock filter: ' + JSON.stringify(shown));
+            // The Low Stock badge on the All view marks the same items
+            await page.evaluate(() => pages.inventory.setFilter('all'));
+            await page.waitForTimeout(400);
+            const badged = await page.evaluate(() => [...document.querySelectorAll('#inventory-grid .card')]
+                .filter(c => [...c.querySelectorAll('.badge')].some(b => b.textContent.trim() === 'Low Stock'))
+                .map(c => c.querySelector('.card__title').textContent.trim()));
+            assert(JSON.stringify(badged) === JSON.stringify(wantLow), 'Low Stock badges: ' + JSON.stringify(badged));
+            // The low-stock task: same items, same text and key as before (s910 groups by them)
+            const tasks = await page.evaluate(async () => {
+                const out = [];
+                await autoTasks.checkLowInventory(out, () => true);
+                return out.map(t => ({ key: t.autoKey, d: t.description, id: t.linkedEntityId }));
+            });
+            const names = { [ids.coping]: 'Fake Coping Saw', [ids.glue]: 'Fake Glue Sticks', [ids.sandpaper]: 'Fake Sandpaper', [ids.zip]: 'Fake Zip Ties' };
+            assert(JSON.stringify(tasks.map(t => names[t.id]).sort()) === JSON.stringify(wantLow), 'low-stock tasks: ' + JSON.stringify(tasks));
+            const sp = tasks.find(t => t.id === ids.sandpaper);
+            assert(sp.key === `low-inv-${ids.sandpaper}` && sp.d === 'Reorder Fake Sandpaper — only 4 available (threshold: 4)', 'task text or key changed: ' + JSON.stringify(sp));
+            // And the shared helper says the same
+            const rule = await page.evaluate(async () => {
+                const items = excludeDeleted(await db.inventory.toArray());
+                const cos = await db.checkouts.toArray();
+                return items.filter(i => inventoryLow(i, cos)).map(i => i.name).sort();
+            });
+            assert(JSON.stringify(rule) === JSON.stringify(wantLow), 'inventoryLow: ' + JSON.stringify(rule));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: "q12 (i458): 'Update existing equipment' reads a source column (a blank cell leaves a stored source alone; the preview lists the change), and the item editor has a Source box",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await page.evaluate(async () => {
+                const t = '2026-09-01T12:00:00.000Z';
+                const add = o => db.inventory.add({ threshold: 0, location: '', notes: '', createdAt: t, updatedAt: t, ...o });
+                return {
+                    kept: await add({ name: 'Fake Source Glue', category: 'materials', consumable: true, quantity: 5, threshold: 3, source: 'Fake Supplier B' }),
+                    filled: await add({ name: 'Fake Source Tape', category: 'materials', consumable: true, quantity: 4, threshold: 2 })
+                };
+            });
+            const csv = [
+                'item,consumable,quantity,source,reorder_at',
+                'Fake Source Glue,yes,5,,3',
+                'Fake Source Tape,yes,4,Fake Supplier A,2',
+                'Fake Source Wire,yes,30,Fake Supplier C,10'
+            ].join('\n') + '\n';
+            const file = path.join(os.tmpdir(), `shopflow-test-${process.pid}-i458-source.csv`);
+            fs.writeFileSync(file, csv);
+            await page.evaluate(() => router.navigate('settings'));
+            await page.setInputFiles('#update-equipment-file', file);
+            await page.waitForSelector('#modal-equipment-update:not(.hidden)');
+            const preview = await page.evaluate(() => ({
+                counts: document.getElementById('equipment-update-counts').textContent.replace(/\s+/g, ' ').trim(),
+                updates: [...document.querySelectorAll('#equipment-update-list li')].map(li => li.textContent)
+            }));
+            assert(/^1 will update · 1 will add · 1 unchanged/.test(preview.counts), 'counts: ' + preview.counts);
+            assert(JSON.stringify(preview.updates) === JSON.stringify(['Fake Source Tape: source (blank) → Fake Supplier A']), 'updates: ' + JSON.stringify(preview.updates));
+            await page.click('#equipment-update-apply');
+            await page.waitForSelector('#modal-equipment-update', { state: 'hidden' });
+            const after = await page.evaluate(async () => (await db.inventory.toArray()).map(i => [i.name, i.source === undefined ? null : i.source]));
+            assert(JSON.stringify(after) === JSON.stringify([['Fake Source Glue', 'Fake Supplier B'], ['Fake Source Tape', 'Fake Supplier A'], ['Fake Source Wire', 'Fake Supplier C']]), 'sources after: ' + JSON.stringify(after));
+            // The item editor loads and saves Source
+            await page.evaluate(() => router.navigate('inventory'));
+            await page.waitForTimeout(300);
+            await page.evaluate(id => modals.showEditInventoryItem(id), ids.kept);
+            await page.waitForSelector('#modal-inventory:not(.hidden)');
+            assert(await page.inputValue('#inventory-source') === 'Fake Supplier B', 'the editor did not load the source');
+            // The threshold's helper line states the real rule (META, Dec 10)
+            const helper = await page.evaluate(() => (document.querySelector('#inventory-threshold + .form-helper') || {}).textContent || '');
+            assert(helper.trim() === 'Low stock at or below this (checked-out items count as used)', 'threshold helper: ' + helper);
+            await page.fill('#inventory-source', '  Fake Supplier D  ');
+            await page.evaluate(() => modals.saveInventoryItem());
+            await page.waitForSelector('#modal-inventory', { state: 'hidden' });
+            const saved = await page.evaluate(id => db.inventory.get(id), ids.kept);
+            assert(saved.source === 'Fake Supplier D' && saved.quantity === 5 && saved.threshold === 3, 'saved: ' + JSON.stringify(saved));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q12 (i458): opening, copying and printing the Shopping list write nothing (every table and the settings unchanged, nothing synced); Print shows only the list; the two empty states',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context, stub } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00-05:00' });
+            await i458Fixture(page);
+            await page.evaluate(() => { router.navigate('inventory'); });
+            await page.waitForTimeout(800);
+            const snap = () => page.evaluate(async () => {
+                const counts = {};
+                for (const t of db.tables) counts[t.name] = await t.count();
+                return { counts, settings: JSON.stringify(await db.settings.toArray()), inventory: JSON.stringify(await db.inventory.toArray()),
+                    tasks: JSON.stringify(await db.tasks.toArray()), seq: driveSync._changeSeq, dirty: driveSync._dirty };
+            });
+            await page.evaluate(() => {
+                clearTimeout(driveSync._timer); driveSync._dirty = false;
+                Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.resolve() } });
+                window.__printed = [];
+                window.print = () => {
+                    const vis = id => { const el = document.getElementById(id); return !!el && getComputedStyle(el).display !== 'none'; };
+                    window.__printed.push({ cls: document.body.classList.contains('shopping-list-print'), app: vis('app'), list: vis('modal-shopping-list'),
+                        footer: getComputedStyle(document.querySelector('#modal-shopping-list .modal__footer')).display });
+                };
+            });
+            const callsBefore = stub.calls.length;
+            const before = await snap();
+            await page.click('#inventory-shopping-list-btn');
+            await page.waitForSelector('#shopping-list-copy:not([disabled])');
+            await page.click('#shopping-list-copy');
+            await page.waitForTimeout(200);
+            await page.emulateMedia({ media: 'print' });
+            await page.evaluate(() => pages.inventory.printShoppingList());
+            await page.emulateMedia({ media: 'screen' });
+            const printed = await page.evaluate(() => ({ p: window.__printed, cls: document.body.classList.contains('shopping-list-print') }));
+            assert(printed.p.length === 1 && !printed.p[0].app && printed.p[0].list && printed.p[0].footer === 'none', 'print: ' + JSON.stringify(printed));
+            await page.click('#modal-shopping-list .modal__close');
+            await page.waitForSelector('#modal-shopping-list', { state: 'hidden' });
+            await page.waitForTimeout(300);
+            const after = await snap();
+            assert(JSON.stringify(after) === JSON.stringify(before), 'the shopping list wrote something: ' + JSON.stringify({ before: before.counts, after: after.counts, seq: [before.seq, after.seq], dirty: after.dirty }));
+            assert(stub.calls.length === callsBefore, 'the shopping list sent something: ' + stub.calls.slice(callsBefore).map(c => c.action).join(','));
+            // Empty states, words first
+            const empty = await page.evaluate(async () => {
+                const read = async () => { await pages.inventory.showShoppingList(); return { t: document.getElementById('shopping-list-body').textContent.replace(/\s+/g, ' ').trim(), copy: document.getElementById('shopping-list-copy').disabled, print: document.getElementById('shopping-list-print').disabled }; };
+                for (const i of await db.inventory.toArray()) if (i.consumable === true || i.category === 'materials') await db.inventory.update(i.id, { quantity: 500 });
+                const none = await read();
+                for (const i of await db.inventory.toArray()) await db.inventory.update(i.id, { threshold: 0 });
+                const noReorder = await read();
+                return { none, noReorder };
+            });
+            assert(empty.none.t === 'Nothing is low. Items show here when they reach their reorder-at number.' && empty.none.copy && empty.none.print, 'nothing low: ' + JSON.stringify(empty.none));
+            assert(empty.noReorder.t === 'No consumable has a reorder-at number yet. Set them in the item or with Update existing equipment.' && empty.noReorder.copy && empty.noReorder.print, 'no reorder-at: ' + JSON.stringify(empty.noReorder));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'q12 (i458): Print works when print() returns at once (iPadOS Safari): after printShoppingList returns, print media still shows only the list; once the list closes, print media shows the app again',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00-05:00' });
+            await i458Fixture(page);
+            await page.evaluate(() => { router.navigate('inventory'); });
+            await page.waitForTimeout(400);
+            await page.click('#inventory-shopping-list-btn');
+            await page.waitForSelector('#shopping-list-print:not([disabled])');
+            // iPadOS Safari doesn't wait for window.print(): a no-op print returns before anything prints
+            await page.evaluate(() => { window.print = () => {}; pages.inventory.printShoppingList(); });
+            const vis = () => page.evaluate(() => {
+                const d = el => (el ? getComputedStyle(el).display : 'missing');
+                return { app: d(document.getElementById('app')), list: d(document.getElementById('modal-shopping-list')),
+                    footer: d(document.querySelector('#modal-shopping-list .modal__footer')) };
+            });
+            await page.emulateMedia({ media: 'print' });
+            const during = await vis();
+            await page.emulateMedia({ media: 'screen' });
+            assert(during.app === 'none' && during.list !== 'none' && during.footer === 'none', 'after print() returned, print media shows: ' + JSON.stringify(during));
+            // Closed: print media shows the app again
+            await page.click('#modal-shopping-list .modal__close');
+            await page.waitForSelector('#modal-shopping-list', { state: 'hidden' });
+            await page.emulateMedia({ media: 'print' });
+            const closed = await vis();
+            await page.emulateMedia({ media: 'screen' });
+            assert(closed.app !== 'none' && closed.list === 'none', 'with the list closed, print media shows: ' + JSON.stringify(closed));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    // ── R3 (s940, i390): the checkpoint screen in Workshop Blueprint. Fake roster only. ──
+    {
+        name: 'R3a (i390): checkpoint screen layout: breadcrumb, team h1, ruler, two cards, segmented pacing, Complete / Not yet toggle, 48 x 44 ratings, one red button, no emoji',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            await page.setViewportSize({ width: 1180, height: 820 });
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            await r3Open(page, ids, s.teamA, s.cps[1]);
+            const r = await page.evaluate(({ s0, s1, sk1 }) => {
+                const vis = el => !!el && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden';
+                const box = el => { const b = el.getBoundingClientRect(); return { w: Math.round(b.width), h: Math.round(b.height) }; };
+                const page = document.getElementById('page-checkpoint');
+                const segs = [...document.querySelectorAll('#checkpoint-ruler .ruler__seg')].map(x => x.dataset.state);
+                const done = document.getElementById(`done-${s0}`);
+                const notDone = document.getElementById(`done-${s1}`);
+                pages.checkpoint.toggleSkillsPanel(s0);
+                const rateB = document.getElementById(`skill-btn-${s0}-${sk1}-B`);
+                const pacingBtns = [...document.querySelectorAll('#checkpoint-pacing .checkpoint__pacing-btn')];
+                pages.checkpoint.setPacing('behind');
+                const controls = [...page.querySelectorAll('#checkpoint-step-students button, #checkpoint-step-students .cp-done, #checkpoint-step-students summary, #checkpoint-step-students input[type="text"]')]
+                    .filter(vis).map(el => ({ id: el.id || el.className, ...box(el) }));
+                const text = page.innerText;
+                return {
+                    crumb: document.getElementById('checkpoint-breadcrumb').textContent,
+                    h1: document.getElementById('checkpoint-team-title').tagName + ':' + document.getElementById('checkpoint-team-title').textContent,
+                    label: document.getElementById('checkpoint-label').textContent,
+                    title: document.getElementById('checkpoint-title').textContent,
+                    milestone: document.getElementById('checkpoint-milestone').textContent,
+                    lookFor: document.querySelector('#checkpoint-lookfor summary').textContent,
+                    skillsHere: document.getElementById('checkpoint-skills-here').textContent,
+                    segs,
+                    rulerLabels: [...document.querySelectorAll('#checkpoint-ruler .ruler__label')].map(x => x.textContent),
+                    doneText: done && done.textContent.trim(), doneOn: done && done.classList.contains('cp-done--on'),
+                    notDoneText: notDone && notDone.textContent.trim(),
+                    doneBg: done && getComputedStyle(done).backgroundColor,
+                    rate: rateB && box(rateB),
+                    pacing: pacingBtns.map(b => b.getAttribute('aria-pressed')).join(','),
+                    primaries: [...document.querySelectorAll('#page-checkpoint .btn--primary')].filter(vis).map(b => b.textContent.trim()),
+                    small: controls.filter(c => c.h < 44 || c.w < 44),
+                    emoji: (text.match(/\p{Extended_Pictographic}/gu) || []).join(''),
+                    hscroll: document.documentElement.scrollWidth > window.innerWidth,
+                    secondary: document.getElementById('checkpoint-mark-all-btn').className,
+                    shadow: getComputedStyle(document.querySelector('#page-checkpoint .cp-card')).boxShadow
+                };
+            }, { s0: ids.studentIds[0], s1: ids.studentIds[1], sk1: s.skills[0] });
+            assert(r.crumb === 'Test Engineering 1 / Test Activity 1', 'breadcrumb: ' + r.crumb);
+            assert(r.h1 === 'H1:Test Team A', 'team h1: ' + r.h1);
+            assert(r.label === 'Checkpoint 2' && r.title === 'Fake Weld Check', 'left card label/title: ' + r.label + ' / ' + r.title);
+            assert(r.milestone === 'Milestone: Fake frame tacked' && r.lookFor === 'What to look for' && /Fake Skill R3 One/.test(r.skillsHere), 'left card: ' + JSON.stringify(r));
+            assert(r.segs.join() === 'done,now,ahead' && /· now$/.test(r.rulerLabels[1]) && /^1\. Fake Layout/.test(r.rulerLabels[0]), 'ruler: ' + r.segs + ' ' + r.rulerLabels);
+            assert(r.doneText === 'Complete' && r.doneOn && r.notDoneText === 'Not yet' && r.doneBg === 'rgb(26, 26, 24)', 'toggle: ' + JSON.stringify(r));
+            assert(r.rate && r.rate.w === 48 && r.rate.h === 44, 'rating button size: ' + JSON.stringify(r.rate));
+            assert(r.pacing === 'false,false,true', 'segmented pacing aria-pressed: ' + r.pacing);
+            assert(r.primaries.length === 1 && r.primaries[0] === 'Save & next team', 'red buttons: ' + JSON.stringify(r.primaries));
+            assert(/btn--secondary/.test(r.secondary), 'Mark whole team complete is secondary: ' + r.secondary);
+            assert(r.small.length === 0, 'controls under 44 px: ' + JSON.stringify(r.small));
+            assert(r.emoji === '', 'emoji on the checkpoint screen: ' + r.emoji);
+            assert(!r.hscroll && r.shadow === 'none', 'scroll/shadow: ' + JSON.stringify({ h: r.hscroll, s: r.shadow }));
+            // Tapping the toggle ticks the member's box (what Save reads)
+            await page.click(`#done-${ids.studentIds[1]}`);
+            const t = await page.evaluate(sid => ({ checked: document.getElementById(`check-${sid}`).checked, text: document.getElementById(`done-${sid}`).textContent.trim() }), ids.studentIds[1]);
+            assert(t.checked && t.text === 'Complete', 'toggle tap: ' + JSON.stringify(t));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R3a (i390): save-state line counts changes and says Saved after Save; Save & next team opens the next team at the same checkpoint',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            await r3Open(page, ids, s.teamA, s.cps[1]);
+            const line = () => page.evaluate(() => document.getElementById('checkpoint-save-state').textContent.trim());
+            const before = await line();
+            await page.click(`#done-${ids.studentIds[1]}`);
+            await page.evaluate(({ s0, sk }) => { pages.checkpoint.setSkillRating(s0, sk, 'Proficient'); pages.checkpoint.setPacing('on-time'); }, { s0: ids.studentIds[0], sk: s.skills[0] });
+            const three = await line();
+            const unsavedClass = await page.evaluate(() => document.getElementById('checkpoint-save-state').className);
+            const r = await page.evaluate(async () => {
+                const ok = await pages.checkpoint.saveAndNext();
+                return { ok, team: pages.checkpoint.selectedTeam.name, cp: pages.checkpoint.selectedCheckpoint.number, h1: document.getElementById('checkpoint-team-title').textContent };
+            });
+            const rows = await page.evaluate(cp => db.checkpointCompletions.where('checkpointId').equals(cp).toArray(), s.cps[1]);
+            assert(before === 'No changes yet', 'before: ' + before);
+            assert(three === '3 changes not saved yet' && /cp-save-state--unsaved/.test(unsavedClass), 'after three taps: ' + three);
+            assert(r.ok && r.team === 'Test Team B' && r.cp === 2 && r.h1 === 'Test Team B', 'save & next: ' + JSON.stringify(r));
+            assert(rows.filter(x => x.completed && x.pacing === 'on-time').length === 2, 'saved rows: ' + JSON.stringify(rows.map(x => [x.studentId, x.completed, x.pacing])));
+            // On the next team nothing is changed yet; a save there says Saved with the time; the last team stays
+            await page.evaluate(() => pages.checkpoint.setPacing('ahead'));
+            const r2 = await page.evaluate(async () => {
+                const ok = await pages.checkpoint.saveAndNext();
+                return { ok, team: pages.checkpoint.selectedTeam.name, line: document.getElementById('checkpoint-save-state').textContent.trim() };
+            });
+            assert(r2.ok && r2.team === 'Test Team B' && /^Saved · \d{1,2}:\d{2} (AM|PM)$/.test(r2.line), 'last team: ' + JSON.stringify(r2));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R3a (i390): rating preview line from the grading engine, read-only (Now 70.0 · Proficient would make it 79.8)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            const counts = () => page.evaluate(async () => ({ o: await db.skillObservations.count(), l: await db.skillLevels.count() }));
+            await page.evaluate(async ({ cid, s0, sk, aid, cp1 }) => {
+                await setClassMasteryMode(cid, 'weighted-average');
+                const t = '2026-11-02T14:00:00.000Z';
+                await db.skillObservations.add({ studentId: s0, skillId: sk, activityId: aid, checkpointId: cp1, rating: 'Developing', evidenceType: 'checkpoint_conversation', createdAt: t, updatedAt: t });
+            }, { cid: ids.classId, s0: ids.studentIds[0], sk: s.skills[0], aid: ids.activityId, cp1: s.cps[0] });
+            const before = await counts();
+            await r3Open(page, ids, s.teamA, s.cps[1]);
+            const id = `skill-preview-${ids.studentIds[0]}-${s.skills[0]}`;
+            const now = await page.evaluate(id => document.getElementById(id).textContent, id);
+            await page.evaluate(({ s0, sk }) => pages.checkpoint.setSkillRating(s0, sk, 'Proficient'), { s0: ids.studentIds[0], sk: s.skills[0] });
+            const after = await page.evaluate(id => document.getElementById(id).textContent, id);
+            const still = await counts();
+            assert(now === 'Now 70.0', 'preview before a tap: ' + now);
+            assert(after === 'Now 70.0 · Proficient would make it 79.8', 'preview after a tap: ' + after);
+            assert(still.o === before.o && still.l === before.l, 'the preview wrote something: ' + JSON.stringify({ before, still }));
+            // Skills grading off for the class: the current level only, no preview line
+            await page.evaluate(cid => setClassMasteryMode(cid, 'off'), ids.classId);
+            await r3Open(page, ids, s.teamA, s.cps[1]);
+            const off = await page.evaluate(id => document.getElementById(id).textContent, id);
+            assert(off === '', 'preview with grading off: ' + off);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R3b (i390) R3-1: team tiles: one per team, one tap opens the team, flag counts in words, 44 px tall, no sideways scroll at 1180 x 820',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            await page.setViewportSize({ width: 1180, height: 820 });
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            // Six teams: A and B from r3Seed, four more with one fake student each. Flags seeded on A:
+            // member 0 back after an absence, member 1 no ratings (needs observation); cert missing on C.
+            const more = await page.evaluate(async ({ classId, activityId, cps, s0, s1 }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const out = [];
+                const saw = await db.inventory.add({ name: 'Fake Tile Saw', category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+                await db.checkpoints.update(cps[0], { certificationDemos: [saw] });
+                for (const n of ['C', 'D', 'E', 'F']) {
+                    const sid = await db.students.add({ firstName: 'Fake' + n, lastName: 'Tile', name: 'Fake' + n + ' Tile', email: `tile${n.toLowerCase()}@example.test`, classId, status: 'active', createdAt: now, updatedAt: now });
+                    await db.enrollments.add({ studentId: sid, period: '1', schoolYear: year, createdAt: now });
+                    const tid = await db.teams.add({ name: 'Test Team ' + n, classId, period: '1', createdAt: now });
+                    await db.teamMembers.add({ teamId: tid, studentId: sid });
+                    out.push(tid);
+                }
+                // Team A: a rating for member 0 at checkpoint 1; member 0 absent on a school day after checkpoint 1, here today
+                const t = '2026-11-02T14:00:00.000Z';
+                const sk = (await db.skills.toArray())[0].id;
+                await db.skillObservations.add({ studentId: s0, skillId: sk, activityId, checkpointId: cps[0], rating: 'Proficient', evidenceType: 'checkpoint_conversation', createdAt: t, updatedAt: t });
+                await db.checkpointCompletions.where('checkpointId').equals(cps[1]).delete();   // Team A is on checkpoint 2
+                const ni = await getActiveNonInstructionalDays();
+                const today = getTodayString();
+                let d = today, back = null;
+                for (let i = 0; i < 30 && !back; i++) { const [y, m, dd] = d.split('-').map(Number); d = formatDateString(new Date(y, m - 1, dd - 1)); if (isSchoolDate(d, ni)) back = d; }
+                await db.attendance.add({ studentId: s0, date: back, period: '1', status: 'absent', createdAt: now });
+                await db.attendance.add({ studentId: s0, date: today, period: '1', status: 'present', createdAt: now });
+                return { teams: out };
+            }, { classId: ids.classId, activityId: ids.activityId, cps: s.cps, s0: ids.studentIds[0], s1: ids.studentIds[1] });
+            await page.evaluate(() => router.navigate('checkpoint'));
+            await page.waitForTimeout(200);
+            await page.evaluate(async ({ classId, activityId }) => {
+                const P = pages.checkpoint;
+                P.reset(); P.activityFilter = 'all';
+                await P.selectClass(await db.classes.get(classId));
+                await P.selectActivity(await db.activities.get(activityId));
+            }, ids);
+            const r = await page.evaluate(() => {
+                const tiles = [...document.querySelectorAll('#checkpoint-teams-list .cp-tile')].filter(t => !t.hidden);
+                return {
+                    tiles: tiles.map(t => ({ name: t.querySelector('.cp-tile__name').textContent, step: t.querySelector('.cp-tile__step').textContent,
+                        flags: [...t.querySelectorAll('.cp-tile__flag')].map(f => f.textContent), h: Math.round(t.getBoundingClientRect().height), id: t.dataset.teamId })),
+                    hscroll: document.documentElement.scrollWidth > window.innerWidth
+                };
+            });
+            const byName = n => r.tiles.find(t => t.name === n) || {};
+            assert(r.tiles.length === 6, 'tiles: ' + JSON.stringify(r.tiles.map(t => t.name)));
+            assert(r.tiles.every(t => t.h >= 44), 'tile heights: ' + r.tiles.map(t => t.h));
+            assert(!r.hscroll, 'sideways scroll at 1180');
+            assert(byName('Test Team A').step === 'Checkpoint 2 of 3', 'Team A step: ' + byName('Test Team A').step);
+            assert(byName('Test Team A').flags.join('|') === '1 back from absence|1 needs observation', 'Team A flags: ' + JSON.stringify(byName('Test Team A').flags));
+            assert(byName('Test Team C').step === 'Checkpoint 1 of 3' && byName('Test Team C').flags.join('|') === '1 cert missing', 'Team C: ' + JSON.stringify(byName('Test Team C')));
+            assert(byName('Test Team B').flags.join('|') === '2 cert missing', 'Team B: ' + JSON.stringify(byName('Test Team B')));
+            // One tap opens that team at its current checkpoint
+            await page.click(`#checkpoint-teams-list .cp-tile[data-team-id="${byName('Test Team D').id}"]`);
+            await page.waitForFunction(() => document.getElementById('checkpoint-team-title').textContent === 'Test Team D' && !document.getElementById('checkpoint-step-students').classList.contains('hidden'), null, { timeout: 5000 });
+            const opened = await page.evaluate(() => ({ h1: document.getElementById('checkpoint-team-title').textContent, cp: pages.checkpoint.selectedCheckpoint.number }));
+            assert(opened.h1 === 'Test Team D' && opened.cp === 1, 'tap opened: ' + JSON.stringify(opened));
+            // The period chips: another period hides this class's period-1 tiles
+            const p2 = await page.evaluate(async () => {
+                const P = pages.checkpoint;
+                const chips = [...document.querySelectorAll('#checkpoint-period-chips .cp-period')].map(b => b.textContent);
+                P.setPeriodFilter('all');
+                return { chips };
+            });
+            assert(p2.chips.length === 0 || p2.chips[0] === 'All periods', 'period chips: ' + JSON.stringify(p2));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R3b (i390) R3-2: context card: the newer note and its date; only the member back after an absence; attendance never in a request',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            // New York wall clock (i564): the note dated 2026-11-05T15:00Z reads "Nov 5" in New York (Nov 6 in Tokyo)
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, stub, localStorageInit: ls });
+            const bodies = [];
+            page.on('request', req => { const b = req.postData(); if (b) bodies.push(req.url().slice(0, 60) + ' ' + b); });
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            const back = await page.evaluate(async ({ activityId, cps, s0, s1, s2, s3 }) => {
+                const now = new Date().toISOString();
+                // Team B (members 2, 3) has no completions: the window is the last 5 school days
+                await db.notes.add({ entityType: 'checkpoint-observation', entityId: s2, content: 'Fake older note', activityId, checkpointId: cps[0], createdAt: '2026-11-03T15:00:00.000Z', updatedAt: '2026-11-03T15:00:00.000Z' });
+                await db.notes.add({ entityType: 'checkpoint-observation', entityId: s3, content: 'Fake newer note', activityId, checkpointId: cps[0], createdAt: '2026-11-05T15:00:00.000Z', updatedAt: '2026-11-05T15:00:00.000Z' });
+                const ni = await getActiveNonInstructionalDays();
+                const today = getTodayString();
+                const school = [];
+                for (let d = today, i = 0; school.length < 2 && i < 30; i++) { const [y, m, dd] = d.split('-').map(Number); d = formatDateString(new Date(y, m - 1, dd - 1)); if (isSchoolDate(d, ni)) school.push(d); }
+                const twoAgo = school[1];
+                await db.attendance.add({ studentId: s2, date: twoAgo, period: '1', status: 'absent', createdAt: now });
+                for (const sid of [s2, s3]) await db.attendance.add({ studentId: sid, date: today, period: '1', status: 'present', createdAt: now });
+                await db.attendance.add({ studentId: s3, date: twoAgo, period: '1', status: 'present', createdAt: now });
+                return twoAgo;
+            }, { activityId: ids.activityId, cps: s.cps, s0: ids.studentIds[0], s1: ids.studentIds[1], s2: ids.studentIds[2], s3: ids.studentIds[3] });
+            bodies.length = 0;
+            await r3Open(page, ids, s.teamB, s.cps[0]);
+            const r = await page.evaluate(() => ({
+                note: document.getElementById('checkpoint-last-note').textContent.replace(/\s+/g, ' ').trim(),
+                back: [...document.querySelectorAll('#checkpoint-back-list li')].map(li => Number(li.dataset.studentId)),
+                backText: document.getElementById('checkpoint-back-list').textContent
+            }));
+            assert(r.note === 'Last note Nov 5 Fake newer note', 'last note: ' + r.note);
+            assert(r.back.length === 1 && r.back[0] === ids.studentIds[2], 'back after an absence: ' + JSON.stringify(r));
+            const [y, m, d] = back.split('-').map(Number);
+            assert(r.backText.includes(new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })), 'absent date: ' + r.backText);
+            // Save (with a note) and Save & next team: no request carries attendance
+            await page.evaluate(sid => { document.getElementById(`note-${sid}`).value = 'Fake note on save'; }, ids.studentIds[2]);
+            await page.evaluate(() => pages.checkpoint.saveAndNext());
+            await page.waitForTimeout(500);
+            const leaks = bodies.filter(b => /attendance|absent|"status":"present"|Back after/.test(b));
+            assert(leaks.length === 0, 'attendance in a request: ' + leaks.map(b => b.slice(0, 120)).join(' | '));
+            // A team that has finished a checkpoint counts absences from its last completion only
+            await r3Open(page, ids, s.teamA, s.cps[1]);
+            const a = await page.evaluate(() => document.getElementById('checkpoint-back-list').textContent.trim());
+            assert(a === 'Nobody', 'Team A: ' + a);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R3b (i390) R3-3: Needs Observation: no ratings across the team\'s last 2 completed checkpoints; the tile counts them; a saved rating clears it',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            // Team of 3 (A, B, C) on checkpoints 1-4; 1, 2, 3 completed in that order. A rated at 3, B only at 1, C never.
+            const t = await page.evaluate(async ({ classId, activityId, cps, sk, st }) => {
+                const now = new Date().toISOString();
+                const cp4 = await db.checkpoints.add({ activityId, number: 4, title: 'Fake Fourth', skillsAssessable: [sk], createdAt: now });
+                await db.checkpoints.update(cps[2], { skillsAssessable: [sk] });
+                const team = await db.teams.add({ name: 'Test Team Obs', classId, period: '1', createdAt: now });
+                for (const sid of st.slice(0, 3)) await db.teamMembers.add({ teamId: team, studentId: sid });
+                await db.checkpointCompletions.clear();
+                const at = ['2026-11-02T14:00:00.000Z', '2026-11-09T14:00:00.000Z', '2026-11-16T14:00:00.000Z'];
+                for (let i = 0; i < 3; i++) for (const sid of st.slice(0, 3)) await db.checkpointCompletions.add({ checkpointId: cps[i], studentId: sid, completed: true, completedAt: at[i], pacing: null, createdAt: at[i], updatedAt: at[i] });
+                await db.skillObservations.add({ studentId: st[0], skillId: sk, activityId, checkpointId: cps[2], rating: 'Proficient', evidenceType: 'checkpoint_conversation', createdAt: at[2], updatedAt: at[2] });
+                await db.skillObservations.add({ studentId: st[1], skillId: sk, activityId, checkpointId: cps[0], rating: 'Developing', evidenceType: 'checkpoint_conversation', createdAt: at[0], updatedAt: at[0] });
+                return { team, cp4 };
+            }, { classId: ids.classId, activityId: ids.activityId, cps: s.cps, sk: s.skills[0], st: ids.studentIds });
+            const tile = () => page.evaluate(tid => [...document.querySelectorAll(`#checkpoint-teams-list .cp-tile[data-team-id="${tid}"] .cp-tile__flag`)].map(f => f.textContent).join('|'), t.team);
+            await r3Open(page, ids, t.team, s.cps[2]);
+            const flagged = () => page.evaluate(st => st.slice(0, 3).map(sid => document.getElementById(`flags-${sid}`).textContent.includes('Needs observation')), ids.studentIds);
+            const f1 = await flagged();
+            const tile1 = await tile();
+            assert(f1.join() === 'false,true,true', 'flags A,B,C: ' + f1);
+            assert(tile1 === '2 need observation', 'tile: ' + tile1);
+            // Rating B at checkpoint 3 (one of the last two) and saving clears B
+            await page.evaluate(({ sid, sk }) => { pages.checkpoint.toggleSkillsPanel(sid); pages.checkpoint.setSkillRating(sid, sk, 'Developing'); }, { sid: ids.studentIds[1], sk: s.skills[0] });
+            await page.evaluate(() => pages.checkpoint.saveProgress());
+            const f2 = await flagged();
+            const tile2 = await tile();
+            assert(f2.join() === 'false,false,true', 'flags after saving B: ' + f2);
+            assert(tile2 === '1 needs observation', 'tile after: ' + tile2);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R3b (i390) R3-4: observation chips add to the note and only suggest a rating; nothing is rated until she taps; no chip calls the rating path',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            await r3Open(page, ids, s.teamA, s.cps[1]);
+            const sid = ids.studentIds[1], sk = s.skills[0];
+            const counts = () => page.evaluate(async () => ({ o: await db.skillObservations.count(), l: await db.skillLevels.count() }));
+            const before = await counts();
+            await page.evaluate(sid => pages.checkpoint.toggleSkillsPanel(sid), sid);
+            await page.fill(`#note-${sid}`, 'Fake typed');
+            const chips = await page.$$eval(`#skills-panel-${sid} .cp-chip`, els => els.map(e => ({ t: e.textContent, h: Math.round(e.getBoundingClientRect().height), p: e.getAttribute('aria-pressed') })));
+            assert(chips.length === 5 && chips.every(c => c.h >= 44 && c.p === 'false'), 'chips: ' + JSON.stringify(chips));
+            for (let i = 0; i < 5; i++) await page.click(`#skills-panel-${sid} .cp-chip[data-chip="${i}"]`);
+            const note = await page.inputValue(`#note-${sid}`);
+            assert(note === 'Fake typed; Worked independently; Needed a hint; Needed step-by-step help; Explained it to a teammate; Safety reminder given', 'note: ' + note);
+            await page.evaluate(() => pages.checkpoint.saveProgress());
+            const afterChips = await counts();
+            assert(afterChips.o === before.o && afterChips.l === before.l, 'a chip wrote a rating: ' + JSON.stringify({ before, afterChips }));
+            const saved = await page.evaluate(sid => db.notes.where('entityType').equals('checkpoint-observation').filter(n => n.entityId === sid).toArray(), sid);
+            assert(saved.length === 1 && saved[0].content === note, 'note saved: ' + JSON.stringify(saved.map(n => n.content)));
+            // "Needed a hint": Developing shows Suggested, not selected
+            await page.click(`#skills-panel-${sid} .cp-chip[data-chip="1"]`);
+            const sug = await page.evaluate(({ sid, sk }) => {
+                const b = document.getElementById(`skill-btn-${sid}-${sk}-D`);
+                return { suggested: b.classList.contains('checkpoint__skill-btn--suggested'), active: b.classList.contains('active'), pressed: b.getAttribute('aria-pressed'),
+                    bg: getComputedStyle(b).backgroundColor, word: document.getElementById(`suggest-${sid}-${sk}`).textContent, pending: Object.keys(pages.checkpoint._pendingSkillRatings).length };
+            }, { sid, sk });
+            assert(sug.suggested && !sug.active && sug.pressed === 'false' && sug.bg !== 'rgb(31, 78, 121)' && sug.word === 'Suggested: Developing' && sug.pending === 0, 'suggested: ' + JSON.stringify(sug));
+            // She taps Developing and saves: exactly one observation, at Developing
+            await page.click(`#skill-btn-${sid}-${sk}-D`);
+            await page.evaluate(() => pages.checkpoint.saveProgress());
+            const obs = await page.evaluate(({ sid, sk }) => db.skillObservations.where('[studentId+skillId]').equals([sid, sk]).toArray(), { sid, sk });
+            assert(obs.length === 1 && obs[0].rating === 'Developing', 'after her tap: ' + JSON.stringify(obs.map(o => o.rating)));
+            // Static: the chip handler never reaches the rating path
+            const src = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'js', 'pages', 'checkpoint.js'), 'utf8');
+            const body = src.slice(src.indexOf('applyChip: function'), src.indexOf('_clearSuggestion: function'));
+            assert(body.length > 100 && !/setSkillRating|_pendingSkillRatings|_saveSkillObservation|saveProgress|skillObservations|skillLevels/.test(body), 'applyChip reaches the rating path');
+            assert(/PLACEHOLDER/.test(src.slice(0, src.indexOf('pages.checkpoint = {'))), 'the chip list is not marked PLACEHOLDER');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R3b (i390) R3-5: certification warning: the next checkpoint needs a cert one member lacks; banner, row mark and tile; certifying clears it',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            const tool = await page.evaluate(async ({ cps, s0 }) => {
+                const now = new Date().toISOString();
+                const saw = await db.inventory.add({ name: 'Fake Cert Saw', category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+                await db.checkpoints.update(cps[1], { certificationDemos: [saw] });   // Team A's next checkpoint is 2
+                await db.certifications.add({ studentId: s0, toolId: saw, certifiedAt: now, createdAt: now, updatedAt: now });
+                await db.checkpointCompletions.where('checkpointId').equals(cps[1]).delete();
+                return saw;
+            }, { cps: s.cps, s0: ids.studentIds[0] });
+            await r3Open(page, ids, s.teamA, s.cps[0]);
+            const read = () => page.evaluate(({ s0, s1, tid }) => ({
+                banner: document.getElementById('checkpoint-cert-banner').hidden ? '' : document.getElementById('checkpoint-cert-banner').textContent.trim(),
+                row0: document.getElementById(`flags-${s0}`).textContent, row1: document.getElementById(`flags-${s1}`).textContent,
+                tile: [...document.querySelectorAll(`#checkpoint-teams-list .cp-tile[data-team-id="${tid}"] .cp-tile__flag`)].map(f => f.textContent).join('|')
+            }), { s0: ids.studentIds[0], s1: ids.studentIds[1], tid: s.teamA });
+            const r = await read();
+            assert(r.banner === 'Checkpoint 2 needs Fake Cert Saw certification: 1 member not certified', 'banner: ' + r.banner);
+            const cert = x => (x.match(/Not certified: [^]*$|\d+ cert missing/g) || []).join('|');
+            assert(cert(r.row0) === '' && cert(r.row1) === 'Not certified: Fake Cert Saw', 'rows: ' + JSON.stringify(r));
+            assert(r.tile.split('|').filter(w => /cert/.test(w)).join() === '1 cert missing', 'tile: ' + r.tile);
+            await page.evaluate(async ({ s1, tool }) => { const now = new Date().toISOString(); await db.certifications.add({ studentId: s1, toolId: tool, certifiedAt: now, createdAt: now, updatedAt: now }); }, { s1: ids.studentIds[1], tool });
+            await r3Open(page, ids, s.teamA, s.cps[0]);
+            const r2 = await read();
+            assert(r2.banner === '' && !/Not certified/.test(r2.row1) && !/cert/.test(r2.tile), 'after certifying: ' + JSON.stringify(r2));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 
+
+// q12 (i458): 6 fake items (plus one deleted) and the checkouts for the shopping-list tests.
+// Low consumables: Glue Sticks (source A), Sandpaper (source A, no consumable flag, 2 active checkouts
+// take it to its reorder-at), Zip Ties (no source). Wood Screws is above its reorder-at, Tape Roll has
+// reorder-at 0, Coping Saw is a low tool; Deleted Glue is deleted.
+async function i458Fixture(page) {
+    return page.evaluate(async () => {
+        const t = '2026-09-01T12:00:00.000Z';
+        const add = o => db.inventory.add({ notes: '', createdAt: t, updatedAt: t, ...o });
+        const ids = {
+            glue: await add({ name: 'Fake Glue Sticks', category: 'materials', consumable: true, quantity: 3, threshold: 5, unit: 'each', location: 'Bin 1', source: 'Fake Supplier A' }),
+            sandpaper: await add({ name: 'Fake Sandpaper', category: 'materials', quantity: 6, threshold: 4, unit: 'sheets', location: 'Bin 2', source: 'Fake Supplier A' }),
+            zip: await add({ name: 'Fake Zip Ties', category: 'electronics', consumable: true, quantity: 0, threshold: 10, unit: 'each', location: '' }),
+            screws: await add({ name: 'Fake Wood Screws', category: 'materials', consumable: true, quantity: 50, threshold: 10, unit: 'each', location: 'Bin 3', source: 'Fake Supplier A' }),
+            tape: await add({ name: 'Fake Tape Roll', category: 'materials', consumable: true, quantity: 0, threshold: 0, unit: 'rolls', location: 'Bin 4' }),
+            coping: await add({ name: 'Fake Coping Saw', category: 'tools', consumable: false, quantity: 1, threshold: 2, location: 'Wall' }),
+            deleted: await add({ name: 'Fake Deleted Glue', category: 'materials', consumable: true, quantity: 0, threshold: 5, deletedAt: t })
+        };
+        const now = new Date().toISOString();
+        await db.checkouts.add({ itemId: ids.sandpaper, studentId: 9001, checkedOutAt: now, returnedAt: null });
+        await db.checkouts.add({ itemId: ids.sandpaper, studentId: 9002, checkedOutAt: now, returnedAt: null });
+        await db.checkouts.add({ itemId: ids.glue, studentId: 9001, checkedOutAt: t, returnedAt: t });
+        return ids;
+    });
+}
+
+// Reads the open shopping list: [{ source, categories: [{ category, items: [[name, available, reorder-at, suggested, location]] }] }]
+async function i458ReadList(page) {
+    return page.evaluate(() => [...document.querySelectorAll('#shopping-list-body .shopping-list__group')].map(g => ({
+        source: g.querySelector('.shopping-list__source').textContent.trim(),
+        categories: [...g.querySelectorAll('.shopping-list__category')].map(c => ({
+            category: c.querySelector('.shopping-list__category-name').textContent.trim(),
+            items: [...c.querySelectorAll('.shopping-list__item')].map(r => [...r.cells].map(td => td.textContent.trim()))
+        }))
+    })));
+}
 
 run(tests);
 
@@ -12060,4 +13423,57 @@ async function i455Seed(page) {
 async function i455Open(page, id) {
     await page.evaluate(id => { const i = document.getElementById('activity-detail-info'); if (i) i.innerHTML = ''; pages.activityDetail.open(id); }, id);
     await page.waitForFunction(() => /Class:/.test((document.getElementById('activity-detail-info') || {}).textContent || ''), null, { timeout: 8000 });
+}
+
+// i411: a fake contract with three deliverables on the seed's activity (Ada and Liam on Test Team A)
+async function i411Seed(page) {
+    const ids = await seedFakeData(page);
+    await page.evaluate(async aid => {
+        await db.activities.update(aid, { name: 'Fake Contract C9', contractCode: 'FAKE-C9', startDate: '2026-11-30', endDate: '2026-12-11',
+            contractBrief: { clientName: 'Fake client', deliverables: ['Fake sketch with three views', ' Fake prototype photo ', 'Fake one-page reflection'] } });
+    }, ids.activityId);
+    return ids;
+}
+
+// i411: the assignment's Grading tab, with its deliverables panel rendered (or hidden, for a non-contract)
+async function i411OpenGrading(page, activityId, expectPanel = true) {
+    await page.evaluate(aid => { const el = document.getElementById('activity-deliverables'); if (el) el.innerHTML = ''; router.navigate('dashboard'); state.activityDetailInitialTab = 'grading'; pages.activityDetail.open(aid); }, activityId);
+    if (expectPanel) {
+        await page.waitForSelector('#activity-deliverables .deliv-panel__head', { state: 'attached' });
+        await page.evaluate(() => document.querySelectorAll('#activity-deliverables details[data-deliv-team]').forEach(d => { d.open = true; }));
+    }
+    else await page.waitForFunction(() => { const el = document.getElementById('activity-deliverables'); return el && el.classList.contains('hidden') && !el.innerHTML; });
+}
+// R3 (i390): a fake class for the checkpoint screen. Team A = the first two fake students (from seedFakeData),
+// Team B = the other two. Three checkpoints, two skills rated at checkpoint 2; Team A finished checkpoint 1.
+async function r3Seed(page, ids) {
+    return page.evaluate(async ({ classId, activityId, teamId, studentIds, cp1 }) => {
+        const now = new Date().toISOString();
+        const sk1 = await db.skills.add({ name: 'Fake Skill R3 One', category: 'Fabrication', createdAt: now });
+        const sk2 = await db.skills.add({ name: 'Fake Skill R3 Two', category: 'Design', createdAt: now });
+        await db.checkpoints.update(cp1, { title: 'Fake Layout' });
+        const cp2 = await db.checkpoints.add({ activityId, number: 2, title: 'Fake Weld Check', milestone: 'Fake frame tacked', lookFor: 'Fake: even beads', skillsAssessable: [sk1, sk2], createdAt: now });
+        const cp3 = await db.checkpoints.add({ activityId, number: 3, title: 'Fake Final', createdAt: now });
+        const teamB = await db.teams.add({ name: 'Test Team B', classId, period: '1', createdAt: now });
+        for (const sid of studentIds.slice(2, 4)) await db.teamMembers.add({ teamId: teamB, studentId: sid });
+        const done = '2026-11-02T14:00:00.000Z';
+        for (const sid of studentIds.slice(0, 2)) await db.checkpointCompletions.add({ checkpointId: cp1, studentId: sid, completed: true, completedAt: done, pacing: 'on-time', createdAt: done, updatedAt: done });
+        await db.checkpointCompletions.add({ checkpointId: cp2, studentId: studentIds[0], completed: true, completedAt: done, pacing: null, createdAt: done, updatedAt: done });
+        return { teamA: teamId, teamB, cps: [cp1, cp2, cp3], skills: [sk1, sk2] };
+    }, { ...ids, cp1: ids.checkpointIds[0] });
+}
+
+// R3 (i390): opens the checkpoint screen at one class, assignment, team and checkpoint, as a tap would
+async function r3Open(page, ids, teamId, cpId) {
+    await page.evaluate(() => router.navigate('checkpoint'));
+    await page.waitForTimeout(200);
+    await page.evaluate(async ({ classId, activityId, teamId, cpId }) => {
+        const P = pages.checkpoint;
+        P.reset();
+        P.activityFilter = 'all';
+        await P.selectClass(await db.classes.get(classId));
+        await P.selectActivity(await db.activities.get(activityId));
+        await P.selectTeam(await db.teams.get(teamId));
+        await P.selectCheckpoint(await db.checkpoints.get(cpId));
+    }, { classId: ids.classId, activityId: ids.activityId, teamId, cpId });
 }

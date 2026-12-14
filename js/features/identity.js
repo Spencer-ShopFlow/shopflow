@@ -96,7 +96,7 @@ const identity = {
     TYPED: {
         notes: { typeField: 'entityType', idField: 'entityId', types: {
             'student': 'students', 'activity': 'activities', 'team': 'teams',
-            'email-log': 'students', 'checkpoint-observation': 'students',
+            'email-log': 'students', 'checkpoint-observation': 'students', 'deliverable-mark': 'students',
             'classroom-push-log': 'activities', 'feedback-log': 'students' } },
         tasks: { typeField: 'linkedEntityType', idField: 'linkedEntityId', types: {
             'student': 'students', 'team': 'teams', 'inventory': 'inventory', 'activity': 'activities' } },

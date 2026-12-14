@@ -1430,7 +1430,9 @@
                 <!-- Step 3: Select Team -->
                 <div id="checkpoint-step-team" class="checkpoint-step hidden">
                     <h3>Select Team</h3>
-                    <div id="checkpoint-teams-list" style="margin-top: var(--space-base);"></div>
+                    <!-- R3-1 (i390): the period chips, then one tile per team; one tap opens the team -->
+                    <div id="checkpoint-period-chips" class="cp-periods" role="group" aria-label="Period"></div>
+                    <div id="checkpoint-teams-list" class="cp-tiles"></div>
                 </div>
                 
                 <!-- Step 4: Select Checkpoint -->
@@ -1458,6 +1460,11 @@
                             <span id="checkpoint-bydate" class="checkpoint__bydate"></span>
                         </div>
                     </div>
+
+                    <!-- R3-5 (i390): the next checkpoint needs a certification someone lacks (teacher view only) -->
+                    <div id="checkpoint-cert-banner" class="cp-banner" role="status" hidden></div>
+                    <!-- R3-2 (i390): the team's last note and who is back after an absence (teacher view only) -->
+                    <section id="checkpoint-context" class="cp-card cp-context" aria-label="About this team"></section>
 
                     <div class="ruler cp-ruler" id="checkpoint-ruler" aria-label="Checkpoints in this assignment"></div>
 

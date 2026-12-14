@@ -1515,3 +1515,148 @@
     body:has(#modal-shopping-list:not(.hidden)) #modal-shopping-list .modal__footer { display: none !important; }
     body:has(#modal-shopping-list:not(.hidden)) .shopping-list__table tr { break-inside: avoid; }
 }
+
+/* ============================================
+   R3 (s940, i390): the checkpoint screen in Workshop Blueprint (§3.5, §3.6). Teacher view only.
+   Every rule here is scoped to #page-checkpoint, so no other screen changes.
+   ============================================ */
+#page-checkpoint .cp-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-base); }
+#page-checkpoint .cp-head__crumb { margin: 0; font-size: 13px; font-weight: 600; color: var(--bp-muted); }
+#page-checkpoint .cp-head__team {
+    margin: 2px 0 0;
+    font-family: var(--font-family-display);
+    font-size: 38px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--bp-ink);
+}
+#page-checkpoint .checkpoint__pacing { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); margin: 0; padding: 0; background: none; border: none; }
+#page-checkpoint .checkpoint__pacing-label { font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--bp-muted); }
+#page-checkpoint .cp-seg { display: inline-flex; border: 1.5px solid var(--bp-ink); border-radius: 3px; overflow: hidden; }
+#page-checkpoint .cp-seg .checkpoint__pacing-btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 16px;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    background: var(--bp-card);
+    color: var(--bp-ink);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+}
+#page-checkpoint .cp-seg .checkpoint__pacing-btn + .checkpoint__pacing-btn { border-left: 1.5px solid var(--bp-ink); }
+#page-checkpoint .cp-seg .checkpoint__pacing-btn.active,
+#page-checkpoint .cp-seg .checkpoint__pacing-btn[aria-pressed="true"] { background: var(--bp-ink); color: var(--bp-paper); }
+#page-checkpoint .cp-ruler { margin: var(--space-base) 0; }
+#page-checkpoint .cp-ruler .ruler__label { line-height: 1.3; }
+#page-checkpoint .ruler__seg--done .ruler__label { color: var(--bp-ink); }
+
+#page-checkpoint .cp-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 20px; align-items: start; }
+@media (max-width: 900px) { #page-checkpoint .cp-grid { grid-template-columns: minmax(0, 1fr); } }
+#page-checkpoint .cp-card { background: var(--bp-card); border: 1px solid var(--bp-rule); border-radius: 4px; box-shadow: none; padding: 20px 22px; min-width: 0; }
+#page-checkpoint .cp-card__label {
+    margin: 0;
+    font-family: var(--font-family-display);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--bp-red);
+}
+#page-checkpoint .cp-card__title,
+#page-checkpoint .cp-card__heading { margin: 4px 0 var(--space-sm); font-family: var(--font-family-display); font-size: 22px; font-weight: 700; color: var(--bp-ink); }
+#page-checkpoint .cp-card__small-label { margin: var(--space-base) 0 4px; font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--bp-muted); }
+#page-checkpoint .cp-card__meta { margin: var(--space-sm) 0 0; font-size: 13px; color: var(--bp-muted); }
+#page-checkpoint .cp-skill-list { margin: 0; padding-left: 1.2em; font-size: 15px; color: var(--bp-body-2); }
+#page-checkpoint .checkpoint__milestone { margin: var(--space-sm) 0 0; padding: 0; background: none; border: none; font-size: 15px; font-weight: 600; color: var(--bp-ink); }
+#page-checkpoint .checkpoint__lookfor { margin-top: var(--space-sm); border: 1px solid var(--bp-rule-soft); border-radius: 3px; background: var(--bp-card-tint); }
+#page-checkpoint .checkpoint__lookfor summary { min-height: 44px; display: flex; align-items: center; padding: 0 12px; font-weight: 600; color: var(--bp-ink); cursor: pointer; }
+#page-checkpoint .cp-questions:empty { display: none; }
+#page-checkpoint .cp-questions { margin-top: var(--space-base); padding: 12px; background: var(--bp-card-tint); border: 1px solid var(--bp-rule-soft); border-radius: 3px; overflow-x: auto; }
+
+/* Member rows */
+#page-checkpoint .checkpoint__student-wrapper { border: none; border-bottom: 1px solid var(--bp-rule-soft); border-radius: 0; background: none; box-shadow: none; margin: 0; padding: 10px 0; }
+#page-checkpoint .checkpoint__student-wrapper:last-child { border-bottom: none; }
+#page-checkpoint .checkpoint__student-wrapper--complete { background: none; border-left: none; }
+#page-checkpoint .checkpoint__student-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); padding: 0; min-height: 44px; }
+#page-checkpoint .checkpoint__student-name { flex: 1 1 160px; min-height: 44px; display: flex; align-items: center; font-size: 16px; font-weight: 600; color: var(--bp-ink); cursor: pointer; }
+#page-checkpoint .checkpoint__student-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
+#page-checkpoint .checkpoint__assess-btn { min-height: 44px; padding: 0 14px; border-radius: 3px; font-size: 15px; }
+#page-checkpoint .checkpoint__assess-btn.active { background: var(--bp-card-tint); color: var(--bp-ink); border-color: var(--bp-ink); }
+#page-checkpoint .cp-done {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    min-width: 96px;
+    padding: 0 14px;
+    border: 1.5px solid var(--bp-ink);
+    border-radius: 3px;
+    background: var(--bp-card);
+    color: var(--bp-ink);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+}
+#page-checkpoint .cp-done--on { background: var(--bp-ink); color: var(--bp-paper); }
+#page-checkpoint .cp-done__box { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+#page-checkpoint .cp-done:focus-within { outline: 2px solid var(--bp-blue); outline-offset: 2px; }
+#page-checkpoint .checkpoint__quick-note {
+    width: 100%;
+    min-height: 44px;
+    margin-top: var(--space-sm);
+    padding: 0 12px;
+    border: 1px solid var(--bp-rule-strong);
+    border-radius: 3px;
+    background: var(--bp-card-tint);
+    color: var(--bp-ink);
+    font-size: 15px;
+}
+#page-checkpoint .checkpoint__quick-note::placeholder { color: var(--bp-muted); }
+#page-checkpoint .checkpoint__skills-panel { margin-top: var(--space-sm); padding: 12px; border: 1px solid var(--bp-rule-soft); border-radius: 3px; background: var(--bp-card-tint); }
+#page-checkpoint .checkpoint__cert-row label { min-height: 44px; display: flex; align-items: center; gap: var(--space-sm); font-size: 15px; color: var(--bp-ink); }
+
+/* Rating rows (§3.5): skill name 14 px 600, the preview line 13 px muted, B / D / P / A 48 x 44 */
+#page-checkpoint .checkpoint__skill-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm); padding: 6px 0; }
+#page-checkpoint .checkpoint__skill-head { display: flex; flex-direction: column; gap: 2px; flex: 1 1 200px; min-width: 0; }
+#page-checkpoint .checkpoint__skill-name { font-size: 14px; font-weight: 600; color: var(--bp-ink); }
+#page-checkpoint button.checkpoint__skill-name { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; padding: 0; background: none; border: none; text-align: left; font: inherit; font-size: 14px; font-weight: 600; color: var(--bp-blue); cursor: pointer; }
+#page-checkpoint .checkpoint__rubric-chevron { transition: transform var(--transition-fast); }
+#page-checkpoint .checkpoint__rubric-chevron.open { transform: rotate(90deg); }
+#page-checkpoint .checkpoint__skill-current { align-self: flex-start; padding: 2px 8px; border-radius: 3px; background: var(--bp-rule-soft); color: var(--bp-body-2); font-size: 13px; font-weight: 600; }
+#page-checkpoint .checkpoint__skill-preview { font-size: 13px; color: var(--bp-muted); }
+#page-checkpoint .checkpoint__skill-preview:empty { display: none; }
+#page-checkpoint .checkpoint__skill-buttons { display: flex; gap: 4px; }
+#page-checkpoint .checkpoint__skill-btn,
+#page-checkpoint .checkpoint__skill-btn--B,
+#page-checkpoint .checkpoint__skill-btn--D,
+#page-checkpoint .checkpoint__skill-btn--P,
+#page-checkpoint .checkpoint__skill-btn--A {
+    width: 48px;
+    height: 44px;
+    border: 1px solid var(--bp-rule-strong);
+    border-radius: 3px;
+    background: var(--bp-card);
+    color: var(--bp-ink);
+    font-size: 15px;
+    font-weight: 700;
+    transform: none;
+}
+#page-checkpoint .checkpoint__skill-btn:hover { transform: none; border-color: var(--bp-ink); }
+#page-checkpoint .checkpoint__skill-btn.active { background: var(--bp-blue); border-color: var(--bp-blue); color: #fff; }
+
+/* Footer: Mark whole team complete · save-state line · Start over, Save & next team */
+#page-checkpoint .cp-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm); margin-top: 20px; padding-top: var(--space-base); border-top: 1px solid var(--bp-rule); }
+#page-checkpoint .cp-footer .btn--primary { min-height: 52px; }
+#page-checkpoint .cp-footer__end { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
+#page-checkpoint .cp-save-state { flex: 1 1 160px; font-size: 13px; font-weight: 600; color: var(--bp-muted); display: inline-flex; align-items: center; gap: 6px; }
+#page-checkpoint .cp-save-state--unsaved { font-size: 14px; color: var(--bp-caution); }
+#page-checkpoint .cp-save-state--saved { color: var(--bp-good); }
+
+/* The choice steps: 44 px targets */
+#page-checkpoint .checkpoint-step .btn { min-height: 44px; }

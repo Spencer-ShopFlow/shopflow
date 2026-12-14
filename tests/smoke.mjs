@@ -12714,6 +12714,137 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    // ── R3 (s940, i390): the checkpoint screen in Workshop Blueprint. Fake roster only. ──
+    {
+        name: 'R3a (i390): checkpoint screen layout: breadcrumb, team h1, ruler, two cards, segmented pacing, Complete / Not yet toggle, 48 x 44 ratings, one red button, no emoji',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            await page.setViewportSize({ width: 1180, height: 820 });
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            await r3Open(page, ids, s.teamA, s.cps[1]);
+            const r = await page.evaluate(({ s0, s1, sk1 }) => {
+                const vis = el => !!el && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden';
+                const box = el => { const b = el.getBoundingClientRect(); return { w: Math.round(b.width), h: Math.round(b.height) }; };
+                const page = document.getElementById('page-checkpoint');
+                const segs = [...document.querySelectorAll('#checkpoint-ruler .ruler__seg')].map(x => x.dataset.state);
+                const done = document.getElementById(`done-${s0}`);
+                const notDone = document.getElementById(`done-${s1}`);
+                pages.checkpoint.toggleSkillsPanel(s0);
+                const rateB = document.getElementById(`skill-btn-${s0}-${sk1}-B`);
+                const pacingBtns = [...document.querySelectorAll('#checkpoint-pacing .checkpoint__pacing-btn')];
+                pages.checkpoint.setPacing('behind');
+                const controls = [...page.querySelectorAll('#checkpoint-step-students button, #checkpoint-step-students .cp-done, #checkpoint-step-students summary, #checkpoint-step-students input[type="text"]')]
+                    .filter(vis).map(el => ({ id: el.id || el.className, ...box(el) }));
+                const text = page.innerText;
+                return {
+                    crumb: document.getElementById('checkpoint-breadcrumb').textContent,
+                    h1: document.getElementById('checkpoint-team-title').tagName + ':' + document.getElementById('checkpoint-team-title').textContent,
+                    label: document.getElementById('checkpoint-label').textContent,
+                    title: document.getElementById('checkpoint-title').textContent,
+                    milestone: document.getElementById('checkpoint-milestone').textContent,
+                    lookFor: document.querySelector('#checkpoint-lookfor summary').textContent,
+                    skillsHere: document.getElementById('checkpoint-skills-here').textContent,
+                    segs,
+                    rulerLabels: [...document.querySelectorAll('#checkpoint-ruler .ruler__label')].map(x => x.textContent),
+                    doneText: done && done.textContent.trim(), doneOn: done && done.classList.contains('cp-done--on'),
+                    notDoneText: notDone && notDone.textContent.trim(),
+                    doneBg: done && getComputedStyle(done).backgroundColor,
+                    rate: rateB && box(rateB),
+                    pacing: pacingBtns.map(b => b.getAttribute('aria-pressed')).join(','),
+                    primaries: [...document.querySelectorAll('#page-checkpoint .btn--primary')].filter(vis).map(b => b.textContent.trim()),
+                    small: controls.filter(c => c.h < 44 || c.w < 44),
+                    emoji: (text.match(/\p{Extended_Pictographic}/gu) || []).join(''),
+                    hscroll: document.documentElement.scrollWidth > window.innerWidth,
+                    secondary: document.getElementById('checkpoint-mark-all-btn').className,
+                    shadow: getComputedStyle(document.querySelector('#page-checkpoint .cp-card')).boxShadow
+                };
+            }, { s0: ids.studentIds[0], s1: ids.studentIds[1], sk1: s.skills[0] });
+            assert(r.crumb === 'Test Engineering 1 / Test Activity 1', 'breadcrumb: ' + r.crumb);
+            assert(r.h1 === 'H1:Test Team A', 'team h1: ' + r.h1);
+            assert(r.label === 'Checkpoint 2' && r.title === 'Fake Weld Check', 'left card label/title: ' + r.label + ' / ' + r.title);
+            assert(r.milestone === 'Milestone: Fake frame tacked' && r.lookFor === 'What to look for' && /Fake Skill R3 One/.test(r.skillsHere), 'left card: ' + JSON.stringify(r));
+            assert(r.segs.join() === 'done,now,ahead' && /· now$/.test(r.rulerLabels[1]) && /^1\. Fake Layout/.test(r.rulerLabels[0]), 'ruler: ' + r.segs + ' ' + r.rulerLabels);
+            assert(r.doneText === 'Complete' && r.doneOn && r.notDoneText === 'Not yet' && r.doneBg === 'rgb(26, 26, 24)', 'toggle: ' + JSON.stringify(r));
+            assert(r.rate && r.rate.w === 48 && r.rate.h === 44, 'rating button size: ' + JSON.stringify(r.rate));
+            assert(r.pacing === 'false,false,true', 'segmented pacing aria-pressed: ' + r.pacing);
+            assert(r.primaries.length === 1 && r.primaries[0] === 'Save & next team', 'red buttons: ' + JSON.stringify(r.primaries));
+            assert(/btn--secondary/.test(r.secondary), 'Mark whole team complete is secondary: ' + r.secondary);
+            assert(r.small.length === 0, 'controls under 44 px: ' + JSON.stringify(r.small));
+            assert(r.emoji === '', 'emoji on the checkpoint screen: ' + r.emoji);
+            assert(!r.hscroll && r.shadow === 'none', 'scroll/shadow: ' + JSON.stringify({ h: r.hscroll, s: r.shadow }));
+            // Tapping the toggle ticks the member's box (what Save reads)
+            await page.click(`#done-${ids.studentIds[1]}`);
+            const t = await page.evaluate(sid => ({ checked: document.getElementById(`check-${sid}`).checked, text: document.getElementById(`done-${sid}`).textContent.trim() }), ids.studentIds[1]);
+            assert(t.checked && t.text === 'Complete', 'toggle tap: ' + JSON.stringify(t));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R3a (i390): save-state line counts changes and says Saved after Save; Save & next team opens the next team at the same checkpoint',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            await r3Open(page, ids, s.teamA, s.cps[1]);
+            const line = () => page.evaluate(() => document.getElementById('checkpoint-save-state').textContent.trim());
+            const before = await line();
+            await page.click(`#done-${ids.studentIds[1]}`);
+            await page.evaluate(({ s0, sk }) => { pages.checkpoint.setSkillRating(s0, sk, 'Proficient'); pages.checkpoint.setPacing('on-time'); }, { s0: ids.studentIds[0], sk: s.skills[0] });
+            const three = await line();
+            const unsavedClass = await page.evaluate(() => document.getElementById('checkpoint-save-state').className);
+            const r = await page.evaluate(async () => {
+                const ok = await pages.checkpoint.saveAndNext();
+                return { ok, team: pages.checkpoint.selectedTeam.name, cp: pages.checkpoint.selectedCheckpoint.number, h1: document.getElementById('checkpoint-team-title').textContent };
+            });
+            const rows = await page.evaluate(cp => db.checkpointCompletions.where('checkpointId').equals(cp).toArray(), s.cps[1]);
+            assert(before === 'No changes yet', 'before: ' + before);
+            assert(three === '3 changes not saved yet' && /cp-save-state--unsaved/.test(unsavedClass), 'after three taps: ' + three);
+            assert(r.ok && r.team === 'Test Team B' && r.cp === 2 && r.h1 === 'Test Team B', 'save & next: ' + JSON.stringify(r));
+            assert(rows.filter(x => x.completed && x.pacing === 'on-time').length === 2, 'saved rows: ' + JSON.stringify(rows.map(x => [x.studentId, x.completed, x.pacing])));
+            // On the next team nothing is changed yet; a save there says Saved with the time; the last team stays
+            await page.evaluate(() => pages.checkpoint.setPacing('ahead'));
+            const r2 = await page.evaluate(async () => {
+                const ok = await pages.checkpoint.saveAndNext();
+                return { ok, team: pages.checkpoint.selectedTeam.name, line: document.getElementById('checkpoint-save-state').textContent.trim() };
+            });
+            assert(r2.ok && r2.team === 'Test Team B' && /^Saved · \d{1,2}:\d{2} (AM|PM)$/.test(r2.line), 'last team: ' + JSON.stringify(r2));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'R3a (i390): rating preview line from the grading engine, read-only (Now 70.0 · Proficient would make it 79.8)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            const counts = () => page.evaluate(async () => ({ o: await db.skillObservations.count(), l: await db.skillLevels.count() }));
+            await page.evaluate(async ({ cid, s0, sk, aid, cp1 }) => {
+                await setClassMasteryMode(cid, 'weighted-average');
+                const t = '2026-11-02T14:00:00.000Z';
+                await db.skillObservations.add({ studentId: s0, skillId: sk, activityId: aid, checkpointId: cp1, rating: 'Developing', evidenceType: 'checkpoint_conversation', createdAt: t, updatedAt: t });
+            }, { cid: ids.classId, s0: ids.studentIds[0], sk: s.skills[0], aid: ids.activityId, cp1: s.cps[0] });
+            const before = await counts();
+            await r3Open(page, ids, s.teamA, s.cps[1]);
+            const id = `skill-preview-${ids.studentIds[0]}-${s.skills[0]}`;
+            const now = await page.evaluate(id => document.getElementById(id).textContent, id);
+            await page.evaluate(({ s0, sk }) => pages.checkpoint.setSkillRating(s0, sk, 'Proficient'), { s0: ids.studentIds[0], sk: s.skills[0] });
+            const after = await page.evaluate(id => document.getElementById(id).textContent, id);
+            const still = await counts();
+            assert(now === 'Now 70.0', 'preview before a tap: ' + now);
+            assert(after === 'Now 70.0 · Proficient would make it 79.8', 'preview after a tap: ' + after);
+            assert(still.o === before.o && still.l === before.l, 'the preview wrote something: ' + JSON.stringify({ before, still }));
+            // Skills grading off for the class: the current level only, no preview line
+            await page.evaluate(cid => setClassMasteryMode(cid, 'off'), ids.classId);
+            await r3Open(page, ids, s.teamA, s.cps[1]);
+            const off = await page.evaluate(id => document.getElementById(id).textContent, id);
+            assert(off === '', 'preview with grading off: ' + off);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 
@@ -13069,4 +13200,37 @@ async function i411OpenGrading(page, activityId, expectPanel = true) {
         await page.evaluate(() => document.querySelectorAll('#activity-deliverables details[data-deliv-team]').forEach(d => { d.open = true; }));
     }
     else await page.waitForFunction(() => { const el = document.getElementById('activity-deliverables'); return el && el.classList.contains('hidden') && !el.innerHTML; });
+}
+// R3 (i390): a fake class for the checkpoint screen. Team A = the first two fake students (from seedFakeData),
+// Team B = the other two. Three checkpoints, two skills rated at checkpoint 2; Team A finished checkpoint 1.
+async function r3Seed(page, ids) {
+    return page.evaluate(async ({ classId, activityId, teamId, studentIds, cp1 }) => {
+        const now = new Date().toISOString();
+        const sk1 = await db.skills.add({ name: 'Fake Skill R3 One', category: 'Fabrication', createdAt: now });
+        const sk2 = await db.skills.add({ name: 'Fake Skill R3 Two', category: 'Design', createdAt: now });
+        await db.checkpoints.update(cp1, { title: 'Fake Layout' });
+        const cp2 = await db.checkpoints.add({ activityId, number: 2, title: 'Fake Weld Check', milestone: 'Fake frame tacked', lookFor: 'Fake: even beads', skillsAssessable: [sk1, sk2], createdAt: now });
+        const cp3 = await db.checkpoints.add({ activityId, number: 3, title: 'Fake Final', createdAt: now });
+        const teamB = await db.teams.add({ name: 'Test Team B', classId, period: '1', createdAt: now });
+        for (const sid of studentIds.slice(2, 4)) await db.teamMembers.add({ teamId: teamB, studentId: sid });
+        const done = '2026-11-02T14:00:00.000Z';
+        for (const sid of studentIds.slice(0, 2)) await db.checkpointCompletions.add({ checkpointId: cp1, studentId: sid, completed: true, completedAt: done, pacing: 'on-time', createdAt: done, updatedAt: done });
+        await db.checkpointCompletions.add({ checkpointId: cp2, studentId: studentIds[0], completed: true, completedAt: done, pacing: null, createdAt: done, updatedAt: done });
+        return { teamA: teamId, teamB, cps: [cp1, cp2, cp3], skills: [sk1, sk2] };
+    }, { ...ids, cp1: ids.checkpointIds[0] });
+}
+
+// R3 (i390): opens the checkpoint screen at one class, assignment, team and checkpoint, as a tap would
+async function r3Open(page, ids, teamId, cpId) {
+    await page.evaluate(() => router.navigate('checkpoint'));
+    await page.waitForTimeout(200);
+    await page.evaluate(async ({ classId, activityId, teamId, cpId }) => {
+        const P = pages.checkpoint;
+        P.reset();
+        P.activityFilter = 'all';
+        await P.selectClass(await db.classes.get(classId));
+        await P.selectActivity(await db.activities.get(activityId));
+        await P.selectTeam(await db.teams.get(teamId));
+        await P.selectCheckpoint(await db.checkpoints.get(cpId));
+    }, { classId: ids.classId, activityId: ids.activityId, teamId, cpId });
 }

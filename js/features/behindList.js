@@ -122,7 +122,7 @@ const behindList = {
 
     // i435: send the plan (action queue_missing_plan). One request for all classes, each class stamped
     // with pushedAt (the webhook's staleness rule is per class). Quiet: never a toast, a banner or a wait
-    // for the caller; one counts-only line in the activity log. `why` is 'end-class' or 'assignment-save'.
+    // for the caller; one counts-only line in the activity log. `why` is 'end-class', 'assignment-save' or 'excused'.
     pushMissingPlan: async function(why) {
         try {
             const url = localStorage.getItem('webhook_wildcat');

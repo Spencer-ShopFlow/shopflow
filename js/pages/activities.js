@@ -473,6 +473,7 @@ pages.activities = {
             if (!activity || activity.deletedAt) return;
             await db.activities.update(id, { behindListMode: mode });
             await logAction('update', 'activity', id, `Behind list: ${behindList.MODE_LABELS[mode]}`);
+            behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
             ui.showToast(`Behind list for "${activity.name}": ${behindList.MODE_LABELS[mode]}`, 'success');
             this.render();
         } catch (error) {
@@ -490,11 +491,13 @@ pages.activities = {
 
             await db.activities.update(id, { deletedAt: new Date().toISOString() });
             driveSync.markDirty(); await logAction('delete', 'activity', id, `Deleted assignment ${activity.name}`);
+            behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
             this.render();
 
             ui.showUndoToast(`Assignment "${activity.name}" deleted`, async () => {
                 await db.activities.update(id, { deletedAt: null });
                 driveSync.markDirty(); await logAction('undo', 'activity', id, `Undid delete of assignment ${activity.name}`);
+                behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
                 this.render();
             });
         } catch (error) {

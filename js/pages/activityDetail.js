@@ -652,6 +652,7 @@ pages.activityDetail = {
             if (statusRank[autoStatus] > statusRank[currentStatus]) {
                 if (sub) {
                     const statusUpdate = { status: autoStatus, updatedAt: new Date().toISOString() };
+                    if (sub.markOnly) statusUpdate.markOnly = false;   // i435: the row is real now
                     // Sprint 13.5: Set gradedAt when auto-updating to graded
                     if (autoStatus === 'graded' && currentStatus !== 'graded') {
                         statusUpdate.gradedAt = new Date().toISOString();
@@ -1329,6 +1330,7 @@ pages.activityDetail = {
             }
             driveSync.markDirty();
             await logAction('update', 'submission', studentId, `${on ? 'Excused' : 'No longer excused'}: student ${studentId} on assignment ${activityId}`);
+            behindList.pushMissingPlan('excused');   // i435: the plan carries the excused emails; quiet
         } catch (err) {
             console.error('Error saving Excused:', err);
             ui.showToast('Failed to save Excused', 'error');
@@ -1367,6 +1369,10 @@ pages.activityDetail = {
                 data.feedback = existing.feedback;
             }
 
+            // i435: a status she sets makes a placeholder row (markOnly: an Excused mark or an extension)
+            // a real one, as a new row would be for a student with no mark
+            if (existing && existing.markOnly) data.markOnly = false;
+
             // Sprint 13.5: Set/clear gradedAt
             const oldStatus = existing?.status || 'not-started';
             if (data.status === 'graded' && oldStatus !== 'graded') {
@@ -1403,7 +1409,8 @@ pages.activityDetail = {
             };
 
             if (existing) {
-                await db.submissions.update(existing.id, updateData);
+                // i435: a student with no row gets a not-started row here, so a placeholder becomes real
+                await db.submissions.update(existing.id, existing.markOnly ? { ...updateData, markOnly: false } : updateData);
             } else {
                 await db.submissions.add({
                     activityId: activityId,
@@ -2024,7 +2031,9 @@ pages.activityDetail = {
             const allCriteria = activityForRubric?.rubric?.criteria || [];
             const allScored = allCriteria.length > 0 && allCriteria.every(c => rubricScores[c.name]);
             
-            const newStatus = allScored ? 'graded' : (existing?.status || 'in-progress');
+            // i435: a placeholder row (markOnly) still not started counts as no row, as for an unmarked student
+            const placeholder = !!(existing && existing.markOnly && (existing.status || 'not-started') === 'not-started');
+            const newStatus = allScored ? 'graded' : ((!placeholder && existing?.status) || 'in-progress');
             const oldStatus = existing?.status || 'not-started';
             const data = {
                 activityId: activityId,
@@ -2035,6 +2044,7 @@ pages.activityDetail = {
                 feedback: existing?.feedback || '',
                 updatedAt: new Date().toISOString()
             };
+            if (existing && existing.markOnly) data.markOnly = false;   // i435
             // Sprint 13.5: Set/clear gradedAt on status transition
             if (newStatus === 'graded' && oldStatus !== 'graded') {
                 data.gradedAt = new Date().toISOString();
@@ -2203,10 +2213,13 @@ pages.activityDetail = {
             const ppValue = level || null;
 
             if (existing) {
-                await db.submissions.update(existing.id, {
-                    professionalPractice: ppValue,
-                    updatedAt: now
-                });
+                const ppUpdate = { professionalPractice: ppValue, updatedAt: now };
+                // i435: a placeholder row (markOnly) still not started gets what a new row gets below
+                if (existing.markOnly) {
+                    ppUpdate.markOnly = false;
+                    if ((existing.status || 'not-started') === 'not-started') ppUpdate.status = 'in-progress';
+                }
+                await db.submissions.update(existing.id, ppUpdate);
             } else {
                 await db.submissions.add({
                     activityId: activityId,

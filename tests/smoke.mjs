@@ -12505,7 +12505,8 @@ const tests = [
     {
         name: 'q12 (i458): Copy puts the list on the clipboard as plain text (one heading per source, one line per item, "Suggested: n unit") and says "Copied 3 items"',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00-05:00' });
+            // New York wall clock (i564): the list's heading date is the device's local date, Dec 10 at 3 PM in New York
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-10T15:00:00-05:00' });
             await i458Fixture(page);
             await page.evaluate(() => {
                 window.__clip = [];
@@ -12927,7 +12928,8 @@ const tests = [
         fn: async ({ browser, base }) => {
             const stub = new WebhookStub();
             const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
-            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            // New York wall clock (i564): the note dated 2026-11-05T15:00Z reads "Nov 5" in New York (Nov 6 in Tokyo)
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, stub, localStorageInit: ls });
             const bodies = [];
             page.on('request', req => { const b = req.postData(); if (b) bodies.push(req.url().slice(0, 60) + ' ' + b); });
             const ids = await seedFakeData(page);

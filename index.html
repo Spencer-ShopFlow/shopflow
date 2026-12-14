@@ -136,7 +136,6 @@
     <script src="js/features/progressbookExport.js"></script>
     <script src="js/data/skillLevelAnchors.js"></script>
     <script src="js/features/progressReport.js"></script>
-    <script src="js/features/contractReport.js"></script>
     <script src="js/features/pinLock.js"></script>
     <script src="js/features/releaseCheck.js"></script>
     <script src="js/features/exportManager.js"></script>
@@ -848,7 +847,6 @@
                         </div>
                     </div>
                     <div id="activity-submissions" style="overflow-x: auto;"></div>
-                    <div id="activity-deliverables" class="deliv-panel hidden"></div>
                 </div>
 
             </section>
@@ -1430,9 +1428,7 @@
                 <!-- Step 3: Select Team -->
                 <div id="checkpoint-step-team" class="checkpoint-step hidden">
                     <h3>Select Team</h3>
-                    <!-- R3-1 (i390): the period chips, then one tile per team; one tap opens the team -->
-                    <div id="checkpoint-period-chips" class="cp-periods" role="group" aria-label="Period"></div>
-                    <div id="checkpoint-teams-list" class="cp-tiles"></div>
+                    <div id="checkpoint-teams-list" style="margin-top: var(--space-base);"></div>
                 </div>
                 
                 <!-- Step 4: Select Checkpoint -->
@@ -1441,60 +1437,40 @@
                     <div id="checkpoint-checkpoints-list" style="margin-top: var(--space-base);"></div>
                 </div>
                 
-                <!-- Step 5: Mark Students. R3 (s940, §3.6): header, checkpoint ruler, two cards, footer -->
+                <!-- Step 5: Mark Students (Sprint 19.2 Enhanced) -->
                 <div id="checkpoint-step-students" class="checkpoint-step hidden">
-                    <div class="cp-head">
-                        <div class="cp-head__titles">
-                            <p class="cp-head__crumb" id="checkpoint-breadcrumb"></p>
-                            <h1 class="cp-head__team" id="checkpoint-team-title"></h1>
-                        </div>
-                        <!-- Pacing: a segmented control; what Save writes is unchanged (pacing on each member's completion row) -->
-                        <div class="checkpoint__pacing" id="checkpoint-pacing">
-                            <span class="checkpoint__pacing-label" id="checkpoint-pacing-label">Team pacing (your call):</span>
-                            <div class="cp-seg" role="group" aria-labelledby="checkpoint-pacing-label">
-                                <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ahead" data-pacing="ahead" aria-pressed="false" onclick="pages.checkpoint.setPacing('ahead')">Ahead</button>
-                                <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ontime" data-pacing="on-time" aria-pressed="false" onclick="pages.checkpoint.setPacing('on-time')">On time</button>
-                                <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--behind" data-pacing="behind" aria-pressed="false" onclick="pages.checkpoint.setPacing('behind')">Behind</button>
-                            </div>
-                            <!-- i369: the computed result, worked out from the target date when she ticks; never her buttons' value -->
-                            <span id="checkpoint-bydate" class="checkpoint__bydate"></span>
-                        </div>
+                    <h3 id="checkpoint-current-title"></h3>
+                    
+                    <!-- Milestone display (hidden if checkpoint has no milestone) -->
+                    <div id="checkpoint-milestone" class="checkpoint__milestone" style="display: none;"></div>
+                    
+                    <!-- LookFor collapsible (hidden if checkpoint has no lookFor) -->
+                    <details id="checkpoint-lookfor" class="checkpoint__lookfor" style="display: none;">
+                        <summary>What to Look For</summary>
+                        <div class="checkpoint__lookfor-body" id="checkpoint-lookfor-body"></div>
+                    </details>
+                    
+                    <div id="checkpoint-questions" style="background: var(--color-background-tertiary); padding: var(--space-base); border-radius: var(--radius-md); margin-top: var(--space-base);"></div>
+                    
+                    <!-- Pacing selector -->
+                    <div class="checkpoint__pacing" id="checkpoint-pacing">
+                        <span class="checkpoint__pacing-label">Team pacing (your call):</span>
+                        <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ahead" data-pacing="ahead" onclick="pages.checkpoint.setPacing('ahead')">Ahead</button>
+                        <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ontime" data-pacing="on-time" onclick="pages.checkpoint.setPacing('on-time')">On Time</button>
+                        <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--behind" data-pacing="behind" onclick="pages.checkpoint.setPacing('behind')">Behind</button>
+                        <!-- i369: the computed result, worked out from the target date when she ticks; never her buttons' value -->
+                        <span id="checkpoint-bydate" class="checkpoint__bydate"></span>
                     </div>
-
-                    <!-- R3-5 (i390): the next checkpoint needs a certification someone lacks (teacher view only) -->
-                    <div id="checkpoint-cert-banner" class="cp-banner" role="status" hidden></div>
-                    <!-- R3-2 (i390): the team's last note and who is back after an absence (teacher view only) -->
-                    <section id="checkpoint-context" class="cp-card cp-context" aria-label="About this team"></section>
-
-                    <div class="ruler cp-ruler" id="checkpoint-ruler" aria-label="Checkpoints in this assignment"></div>
-
-                    <div class="cp-grid">
-                        <section class="cp-card cp-card--info" aria-labelledby="checkpoint-title">
-                            <p class="cp-card__label" id="checkpoint-label"></p>
-                            <h2 class="cp-card__title" id="checkpoint-title"></h2>
-                            <!-- Milestone (hidden if the checkpoint has none) -->
-                            <div id="checkpoint-milestone" class="checkpoint__milestone" style="display: none;"></div>
-                            <!-- LookFor (hidden if the checkpoint has none) -->
-                            <details id="checkpoint-lookfor" class="checkpoint__lookfor" style="display: none;">
-                                <summary>What to look for</summary>
-                                <div class="checkpoint__lookfor-body" id="checkpoint-lookfor-body"></div>
-                            </details>
-                            <div id="checkpoint-skills-here" class="cp-card__skills"></div>
-                            <div id="checkpoint-questions" class="cp-questions"></div>
-                        </section>
-                        <section class="cp-card cp-card--members" aria-labelledby="checkpoint-members-heading">
-                            <h2 class="cp-card__heading" id="checkpoint-members-heading">Team members</h2>
-                            <div id="checkpoint-students-list"></div>
-                        </section>
+                    
+                    <div style="margin-top: var(--space-sm);">
+                        <button class="btn btn--primary" onclick="pages.checkpoint.markAllComplete()">Mark All Complete</button>
                     </div>
-
-                    <div class="cp-footer">
-                        <button type="button" class="btn btn--secondary" id="checkpoint-mark-all-btn" onclick="pages.checkpoint.markAllComplete()">Mark whole team complete</button>
-                        <span id="checkpoint-save-state" class="cp-save-state" role="status" aria-live="polite"></span>
-                        <span class="cp-footer__end">
-                            <button type="button" class="btn btn--ghost" onclick="pages.checkpoint.reset()">Start over</button>
-                            <button type="button" class="btn btn--primary" id="checkpoint-save-btn" onclick="pages.checkpoint.saveAndNext()">Save &amp; next team</button>
-                        </span>
+                    
+                    <div id="checkpoint-students-list" style="margin-top: var(--space-base);"></div>
+                    
+                    <div style="margin-top: var(--space-lg); display: flex; gap: var(--space-sm);">
+                        <button class="btn btn--primary" id="checkpoint-save-btn" onclick="pages.checkpoint.saveProgress()">Save Progress</button>
+                        <button class="btn btn--secondary" onclick="pages.checkpoint.reset()">Start Over</button>
                     </div>
                 </div>
             </section>
@@ -1516,8 +1492,6 @@
                     <button class="btn btn--secondary inventory-filter-btn" data-filter="materials" onclick="pages.inventory.setFilter('materials')">Materials</button>
                     <button class="btn btn--secondary inventory-filter-btn" data-filter="low-stock" onclick="pages.inventory.setFilter('low-stock')">Low Stock</button>
                     <button class="btn btn--secondary inventory-filter-btn" data-filter="checked-out" onclick="pages.inventory.setFilter('checked-out')">Checked Out</button>
-                    <!-- q12 (i458): read-only shopping list of low consumables, to copy or print -->
-                    <button class="btn btn--secondary" id="inventory-shopping-list-btn" onclick="pages.inventory.showShoppingList()">Shopping list</button>
                 </div>
                 
                 <!-- Search Bar -->
@@ -2771,20 +2745,13 @@
                         <div class="form-group">
                             <label class="form-label" for="inventory-threshold">Low Stock Alert *</label>
                             <input type="number" id="inventory-threshold" class="form-input" required min="0" placeholder="3">
-                            <p class="form-helper">Low stock at or below this (checked-out items count as used)</p>
+                            <p class="form-helper">Alert when quantity drops below this</p>
                         </div>
                     </div>
                     
                     <div class="form-group">
                         <label class="form-label" for="inventory-location">Storage Location</label>
                         <input type="text" id="inventory-location" class="form-input" placeholder="e.g., Tool Cabinet A, Shelf 3">
-                    </div>
-
-                    <!-- q12 (i458): where she buys it; the Shopping list groups by it -->
-                    <div class="form-group">
-                        <label class="form-label" for="inventory-source">Source</label>
-                        <input type="text" id="inventory-source" class="form-input" placeholder="e.g., the supplier or store">
-                        <p class="form-helper">Optional. The Shopping list groups items by source.</p>
                     </div>
                 </form>
             </div>
@@ -3118,34 +3085,6 @@
             <div class="modal__footer">
                 <button class="btn btn--secondary" onclick="ui.hideModal('modal-equipment-update')">Cancel</button>
                 <button class="btn btn--primary" id="equipment-update-apply" onclick="pages.settings.applyEquipmentUpdate()">Apply</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- q06 (i447): snow-day ripple: the offer, the preview (writes nothing), Approve, then the optional Classroom step -->
-    <div id="modal-snow-day-ripple" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ripple-title">
-        <div class="modal">
-            <div class="modal__header">
-                <h3 id="ripple-title">Shift the dates</h3>
-                <button class="modal__close" aria-label="Close" onclick="pages.settings.cancelRipple()">&times;</button>
-            </div>
-            <div class="modal__body" id="ripple-body"></div>
-            <div class="modal__footer" id="ripple-footer"></div>
-        </div>
-    </div>
-
-    <!-- q12 (i458): Shopping list, read-only: copy or print only; nothing orders or spends -->
-    <div id="modal-shopping-list" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shopping-list-title">
-        <div class="modal shopping-list">
-            <div class="modal__header">
-                <h3 id="shopping-list-title">Shopping list (draft)</h3>
-                <button class="modal__close" aria-label="Close" onclick="pages.inventory.hideShoppingList()">&times;</button>
-            </div>
-            <div class="modal__body" id="shopping-list-body"></div>
-            <div class="modal__footer">
-                <button class="btn btn--secondary" onclick="pages.inventory.hideShoppingList()">Close</button>
-                <button class="btn btn--secondary" id="shopping-list-print" onclick="pages.inventory.printShoppingList()">Print</button>
-                <button class="btn btn--primary" id="shopping-list-copy" onclick="pages.inventory.copyShoppingList()">Copy</button>
             </div>
         </div>
     </div>

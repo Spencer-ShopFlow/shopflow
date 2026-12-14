@@ -11952,6 +11952,129 @@ const tests = [
             await context.close();
         }
     },
+    {
+        name: 'i435 fix 2 (META, Dec 13): two students with no row go through the same steps (reload, start-up auto-status, the Grading tab); one is marked Excused, the other never; their Hub entries are identical',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            const [s0, s1] = ids.studentIds;   // same class, same team, no attendance: twins but for the mark
+            const rows = sid => page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid).toArray(), { a1: x.a1, sid });
+            assert((await rows(s0)).length === 0 && (await rows(s1)).length === 0, 'a row before the test');
+            await page.evaluate(({ a1, s0 }) => pages.activityDetail.setExcused(a1, s0, true), { a1: x.a1, s0 });
+            const hubAfterMark = await i435HubPair(page, x.a1, s0, s1);
+            await page.reload(); await waitForStartup(page);   // start-up writes by itself (lesson 8)
+            const hubAfterStartup = await i435HubPair(page, x.a1, s0, s1);
+            await i435Grading(page, x.a1);
+            await i435Grading(page, x.a1);
+            const hubAfterGrading = await i435HubPair(page, x.a1, s0, s1);
+            const r0 = await rows(s0), r1 = await rows(s1);
+            assert(hubAfterMark[0] === hubAfterMark[1], 'after the mark: ' + hubAfterMark.join(' vs '));
+            assert(hubAfterStartup[0] === hubAfterStartup[1], 'after the reload and start-up: ' + hubAfterStartup.join(' vs '));
+            assert(hubAfterGrading[0] === hubAfterGrading[1], 'after the Grading tab: ' + hubAfterGrading.join(' vs '));
+            assert(r0.length === 1 && r0[0].excused === true && r1.length === 1 && r0[0].status === r1[0].status, 'rows: ' + JSON.stringify([r0.map(r => [r.status, r.excused, r.markOnly]), r1.map(r => [r.status, r.markOnly])]));
+            assert(!r0[0].markOnly, 'the start-up status write left markOnly on: ' + JSON.stringify(r0[0]));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i435 fix 1 (META, Dec 13): every write that sets a status (saveSubmission, feedback, Professional Practice, a rubric level, a Form response) clears markOnly, so the Excused student\'s Hub entry matches an unmarked twin\'s',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const [s0, s1] = ids.studentIds;
+            // One assignment per write, starting next year so start-up never makes rows for it
+            const aids = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const out = [];
+                for (let i = 0; i < 6; i++) out.push(await db.activities.add({ name: 'Fake Write ' + i, classId, startDate: '2099-01-05', endDate: '2099-01-09', status: 'active', scoringType: 'rubric', rubric: { criteria: [{ name: 'Fake Criterion', levels: [{ name: 'Fake Level' }] }] }, uid: 'i435-w' + i, createdAt: now, updatedAt: now }));
+                return out;
+            }, ids);
+            const writes = [
+                ['saveSubmission not-started', (aid, sid) => pages.activityDetail.saveSubmission(aid, sid, 'not-started')],
+                ['saveSubmission in-progress', (aid, sid) => pages.activityDetail.saveSubmission(aid, sid, 'in-progress')],
+                ['saveFeedback', (aid, sid) => pages.activityDetail.saveFeedback(aid, sid, 'Fake feedback')],
+                ['saveProfessionalPractice', (aid, sid) => pages.activityDetail.saveProfessionalPractice(aid, sid, 'P')],
+                ['saveRubricScore', (aid, sid) => pages.activityDetail.saveRubricScore(aid, sid, 'Fake Criterion', 'Fake Level')],
+                ['formImport.applyResponse', async (aid, sid) => { const act = await db.activities.get(aid); const ex = await db.submissions.where('activityId').equals(aid).filter(s => s.studentId === sid).first(); return formImport.applyResponse(act, sid, { timestamp: '2026-12-10T15:00:00Z', answers: [] }, ex); }]
+            ];
+            const fails = [];
+            for (let i = 0; i < writes.length; i++) {
+                const aid = aids[i];
+                await page.evaluate(({ aid, s0 }) => pages.activityDetail.setExcused(aid, s0, true), { aid, s0 });
+                await page.evaluate(({ aid, s0, s1, src }) => { const f = eval('(' + src + ')'); return (async () => { await f(aid, s0); await f(aid, s1); })(); }, { aid, s0, s1, src: writes[i][1].toString() });
+                const pair = await i435HubPair(page, aid, s0, s1);
+                const row = await page.evaluate(({ aid, s0 }) => db.submissions.where('activityId').equals(aid).filter(s => s.studentId === s0).first(), { aid, s0 });
+                if (pair[0] !== pair[1]) fails.push(writes[i][0] + ': Hub ' + pair.join(' vs '));
+                if (!row || row.markOnly || row.excused !== true) fails.push(writes[i][0] + ': row ' + JSON.stringify(row && { status: row.status, markOnly: row.markOnly, excused: row.excused }));
+            }
+            assert(fails.length === 0, fails.join(' | '));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i435 fix 3 (META, Dec 13): each other path that creates or saves an assignment, or marks Excused, pushes one queue_missing_plan (Add Assignment, quick edit, guide import, Behind list choice, delete, undo, restore, Excused)',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            stub.reply('queue_missing_plan', { status: 'success' });
+            const plans = () => stub.callsFor('queue_missing_plan').length;
+            const step = async (label, fn, arg) => {
+                const n0 = plans();
+                await page.evaluate(fn, arg);
+                for (let i = 0; i < 40 && plans() < n0 + 1; i++) await page.waitForTimeout(100);
+                await page.waitForTimeout(200);
+                return [label, plans() - n0];
+            };
+            const got = [];
+            // Add Assignment (the modal)
+            got.push(await step('add assignment', async () => {
+                await modals.showAddActivity();
+                await new Promise(r => setTimeout(r, 300));
+                document.getElementById('activity-name').value = 'Fake Added';
+                document.getElementById('activity-class-id').value = String((await db.classes.toArray())[0].id);
+                document.getElementById('activity-start-date').value = '2026-12-14';
+                document.getElementById('activity-end-date').value = '2026-12-18';
+                await modals.saveActivity();
+            }));
+            // Quick edit (dates)
+            got.push(await step('quick edit', async a1 => {
+                await modals.showQuickEdit(a1);
+                await new Promise(r => setTimeout(r, 200));
+                document.getElementById('qe-end-date').value = '2026-12-11';
+                await modals.saveQuickEdit();
+            }, x.a1));
+            // Contract guide import (paste)
+            got.push(await step('guide import', async () => {
+                router.navigate('settings');
+                await new Promise(r => setTimeout(r, 300));
+                document.getElementById('import-contract-json').value = JSON.stringify({ contractCode: 'E9-2627-C9', title: 'Fake Guide', checkpoints: [{ number: 1, title: 'Fake CP' }] });
+                await pages.settings.importContractGuide('paste');
+            }));
+            // The Behind list choice
+            got.push(await step('behind list choice', a2 => pages.activities.setBehindListMode(a2, 'off'), x.a2));
+            // Delete, then its Undo
+            got.push(await step('delete', a2 => { router.navigate('activities'); return pages.activities.deleteActivity(a2); }, x.a2));
+            got.push(await step('undo', () => { const b = [...document.querySelectorAll('.toast button')].find(el => el.textContent.trim() === 'Undo'); if (b) b.click(); return new Promise(r => setTimeout(r, 300)); }));
+            // Delete again, then Restore from Deleted Items
+            await page.evaluate(a2 => db.activities.update(a2, { deletedAt: new Date().toISOString() }), x.a2);
+            got.push(await step('restore', a2 => pages.settings.restoreItem('activities', a2), x.a2));
+            // Excused, on and off
+            got.push(await step('excused on', ({ a1, s }) => pages.activityDetail.setExcused(a1, s, true), { a1: x.a1, s: ids.studentIds[0] }));
+            got.push(await step('excused off', ({ a1, s }) => pages.activityDetail.setExcused(a1, s, false), { a1: x.a1, s: ids.studentIds[0] }));
+            const wrong = got.filter(([, n]) => n !== 1);
+            assert(wrong.length === 0, 'pushes per path (want 1 each): ' + JSON.stringify(got));
+            const last = stub.callsFor('queue_missing_plan').slice(-1)[0].body;
+            assert(!/Ada|Tester|O'Brien|Liam/.test(JSON.stringify(last)), 'a name in the plan');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
 ];
 
 
@@ -12269,6 +12392,22 @@ async function i435Seed(page, ids) {
 }
 
 // i435: draws an assignment's Grading tab (the student rows with their Excused boxes)
+// i435 fix 2: two students' Hub entries for one assignment, without the fields that name them
+// (displayName, email, team), as JSON strings to compare
+async function i435HubPair(page, activityId, a, b) {
+    return page.evaluate(async ({ activityId, a, b }) => {
+        const p = await hubSync.buildPayload(await db.activities.get(activityId), 'test-token', {});
+        const stu = await db.students.bulkGet([a, b]);
+        const dn = s => { const f = (s.firstName || '').trim(), l = (s.lastName || '').trim(); return l ? f + ' ' + l.charAt(0) + '.' : f; };
+        return stu.map(s => {
+            const r = p.activities[0].students.find(x => x.displayName === dn(s));
+            if (!r) return 'none';
+            const { displayName, email, teamName, ...rest } = r;
+            return JSON.stringify(rest);
+        });
+    }, { activityId, a, b });
+}
+
 async function i435Grading(page, activityId) {
     await page.evaluate(async aid => {
         state.selectedActivity = aid;

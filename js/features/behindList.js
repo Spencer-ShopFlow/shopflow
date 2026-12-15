@@ -123,6 +123,14 @@ const behindList = {
     // i435: send the plan (action queue_missing_plan). One request for all classes, each class stamped
     // with pushedAt (the webhook's staleness rule is per class). Quiet: never a toast, a banner or a wait
     // for the caller; one counts-only line in the activity log. `why` is 'end-class', 'assignment-save' or 'excused'.
+    // Excused ticks come in runs (a row of students), so they share one push: each tick restarts a short
+    // wait, and the plan goes once the ticks stop. It reads the database when it sends, so it carries every tick.
+    _excusedPushTimer: null,
+    pushMissingPlanSoon: function(why, waitMs) {
+        if (this._excusedPushTimer) clearTimeout(this._excusedPushTimer);
+        this._excusedPushTimer = setTimeout(() => { this._excusedPushTimer = null; this.pushMissingPlan(why); }, waitMs || 1500);
+    },
+
     pushMissingPlan: async function(why) {
         try {
             const url = localStorage.getItem('webhook_wildcat');
@@ -139,7 +147,15 @@ const behindList = {
                 const reply = await res.json();
                 answer = reply && reply.replyLost ? 'lost' : (reply && reply.status === 'success' ? 'stored' : 'not stored');
             } catch (e) { answer = 'lost'; }
-            await logAction('sync', 'missingWorkPlan', null, `Missing-work plan (${why}): ${plan.classes.length} classes, ${nA} assignments, ${nE} excused; ${answer}`);
+            // Before her webhook stores plans it answers "not stored" every time: log that once a day per device,
+            // so a run of Excused ticks doesn't fill the activity log. Every other answer is logged each time.
+            let logIt = true;
+            if (answer === 'not stored') {
+                const today = getTodayString();
+                if (localStorage.getItem('missing-plan-not-stored-day') === today) logIt = false;
+                else localStorage.setItem('missing-plan-not-stored-day', today);
+            }
+            if (logIt) await logAction('sync', 'missingWorkPlan', null, `Missing-work plan (${why}): ${plan.classes.length} classes, ${nA} assignments, ${nE} excused; ${answer}`);
             return answer;
         } catch (e) {
             console.warn('Missing-work plan not sent:', e && e.message);

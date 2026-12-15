@@ -1330,7 +1330,7 @@ pages.activityDetail = {
             }
             driveSync.markDirty();
             await logAction('update', 'submission', studentId, `${on ? 'Excused' : 'No longer excused'}: student ${studentId} on assignment ${activityId}`);
-            behindList.pushMissingPlan('excused');   // i435: the plan carries the excused emails; quiet
+            behindList.pushMissingPlanSoon('excused');   // i435: the plan carries the excused emails; quiet; a run of ticks shares one push
         } catch (err) {
             console.error('Error saving Excused:', err);
             ui.showToast('Failed to save Excused', 'error');

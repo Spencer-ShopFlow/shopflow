@@ -12105,7 +12105,7 @@ const tests = [
             await burst(3);
             await settle(2);
             const second = { plans: plans(), log: await logLines() };
-            const marks = await page.evaluate(a1 => db.activityLog.toArray().then(r => r.filter(x => /xcused/.test(x.description || x.details || '')).length), x.a1);
+            const marks = await page.evaluate(a1 => db.activityLog.toArray().then(r => r.filter(x => /^(Excused|No longer excused):/.test(x.description || x.details || '')).length), x.a1);
             assert(first.plans === 1, 'plans after ten quick ticks (want 1): ' + first.plans);
             assert(first.log.length === 1 && /not stored/.test(first.log[0]), 'log after the first burst: ' + JSON.stringify(first.log));
             assert(second.plans === 2 && second.log.length === 1, 'second burst: ' + JSON.stringify(second));

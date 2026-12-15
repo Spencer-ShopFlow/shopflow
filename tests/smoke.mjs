@@ -12024,6 +12024,9 @@ const tests = [
             const x = await i435Seed(page, ids);
             stub.reply('queue_missing_plan', { status: 'success' });
             const plans = () => stub.callsFor('queue_missing_plan').length;
+            const toasts = [];
+            await page.exposeFunction('recordToast3', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToast3(String(m)); return orig.call(this, m, ...rest); }; });
             const step = async (label, fn, arg) => {
                 const n0 = plans();
                 await page.evaluate(fn, arg);
@@ -12069,8 +12072,54 @@ const tests = [
             got.push(await step('excused off', ({ a1, s }) => pages.activityDetail.setExcused(a1, s, false), { a1: x.a1, s: ids.studentIds[0] }));
             const wrong = got.filter(([, n]) => n !== 1);
             assert(wrong.length === 0, 'pushes per path (want 1 each): ' + JSON.stringify(got));
+            // Quiet: the push itself raises no toast and no banner (the saves' own toasts are fine)
+            const quietToasts = toasts.filter(t => /Missing-work|\bplan\b|Google|reply|webhook|\bstored\b|\blost\b/i.test(t));
+            assert(quietToasts.length === 0, 'toasts from the push: ' + JSON.stringify(quietToasts));
+            const bannerText = await page.evaluate(() => { const el = document.getElementById('webhook-banner'); return el ? el.textContent.trim() : ''; });
+            assert(bannerText === '', 'banner: ' + bannerText);
             const last = stub.callsFor('queue_missing_plan').slice(-1)[0].body;
             assert(!/Ada|Tester|O'Brien|Liam/.test(JSON.stringify(last)), 'a name in the plan');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i435 (META, Dec 14): before the webhook paste, ten quick Excused ticks send one plan and write one "not stored" log line; a second burst the same day writes none; no toast or banner',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            const toasts = [];
+            await page.exposeFunction('recordToastX', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToastX(String(m)); return orig.call(this, m, ...rest); }; });
+            stub.reply('queue_missing_plan', { status: 'error', message: 'Invalid action' });   // today's webhook (P29h)
+            const plans = () => stub.callsFor('queue_missing_plan').length;
+            const logLines = () => page.evaluate(() => db.activityLog.toArray().then(r => r.map(x => x.description || x.details || '').filter(t => /Missing-work plan/.test(t))));
+            const settle = async n => { for (let i = 0; i < 60 && plans() < n; i++) await page.waitForTimeout(100); await page.waitForTimeout(800); };
+            const burst = (k) => page.evaluate(async ({ a1, s, k }) => { for (let i = 0; i < k; i++) await pages.activityDetail.setExcused(a1, s, i % 2 === 0); }, { a1: x.a1, s: ids.studentIds[0], k });
+            await burst(10);
+            await settle(1);
+            const first = { plans: plans(), log: await logLines() };
+            await burst(3);
+            await settle(2);
+            const second = { plans: plans(), log: await logLines() };
+            const marks = await page.evaluate(a1 => db.activityLog.toArray().then(r => r.filter(x => /xcused/.test(x.description || x.details || '')).length), x.a1);
+            assert(first.plans === 1, 'plans after ten quick ticks (want 1): ' + first.plans);
+            assert(first.log.length === 1 && /not stored/.test(first.log[0]), 'log after the first burst: ' + JSON.stringify(first.log));
+            assert(second.plans === 2 && second.log.length === 1, 'second burst: ' + JSON.stringify(second));
+            assert(marks === 13, 'each tick still logs its own Excused line: ' + marks);
+            // Once the webhook stores it, the answer is logged again
+            stub.reply('queue_missing_plan', { status: 'success' });
+            await burst(1);
+            await settle(3);
+            const third = await logLines();
+            assert(plans() === 3 && third.length === 2 && /stored$/.test(third[third.length - 1]) && !/not stored$/.test(third[third.length - 1]), 'after the paste: ' + JSON.stringify(third));
+            const quietToasts = toasts.filter(t => /Missing-work|\bplan\b|Google|reply|webhook|\bstored\b|\blost\b/i.test(t));
+            assert(quietToasts.length === 0, 'toasts: ' + JSON.stringify(quietToasts));
+            const bannerText = await page.evaluate(() => { const el = document.getElementById('webhook-banner'); return el ? el.textContent.trim() : ''; });
+            assert(bannerText === '', 'banner: ' + bannerText);
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }

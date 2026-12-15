@@ -6,7 +6,11 @@
 //   1. runs every self-check function in the file (p29cSelfCheck ... missingWorkSelfCheck), each must be ALL OK;
 //   2. calls doPost with queue_missing_plan (store, overwrite, a refused name field, an ignored field);
 //   3. runs missingWorkRun on a pinned school morning in OFF, DRY, LIVE (go-live baseline, then a
-//      repeat that sends nothing) and on a Saturday.
+//      repeat that sends nothing) and on a Saturday;
+//   4. (v2) the ids: the sheet stand-in turns digit-only strings into numbers the way Google Sheets
+//      does (unless the column is plain text), so a LIVE send followed by the catch-up day must send
+//      nothing, a numeric-looking classUid must still overwrite its one row, and a ledger that
+//      already holds a number must make LIVE send nothing.
 // Only made-up data at example.test. Nothing leaves the process.
 //
 // The webhook files are not in this repository (they hold her private spreadsheet ids, and the
@@ -29,22 +33,38 @@ function nyDate(d) {
 }
 
 // ── Stand-ins ──
+// Google Sheets turns a typed or appended digit-only string into a number (a 21-digit Classroom user id
+// becomes 1.17...e+20 and loses its last digits), unless the column's number format is plain text ('@').
+const SHEETS_NUMBER = /^\s*-?\d+(\.\d+)?\s*$/;
+function colIndex(letters) { let n = 0; for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64); return n; }
 function makeWorld({ now, props = {}, classroom = {}, forms = {} }) {
+    const clock = { now };
     const sent = [];
     const logs = [];
     const triggers = [];
     const sheets = {};   // spreadsheetId -> { name -> rows }
     const P = { SECRET_TOKEN: 'test-token', ALLOWED_EMAIL_DOMAIN: 'example.test', ...props };
+    const textCols = {};   // spreadsheetId|name -> Set of 1-based column numbers formatted '@'
     function sheetObj(ssId, name) {
         const rows = sheets[ssId][name];
+        const key = ssId + '|' + name;
+        textCols[key] = textCols[key] || new Set();
+        const store = (v, col) => (typeof v === 'string' && !textCols[key].has(col) && SHEETS_NUMBER.test(v) ? Number(v) : v);
         return {
             getName: () => name,
-            appendRow: r => { rows.push(r.slice()); },
+            appendRow: r => { rows.push(r.map((v, j) => store(v, j + 1))); },
             getDataRange: () => ({ getValues: () => (rows.length ? rows.map(r => r.slice()) : [['']]) }),
-            getRange: (r, c, nr, nc) => ({
-                setValues: vals => { for (let i = 0; i < nr; i++) { rows[r - 1 + i] = rows[r - 1 + i] || []; for (let j = 0; j < nc; j++) rows[r - 1 + i][c - 1 + j] = vals[i][j]; } },
-                setFontWeight: () => {}
-            }),
+            getRange: (r, c, nr, nc) => {
+                if (typeof r === 'string') {   // A1 notation, whole columns only ('A:A', 'A:B')
+                    const m = /^([A-Z]+):([A-Z]+)$/.exec(r);
+                    if (!m) throw new Error('getRange stand-in: ' + r);
+                    return { setNumberFormat: f => { for (let k = colIndex(m[1]); k <= colIndex(m[2]); k++) { if (f === '@') textCols[key].add(k); else textCols[key].delete(k); } } };
+                }
+                return {
+                    setValues: vals => { for (let i = 0; i < nr; i++) { rows[r - 1 + i] = rows[r - 1 + i] || []; for (let j = 0; j < nc; j++) rows[r - 1 + i][c - 1 + j] = store(vals[i][j], c + j); } },
+                    setFontWeight: () => {}
+                };
+            },
             deleteRow: i => rows.splice(i - 1, 1),
             autoResizeColumns: () => {}
         };
@@ -59,8 +79,8 @@ function makeWorld({ now, props = {}, classroom = {}, forms = {} }) {
         };
     }
     const FakeDate = class extends Date {
-        constructor(...a) { if (a.length === 0) super(now); else super(...a); }
-        static now() { return new Date(now).getTime(); }
+        constructor(...a) { if (a.length === 0) super(clock.now); else super(...a); }
+        static now() { return new Date(clock.now).getTime(); }
     };
     const page = (list, key) => (id, params) => ({ [key]: list(id) });
     const ctx = {
@@ -116,7 +136,7 @@ function makeWorld({ now, props = {}, classroom = {}, forms = {} }) {
     };
     vm.createContext(ctx);
     vm.runInContext(SOURCE, ctx, { filename: file });
-    return { ctx, sent, logs, triggers, sheets, P };
+    return { ctx, sent, logs, triggers, sheets, P, setNow: t => { clock.now = t; } };
 }
 
 const results = [];
@@ -219,6 +239,57 @@ check('setupMissingWorkTrigger: one daily trigger near 6:30, and running it twic
     w.ctx.setupMissingWorkTrigger(); w.ctx.setupMissingWorkTrigger();
     const t = w.triggers.filter(x => x.fn === 'missingWorkRun');
     return (t.length === 1 && t[0].hour === 6 && t[0].minute === 30 && t[0].days === 1) || JSON.stringify(w.triggers);
+});
+
+// 4. (v2) Ids that look like numbers
+const LONG = ['117000000000000000001', '117000000000000000002', '117000000000000000003', '117000000000000000004'];
+const CLASSROOM_LONG = { C1: { ...CLASSROOM.C1,
+    students: CLASSROOM.C1.students.map((s, i) => ({ ...s, userId: LONG[i] })),
+    work: { W1: { title: 'Fake Bridge', states: { [LONG[0]]: 'CREATED', [LONG[1]]: 'CREATED', [LONG[2]]: 'CREATED', [LONG[3]]: 'RETURNED' } },
+        W2: { title: 'Fake Tower', states: { [LONG[0]]: 'TURNED_IN', [LONG[3]]: 'CREATED' } } } } };
+const MON_0630 = '2026-12-14T11:30:00.000Z';   // Mon Dec 14, 6:30 AM New York: the catch-up day for Friday's sends
+const longWorld = () => {
+    const w = makeWorld({ now: FRI_0630, props: { MISSING_WORK_MODE: 'LIVE', NO_SCHOOL_DAYS: '2026-12-21..2027-01-01' }, classroom: CLASSROOM_LONG, forms: FORMS });
+    post(w, planBody());
+    return w;
+};
+check('sheet stand-in: a digit-only string in a column that is not plain text comes back as a number (as in Google Sheets)', () => {
+    const w = makeWorld({ now: FRI_0630 });
+    const sh = w.ctx.SpreadsheetApp.openById('X').insertSheet('T');
+    sh.appendRow(['117000000000000000001', 'a-1']);
+    const v = sh.getDataRange().getValues()[0];
+    return (typeof v[0] === 'number' && String(v[0]) !== '117000000000000000001' && v[1] === 'a-1') || JSON.stringify(v);
+});
+check('missingWorkRun: LIVE with 21-digit Classroom ids sends Friday, then the catch-up day (Mon) sends nothing', () => {
+    const w = longWorld();
+    if (!fn(w, 'missingWorkRun')) return 'no missingWorkRun in this file';
+    w.ctx.missingWorkRun();
+    const fri = w.sent.length;
+    w.setNow(MON_0630);
+    w.ctx.missingWorkRun();
+    const ledger = tab(w, 'MissingWorkSent').slice(1);
+    const idCells = ledger.filter(r => r[0] !== '__golive__').map(r => r[1]);
+    const ok = fri === 1 && w.sent.length === 1 && idCells.includes(LONG[0]) && idCells.every(v => typeof v === 'string');
+    return ok || JSON.stringify({ friday: fri, total: w.sent.length, to: w.sent.map(m => m.to), ids: idCells.map(v => typeof v + ':' + String(v)) });
+});
+check('doPost: a numeric-looking classUid still overwrites its one row (no pile-up)', () => {
+    const w = makeWorld({ now: FRI_0630 });
+    const body = () => { const b = planBody(); b.classes[0].classUid = '123456789012345678901'; return b; };
+    post(w, body()); post(w, body()); post(w, body());
+    const rows = tab(w, 'MissingWorkPlan');
+    return (rows.length === 2 && rows[1][0] === '123456789012345678901') || JSON.stringify(rows.map(r => [typeof r[0], String(r[0])]));
+});
+check('missingWorkRun: a ledger that already holds an id stored as a number makes LIVE send nothing, and the log counts it', () => {
+    const w = longWorld();
+    if (!fn(w, 'missingWorkRun')) return 'no missingWorkRun in this file';
+    w.ctx.missingWorkRun();   // Friday: creates the tabs (and, in v2, the text format), sends one
+    tab(w, 'MissingWorkSent').push(['a-9', 117000000000000000000, 'sent', 'x']);   // a cell Sheets had already turned into a number
+    w.setNow(MON_0630);
+    const before = w.sent.length;
+    w.ctx.missingWorkRun();
+    const log = tab(w, 'MissingWorkLog');
+    const last = log[log.length - 1];
+    return (w.sent.length === before && last[last.length - 1] === 1) || JSON.stringify({ sentMonday: w.sent.length - before, lastLog: last });
 });
 
 let failed = 0;

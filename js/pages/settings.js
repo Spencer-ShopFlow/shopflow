@@ -529,6 +529,7 @@ pages.settings = {
             }
             await db[table].update(id, updates);
             driveSync.markDirty(); await logAction('restore', table, id, `Restored ${table.slice(0, -1)} from Deleted Items`);
+            if (table === 'activities') behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
             ui.showToast('Item restored successfully', 'success');
             this.renderDeletedItems();
         } catch (err) {
@@ -3864,6 +3865,7 @@ pages.settings = {
 
             // ── Step 10: Mark dirty & report results ──
             driveSync.markDirty();
+            behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
 
             // Build summary
             const parts = [

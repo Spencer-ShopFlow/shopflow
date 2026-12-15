@@ -652,6 +652,7 @@ pages.activityDetail = {
             if (statusRank[autoStatus] > statusRank[currentStatus]) {
                 if (sub) {
                     const statusUpdate = { status: autoStatus, updatedAt: new Date().toISOString() };
+                    if (sub.markOnly) statusUpdate.markOnly = false;   // i435: the row is real now
                     // Sprint 13.5: Set gradedAt when auto-updating to graded
                     if (autoStatus === 'graded' && currentStatus !== 'graded') {
                         statusUpdate.gradedAt = new Date().toISOString();
@@ -775,7 +776,7 @@ pages.activityDetail = {
             };
 
             html += `<tr style="background: ${bgColors[status] || ''};">
-                <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); font-weight: 500;">${escapeHtml(displayName(student))}</td>
+                <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); font-weight: 500;">${escapeHtml(displayName(student))} ${this.excusedHtml(activity.id, student, sub)}</td>
                 <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); text-align: center;">
                     <select onchange="pages.activityDetail.saveSubmission(${activity.id}, ${student.id}, this.value, null)" style="padding: 4px 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: ${statusColors[status]};">
                         <option value="not-started" ${status === 'not-started' ? 'selected' : ''}>Not Started</option>
@@ -854,7 +855,7 @@ pages.activityDetail = {
             const bgColor = statusBgColors[status] || '';
 
             html += `<tr style="background: ${bgColor};">
-                <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); font-weight: 500;">${escapeHtml(displayName(student))}</td>
+                <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); font-weight: 500;">${escapeHtml(displayName(student))} ${this.excusedHtml(activity.id, student, sub)}</td>
                 <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); text-align: center;">
                     <input type="number" min="0" max="${maxPoints}" value="${score}" placeholder="—"
                         style="width: 70px; text-align: center; padding: 4px; border: 1px solid var(--color-border); border-radius: var(--radius-sm);"
@@ -1072,6 +1073,7 @@ pages.activityDetail = {
             html += `<details data-student-id="${student.id}" style="border: 1px solid ${statusBorders[currentStatus] || 'var(--color-border)'}; border-left: 4px solid ${statusBorders[currentStatus] || 'var(--color-border)'}; border-radius: var(--radius-md); margin-bottom: var(--space-sm); background: ${statusColors[currentStatus] || ''};">
                 <summary style="display: flex; justify-content: space-between; align-items: center; padding: var(--space-base); cursor: pointer; user-select: none;">
                     <strong>${escapeHtml(displayName(student))}</strong>
+                    <span onclick="event.stopPropagation()">${this.excusedHtml(activity.id, student, sub)}</span>
                     <select onclick="event.stopPropagation()" onchange="pages.activityDetail.saveSubmission(${activity.id}, ${student.id}, this.value, null)" style="padding: 4px 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);">
                         <option value="not-started" ${currentStatus === 'not-started' ? 'selected' : ''}>Not Started</option>
                         <option value="in-progress" ${currentStatus === 'in-progress' ? 'selected' : ''}>In Progress</option>
@@ -1305,6 +1307,36 @@ pages.activityDetail = {
         container.innerHTML = html;
     },
 
+    // i435: the Excused mark for one student on one assignment (Grading tab). Teacher-only: a separate
+    // field on the student's submission row, never a status. With no row yet, one is made that the Hub
+    // treats as no row (markOnly), so nothing students see changes. Unticking keeps the row.
+    excusedHtml: function(activityId, student, sub) {
+        const on = !!(sub && sub.excused);
+        return `<label class="excused-toggle" title="Excused from this assignment: left off the Behind card and the missing-work email">
+            <input type="checkbox" id="excused-${student.id}" ${on ? 'checked' : ''} onchange="pages.activityDetail.setExcused(${activityId}, ${student.id}, this.checked)">
+            <span>Excused</span></label>`;
+    },
+
+    setExcused: async function(activityId, studentId, on) {
+        try {
+            const now = new Date().toISOString();
+            const existing = await db.submissions.where('activityId').equals(activityId)
+                .filter(s => s.studentId === studentId && !s.deletedAt).first();
+            if (existing) {
+                await db.submissions.update(existing.id, { excused: !!on, excusedAt: on ? now : null, updatedAt: now });
+            } else if (on) {
+                await db.submissions.add({ activityId, studentId, status: 'not-started', excused: true, excusedAt: now,
+                    markOnly: true, submittedAt: now, createdAt: now, updatedAt: now });
+            }
+            driveSync.markDirty();
+            await logAction('update', 'submission', studentId, `${on ? 'Excused' : 'No longer excused'}: student ${studentId} on assignment ${activityId}`);
+            behindList.pushMissingPlanSoon('excused');   // i435: the plan carries the excused emails; quiet; a run of ticks shares one push
+        } catch (err) {
+            console.error('Error saving Excused:', err);
+            ui.showToast('Failed to save Excused', 'error');
+        }
+    },
+
     saveSubmission: async function(activityId, studentId, status, score) {
         try {
             const existing = await db.submissions
@@ -1336,6 +1368,10 @@ pages.activityDetail = {
                 data.rubricScores = existing.rubricScores;
                 data.feedback = existing.feedback;
             }
+
+            // i435: a status she sets makes a placeholder row (markOnly: an Excused mark or an extension)
+            // a real one, as a new row would be for a student with no mark
+            if (existing && existing.markOnly) data.markOnly = false;
 
             // Sprint 13.5: Set/clear gradedAt
             const oldStatus = existing?.status || 'not-started';
@@ -1373,7 +1409,8 @@ pages.activityDetail = {
             };
 
             if (existing) {
-                await db.submissions.update(existing.id, updateData);
+                // i435: a student with no row gets a not-started row here, so a placeholder becomes real
+                await db.submissions.update(existing.id, existing.markOnly ? { ...updateData, markOnly: false } : updateData);
             } else {
                 await db.submissions.add({
                     activityId: activityId,
@@ -1994,7 +2031,9 @@ pages.activityDetail = {
             const allCriteria = activityForRubric?.rubric?.criteria || [];
             const allScored = allCriteria.length > 0 && allCriteria.every(c => rubricScores[c.name]);
             
-            const newStatus = allScored ? 'graded' : (existing?.status || 'in-progress');
+            // i435: a placeholder row (markOnly) still not started counts as no row, as for an unmarked student
+            const placeholder = !!(existing && existing.markOnly && (existing.status || 'not-started') === 'not-started');
+            const newStatus = allScored ? 'graded' : ((!placeholder && existing?.status) || 'in-progress');
             const oldStatus = existing?.status || 'not-started';
             const data = {
                 activityId: activityId,
@@ -2005,6 +2044,7 @@ pages.activityDetail = {
                 feedback: existing?.feedback || '',
                 updatedAt: new Date().toISOString()
             };
+            if (existing && existing.markOnly) data.markOnly = false;   // i435
             // Sprint 13.5: Set/clear gradedAt on status transition
             if (newStatus === 'graded' && oldStatus !== 'graded') {
                 data.gradedAt = new Date().toISOString();
@@ -2173,10 +2213,13 @@ pages.activityDetail = {
             const ppValue = level || null;
 
             if (existing) {
-                await db.submissions.update(existing.id, {
-                    professionalPractice: ppValue,
-                    updatedAt: now
-                });
+                const ppUpdate = { professionalPractice: ppValue, updatedAt: now };
+                // i435: a placeholder row (markOnly) still not started gets what a new row gets below
+                if (existing.markOnly) {
+                    ppUpdate.markOnly = false;
+                    if ((existing.status || 'not-started') === 'not-started') ppUpdate.status = 'in-progress';
+                }
+                await db.submissions.update(existing.id, ppUpdate);
             } else {
                 await db.submissions.add({
                     activityId: activityId,

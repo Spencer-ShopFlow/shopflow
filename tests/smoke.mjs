@@ -12134,6 +12134,188 @@ const tests = [
             await context.close();
         }
     },
+    {
+        name: 'i434 (B09) test 1: a guide with both recap lists on checkpoint 2 imports; Mark Checkpoints at checkpoint 2 shows "Since the last checkpoint" and "Before the next checkpoint", both closed; opened, the bullets show in order, as text',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i434Setup(page);
+            await page.evaluate(g => i434imp(g), i434Guide());
+            const r = await i434Open(page, ids, 1);
+            assert(r.headings.join('|') === 'Since the last checkpoint|Before the next checkpoint', 'headings: ' + JSON.stringify(r.headings));
+            assert(r.open.every(o => o === false), 'open by default: ' + JSON.stringify(r.open));
+            assert(JSON.stringify(r.items) === JSON.stringify([['Fake since one', 'Fake <b>since</b> two'], ['Fake before one', 'Fake before two', 'Fake before three']]), 'bullets: ' + JSON.stringify(r.items));
+            assert(r.boldTags === 0, 'a string was rendered as HTML');
+            assert(r.summaryHeights.every(h => h >= 44), 'summary heights: ' + JSON.stringify(r.summaryHeights));
+            // Checkpoint 1 has neither list: nothing new
+            const r1 = await i434Open(page, ids, 0);
+            assert(r1.headings.length === 0 && r1.recap === false, 'checkpoint 1 shows: ' + JSON.stringify(r1));
+            // Reopening checkpoint 2 after opening a list starts closed again
+            await page.evaluate(() => document.querySelectorAll('#checkpoint-recap details').forEach(d => d.setAttribute('open', '')));
+            const again = await i434Open(page, ids, 1);
+            assert(again.open.every(o => o === false), 'not closed on reopen: ' + JSON.stringify(again.open));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i434 (B09) test 2: cut, never refused: 8 lines keep the first 6, a 200-character line is cut to 160, a plain string becomes one line, empty strings and other values are dropped, each with a warning; a newer guide without the lists clears them',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i434Setup(page);
+            const g = i434Guide();
+            const long = 'L'.repeat(200);
+            g.checkpoints[1].sinceLastCheckpoint = ['one', 'two', 'three', long, 'five', 'six', 'seven', 'eight'];
+            g.checkpoints[1].beforeNextCheckpoint = 'Fake plain line';
+            g.checkpoints[0].sinceLastCheckpoint = ['', '   ', 7, { x: 1 }, 'Fake kept'];
+            g.checkpoints[0].beforeNextCheckpoint = 42;
+            const r = await page.evaluate(async g => {
+                await i434imp(g);
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+                const cps = (await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((a, b) => a.number - b.number);
+                const shown = [...document.querySelectorAll('#import-contract-warnings li')].map(li => li.textContent);
+                return { act: !!act, cps: cps.map(c => ({ s: c.sinceLastCheckpoint, b: c.beforeNextCheckpoint, hasS: 'sinceLastCheckpoint' in c, hasB: 'beforeNextCheckpoint' in c })), shown };
+            }, g);
+            assert(r.act, 'the import was refused');
+            const c2 = r.cps[1], c1 = r.cps[0];
+            assert(c2.s.length === 6 && c2.s[0] === 'one' && c2.s[5] === 'six' && c2.s[3].length === 160, 'checkpoint 2 since: ' + JSON.stringify(c2.s));
+            assert(JSON.stringify(c2.b) === JSON.stringify(['Fake plain line']), 'checkpoint 2 before: ' + JSON.stringify(c2.b));
+            assert(JSON.stringify(c1.s) === JSON.stringify(['Fake kept']) && c1.hasB === false, 'checkpoint 1: ' + JSON.stringify(c1));
+            const want = [
+                'Checkpoint 2: \'Since the last checkpoint\' had 8 lines; the first 6 were kept.',
+                'Checkpoint 2: \'Since the last checkpoint\' had 1 line over 160 characters; it was cut to 160.',
+                'Checkpoint 2: \'Before the next checkpoint\' was one piece of text, not a list; it was kept as one line.',
+                'Checkpoint 1: \'Since the last checkpoint\' had 2 empty lines; they were left out.',
+                'Checkpoint 1: \'Since the last checkpoint\' had 2 lines that weren\'t text; they were left out.',
+                'Checkpoint 1: \'Before the next checkpoint\' wasn\'t a list of lines (it\'s a number), so it wasn\'t imported.'
+            ];
+            for (const w of want) assert(r.shown.includes(w), 'missing warning: ' + w + '\nshown: ' + JSON.stringify(r.shown));
+            // A newer guide without the lists clears them; Full Edit and the rest stay
+            const cleared = await page.evaluate(async () => {
+                const g2 = { contractCode: 'E9-FAKE-434', checkpoints: [{ number: 1, title: 'Plan' }, { number: 2, title: 'Build' }] };
+                await i434imp(g2);
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+                return (await db.checkpoints.where('activityId').equals(act.id).toArray()).map(c => ('sinceLastCheckpoint' in c) || ('beforeNextCheckpoint' in c));
+            });
+            assert(cleared.length === 2 && cleared.every(x => x === false), 'a newer guide without the lists left them: ' + JSON.stringify(cleared));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i434 (B09) test 3: a guide without the lists imports, stores and shows exactly as before (no new keys; Mark Checkpoints\' card under "What to look for" and the assignment page\'s checkpoint list unchanged)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i434Setup(page);
+            const g = i434Guide();
+            for (const cp of g.checkpoints) { delete cp.sinceLastCheckpoint; delete cp.beforeNextCheckpoint; }
+            await page.evaluate(g => i434imp(g), g);
+            const keys = await page.evaluate(async () => {
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+                return (await db.checkpoints.where('activityId').equals(act.id).toArray()).flatMap(c => Object.keys(c)).filter(k => /Checkpoint$/.test(k));
+            });
+            assert(keys.length === 0, 'new keys stored: ' + JSON.stringify(keys));
+            const r = await i434Open(page, ids, 1);
+            assert(r.recap === false && r.headings.length === 0, 'Mark Checkpoints shows: ' + JSON.stringify(r));
+            // The card's DOM from "What to look for" to the skills list, as the base renders it
+            assert(r.cardTail === I434_CARD_TAIL, 'left card changed:\n' + r.cardTail + '\nwas\n' + I434_CARD_TAIL);
+            const page2 = await i434Detail(page);
+            assert(page2.recap === 0 && !/Since the last checkpoint|Before the next checkpoint/.test(page2.text), 'assignment page shows: ' + JSON.stringify(page2));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i434 (B09) test 4: hubSync.buildPayload is byte-identical for the assignment with and without the recap lists',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i434Setup(page);
+            await page.evaluate(g => i434imp(g), i434Guide());
+            const r = await page.evaluate(async () => {
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+                const build = async () => JSON.stringify(await hubSync.buildPayload(await db.activities.get(act.id), 'test-token', { classroomDetails: true }));
+                const withLists = await build();
+                const cps = await db.checkpoints.where('activityId').equals(act.id).toArray();
+                const stored = cps.some(c => c.sinceLastCheckpoint || c.beforeNextCheckpoint);
+                for (const c of cps) await db.checkpoints.update(c.id, { sinceLastCheckpoint: undefined, beforeNextCheckpoint: undefined });
+                const without = await build();
+                return { same: withLists === without, stored, leak: /Fake (since|before)|sinceLastCheckpoint|beforeNextCheckpoint/.test(withLists) };
+            });
+            assert(r.stored, 'the lists were not stored, so the test proves nothing');
+            assert(r.same && !r.leak, 'Hub payload differs: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i434 (B09) test 5: no student view and no webhook: every request during import, Mark Checkpoints and Save & next team, the step packet print and the Hub payload carry neither field name nor any bullet',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await i434Setup(page);
+            await page.evaluate(g => i434imp(g), i434Guide());
+            await i434Open(page, ids, 1);
+            await page.evaluate(async () => { try { await pages.checkpoint.saveAndNext(); } catch (e) { /* no change to save is fine */ } });
+            await page.waitForTimeout(500);
+            const LEAK = /sinceLastCheckpoint|beforeNextCheckpoint|Fake since|Fake &lt;b&gt;since|Fake before/;
+            const bodies = stub.calls.map(c => JSON.stringify(c.body));
+            assert(!bodies.some(b => LEAK.test(b)), 'a request carries the lists: ' + bodies.filter(b => LEAK.test(b)).map(b => b.slice(0, 120)).join(' | '));
+            const r = await page.evaluate(async () => {
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+                const hub = JSON.stringify(await hubSync.buildPayload(act, 'test-token', { classroomDetails: true }));
+                state.selectedActivity = act.id; router.navigate('activity-detail');
+                for (let i = 0; i < 40 && !document.getElementById('activity-print-step-packet'); i++) await new Promise(r => setTimeout(r, 100));
+                const btn = document.getElementById('activity-print-step-packet');
+                if (btn) btn.click();
+                for (let i = 0; i < 40 && !document.querySelector('#step-packet-sheet .step-packet__day, #step-packet-sheet li'); i++) await new Promise(r => setTimeout(r, 100));
+                const sheet = document.getElementById('step-packet-screen');
+                return { hub, packet: btn ? (sheet ? sheet.outerHTML : 'NO SHEET') : 'NO BUTTON' };
+            });
+            assert(!LEAK.test(r.hub), 'the Hub payload carries the lists');
+            assert(r.packet !== 'NO BUTTON' && r.packet !== 'NO SHEET', 'step packet: ' + r.packet);
+            assert(!LEAK.test(r.packet), 'the step packet carries the lists');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i434 (B09) test 6: Full Edit opened and saved without a change keeps both lists',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i434Setup(page);
+            await page.evaluate(g => i434imp(g), i434Guide());
+            const before = await page.evaluate(async () => {
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+                window.__i434act = act.id;
+                return JSON.stringify((await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((a, b) => a.number - b.number).map(c => [c.sinceLastCheckpoint, c.beforeNextCheckpoint]));
+            });
+            await page.evaluate(() => modals.openFullEdit(window.__i434act));
+            await page.waitForTimeout(800);
+            await page.evaluate(() => pages.activityEdit.save());
+            await page.waitForTimeout(800);
+            const after = await page.evaluate(async () => JSON.stringify((await db.checkpoints.where('activityId').equals(window.__i434act).toArray()).sort((a, b) => a.number - b.number).map(c => [c.sinceLastCheckpoint, c.beforeNextCheckpoint])));
+            assert(/Fake since one/.test(before), 'nothing stored: ' + before);
+            assert(after === before, 'Full Edit changed the lists:\n' + after + '\nwas\n' + before);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i434 (B09) test 7: her assignment page shows both lists for checkpoint 2, closed by default, in the same words; checkpoint 1 shows none',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i434Setup(page);
+            await page.evaluate(g => i434imp(g), i434Guide());
+            const r = await i434Detail(page);
+            assert(r.recap === 1, 'recap blocks on the assignment page: ' + r.recap);
+            assert(r.headings.join('|') === 'Since the last checkpoint|Before the next checkpoint', 'headings: ' + JSON.stringify(r.headings));
+            assert(r.open.every(o => o === false), 'open by default: ' + JSON.stringify(r.open));
+            assert(JSON.stringify(r.items) === JSON.stringify([['Fake since one', 'Fake <b>since</b> two'], ['Fake before one', 'Fake before two', 'Fake before three']]), 'bullets: ' + JSON.stringify(r.items));
+            assert(r.boldTags === 0 && r.forCp === '2', 'rendered as HTML, or under the wrong checkpoint: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
 ];
 
 
@@ -12466,4 +12648,81 @@ async function r3Open(page, ids, teamId, cpId) {
         await P.selectTeam(await db.teams.get(teamId));
         await P.selectCheckpoint(await db.checkpoints.get(cpId));
     }, { classId: ids.classId, activityId: ids.activityId, teamId, cpId });
+}
+
+// i434 (B09): a fake guide with the recap lists on checkpoint 2 only (one bullet holds HTML-looking text,
+// which must show as text), plus one step so the step packet opens.
+async function i434Setup(page) {
+    const seeded = await seedFakeData(page);
+    await page.evaluate(() => {
+        window.i434imp = async g => { document.getElementById('import-contract-json').value = JSON.stringify(g); await pages.settings.importContractGuide('paste'); };
+        router.navigate('settings');
+    });
+    await page.waitForTimeout(200);
+    return { classId: seeded.classId, teamId: seeded.teamId, studentId: seeded.studentIds[0] };
+}
+function i434Guide() {
+    return {
+        contractCode: 'E9-FAKE-434',
+        title: 'Fake Recap Guide',
+        instructionSteps: [{ title: 'Fake step one', body: 'Fake body.' }, { kind: 'checkpoint', title: 'Fake check' }, { kind: 'endOfDay', title: 'END OF DAY 1 — Fake' }],
+        checkpoints: [
+            { number: 1, title: 'Plan', lookFor: 'Fake look one' },
+            { number: 2, title: 'Build', lookFor: 'Fake look two',
+                sinceLastCheckpoint: ['Fake since one', 'Fake <b>since</b> two'],
+                beforeNextCheckpoint: ['Fake before one', 'Fake before two', 'Fake before three'] }
+        ]
+    };
+}
+// The base's left card from "What to look for" to the end of the questions box, with no recap (test 3)
+const I434_CARD_TAIL = '<details id="checkpoint-lookfor" class="checkpoint__lookfor" style=""><summary>What to look for</summary><div class="checkpoint__lookfor-body" id="checkpoint-lookfor-body">Fake look two</div></details>|checkpoint-skills-here';
+async function i434Open(page, ids, index) {
+    return page.evaluate(async ({ ids, index }) => {
+        const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+        await db.activities.update(act.id, { classId: ids.classId });
+        const cps = (await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((a, b) => a.number - b.number);
+        await pages.checkpoint.openAt(ids.classId, act.id, ids.teamId, cps[index].id);
+        for (let i = 0; i < 80; i++) {
+            const c = pages.checkpoint;
+            if (c.selectedCheckpoint && c.selectedCheckpoint.id === cps[index].id && document.getElementById('checkpoint-lookfor-body').textContent) break;
+            await new Promise(res => setTimeout(res, 100));
+        }
+        const recap = document.getElementById('checkpoint-recap');
+        const det = recap ? [...recap.querySelectorAll('details')] : [];
+        const look = document.getElementById('checkpoint-lookfor');
+        const next = look.nextElementSibling;
+        return {
+            recap: !!recap,
+            headings: det.map(d => d.querySelector('summary').textContent.trim()),
+            open: det.map(d => d.open),
+            items: det.map(d => [...d.querySelectorAll('li')].map(li => li.textContent)),
+            boldTags: recap ? recap.querySelectorAll('b').length : 0,
+            summaryHeights: det.map(d => d.querySelector('summary').getBoundingClientRect().height || 44),
+            cardTail: look.outerHTML.replace(/\s*\n\s*/g, '') + '|' + (next ? next.id : '')
+        };
+    }, { ids, index });
+}
+async function i434Detail(page) {
+    return page.evaluate(async () => {
+        const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+        state.selectedActivity = act.id;
+        router.navigate('activity-detail');
+        for (let i = 0; i < 60; i++) {
+            const el = document.getElementById('activity-detail-checkpoints-summary');
+            if (el && el.textContent.includes('Build')) break;
+            await new Promise(res => setTimeout(res, 100));
+        }
+        const box = document.getElementById('activity-detail-checkpoints-summary');
+        const recaps = [...box.querySelectorAll('.cp-recap')];
+        const det = recaps.length ? [...recaps[0].querySelectorAll('details')] : [];
+        return {
+            recap: recaps.length,
+            forCp: recaps.length ? recaps[0].dataset.cpNumber : null,
+            headings: det.map(d => d.querySelector('summary').textContent.trim()),
+            open: det.map(d => d.open),
+            items: det.map(d => [...d.querySelectorAll('li')].map(li => li.textContent)),
+            boldTags: recaps.length ? recaps[0].querySelectorAll('b').length : 0,
+            text: box.textContent
+        };
+    });
 }

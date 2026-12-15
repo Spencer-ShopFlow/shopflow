@@ -351,6 +351,13 @@ pages.activityDetail = {
                         </div>
                     </td>
                 </tr>`;
+                // i434 (B09): the checkpoint's recap lists, folded, on her view only (escaped: text, never HTML)
+                const recap = [['sinceLastCheckpoint', 'Since the last checkpoint'], ['beforeNextCheckpoint', 'Before the next checkpoint']]
+                    .filter(([field]) => Array.isArray(cp[field]) && cp[field].length);
+                if (recap.length) {
+                    cpHtml += `<tr><td></td><td colspan="3" style="padding: 0 var(--space-xs) var(--space-xs);"><div class="cp-recap cp-recap--detail" data-cp-number="${escapeHtml(String(cp.number))}">${recap.map(([field, heading]) =>
+                        `<details class="cp-recap__list"><summary>${heading}</summary><ul class="cp-recap__items">${cp[field].map(line => `<li>${escapeHtml(String(line))}</li>`).join('')}</ul></details>`).join('')}</div></td></tr>`;
+                }
             });
             cpHtml += '</tbody></table></div>';
             cpContainer.innerHTML = cpHtml;

@@ -293,6 +293,8 @@ for (const [file, src] of Object.entries(sources)) {
             text = text.replace(m[0], m[0].replace(m[1], 'TOKEN'));
         }
         for (const m of text.matchAll(HEX)) if (!isRefNumber(text, m)) problems.push(`${f}:${lineAt(text, m.index)} has the hex colour ${m[0]}; take it from css/tokens.css`);
+        for (const m of text.matchAll(/(?:color|background(?:-color)?|border(?:-[a-z]+)?-color|fill|stroke)\s*[:=]\s*['"]?(white|black|red|green|blue|orange|yellow|gray|grey)\b/gi)) problems.push(`${f}:${lineAt(text, m.index)} names the colour ${m[1]}; take it from css/tokens.css`);
+        for (const m of text.matchAll(/\.style\.(?:color|background(?:Color)?|borderColor)\s*=\s*['"](white|black|red|green|blue|orange|yellow|gray|grey)['"]/g)) problems.push(`${f}:${lineAt(text, m.index)} names the colour ${m[1]}; take it from css/tokens.css`);
         for (const m of text.matchAll(RGBLIT)) problems.push(`${f}:${lineAt(text, m.index)} has a colour literal ${text.slice(m.index, m.index + 18)}…; take it from css/tokens.css`);
     }
 

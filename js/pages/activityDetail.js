@@ -1101,7 +1101,7 @@ pages.activityDetail = {
                         const isSelected = selected === level;
                         html += `<td style="text-align: center; padding: 4px; border-bottom: 1px solid var(--color-border);">
                             <button onclick="pages.activityDetail.saveRubricScoreAt(${activity.id}, ${student.id}, ${ci}, ${li})"
-                                style="width: 32px; height: 32px; border-radius: var(--radius-circle); border: 2px solid ${isSelected ? 'var(--color-primary)' : 'var(--color-border)'}; background: ${isSelected ? 'var(--color-primary)' : 'var(--color-background)'}; color: ${isSelected ? 'white' : 'var(--color-text-tertiary)'}; cursor: pointer; font-size: var(--type-label-size); font-weight: 600;">
+                                style="width: 32px; height: 32px; border-radius: var(--radius-circle); border: 2px solid ${isSelected ? 'var(--color-primary)' : 'var(--color-border)'}; background: ${isSelected ? 'var(--color-primary)' : 'var(--color-background)'}; color: ${isSelected ? 'var(--accent-ink)' : 'var(--color-text-tertiary)'}; cursor: pointer; font-size: var(--type-label-size); font-weight: 600;">
                                 ${isSelected ? '✓' : ''}
                             </button>
                         </td>`;

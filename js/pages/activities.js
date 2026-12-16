@@ -74,8 +74,8 @@ pages.activities = {
             document.querySelectorAll('.activity-filter-btn').forEach(btn => {
                 if (btn.dataset.filter === this.currentFilter) {
                     btn.classList.add('active');
-                    btn.style.background = 'var(--color-primary)';
-                    btn.style.color = 'white';
+                    btn.style.background = 'var(--accent-soft)';
+                    btn.style.color = 'var(--accent-text)';
                 } else {
                     btn.classList.remove('active');
                     btn.style.background = 'var(--color-background)';

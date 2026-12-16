@@ -13828,6 +13828,14 @@ const tests = [
                     if (!s.open || s.bg !== 'rgb(24, 27, 32)' || s.radius !== '26px' || !b06Dim(s.dim) || !tabIn || !closed || x === false) bad.push(id + ' ' + JSON.stringify({ ...s, tabIn, closed, x }));
                 }
                 assert(ids.length >= 27, 'modals found: ' + ids.length);
+                // Row #28: an edited form asks "Close without saving?" before Escape closes it (and Cancel keeps it open)
+                await page.evaluate(() => { router.navigate('students'); window.__asked = []; window.confirm = q => { window.__asked.push(q); return false; }; return pages.students.showAddModal ? pages.students.showAddModal() : ui.showModal('modal-student'); });
+                await page.waitForTimeout(200);
+                await page.fill('#student-first-name', 'Fake Edit');
+                await page.keyboard.press('Escape');
+                await page.waitForTimeout(200);
+                const ask = await page.evaluate(() => ({ asked: window.__asked.slice(), open: !document.getElementById('modal-student').classList.contains('hidden') }));
+                assert(ask.asked.length === 1 && /without saving|unsaved|discard/i.test(ask.asked[0]) && ask.open, 'an edited form did not ask before closing: ' + JSON.stringify(ask));
                 assert(!bad.length, `${bad.length} of ${ids.length} sheets: ` + bad.join(' | '));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }

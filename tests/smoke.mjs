@@ -919,7 +919,7 @@ const tests = [
             const after = await b.page.evaluate(() => ({ n: db.students.count(), line: localStorage.getItem('last-sync-now-result'), paused: localStorage.getItem('drive-sync-paused'), ts: localStorage.getItem('last-drive-sync-remote-ts') }));
             const nAfter = await b.page.evaluate(() => db.students.count());
             assert(nAfter === before, `the migrated device merged a pre-migration copy (${before} → ${nAfter} students)`);
-            assert(/⛔ Download refused/.test(after.line) && /✅ Uploaded/.test(after.line), 'Sync Now line: ' + after.line);
+            assert(/✗ Download refused/.test(after.line) && /✓ Uploaded/.test(after.line), 'Sync Now line: ' + after.line);
             assert(/from before the skills migration/.test(after.paused || '') && !after.ts, 'paused message / pull clock: ' + after.paused + ' / ' + after.ts);
             // ...and the other way round: the unmigrated device refuses the migrated copy B just uploaded
             const aBefore = await a.page.evaluate(() => db.students.count());
@@ -2450,14 +2450,14 @@ const tests = [
             // P29g's reply
             stub.reply('send_roster_notifications', { status: 'success', sent: 1, teacherSent: 1, studentSent: 2, rejected: 0, noEmail: 0, failed: 0 });
             let t = await send();
-            assert(t.includes('success: ✅ Wildcat emails: 1 teacher email, 2 student emails sent.'), 'P29g reply: ' + t.join(' | '));
+            assert(t.includes('success: ✓ Wildcat emails: 1 teacher email, 2 student emails sent.'), 'P29g reply: ' + t.join(' | '));
             stub.reply('send_roster_notifications', { status: 'success', sent: 1, teacherSent: 1, studentSent: 1, rejected: 1, noEmail: 1, failed: 0 });
             t = await send();
-            assert(t.includes('warning: ⚠️ Wildcat emails: 1 teacher email, 1 student email sent, 2 refused (no email or wrong domain).'), 'P29g reply with refusals: ' + t.join(' | '));
+            assert(t.includes('warning: Wildcat emails: 1 teacher email, 1 student email sent, 2 refused (no email or wrong domain).'), 'P29g reply with refusals: ' + t.join(' | '));
             // Today's webhook (v52): teacher emails and refused addresses only
             stub.reply('send_roster_notifications', { status: 'success', sent: 1, rejected: 2, message: '2 address(es) outside the school domain were not emailed.' });
             t = await send();
-            assert(t.includes('warning: ⚠️ Wildcat emails: 1 teacher email sent, 2 refused (no email or wrong domain).'), 'v52 reply: ' + t.join(' | '));
+            assert(t.includes('warning: Wildcat emails: 1 teacher email sent, 2 refused (no email or wrong domain).'), 'v52 reply: ' + t.join(' | '));
             // A script error, and a lost reply: not success
             stub.reply('send_roster_notifications', { status: 'error', message: 'Not enough email quota left today (1 left, 3 needed). Nothing was sent.' });
             t = await send();
@@ -3843,7 +3843,7 @@ const tests = [
                 busy: typeof syncWork !== 'undefined' && syncWork.busy()
             }));
             assert(during.stillHere, 'the app reloaded while the download was still running');
-            assert(during.text === '⏳ Finishing a sync first…', 'the bar did not say it was waiting: ' + during.text);
+            assert(during.text === 'Finishing a sync first…', 'the bar did not say it was waiting: ' + during.text);
             assert(during.busy, 'syncWork did not count the running download');
             // Tapping again while it waits changes nothing
             await page.evaluate(() => document.getElementById('sw-update-toast').click());
@@ -3902,7 +3902,7 @@ const tests = [
             await page.waitForTimeout(1000);
             const during = await page.evaluate(() => ({ here: window.__beforeReload === true, text: (document.getElementById('sw-update-toast') || {}).textContent }));
             assert(during.here, 'the app reloaded while a queued update was being merged');
-            assert(during.text === '⏳ Finishing a sync first…', 'the bar did not say it was waiting: ' + during.text);
+            assert(during.text === 'Finishing a sync first…', 'the bar did not say it was waiting: ' + during.text);
             assert(await waitGone(15000) >= 0, 'the app never reloaded after the merge finished');
             await page.waitForLoadState('load');
             const after1 = await page.evaluate(async () => {
@@ -3951,7 +3951,7 @@ const tests = [
                 closing: syncWork.closing
             })).catch(() => ({ here: false }));
             assert(held.here && dialogs.length === 0, 'the app tried to reload with unsaved marks: ' + JSON.stringify({ held, dialogs }));
-            assert(held.bar === '💾 Save the attendance marks first, then tap to reload' && held.tappable && !held.closing, 'the bar did not ask for the marks first: ' + JSON.stringify(held));
+            assert(held.bar === 'Save the attendance marks first, then tap to reload' && held.tappable && !held.closing, 'the bar did not ask for the marks first: ' + JSON.stringify(held));
             await addOnPc('fake.extra2@example.test');
             const r = await page.evaluate(() => driveSyncPull.checkOnLoad());
             assert(r === 'applied', 'sync stopped while the bar asked for the marks: ' + r);
@@ -3974,7 +3974,7 @@ const tests = [
                 try { await driveSyncNow(); } finally { syncWork.stopClosing(); ui.showToast = orig; }
                 return { shown, line: localStorage.getItem('last-sync-now-result') || '' };
             });
-            assert(sn.shown.includes('⏳ ShopFlow is updating. Sync again after it reloads.'), 'Sync Now did not say the app is updating: ' + JSON.stringify(sn.shown));
+            assert(sn.shown.includes('ShopFlow is updating. Sync again after it reloads.'), 'Sync Now did not say the app is updating: ' + JSON.stringify(sn.shown));
             assert(stub.callsFor('save_to_drive').length === ups && !/Nothing new/.test(sn.line), 'Sync Now uploaded or claimed nothing new while reloading: ' + JSON.stringify(sn));
             assert(await page.evaluate(() => driveSyncPull.checkOnLoad()) === 'applied', 'sync did not run again afterwards');
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
@@ -4018,7 +4018,7 @@ const tests = [
             await page.evaluate(() => driveSync.setSyncPaused('Sync paused: the fake device\'s Drive copy is from before the skills migration. Nothing was changed.'));
             await openData();
             s = await state();
-            assert(/^⛔ Sync paused/.test(s.line) && s.button, 'paused: the line and the Clear button show: ' + JSON.stringify(s));
+            assert(/^✗ Sync paused/.test(s.line) && s.button, 'paused: the line and the Clear button show: ' + JSON.stringify(s));
             // Cancel keeps it
             await page.evaluate(() => { window.__asked = []; window.confirm = m => { window.__asked.push(m); return false; }; });
             await page.click('#drive-sync-paused-clear');
@@ -4118,7 +4118,7 @@ const tests = [
             await tap();
             const upd = stub.callsFor('update_classroom_coursework');
             assert(upd.length === 1 && upd[0].body.courseId === 'FAKE-COURSE-1' && upd[0].body.courseWorkId === 'FAKE-SKILL-CW' && upd[0].body.title === 'Fake New Skill' && upd[0].body.maxPoints === 4 && upd[0].body.token === 'test-token', 'update call: ' + JSON.stringify(upd.map(c => c.body)));
-            assert((await toastTexts()).includes('✅ Classroom title updated: "Fake New Skill"'), 'success toast: ' + JSON.stringify(await toastTexts()));
+            assert((await toastTexts()).includes('✓ Classroom title updated: "Fake New Skill"'), 'success toast: ' + JSON.stringify(await toastTexts()));
             // A failed update: a plain message to do it by hand
             await rename(ids.linked, 'Fake Newer Skill');
             stub.reply('list_classroom_coursework', { status: 'success', coursework: [{ id: 'FAKE-SKILL-CW', title: 'Fake New Skill', maxPoints: 4 }] });
@@ -4250,7 +4250,7 @@ const tests = [
             await page.waitForTimeout(600);
             assert(stub.callsFor('sync_to_hub_sheet').length === 1 && sentLast() === n1 && sentLast() === await old(true), 'the card sent something else');
             const after = await page.evaluate(async aid => ({ line: document.getElementById('hub-sync-line-' + aid).textContent, at: (await db.activities.get(aid)).lastHubSync, btn: document.getElementById('hub-sync-btn-' + aid).textContent }), ids.activityId);
-            assert(/^Hub: synced /.test(after.line) && after.at && after.btn === '📤 Sync to Hub', 'after the card sync: ' + JSON.stringify(after));
+            assert(/^Hub: synced /.test(after.line) && after.at && after.btn === 'Sync to Hub', 'after the card sync: ' + JSON.stringify(after));
             // 3. Full Edit's button sends the same
             await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
             await page.waitForFunction(() => document.getElementById('fe-name')?.value === 'Test Activity 1', null, { timeout: 5000 });
@@ -4313,11 +4313,11 @@ const tests = [
             const updUrls = (updCalls[0] && updCalls[0].body.materials || []).map(m => m.type + ':' + (m.url || m.youtubeId || m.driveFileId));
             assert(updCalls.length === 2 && JSON.stringify(updUrls) === JSON.stringify(urls), 'Update materials: ' + JSON.stringify(updUrls));
             assert(Array.isArray(updCalls[1].body.materials) && updCalls[1].body.materials.length === 0, 'Update with no links must send an empty list: ' + JSON.stringify(updCalls[1].body));
-            assert(updToasts.afterFirst.some(t => t === '✅ Updated in Classroom: Test Activity 1 (100 pts) · 2 links listed in the description'), 'Update toast: ' + JSON.stringify(updToasts.afterFirst));
+            assert(updToasts.afterFirst.some(t => t === '✓ Updated in Classroom: Test Activity 1 (100 pts) · 2 links listed in the description'), 'Update toast: ' + JSON.stringify(updToasts.afterFirst));
             // a webhook that couldn't add the links says so; an older webhook (no count) shows the old toast
             stub.reply('update_classroom_coursework', { status: 'success', courseworkId: 'FAKE-CW', title: 'Test Activity 1', maxPoints: 100, linksError: "Couldn't read the assignment, so no links were added: Fake" });
             const t2 = await page.evaluate(async () => { window.__toasts = []; await pages.activityEdit.updateCoursework(); return window.__toasts.slice(); });
-            assert(t2.length === 2 && t2[0] === '✅ Updated in Classroom: Test Activity 1 (100 pts)' && t2[1] === "Links not added to the description: Couldn't read the assignment, so no links were added: Fake", 'link error toasts: ' + JSON.stringify(t2));
+            assert(t2.length === 2 && t2[0] === '✓ Updated in Classroom: Test Activity 1 (100 pts)' && t2[1] === "Links not added to the description: Couldn't read the assignment, so no links were added: Fake", 'link error toasts: ' + JSON.stringify(t2));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -4351,7 +4351,7 @@ const tests = [
             assert(feMats.length === 20, `Full Edit sent ${feMats.length} attachments`);
             assert(feMats[0].url === site && feMats[1].url === 'https://example.test/m1' && feMats[2].youtubeId === 'abcdefghijk' && feMats[19].url === 'https://example.test/link-16', 'Full Edit order: ' + JSON.stringify(feMats.map(m => m.url || m.youtubeId)));
             let toasts = await page.evaluate(() => window.__toasts.splice(0));
-            assert(toasts.some(t => t.startsWith('✅ Created') && t.includes('· 8 links not attached (Classroom allows 20; students see them in 🔗 Links)')), 'Full Edit toasts: ' + toasts.join(' | '));
+            assert(toasts.some(t => t.startsWith('✓ Created') && t.includes('· 8 links not attached (Classroom allows 20; students see them in Links)')), 'Full Edit toasts: ' + toasts.join(' | '));
             // The quick + Assignment form's create (edit mode): the stored record's links, capped the same way
             await page.evaluate(async ({ aid, site, links }) => {
                 await db.activities.update(aid, { sitePageUrl: site, materials: [{ type: 'link', url: 'https://example.test/m1', title: 'M1' }], resourceLinks: links });
@@ -4365,7 +4365,7 @@ const tests = [
             assert(qf, 'no create call from the quick form');
             assert((qf.body.materials || []).length === 20 && qf.body.materials[0].url === site, `quick form sent ${(qf.body.materials || []).length} attachments`);
             toasts = await page.evaluate(() => window.__toasts.splice(0));
-            assert(toasts.some(t => t.startsWith('✅ Created') && t.includes('· 7 links not attached')), 'quick-form toasts: ' + toasts.join(' | '));
+            assert(toasts.some(t => t.startsWith('✓ Created') && t.includes('· 7 links not attached')), 'quick-form toasts: ' + toasts.join(' | '));
             // 20 or fewer: nothing is left out and the toast is as before
             await page.evaluate(async () => {
                 state._classroomPendingCreate = { 'FAKE-COURSE-3': { maxPoints: 100 } };
@@ -4377,7 +4377,7 @@ const tests = [
             const few = stub.callsFor('create_classroom_coursework')[2];
             assert(few && few.body.materials.length === 1, 'a short list was changed');
             toasts = await page.evaluate(() => window.__toasts.splice(0));
-            assert(toasts.some(t => t === '✅ Created "Fake" in Classroom'), 'short-list toast: ' + toasts.join(' | '));
+            assert(toasts.some(t => t === '✓ Created "Fake" in Classroom'), 'short-list toast: ' + toasts.join(' | '));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -4717,7 +4717,7 @@ const tests = [
                 closing: syncWork.closing
             })).catch(() => ({ here: false }));
             assert(held.here && dialogs.length === 0, 'the app tried to reload with an unsaved form: ' + JSON.stringify({ held, dialogs }));
-            assert(held.bar === "💾 Save or close what you're editing first, then tap to reload" && held.tappable && !held.closing, 'the bar did not ask to save or close first: ' + JSON.stringify(held));
+            assert(held.bar === "Save or close what you're editing first, then tap to reload" && held.tappable && !held.closing, 'the bar did not ask to save or close first: ' + JSON.stringify(held));
             // Closed: the next tap reloads, with no leave question
             await page.evaluate(() => ui.hideModal('modal-student'));
             await page.click('#sw-update-toast', { force: true });
@@ -5931,7 +5931,7 @@ const tests = [
             });
             assert(stub.callsFor('send_roster_notifications').length === 1, 'no send, or more than one');
             assert(!toasts.some(t => /Failed to send/.test(t)), 'said "Failed to send" though the script answered success: ' + toasts.join(' | '));
-            assert(toasts.some(t => /^warning: ✅ Wildcat emails: .* But this device could not note who was emailed\./.test(t)), 'no "sent, but not noted" warning: ' + toasts.join(' | '));
+            assert(toasts.some(t => /^warning: ✓ Wildcat emails: .* But this device could not note who was emailed\./.test(t)), 'no "sent, but not noted" warning: ' + toasts.join(' | '));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -8788,8 +8788,8 @@ const tests = [
             await page.waitForSelector('#settings-tab-data:not(.hidden)');
             const order = await page.evaluate(() => [...document.querySelectorAll('#settings-tab-data > .card')]
                 .map(c => (c.querySelector('.card__header h3') || {}).textContent || '').map(t => t.trim()));
-            assert(order[0] === '🔄 Google Drive Sync', 'first card is not Google Drive Sync: ' + JSON.stringify(order));
-            assert(order.filter(t => t === '🔄 Google Drive Sync').length === 1, 'Google Drive Sync card appears more than once: ' + JSON.stringify(order));
+            assert(order[0] === 'Google Drive Sync', 'first card is not Google Drive Sync: ' + JSON.stringify(order));
+            assert(order.filter(t => t === 'Google Drive Sync').length === 1, 'Google Drive Sync card appears more than once: ' + JSON.stringify(order));
             // Same section, moved whole: its controls live inside the first card and are visible
             const inside = await page.evaluate(() => {
                 const first = document.querySelector('#settings-tab-data > .card');
@@ -9561,16 +9561,16 @@ const tests = [
             const p1 = await preview();
             const taskLine = (p1.rec.split('\n').find(l => /tasks:/.test(l)) || '').trim();
             assert(new RegExp('^≠ tasks: \\d+ \\(iPad ids [0-9, ]*\\b' + t1.task + '\\b[0-9, ]*\\) \\(may differ\\)$').test(taskLine), 'tasks line: ' + JSON.stringify(taskLine) + ' in ' + p1.rec);
-            assert(!/⚠️ tasks/.test(p1.rec), 'tasks shown as a warning: ' + p1.rec);
+            assert(!/Warning: tasks/.test(p1.rec), 'tasks shown as a warning: ' + p1.rec);
             assert(!/notes:/.test(p1.rec), 'a note deleted on the iPad and absent here is listed: ' + p1.rec);
-            assert(!p1.stop && !/⛔/.test(p1.rec), 'tasks-only should not stop: ' + p1.rec);
+            assert(!p1.stop && !/✗/.test(p1.rec), 'tasks-only should not stop: ' + p1.rec);
             // 2. A student only the iPad has: STOP, with a STOP line
             const sIpad = await ipad.page.evaluate(async () => db.students.add({ firstName: 'Fake', lastName: 'OnlyIPad', name: 'Fake OnlyIPad', status: 'active', anonId: 'STU-TEST-OI' }));
             assert(await pc.page.evaluate(async id => !(await db.students.get(id)), sIpad), 'setup: the PC should not have that student id');
             await upload(ipad.page);
             const p2 = await preview();
             assert(p2.stop, 'an iPad-only student should STOP the Preview: ' + p2.rec);
-            assert(p2.rec.includes(`⛔ STOP students: 1 (iPad ids ${sIpad}) only on the iPad (the re-seed would delete them; P19's roster repair first)`) && !/⚠️ students/.test(p2.rec), 'student line: ' + p2.rec);
+            assert(p2.rec.includes(`✗ STOP students: 1 (iPad ids ${sIpad}) only on the iPad (the re-seed would delete them; P19's roster repair first)`) && !/Warning: students/.test(p2.rec), 'student line: ' + p2.rec);
             assert(!/Fake|OnlyIPad/.test(p1.rec + p2.rec), 'a report shows a name');
             assert(real(pc.errors).length === 0 && real(ipad.errors).length === 0, 'page errors: ' + real(pc.errors).concat(real(ipad.errors)).join(' | '));
             await pc.context.close(); await ipad.context.close();
@@ -9629,7 +9629,7 @@ const tests = [
             const before = await snap(pc.page); const driveBefore = JSON.stringify(stub.driveFiles);
             const p1 = await preview();
             assert(await snap(pc.page) === before && JSON.stringify(stub.driveFiles) === driveBefore, 'Preview changed something');
-            assert(p1.rec.startsWith("Reconciliation with the iPad's Drive copy: no rows made separately on both devices with the same id.") && !/⚠️|⛔/.test(p1.rec) && !p1.stop,
+            assert(p1.rec.startsWith("Reconciliation with the iPad's Drive copy: no rows made separately on both devices with the same id.") && !/Warning: |✗/.test(p1.rec) && !p1.stop,
                 'after a clean sync round, rows stored under other ids were flagged: ' + p1.rec);
             // The iPad marks a new row, changes a status and writes a note, then uploads; the PC ticks a completion and doesn't upload
             const ipadIds = await ipad.page.evaluate(async sid => {
@@ -9646,15 +9646,15 @@ const tests = [
             const p2 = await preview();
             const attIds = [ipadIds.changed, ipadIds.a].sort((x, y) => x - y).join(', ');
             assert(p2.rec.includes("Reconciliation with the iPad's Drive copy: rows whose content isn't on this PC:") &&
-                p2.rec.includes(`⚠️ attendance: 2 (iPad ids ${attIds}) (the re-seed would delete them)`) &&
-                p2.rec.includes(`⚠️ notes: 1 (iPad ids ${ipadIds.n}) (the re-seed would delete them)`) &&
-                !/checkpointCompletions|same id made separately|⛔/.test(p2.rec) && !p2.stop, 'iPad-only content: ' + p2.rec);
+                p2.rec.includes(`Warning: attendance: 2 (iPad ids ${attIds}) (the re-seed would delete them)`) &&
+                p2.rec.includes(`Warning: notes: 1 (iPad ids ${ipadIds.n}) (the re-seed would delete them)`) &&
+                !/checkpointCompletions|same id made separately|✗/.test(p2.rec) && !p2.stop, 'iPad-only content: ' + p2.rec);
             // A student made separately on both devices with the same id still stops the Preview
             const sPc = await pc.page.evaluate(async () => db.students.add({ firstName: 'Fake', lastName: 'OnPC', name: 'Fake OnPC', status: 'active', anonId: 'STU-TEST-P' }));
             const sIpad = await ipad.page.evaluate(async () => { const id = await db.students.add({ firstName: 'Fake', lastName: 'OnIPad', name: 'Fake OnIPad', status: 'active', anonId: 'STU-TEST-I' }); localStorage.setItem('drive-sync-enabled', 'true'); driveSync._dirty = true; await driveSync.push({ manual: true }); localStorage.setItem('drive-sync-enabled', 'false'); return id; });
             assert(sPc === sIpad, 'setup: the two students should share an id');
             const p3 = await preview();
-            assert(p3.stop && p3.rec.includes(`⛔ STOP students: ids ${sPc} (P19's roster repair first)`) && !/⚠️ students/.test(p3.rec), 'student collision: ' + p3.rec);
+            assert(p3.stop && p3.rec.includes(`✗ STOP students: ids ${sPc} (P19's roster repair first)`) && !/Warning: students/.test(p3.rec), 'student collision: ' + p3.rec);
             assert(!/Fake|Tester|O'Brien|Sample|Fixture/.test(p1.rec + p2.rec + p3.rec), 'a report shows a name');
             assert(real(pc.errors).length === 0 && real(ipad.errors).length === 0, 'page errors: ' + real(pc.errors).concat(real(ipad.errors)).join(' | '));
             await pc.context.close(); await ipad.context.close();
@@ -11329,11 +11329,11 @@ const tests = [
                 return { warn: window.__toasts.filter(x => /non-instructional day/.test(x.m)).map(x => x.m), saved: a.startDate + ' ' + a.endDate };
             }, { id: ids.activityId, start, end });
             const single = await save('2026-12-14', '2026-12-18');   // start on a single day off
-            assert(JSON.stringify(single.warn) === JSON.stringify(['⚠️ Start date falls on a non-instructional day']) && single.saved === '2026-12-14 2026-12-18', 'start on a day off: ' + JSON.stringify(single));
+            assert(JSON.stringify(single.warn) === JSON.stringify(['Start date falls on a non-instructional day']) && single.saved === '2026-12-14 2026-12-18', 'start on a day off: ' + JSON.stringify(single));
             const range = await save('2026-12-15', '2026-12-23');   // due date inside a break (start/end range)
-            assert(JSON.stringify(range.warn) === JSON.stringify(['⚠️ Due date falls on a non-instructional day']) && range.saved === '2026-12-15 2026-12-23', 'due date in a break: ' + JSON.stringify(range));
+            assert(JSON.stringify(range.warn) === JSON.stringify(['Due date falls on a non-instructional day']) && range.saved === '2026-12-15 2026-12-23', 'due date in a break: ' + JSON.stringify(range));
             const both = await save('2026-12-21', '2027-01-01');   // both ends of the break, inclusive
-            assert(JSON.stringify(both.warn) === JSON.stringify(['⚠️ Start date, Due date fall on a non-instructional day']), 'both dates in the break: ' + JSON.stringify(both));
+            assert(JSON.stringify(both.warn) === JSON.stringify(['Start date, Due date fall on a non-instructional day']), 'both dates in the break: ' + JSON.stringify(both));
             const clear = await save('2026-12-15', '2027-01-04');   // around them, not on them
             assert(clear.warn.length === 0 && clear.saved === '2026-12-15 2027-01-04', 'no warning expected: ' + JSON.stringify(clear));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));

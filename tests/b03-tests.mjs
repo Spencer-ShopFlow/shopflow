@@ -172,7 +172,7 @@ export function b03Tests({ real }) {
                         t.disabled = false; t.checked = true; t.dispatchEvent(new Event('change'));
                         return { ...before, after: t.checked, saved: appStorage.local.getItem('drive-sync-enabled') };
                     });
-                    assert(!sw.checked && sw.disabled && sw.why && !sw.after && sw.saved === 'false', 'Auto-Sync switch: ' + JSON.stringify(sw));
+                    assert(!sw.checked && sw.disabled && sw.why && !sw.after && sw.saved !== 'true', 'Auto-Sync switch: ' + JSON.stringify(sw));
                     const actions = outsideCalls(stub);
                     assert(actions.length === 2 && actions.every(a => a === 'load_from_drive'), 'calls that left the page: ' + actions.join(', '));
                     assert(outside.every(u => u.startsWith('https://script.google.com/')) && outside.length === 2, 'requests to outside hosts: ' + outside.join(' | '));

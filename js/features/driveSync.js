@@ -440,7 +440,6 @@ const driveSync = {
     },
 
     markDirty: function() {
-        if (betaCopy.isBeta()) return;   // B03: the beta never uploads
         if (appStorage.local.getItem('drive-sync-enabled') !== 'true') return;
         this._dirty = true;
         this._changeSeq++;
@@ -522,7 +521,6 @@ const driveSync = {
 
     // Returns true if this call uploaded successfully.
     push: async function(opts) {
-        if (betaCopy.isBeta()) return false;   // B03: the beta never uploads
         if (!this._dirty || this._pushing || this._restoring) return false;   // 3-18: paused during a restore
         if (!navigator.onLine) return false;
         if (!(opts && opts.manual) && !this.autoSyncAllowed()) return false;   // 1-16 (s390): automations off
@@ -1205,12 +1203,6 @@ const driveSyncPull = {
 // this device is from before the identity cutover and the webhook has refused its upload as older
 // than the Drive copy; she types UNDO. The webhook then saves and resets the stored format.
 async function driveSyncUploadOnly(options) {
-    // B03 (map row #263): the beta never uploads
-    if (betaCopy.isBeta()) {
-        const el = document.getElementById('drive-upload-only-result');
-        if (el) el.textContent = 'Upload only is stopped in the beta: it never writes your Drive files.';
-        return;
-    }
     const undo = !!(options && options.formatReset);
     const device = syncThisDevice();
     const stamp = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });

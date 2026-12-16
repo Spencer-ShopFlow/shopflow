@@ -16,8 +16,9 @@
 // check replaces nothing.
 // The webhook address, token and sync phrase she types are kept in the beta's own saved settings on
 // that device (beta-copy-*: never the app's webhook_* or drive-sync-* keys, so no other part of the
-// app can use them to send). Auto-Sync stays off and disabled in the beta (enforceSyncOff), and no
-// copy or import takes a sync target from the file.
+// app can use them to send). Auto-Sync stays off and disabled in the beta (enforceSyncOff), there is
+// no pull on open, Sync Now opens Refresh (js/features/driveSync.js), and no copy or import takes a
+// sync target from the file. Every upload path is stopped by B02's choke point (js/core/webhook.js).
 // The beta stamp: the copy's sync-epoch row gets a "+beta" suffix after its id (an identity epoch
 // still starts identity-uid-, so uid mode is kept) and a separate `beta` field with the copy's
 // details. Her live app compares whole epochs, so it refuses to merge or pull anything the beta makes.
@@ -37,8 +38,9 @@ const betaCopy = {
     // ── Auto-Sync is off in the beta, always ──
     enforceSyncOff() {
         if (!this.isBeta()) return;
+        // Off is anything but 'true' (driveSync reads === 'true'), so a beta that never had it on keeps no key
         try {
-            if (appStorage.local.getItem('drive-sync-enabled') !== 'false') appStorage.local.setItem('drive-sync-enabled', 'false');
+            if (appStorage.local.getItem('drive-sync-enabled') === 'true') appStorage.local.setItem('drive-sync-enabled', 'false');
         } catch (e) { /* storage refused: nothing can be on either */ }
     },
 
@@ -317,7 +319,6 @@ const betaCopy = {
         if (!this.isBeta()) return;
         const card = document.getElementById('beta-copy-card');
         if (!card) return;
-        card.hidden = false;
         const info = await this.info();
         const line = document.getElementById('beta-copied-from');
         if (line) line.textContent = this.copiedLine(info);
@@ -328,6 +329,7 @@ const betaCopy = {
         if (pick && !pick.dataset.touched) pick.value = appStorage.local.getItem(this.KEYS.file) || syncThisDevice();
         const refreshBtn = document.getElementById('beta-refresh-btn');
         if (refreshBtn) refreshBtn.disabled = !(info && info.route === 'drive');
+        card.hidden = false;   // shown once its fields are set
         await this.renderStorage();
     },
 

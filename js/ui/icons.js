@@ -48,6 +48,7 @@ const ICON_PATHS = {
     home: '<path d="M3 11l9-8 9 8M5 9.5V20h14V9.5"/>',
     video: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10.5l5-3v9l-5-3z"/>',
     square: '<rect x="5" y="5" width="14" height="14" rx="2"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
     restore: '<path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 4v5h5"/>'
 };
 

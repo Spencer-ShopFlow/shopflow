@@ -1,0 +1,127 @@
+/* ========================================== */
+/* Building blocks (Beta B06, item i581)       */
+/* The style guide's "Building blocks" on      */
+/* today's parts. Look only: every control     */
+/* stays where it is and does what it does.    */
+/* Every value is a token (css/tokens.css).    */
+/* ========================================== */
+
+/* ---- Header: menu button, where you are, today's controls ---- */
+.header__menu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--touch-min);
+    height: var(--touch-min);
+    flex-shrink: 0;
+    border: 1.5px solid var(--line-strong);
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+    font-size: var(--type-section-size);
+}
+.header__where {
+    font-size: var(--type-label-size);
+    line-height: var(--type-label-line);
+    font-weight: var(--type-label-weight);
+    color: var(--ink-3);
+    white-space: nowrap;
+}
+#header-school-year {
+    min-height: var(--touch-min);
+    display: inline-flex;
+    align-items: center;
+}
+
+/* ---- Buttons: primary accent, secondary outlined; radius-md; at least 44 px; body-strong ---- */
+.btn {
+    border-radius: var(--radius-md);
+    min-height: var(--touch-min);
+    font-size: var(--type-body-strong-size);
+    font-weight: var(--type-body-strong-weight);
+}
+.btn--primary { background-color: var(--accent); color: var(--accent-ink); border: 1.5px solid var(--accent); }
+.btn--secondary { background-color: var(--surface-1); color: var(--ink); border: 1.5px solid var(--line-strong); }
+/* The main buttons in class: 52 px */
+.now-card__actions .btn--primary,
+#checkpoint-save-btn,
+#modal-end-class .modal__footer .btn--primary,
+#page-checkpoint .checkpoint__skill-btn,
+#page-checkpoint .checkpoint__skill-btn--B,
+#page-checkpoint .checkpoint__skill-btn--D,
+#page-checkpoint .checkpoint__skill-btn--P,
+#page-checkpoint .checkpoint__skill-btn--A,
+.checkpoint__skill-btn {
+    min-height: var(--touch-main);
+    min-width: var(--rating-button);
+}
+#page-checkpoint .checkpoint__skill-btn { width: var(--rating-button); height: var(--rating-button); border-radius: var(--radius-sm); }
+
+/* ---- Every tap target at least 44 px ---- */
+button, [role="button"], [role="tab"], .tab-btn, select, textarea,
+input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]) {
+    min-height: var(--touch-min);
+}
+button, [role="button"], .btn--icon { min-width: var(--touch-min); }
+summary { min-height: var(--touch-min); padding-top: 11px; padding-bottom: 11px; box-sizing: border-box; }
+[onclick]:not(button):not(a):not(input):not(select):not(textarea):not(summary):not(.sidebar-overlay):not(.modal-backdrop) { min-height: var(--touch-min); }
+input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; accent-color: var(--accent); }
+label:has(input[type="checkbox"]), label:has(input[type="radio"]) { min-height: var(--touch-min); display: inline-flex; align-items: center; gap: var(--space-2); }
+/* A tick box with no label of its own: the box itself is the target */
+input[type="checkbox"]:not(label input):not([id]), input[type="radio"]:not(label input):not([id]) { width: var(--touch-min); height: var(--touch-min); }
+
+/* ---- Tabs: body-strong ink-3; the chosen one accent-text with a 3 px accent line ---- */
+.tab-btn {
+    color: var(--ink-3);
+    font-size: var(--type-body-strong-size);
+    font-weight: var(--type-body-strong-weight);
+    border-bottom: 3px solid transparent;
+    background: transparent;
+}
+.tab-btn.active { color: var(--accent-text); border-bottom-color: var(--accent); }
+.tab-btn:hover:not(.active) { color: var(--ink); background: transparent; }
+
+/* ---- Card: surface-1, radius-lg, no shadow ---- */
+.card { background-color: var(--surface-1); border-color: var(--line); border-radius: var(--radius-lg); box-shadow: none; }
+
+/* ---- Chips: pill, chip text ---- */
+.badge {
+    border-radius: var(--radius-pill);
+    font-size: var(--type-chip-size);
+    line-height: var(--type-chip-line);
+    font-weight: var(--type-chip-weight);
+    padding: var(--space-1) var(--space-3);
+}
+.badge--success { background: var(--ok-bg); color: var(--ok); }
+.badge--warning { background: var(--caution-bg); color: var(--caution); }
+.badge--error { background: var(--warn-bg); color: var(--warn); }
+.badge--info { background: var(--accent-chip); color: var(--level-a); }
+
+/* ---- Filter switch: a pill track, the chosen option an accent pill ---- */
+.activities-filters > div { background: var(--surface-1); border-radius: var(--radius-pill) !important; padding: var(--space-1); border-color: var(--line-strong) !important; }
+.activity-filter-btn { min-height: var(--touch-min); border-radius: var(--radius-pill); border-left: none !important; }
+.activity-filter-btn.active { background: var(--accent) !important; color: var(--accent-ink) !important; }
+
+/* ---- Progress: 8 px track, accent fill ---- */
+.progress-bar { height: 8px; background: var(--line-strong); border-radius: var(--radius-pill); }
+.progress-bar__fill { background: var(--accent); border-radius: var(--radius-pill); }
+
+/* ---- Sheets: every modal ---- */
+.modal-backdrop { background-color: color-mix(in srgb, var(--surface-0) 72%, transparent); }
+.modal { background-color: var(--surface-sheet); border: 1px solid var(--line-strong); border-radius: var(--radius-xl); }
+.modal__header, .modal__footer { border-color: var(--line); }
+
+/* ---- Toasts and banners ---- */
+.toast { background-color: var(--surface-sheet); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--radius-md); box-shadow: none; }
+
+/* ---- Filter switches (Students, Assignments): the chosen option an accent pill ---- */
+.student-filter-btn { border-radius: var(--radius-pill); }
+/* Bell schedule tabs are tabs: the chosen one tinted, not a second primary */
+.schedule-tab.active { background: var(--accent-soft) !important; color: var(--accent-text) !important; border-color: var(--accent) !important; }
+/* The header keeps the period picker readable on the iPad's portrait width */
+.header__period-selector { flex-shrink: 0; }
+#period-select { min-width: 120px; }
+.fe-material-reorder { min-width: var(--touch-min); }
+/* The dashboard's quick actions hold Take Attendance, a main in-class button: the row is 52 px */
+#dashboard-quick-actions-container .btn { min-height: var(--touch-main); }

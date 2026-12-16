@@ -188,7 +188,7 @@ pages.students = {
                 </div>
             </div>
             <div class="card__footer">
-                <button class="btn btn--primary" onclick="window.viewStudent(${student.id})">View</button>
+                <button class="btn btn--secondary" onclick="window.viewStudent(${student.id})">View</button>
                 <button class="btn btn--secondary" onclick="modals.showEditStudent(${student.id})">Edit</button>
                 <button class="btn btn--secondary" onclick="pages.students.toggleArchiveStatus(${student.id}, '${escapeHtml(student.status) || 'active'}')">${escapeHtml(archiveBtnText)}</button>
                 <button class="btn btn--danger" onclick="pages.students.deleteStudent(${student.id})">Delete</button>

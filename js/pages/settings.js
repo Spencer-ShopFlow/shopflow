@@ -121,8 +121,8 @@ pages.settings = {
 
         container.innerHTML = actionConfig.map(action => `
             <div style="display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-background-secondary);" data-action-id="${escapeHtml(action.id)}">
-                <button class="btn btn--secondary" style="padding: 4px 8px; min-width: 32px;" onclick="pages.settings.moveQuickAction('${action.id}', -1)" title="Move up">▲</button>
-                <button class="btn btn--secondary" style="padding: 4px 8px; min-width: 32px;" onclick="pages.settings.moveQuickAction('${action.id}', 1)" title="Move down">▼</button>
+                <button class="btn btn--secondary" style="padding: 4px 8px; min-width: var(--touch-min);" onclick="pages.settings.moveQuickAction('${action.id}', -1)" title="Move up">▲</button>
+                <button class="btn btn--secondary" style="padding: 4px 8px; min-width: var(--touch-min);" onclick="pages.settings.moveQuickAction('${action.id}', 1)" title="Move down">▼</button>
                 <label style="flex: 1; display: flex; align-items: center; gap: var(--space-sm); cursor: pointer;">
                     <input type="checkbox" ${action.enabled ? 'checked' : ''} onchange="pages.settings.toggleQuickAction('${action.id}', this.checked)">
                     <span>${escapeHtml(action.label)}</span>

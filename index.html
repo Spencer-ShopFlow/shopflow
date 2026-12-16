@@ -119,6 +119,7 @@
 
     <!-- Core -->
     <script src="js/ui/icons.js"></script>
+    <script src="js/ui/blocks.js"></script>
     <script src="js/core/constants.js"></script>
     <script src="js/core/utils.js"></script>
     <script src="js/core/state.js"></script>
@@ -176,6 +177,7 @@
     <link rel="stylesheet" href="css/pages.css">
     <link rel="stylesheet" href="css/responsive.css">
     <link rel="stylesheet" href="css/utilities.css">
+    <link rel="stylesheet" href="css/blocks.css">
 </head>
 
 <body>
@@ -263,12 +265,15 @@
         <!-- HEADER                                   -->
         <!-- ======================================== -->
         <header class="header">
+            <!-- Beta B06 (i581): the menu button and where you are (js/ui/blocks.js) -->
+            <button type="button" class="header__menu-btn" id="header-menu-btn" aria-label="Menu" aria-controls="sidebar" aria-expanded="false"><span data-icon="menu"></span></button>
             <!-- App Name/Logo -->
             <div class="header__logo">
                 <h1>ShopFlow for Teachers</h1>
             </div>
             <!-- Beta B01 (i576): shown only in the beta (js/core/appIdentity.js); reads the sending setting -->
             <span id="beta-pill" class="badge badge--info beta-pill" role="status" hidden></span>
+            <span id="header-where" class="header__where" aria-live="polite"></span>
             
             <!-- Active School Year -->
             <div id="header-school-year" style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); white-space: nowrap; cursor: pointer;" onclick="router.navigate('settings')" title="Click to change school year in Settings"></div>
@@ -635,7 +640,7 @@
                 <div id="sd-tab-notes" class="hidden">
                     <div style="display: flex; gap: 10px; margin-bottom: var(--space-md);">
                         <textarea id="note-input-student" class="form-control" placeholder="Add a note about this student..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);"></textarea>
-                        <button id="save-note-btn-student" class="btn btn--primary" style="align-self: flex-start;">Save Note</button>
+                        <button id="save-note-btn-student" class="btn btn--secondary" style="align-self: flex-start;">Save Note</button>
                     </div>
                     <div id="notes-list-student"></div>
                 </div>
@@ -741,7 +746,7 @@
                     <h3 class="mb-3"><span data-icon="note"></span>Team Notes</h3>
                     <div style="display: flex; gap: 10px; margin-bottom: var(--space-md);">
                         <textarea id="note-input-team" class="form-control" placeholder="Add a note about this group..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);"></textarea>
-                        <button id="save-note-btn-team" class="btn btn--primary" style="align-self: flex-start;">Save Note</button>
+                        <button id="save-note-btn-team" class="btn btn--secondary" style="align-self: flex-start;">Save Note</button>
                     </div>
                     <div id="notes-list-team">
                         </div>
@@ -817,7 +822,7 @@
                         <div style="padding: var(--space-base); border: 1px solid var(--color-border); border-top: none; border-radius: 0 0 var(--radius-md) var(--radius-md);">
                             <div style="display: flex; gap: 10px; margin-bottom: var(--space-md);">
                                 <textarea id="note-input-activity" class="form-control" placeholder="Jot down thoughts on how this assignment went, things to fix next year..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);"></textarea>
-                                <button id="save-note-btn-activity" class="btn btn--primary" style="align-self: flex-start;">Save Note</button>
+                                <button id="save-note-btn-activity" class="btn btn--secondary" style="align-self: flex-start;">Save Note</button>
                             </div>
                             <div id="notes-list-activity"></div>
                         </div>
@@ -869,7 +874,7 @@
                             <button class="btn btn--secondary" onclick="pages.activityEdit.cancel()">← Cancel</button>
                         </div>
                         <div>
-                            <button class="btn btn--primary" onclick="pages.activityEdit.save()">Save Assignment</button>
+                            <button class="btn btn--secondary" onclick="pages.activityEdit.save()">Save Assignment</button>
                         </div>
                     </div>
 
@@ -1549,7 +1554,7 @@
                     <div style="display: flex; gap: var(--space-sm);">
                         <button class="btn btn--secondary" onclick="pages.calendar.previousMonth()">← Prev</button>
                         <button class="btn btn--secondary" onclick="pages.calendar.nextMonth()">Next →</button>
-                        <button class="btn btn--primary" onclick="pages.calendar.goToToday()">Today</button>
+                        <button class="btn btn--secondary" onclick="pages.calendar.goToToday()">Today</button>
                         <button class="btn btn--primary" onclick="modals.showAddEvent()">+ Add Event</button>                    
                     </div>
                 </header>
@@ -1688,7 +1693,7 @@
 
                             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-sm);">
                                 <h4>Non-Instructional Days</h4>
-                                <button class="btn btn--primary btn--sm" onclick="pages.settings.showAddNonInstructionalDay()">+ Add Day</button>
+                                <button class="btn btn--secondary btn--sm" onclick="pages.settings.showAddNonInstructionalDay()">+ Add Day</button>
                             </div>
                             <div id="non-instructional-days-list" style="border: 1px solid var(--color-border); border-radius: var(--radius-md); min-height: 100px; margin-bottom: var(--space-md);"></div>
 
@@ -2072,7 +2077,7 @@
                         <div class="card__body">
                             <textarea id="import-contract-json" rows="8" class="form-input" style="width: 100%; font-family: var(--font-family); font-size: var(--type-label-size);" placeholder="Paste contract guide JSON here..."></textarea>
                             <div style="display: flex; gap: var(--space-base); flex-wrap: wrap; margin-top: var(--space-base);">
-                                <button class="btn btn--primary" onclick="pages.settings.importContractGuide('paste')"><span data-icon="clipboard"></span>Import from Paste</button>
+                                <button class="btn btn--secondary" onclick="pages.settings.importContractGuide('paste')"><span data-icon="clipboard"></span>Import from Paste</button>
                                 <button class="btn btn--secondary" onclick="document.getElementById('import-contract-file').click()"><span data-icon="folder"></span>Import from File</button>
                                 <input type="file" id="import-contract-file" accept=".json" style="display: none;" onchange="pages.settings.importContractGuide('file', event)">
                             </div>

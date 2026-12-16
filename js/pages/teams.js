@@ -72,7 +72,7 @@ pages.teams = {
             </div>
             <div class="card__footer">
                 <button class="btn btn--secondary" onclick="modals.showEditTeam(${team.id})">Edit</button>
-                <button class="btn btn--primary" onclick="router.navigate('team-detail', ${team.id});">View Details</button>
+                <button class="btn btn--secondary" onclick="router.navigate('team-detail', ${team.id});">View Details</button>
                 <button class="btn btn--danger" onclick="pages.teams.deleteTeam(${team.id})">Delete</button>
             </div>
         `;

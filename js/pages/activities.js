@@ -138,8 +138,8 @@ pages.activities = {
                 </div>
             </div>
             <div class="card__footer">
-                <button class="btn btn--primary" onclick="pages.activityDetail.open(${activity.id})">View Detail</button>
-                <button class="btn btn--primary" onclick="state.updateCurrentPage('checkpoint')">Mark Checkpoints</button>
+                <button class="btn btn--secondary" onclick="pages.activityDetail.open(${activity.id})">View Detail</button>
+                <button class="btn btn--secondary" onclick="state.updateCurrentPage('checkpoint')">Mark Checkpoints</button>
                 <button class="btn btn--secondary" onclick="modals.openFullEdit(${activity.id})">Full Edit</button>
                 <button class="btn btn--secondary" id="behind-mode-btn-${activity.id}" onclick="pages.activities.toggleBehindMode(${activity.id})">Behind list</button>
                 ${hubOn ? `<button class="btn btn--secondary" id="hub-sync-btn-${activity.id}" onclick="hubSync.syncFromCard(${activity.id}, this)">${icon('upload')}Sync to Hub</button>` : ''}

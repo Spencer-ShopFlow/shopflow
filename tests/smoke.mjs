@@ -13746,7 +13746,8 @@ const tests = [
         fn: async ({ browser, base }) => {
             const out = await b06Walk(browser, base, () => {
                 const vis = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && !el.closest('.hidden, [hidden], .modal-backdrop');
-                return [...document.querySelectorAll('.btn--primary, button, a.btn')].filter(vis).filter(el => getComputedStyle(el).backgroundColor === 'rgb(34, 211, 238)').map(el => el.textContent.trim().replace(/\s+/g, ' ').slice(0, 30));
+                // The chosen option of a filter switch is the filter block's accent pill, not a primary button
+                return [...document.querySelectorAll('.btn--primary, button, a.btn')].filter(vis).filter(el => !el.matches('.activity-filter-btn, .student-filter-btn, [data-filter]')).filter(el => getComputedStyle(el).backgroundColor === 'rgb(34, 211, 238)').map(el => el.textContent.trim().replace(/\s+/g, ' ').slice(0, 30));
             }, ['pc']);
             const many = out.filter(o => new Set(o.r).size > 1 || o.r.length > 1).map(o => `${o.view}: ${o.r.join(', ')}`);
             assert(!many.length, 'screens with more than one primary: ' + many.join(' | '));
@@ -13805,6 +13806,8 @@ const tests = [
                 const ids = await page.evaluate(() => [...document.querySelectorAll('.modal-backdrop[id]')].map(m => m.id).filter(id => id !== 'modal-activity'));
                 const bad = [];
                 for (const id of ids) {
+                    // A sheet that lives inside a page (FERPA, inside Settings) opens from that page
+                    await page.evaluate(id => { const pg = document.getElementById(id).closest('.page'); if (pg) router.navigate(pg.id.replace(/^page-/, '')); }, id);
                     await page.evaluate(id => ui.showModal(id), id);
                     await page.waitForTimeout(150);
                     const s = await page.evaluate(id => {

@@ -11198,13 +11198,13 @@ const tests = [
             await page.waitForTimeout(2000);
             await page.evaluate(() => pages.dashboard.loadNowCard());
             await page.waitForTimeout(300);
-            // 3.2's table (text on background), plus tertiary = muted (R1's fix)
-            const allowed = new Set([
-                '1a1a18/f4f1ea', '1a1a18/ffffff', '5e5a52/f4f1ea', '5e5a52/ffffff',
-                'ffffff/b8142b', 'b8142b/ffffff', 'b8142b/f4f1ea', 'ffffff/1f4e79', '1f4e79/e3ecf5',
-                '2f6b2f/ffffff', '2f6b2f/e6efe3', '8a5a00/ffffff', '8a5a00/fbefd9', '5c3c00/fbefd9', 'b8142b/f9e2e5',
-                'e8e3d8/1a1a18', 'b9b3a6/1a1a18', 'e8a3ae/1a1a18'
-            ]);
+            // B05: the style guide's sanctioned text pairs (css/tokens.css; the same pairs static check 9 measures),
+            // in place of the Blueprint 3.2 table: text tokens on the surfaces, and each chip or fill with its own text
+            const T = {};
+            for (const m of fs.readFileSync(path.join(ROOT, 'css', 'tokens.css'), 'utf8').matchAll(/(--[a-z0-9-]+):\s*#([0-9A-Fa-f]{6});/g)) T[m[1]] = m[2].toLowerCase();
+            const allowed = new Set();
+            for (const t of ['--ink', '--ink-2', '--ink-3', '--accent-text', '--warn', '--caution', '--ok']) for (const s of ['--surface-0', '--surface-1', '--surface-2', '--surface-sheet']) allowed.add(T[t] + '/' + T[s]);
+            for (const [t, s] of [['--accent-text', '--accent-soft'], ['--ink', '--accent-soft'], ['--level-a', '--accent-chip'], ['--warn', '--warn-bg'], ['--caution', '--caution-bg'], ['--ok', '--ok-bg'], ['--accent-ink', '--accent']]) allowed.add(T[t] + '/' + T[s]);
             const pairs = () => page.evaluate(() => {
                 const hex = c => { const m = c.match(/\d+(\.\d+)?/g); if (!m) return c; if (m.length > 3 && Number(m[3]) === 0) return 'transparent'; return m.slice(0, 3).map(x => Number(x).toString(16).padStart(2, '0')).join(''); };
                 const bgOf = el => { for (let e = el; e; e = e.parentElement) { const b = hex(getComputedStyle(e).backgroundColor); if (b !== 'transparent') return b; } return 'ffffff'; };

@@ -13371,6 +13371,91 @@ const tests = [
             } finally { await today.context.close(); }
         }
     },
+    {
+        name: 'beta B01 (i576) walk: in the beta (settings on), the PIN lock (map rows #1-#5, #283), the school year (#6), the offline bar (#21), the export reminder (#29) and the preferences (#284, #285, #288) work, and keep their state under its own names',
+        fn: async ({ browser, base }) => {
+            const betaBase = base.replace('/shopflow/', '/shopflow-beta/');
+            const { page, errors, context } = await openApp(browser, betaBase);
+            try {
+                const panel = () => page.evaluate(() => ['unlock', 'setup', 'forgot', 'reset'].find(p => { const el = document.getElementById('pin-panel-' + p); return el && el.style.display === 'block'; }) || 'none');
+                const locked = () => page.evaluate(() => document.getElementById('pin-lock-screen').style.display !== 'none');
+                const reloadToLock = async () => {
+                    await page.reload({ waitUntil: 'load' });
+                    await page.waitForFunction(() => { const s = document.getElementById('pin-lock-screen'); return s && s.style.display && s.style.display !== 'none'; }, null, { timeout: 15000 });
+                };
+                const unlockWith = async pin => { await page.fill('#pin-input', pin); await page.evaluate(() => pinLock.attemptUnlock()); await page.waitForTimeout(150); return !(await locked()); };
+                // #29: a fresh beta has never been exported, so the reminder shows; recording an export keeps its time under the beta's names
+                await page.waitForFunction(() => /exported a backup yet/.test(document.getElementById('toast-container').textContent), null, { timeout: 8000 });
+                // #2: first-run setup (the beta starts with no PIN of its own)
+                assert(!(await page.evaluate(() => pinLock.isConfigured())), 'the beta started with a PIN');
+                await page.evaluate(() => pinLock.showPanel('setup'));
+                await page.fill('#pin-setup-pin', '4321'); await page.fill('#pin-setup-confirm', '4321'); await page.fill('#pin-setup-recovery', 'fake beta phrase');
+                await page.evaluate(() => pinLock.saveNewPin());
+                assert(!(await locked()), 'Save PIN & Continue did not unlock');
+                // #1: the lock screen after a reload: a wrong PIN is refused, the right one unlocks
+                await reloadToLock();
+                assert(await panel() === 'unlock', 'after a reload the lock screen shows ' + await panel());
+                assert(!(await unlockWith('0000')), 'a wrong PIN unlocked the beta');
+                assert(/Incorrect PIN/.test(await page.textContent('#pin-error-msg')), 'no "Incorrect PIN" message');
+                assert(await unlockWith('4321'), 'the PIN did not unlock the beta');
+                // #3, #4: Forgot PIN, then a new PIN after the recovery phrase
+                await reloadToLock();
+                await page.evaluate(() => pinLock.showPanel('forgot'));
+                await page.fill('#pin-recovery-input', 'not the phrase'); await page.evaluate(() => pinLock.verifyRecovery());
+                assert(await panel() === 'forgot' && /incorrect/.test(await page.textContent('#pin-recovery-error')), 'a wrong recovery phrase was accepted');
+                await page.fill('#pin-recovery-input', 'fake beta phrase'); await page.evaluate(() => pinLock.verifyRecovery());
+                assert(await panel() === 'reset', 'the right recovery phrase did not open the reset panel');
+                await page.fill('#pin-reset-new', '5678'); await page.fill('#pin-reset-confirm', '5678'); await page.fill('#pin-reset-recovery', 'fake beta phrase two');
+                await page.evaluate(() => pinLock.saveResetPin());
+                assert(!(await locked()), 'Save New PIN did not unlock');
+                await reloadToLock();
+                assert(await unlockWith('5678'), 'the reset PIN does not unlock');
+                // #283: Change PIN in Settings > PIN Lock
+                await page.evaluate(() => { router.navigate('settings'); pages.settings.setTab('pin', [...document.querySelectorAll('#page-settings .tab-btn')].find(b => b.textContent === 'PIN Lock')); });
+                await page.fill('#settings-pin-current', '5678'); await page.fill('#settings-pin-new', '2468'); await page.fill('#settings-pin-confirm', '2468'); await page.fill('#settings-pin-recovery', 'fake beta phrase three');
+                await page.evaluate(() => pinLock.changePin());
+                await reloadToLock();
+                assert(!(await unlockWith('5678')) && await unlockWith('2468'), 'Change PIN did not take');
+                const keys = await page.evaluate(() => Object.keys(localStorage).sort());
+                assert(keys.includes('ShopFlowBeta:pin-hash') && keys.includes('ShopFlowBeta:pin-recovery-hash') && !keys.includes('pin-hash'), 'the PIN is not kept under the beta\'s names: ' + keys);
+                // #5: the idle lock (the same timer, shortened for the test: 15 minutes is too long to wait)
+                await page.evaluate(() => { pinLock.INACTIVITY_MINUTES = 0.005; pinLock.resetInactivityTimer(); });
+                await page.waitForFunction(() => document.getElementById('pin-lock-screen').style.display !== 'none', null, { timeout: 5000 });
+                assert(await panel() === 'unlock', 'the idle lock showed ' + await panel());
+                await page.evaluate(() => { pinLock.INACTIVITY_MINUTES = 15; });
+                assert(await unlockWith('2468'), 'after the idle lock the PIN does not unlock');
+                // #6: the header's school year
+                assert(/^School year \d{4}-\d{4}$/.test((await page.textContent('#header-school-year')).trim()), 'header school year: ' + await page.textContent('#header-school-year'));
+                // #21: the offline bar
+                await context.setOffline(true);
+                await page.waitForFunction(() => !document.getElementById('offline-bar').classList.contains('hidden'), null, { timeout: 5000 });
+                await context.setOffline(false);
+                await page.waitForFunction(() => document.getElementById('offline-bar').classList.contains('hidden'), null, { timeout: 5000 });
+                // #29 (cont.): Export JSON records its time
+                await page.evaluate(() => exportReminder.recordExport());
+                const exp = await page.evaluate(async () => ({ ls: localStorage.getItem('ShopFlowBeta:last-manual-export'), db: (await db.settings.get('last-manual-export') || {}).value, plain: localStorage.getItem('last-manual-export') }));
+                assert(exp.ls && exp.db && exp.plain === null, 'export time: ' + JSON.stringify(exp));
+                // #284, #285, #288: Preferences save to the beta's own database
+                await page.evaluate(() => { router.navigate('settings'); pages.settings.setTab('preferences', [...document.querySelectorAll('#page-settings .tab-btn')].find(b => b.textContent === 'Preferences')); });
+                await page.waitForTimeout(300);
+                await page.evaluate(async () => {
+                    const sel = document.getElementById('setting-backup-reminder-days'); sel.value = '14'; await pages.settings.saveBackupReminderDays();
+                    const dp = document.getElementById('setting-default-period');
+                    dp.innerHTML += '<option value="3">Period 3</option>'; dp.value = '3'; await pages.settings.saveDefaultPeriod();
+                    await pages.settings.toggleQuickAction('end-class', false);
+                    await pages.settings.loadQuickActions();
+                });
+                const prefs = await page.evaluate(async () => ({
+                    db: db.name,
+                    reminder: (await db.settings.get('backup-reminder-days')).value,
+                    period: (await db.settings.get('default-period')).value,
+                    endClassOn: document.querySelector('[data-action-id="end-class"] input[type="checkbox"]').checked
+                }));
+                assert(prefs.db === 'ShopFlowBeta_EngineeringSecondBrain' && prefs.reminder === 14 && prefs.period === '3' && prefs.endClassOn === false, 'preferences: ' + JSON.stringify(prefs));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
 ];
 
 

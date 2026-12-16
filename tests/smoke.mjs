@@ -13275,7 +13275,7 @@ const tests = [
                 assert(out.apple === 'icons/beta-192.png' && out.appleSize === '192x192', 'Apple touch icon: ' + out.apple + ' ' + out.appleSize);
             } finally { await context.close(); }
             // Today's address (settings off) keeps today's manifest, whose id (its start_url) is /shopflow/
-            const today = await openApp(browser, base);
+            const today = await b01OpenToday(browser);   // today's settings, whatever SHOPFLOW_BUILD says
             try {
                 const t = await today.page.evaluate(async () => {
                     const href = document.querySelector('link[rel="manifest"]').href;
@@ -13283,7 +13283,7 @@ const tests = [
                     return { href, id: new URL(m.id || m.start_url, href).pathname, title: document.title, apple: document.querySelector('link[rel="apple-touch-icon"]').getAttribute('href') };
                 });
                 assert(/\/shopflow\/manifest\.json$/.test(t.href) && t.id === '/shopflow/' && t.title === 'ShopFlow for Teachers' && t.apple === 'icon-192.png', 'today\'s identity changed: ' + JSON.stringify(t));
-            } finally { await today.context.close(); }
+            } finally { await today.close(); }
         }
     },
     {
@@ -13325,14 +13325,14 @@ const tests = [
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
             // Settings off (today's app at /shopflow/): nothing of the beta shows
-            const today = await openApp(browser, base);
+            const today = await b01OpenToday(browser);   // today's settings, whatever SHOPFLOW_BUILD says
             try {
                 const t = await today.page.evaluate(() => ({
                     pill: document.getElementById('beta-pill').hidden, tab: document.getElementById('settings-tab-btn-beta').hidden,
                     build: document.getElementById('about-build-number').hidden, logo: document.querySelector('.header__logo h1').textContent
                 }));
                 assert(t.pill && t.tab && t.build && t.logo === 'ShopFlow for Teachers', 'the settings-off app shows beta signs: ' + JSON.stringify(t));
-            } finally { await today.context.close(); }
+            } finally { await today.close(); }
         }
     },
     {
@@ -13363,12 +13363,12 @@ const tests = [
                 assert(sync.present && !sync.toggle && sync.password === '', 'Settings > Data sync (map rows #260-#262): ' + JSON.stringify(sync));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
-            const today = await openApp(browser, base);
+            const today = await b01OpenToday(browser);   // today's settings, whatever SHOPFLOW_BUILD says
             try {
                 await today.page.evaluate(() => privacyMode.set(true));
                 const t = await today.page.evaluate(async () => ({ db: db.name, keys: Object.keys(localStorage), ns: typeof appStorage === 'undefined' ? null : appStorage.namespace }));
                 assert(t.db === 'EngineeringSecondBrain' && t.ns === '' && t.keys.includes('dashboard-privacy-mode'), 'settings off changed today\'s names: ' + JSON.stringify(t));
-            } finally { await today.context.close(); }
+            } finally { await today.close(); }
         }
     },
     {
@@ -13504,6 +13504,12 @@ const b01Findings = [];
 function b01StagingSite() {
     const dir = process.env.SHOPFLOW_STAGING_DIR ? path.resolve(process.env.SHOPFLOW_STAGING_DIR) : ROOT;
     return { dir, label: process.env.SHOPFLOW_STAGING_LABEL || (process.env.SHOPFLOW_STAGING_DIR ? dir : 'this tree with the settings off') };
+}
+// Today's app (settings off) on a site of its own, so the check holds in the settings-on run too
+async function b01OpenToday(browser) {
+    const site = await startSites({ '/shopflow/': { dir: ROOT, build: 'today' } });
+    const opened = await openApp(browser, site.base);
+    return { ...opened, close: async () => { await opened.context.close(); site.server.close(); } };
 }
 // The CACHE_VERSION in a tree's sw.js
 function b01CacheVersion(dir) {

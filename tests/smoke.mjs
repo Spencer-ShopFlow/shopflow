@@ -962,13 +962,13 @@ const tests = [
             const calls = stub.callsFor('save_to_drive');
             assert(r1 === 'uploaded' && calls.length === 1 && calls[0].body.deviceId === 'PC' && stub.callsFor('load_from_drive').length === 0, `upload only: ${r1}, ${calls.length} uploads`);
             const line = await pc.page.evaluate(() => localStorage.getItem('last-upload-only-result'));
-            assert(/✅ PC copy replaced · sync-epoch: none/.test(line), 'result line: ' + line);
+            assert(/✓ PC copy replaced · sync-epoch: none/.test(line), 'result line: ' + line);   // B05: no emoji
             assert(!(await pc.page.evaluate(() => localStorage.getItem('last-drive-sync-received'))), 'upload only touched the pull clock');
             // A non-JSON reply says the upload may still have worked, never "failed"
             stub.raw('save_to_drive', '<html>404</html>');
             const r2 = await pc.page.evaluate(() => driveSyncUploadOnly());
             const line2 = await pc.page.evaluate(() => localStorage.getItem('last-upload-only-result'));
-            assert(r2 === 'unknown' && /❓ No reply\. The upload may still have worked/.test(line2), 'no-reply line: ' + line2);
+            assert(r2 === 'unknown' && /: No reply\. The upload may still have worked/.test(line2), 'no-reply line: ' + line2);
             assert(stub.callsFor('save_to_drive').length === 3, 'a lost upload reply is retried once (2-04)');
             delete stub.raws.save_to_drive;
             // With sync on it refuses and uploads nothing
@@ -7267,7 +7267,7 @@ const tests = [
             B.stub.driveFiles.PC = { encryptedData: enc, deviceId: 'PC', timestamp: new Date().toISOString(), schemaVersion: 16 };
             await B.page.evaluate(async () => { await driveSyncNow(); });
             const line = await B.page.evaluate(() => localStorage.getItem('last-sync-now-result'));
-            assert(/✅ Downloaded updates · \d+ references? to records this device doesn't have/.test(line), 'Sync Now line: ' + line);
+            assert(/✓ Downloaded updates · \d+ references? to records this device doesn't have/.test(line), 'Sync Now line: ' + line);   // B05: no emoji
             assert(real(A.errors).length === 0 && real(B.errors).length === 0, 'page errors: ' + real(A.errors).concat(real(B.errors)).join(' | '));
             await A.context.close(); await B.context.close();
         }
@@ -10427,7 +10427,7 @@ const tests = [
                 ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
                 const words = ['Beginning', 'Developing', 'Proficient', 'Advanced'].map(w => ({ w, px: ctx.measureText(w).width }));
                 const box = parseFloat(cs.width) - (cs.boxSizing === 'border-box' ? parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth) + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) : 0);
-                const room = box - 20;   // the tab may be hidden, so the set width; 20 px for the arrow
+                const room = box - (cs.appearance === 'none' ? 0 : 20);   // the tab may be hidden, so the set width; 20 px for the arrow (B05: the square draws no arrow)
                 const probe = document.createElement('span');
                 probe.style.color = 'var(--color-text-tertiary)';
                 document.body.appendChild(probe);

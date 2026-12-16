@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as smFixture from './fixtures/skillsMigrationFixture.mjs';
+import { b03Tests } from './b03-tests.mjs';
 
 // The Hub payload builder as Full Edit had it before hubSync.js (main, 1 Oct), for a byte comparison
 const OLD_HUB_BUILD = `async function (activityId, token, details) {
@@ -13909,6 +13910,8 @@ const tests = [
             } finally { await today.context.close(); }
         }
     },
+    // Beta B03 (i578): copy in, refresh, sample data (tests/b03-tests.mjs)
+    ...b03Tests({ real }),
 ];
 
 // Beta B02 (i577): the beta with invented webhook settings (sending off), seeded with fake data

@@ -195,6 +195,61 @@ for (const [file, src] of Object.entries(sources)) {
     }
 }
 
+// ---- 5. Beta B01 (i576): every database, saved setting and cache goes through js/core/storage.js ----
+// The staging site and the beta share one origin (one IndexedDB, one Local Storage, one Cache Storage),
+// so every name must carry the build's namespace, and only the helper adds it. Any other file (the app's
+// scripts, index.html's inline scripts and sw.js) touching localStorage, sessionStorage, indexedDB or
+// caches, or calling new Dexie(, fails here. Comments and string text don't count.
+{
+    const HELPER = 'js/core/storage.js';
+    // The code only: comments and the text of strings blanked out (a template's ${…} stays code)
+    const codeOnly = src => {
+        let out = '', i = 0;
+        const stack = [];   // open template literals, each with its ${ } depth
+        while (i < src.length) {
+            const c = src[i], n = src[i + 1];
+            const inTpl = stack.length && stack[stack.length - 1].depth === 0;
+            if (inTpl) {
+                if (c === '\\') { out += '  '; i += 2; continue; }
+                if (c === '`') { stack.pop(); out += c; i++; continue; }
+                if (c === '$' && n === '{') { stack[stack.length - 1].depth = 1; out += '${'; i += 2; continue; }
+                out += c === '\n' ? '\n' : ' '; i++; continue;
+            }
+            if (stack.length && c === '{') stack[stack.length - 1].depth++;
+            if (stack.length && c === '}') { stack[stack.length - 1].depth--; }
+            if (c === '/' && n === '/') { while (i < src.length && src[i] !== '\n') { out += ' '; i++; } continue; }
+            if (c === '/' && n === '*') { const end = src.indexOf('*/', i + 2); const stop = end < 0 ? src.length : end + 2; out += src.slice(i, stop).replace(/[^\n]/g, ' '); i = stop; continue; }
+            if (c === "'" || c === '"') {
+                out += c; i++;
+                while (i < src.length && src[i] !== c && src[i] !== '\n') { if (src[i] === '\\') { out += ' '; i++; } out += ' '; i++; }
+                out += src[i] || ''; i++; continue;
+            }
+            if (c === '`') { stack.push({ depth: 0 }); out += c; i++; continue; }
+            out += c; i++;
+        }
+        return out;
+    };
+    const targets = { ...sources, 'sw.js': read('sw.js') };
+    for (const [file, raw] of Object.entries(targets)) {
+        const f = file.replace(/\\/g, '/');
+        if (f === HELPER) continue;
+        // index.html: its inline scripts only
+        const parts = f.endsWith('.html')
+            ? [...raw.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map(m => ({ text: m[1], at: m.index + m[0].indexOf(m[1]) }))
+            : [{ text: raw, at: 0 }];
+        for (const part of parts) {
+            const code = codeOnly(part.text);
+            const lineOf = i => raw.slice(0, part.at + i).split('\n').length;
+            for (const m of code.matchAll(/(?<![\w$.])(localStorage|sessionStorage|indexedDB|caches)(?![\w$])/g)) {
+                problems.push(`${f}:${lineOf(m.index)} uses ${m[1]} directly; go through appStorage (js/core/storage.js) so the beta's names stay its own`);
+            }
+            for (const m of code.matchAll(/\bnew\s+Dexie\s*\(/g)) {
+                problems.push(`${f}:${lineOf(m.index)} opens a database with new Dexie( directly; use appStorage.newDexie() (js/core/storage.js)`);
+            }
+        }
+    }
+}
+
 const unique = [...new Set(problems)];
 if (unique.length) { console.log(unique.map(p => 'FAIL  ' + p).join('\n')); console.log(`\n${unique.length} problem(s)`); process.exit(1); }
-console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete');
+console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete; storage only through js/core/storage.js');

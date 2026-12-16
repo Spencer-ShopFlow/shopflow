@@ -668,8 +668,8 @@ const skillsMigration = {
         L.push(`ShopFlow skills migration ${mode} · ${this.TOOL} · crosswalk ${this.crosswalk().crosswalkId} · ${syncThisDevice()} · ${new Date().toLocaleString('en-US')}`);
         if (mode === 'run') L.push(`Migration time (M): ${p.M}`);
         L.push('');
-        if (p.refusals.length) { L.push('REFUSED — nothing would be changed:'); p.refusals.forEach(r => L.push('  ⛔ ' + r)); L.push(''); }
-        if (p.warnings.length) { L.push('Warnings:'); p.warnings.forEach(w => L.push('  ⚠ ' + w)); L.push(''); }
+        if (p.refusals.length) { L.push('REFUSED — nothing would be changed:'); p.refusals.forEach(r => L.push('  ✗ ' + r)); L.push(''); }
+        if (p.warnings.length) { L.push('Warnings:'); p.warnings.forEach(w => L.push('  Warning: ' + w)); L.push(''); }
         // Only the tables the migration writes are compared. The others are shown as they are (the
         // app itself adds to submissions, alerts and tasks), never marked ≠.
         const fmt = c => `${c.total}${c.deleted ? ` (${c.deleted} deleted)` : ''}`;
@@ -706,7 +706,7 @@ const skillsMigration = {
         if (verifyResult) {
             L.push('');
             L.push('Verify:');
-            verifyResult.items.forEach(i => L.push(`  ${i.ok ? '✅' : '❌'} ${i.id} ${i.label}${i.detail ? ' — ' + i.detail : ''}`));
+            verifyResult.items.forEach(i => L.push(`  ${i.ok ? '✓' : '✗'} ${i.id} ${i.label}${i.detail ? ' — ' + i.detail : ''}`));
         }
         return L.join('\n');
     },
@@ -740,7 +740,7 @@ const skillsMigration = {
         const p = this.plan(snap, new Date().toISOString());
         const env = await this.environmentRefusals();
         let text = this.reportText(p, 'preview');
-        if (env.length) text = `Run would also refuse on this device right now:\n${env.map(e => '  ⛔ ' + e).join('\n')}\n\n` + text;
+        if (env.length) text = `Run would also refuse on this device right now:\n${env.map(e => '  ✗ ' + e).join('\n')}\n\n` + text;
         this._show(text, p.refusals.length === 0);
         return p;
     },
@@ -752,7 +752,7 @@ const skillsMigration = {
         const p = this.plan(snap, M);
         const refusals = env.concat(p.refusals);
         if (refusals.length) {
-            this._show(`Not run — nothing was changed:\n${refusals.map(r => '  ⛔ ' + r).join('\n')}\n\n` + this.reportText(p, 'preview'), false);
+            this._show(`Not run — nothing was changed:\n${refusals.map(r => '  ✗ ' + r).join('\n')}\n\n` + this.reportText(p, 'preview'), false);
             return { ok: false, refusals };
         }
         if (!confirm(`Run the Draft 3 skills migration on this PC now? ${p.stats.created} skills are created, ${p.stats.mergedAway} merged away and ${p.stats.retired} retired. Make sure you exported both devices first.`)) {
@@ -766,10 +766,10 @@ const skillsMigration = {
             console.error('Skills migration failed:', err);
             if (err && err.refused) {
                 const again = this.plan(await this.snapshot(), M);
-                this._show(`Not run — nothing was changed (the data changed after you pressed Run):\n${again.refusals.map(r => '  ⛔ ' + r).join('\n')}`, false);
+                this._show(`Not run — nothing was changed (the data changed after you pressed Run):\n${again.refusals.map(r => '  ✗ ' + r).join('\n')}`, false);
                 return { ok: false, refusals: again.refusals };
             }
-            this._show(`❌ The migration stopped with an error, and nothing was changed.\n${err && err.message ? err.message : err}`, false);
+            this._show(`✗ The migration stopped with an error, and nothing was changed.\n${err && err.message ? err.message : err}`, false);
             return { ok: false, error: String(err && err.message || err) };
         }
         const ran = done.p;
@@ -777,7 +777,7 @@ const skillsMigration = {
         // The tables it wrote were counted inside the write; the others are counted now, for show only
         const actual = { ...(await this.currentCounts()), ...done.actual };
         const v = await this.verify();
-        const text = `✅ Done in ${((Date.now() - started) / 1000).toFixed(1)} s.\n\n` + this.reportText(ran, 'run', actual, v);
+        const text = `✓ Done in ${((Date.now() - started) / 1000).toFixed(1)} s.\n\n` + this.reportText(ran, 'run', actual, v);
         this._show(text, v.ok);
         if (typeof driveSync !== 'undefined') driveSync.updateSyncStatusUI();
         return { ok: true, verify: v, plan: ran };
@@ -787,7 +787,7 @@ const skillsMigration = {
         const v = await this.verify();
         if (!v.migrated) { this._show('Verify: not migrated — this device has no skills-migration epoch. Nothing to check.', null); return v; }
         this._show(`Verify (${syncThisDevice()}, ${new Date().toLocaleString('en-US')}) — migrated ${v.at}:\n` +
-            v.items.map(i => `  ${i.ok ? '✅' : '❌'} ${i.id} ${i.label}${i.detail ? ' — ' + i.detail : ''}`).join('\n'), v.ok);
+            v.items.map(i => `  ${i.ok ? '✓' : '✗'} ${i.id} ${i.label}${i.detail ? ' — ' + i.detail : ''}`).join('\n'), v.ok);
         return v;
     },
 

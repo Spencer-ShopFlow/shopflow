@@ -1,56 +1,4 @@
-/* ========================================== */
-/* FONTS: Barlow + Barlow Condensed, self-hosted (R1, Workshop Blueprint §3.3) */
-/* Latin subset, SIL Open Font License (fonts/OFL-*.txt).                      */
-/* Never load these from Google Fonts: the app must launch offline.            */
-/* ========================================== */
-@font-face {
-    font-family: "Barlow";
-    font-style: normal;
-    font-weight: 400;
-    font-display: swap;
-    src: url("../fonts/barlow-latin-400-normal.woff2") format("woff2");
-    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-    font-family: "Barlow";
-    font-style: normal;
-    font-weight: 500;
-    font-display: swap;
-    src: url("../fonts/barlow-latin-500-normal.woff2") format("woff2");
-    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-    font-family: "Barlow";
-    font-style: normal;
-    font-weight: 600;
-    font-display: swap;
-    src: url("../fonts/barlow-latin-600-normal.woff2") format("woff2");
-    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-    font-family: "Barlow";
-    font-style: normal;
-    font-weight: 700;
-    font-display: swap;
-    src: url("../fonts/barlow-latin-700-normal.woff2") format("woff2");
-    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-    font-family: "Barlow Condensed";
-    font-style: normal;
-    font-weight: 600;
-    font-display: swap;
-    src: url("../fonts/barlow-condensed-latin-600-normal.woff2") format("woff2");
-    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-    font-family: "Barlow Condensed";
-    font-style: normal;
-    font-weight: 700;
-    font-display: swap;
-    src: url("../fonts/barlow-condensed-latin-700-normal.woff2") format("woff2");
-    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
+/* Fonts: DM Sans only, defined with the tokens in css/tokens.css (Beta B05). */
 
 /* ========================================== */
 /* CSS RESET & BASE STYLES                    */
@@ -62,126 +10,96 @@
 }
 
 /* ================================ */
-/* SHOPFLOW THEME: WORKSHOP BLUEPRINT (R1) */
+/* SHOPFLOW THEME (Beta B05): every value below comes from css/tokens.css. */
+/* The older names stay so today's rules keep working; each now points at a token. */
 /* ================================ */
 :root {
-    /* Workshop Blueprint palette (spec §3.2, exact) */
-    --bp-ink: #1A1A18;
-    --bp-paper: #F4F1EA;
-    --bp-card: #FFFFFF;
-    --bp-card-tint: #FBF9F4;        /* expanded row, field background */
-    --bp-rule: #D9D3C7;             /* card borders */
-    --bp-rule-soft: #ECE7DD;        /* dividers inside cards */
-    --bp-rule-strong: #CFC8BA;      /* input and quiet-button borders, empty ruler segments */
-    --bp-muted: #5E5A52;            /* secondary text */
-    --bp-body-2: #3B3833;           /* long body text on white */
-    --bp-red: #B8142B;              /* Wildcat red: now + primary action */
-    --bp-red-hover: #96101F;
-    --bp-red-tint: #F9E2E5;
-    --bp-blue: #1F4E79;             /* progress, links, selected rating */
-    --bp-blue-hover: #123452;
-    --bp-blue-tint: #E3ECF5;
-    --bp-good: #2F6B2F;
-    --bp-good-dot: #3E8E41;         /* sync dot only, never text */
-    --bp-good-tint: #E6EFE3;
-    --bp-caution: #8A5A00;
-    --bp-caution-strong: #5C3C00;   /* banner text */
-    --bp-caution-tint: #FBEFD9;
-    --bp-sidebar-text: #E8E3D8;
-    --bp-sidebar-muted: #B9B3A6;
-    --bp-disabled: #8C877D;         /* disabled/skipped rows only */
+    /* PRIMARY COLORS */
+    --color-primary: var(--accent);
+    --color-primary-hover: var(--accent-text);
+    --color-primary-light: var(--accent-soft);
+    --color-on-primary: var(--accent-ink);
 
-    /* PRIMARY COLORS (existing names, remapped) */
-    --color-primary: var(--bp-red);
-    --color-primary-hover: var(--bp-red-hover);
-    --color-primary-light: var(--bp-red-tint);
-
-    /* SEMANTIC COLORS */
-    --color-success: var(--bp-good);
-    --color-warning: var(--bp-caution);
-    --color-error: var(--bp-red);
-    --color-info: var(--bp-blue);
+    /* SEMANTIC COLORS (no red: warn is orange) */
+    --color-success: var(--ok);
+    --color-warning: var(--caution);
+    --color-error: var(--warn);
+    --color-info: var(--accent-text);
 
     /* NEUTRALS */
-    --color-text-primary: var(--bp-ink);
-    --color-text-secondary: var(--bp-muted);
-    --color-text-tertiary: var(--bp-muted);
-    --color-border: var(--bp-rule);
-    --color-background: var(--bp-card);
-    --color-background-secondary: var(--bp-paper);
-    --color-background-tertiary: var(--bp-card-tint);
+    --color-text-primary: var(--ink);
+    --color-text-secondary: var(--ink-2);
+    --color-text-tertiary: var(--ink-3);
+    --color-border: var(--line-strong);
+    --color-background: var(--surface-1);
+    --color-background-secondary: var(--surface-0);
+    --color-background-tertiary: var(--surface-2);
 
-    /* PERIOD COLORS (--color-period-1 … -8 stay as they are) */
-    --color-period-1: #8b5cf6;
-    --color-period-2: #ec4899;
-    --color-period-3: #f59e0b;
-    --color-period-4: #10b981;
-    --color-period-5: #3b82f6;
-    --color-period-6: #6366f1;
-    --color-period-7: #14b8a6;
-    --color-period-8: #f97316;
-    --color-period-wildcat: var(--bp-red);
+    /* PERIOD COLORS: shades of the accent */
+    --color-period-1: var(--course-pe);
+    --color-period-2: var(--course-e1);
+    --color-period-3: var(--course-e2);
+    --color-period-4: var(--course-e3);
+    --color-period-5: var(--course-pe);
+    --color-period-6: var(--course-e1);
+    --color-period-7: var(--course-e2);
+    --color-period-8: var(--course-e3);
+    --color-period-wildcat: var(--accent);
 
-    /* Used but undefined before R1 (code review, Dead code; spec §3.2) */
     --font-sm: var(--font-size-body-small);
-    --color-surface: var(--bp-card);
-    --color-text: var(--bp-ink);
-    --radius-full: 999px;
-    --color-error-rgb: 184, 20, 43;
+    --color-surface: var(--surface-1);
+    --color-text: var(--ink);
+    --radius-full: var(--radius-pill);
 
-    /* Also used but undefined before R1 (found by R1's variable scan; mapped to the palette) */
-    --color-background-alt: var(--bp-card-tint);
-    --color-background-info: var(--bp-blue-tint);
-    --color-background-warning: var(--bp-caution-tint);
-    --color-bg-hover: var(--bp-card-tint);
-    --color-bg-input: var(--bp-card-tint);
-    --color-border-light: var(--bp-rule-soft);
-    --color-danger: var(--bp-red);
-    --color-success-rgb: 47, 107, 47;
-    --color-surface-raised: var(--bp-paper);
-    --color-text-info: var(--bp-blue);
-    --color-text-muted: var(--bp-muted);
-    --color-text-warning: var(--bp-caution);
-    --color-warning-bg: var(--bp-caution-tint);
-    --color-warning-rgb: 138, 90, 0;
+    --color-background-alt: var(--surface-2);
+    --color-background-info: var(--accent-soft);
+    --color-background-warning: var(--caution-bg);
+    --color-bg-hover: var(--surface-2);
+    --color-bg-input: var(--surface-2);
+    --color-border-light: var(--line);
+    --color-danger: var(--warn);
+    --color-surface-raised: var(--surface-sheet);
+    --color-text-info: var(--accent-text);
+    --color-text-muted: var(--ink-3);
+    --color-text-warning: var(--caution);
+    --color-warning-bg: var(--caution-bg);
+    --color-error-bg: var(--warn-bg);
+    --color-success-bg: var(--ok-bg);
     --font-size-heading: var(--font-size-h3);
     --font-size-sm: var(--font-size-body-small);
     --radius-base: var(--radius-sm);
-    --text-secondary: var(--bp-muted);
+    --text-secondary: var(--ink-2);
 
-    /* TYPOGRAPHY (spec §3.3) */
-    --font-family: "Barlow", "Segoe UI", Arial, sans-serif;
-    --font-family-display: "Barlow Condensed", "Arial Narrow", "Barlow", sans-serif;
-    --font-size-h1: 38px;
-    --font-size-h2: 22px;
-    --font-size-h3: 18px;
-    --font-size-body-large: 16px;
-    --font-size-body: 15px;
-    --font-size-body-small: 13px;
-    --font-size-caption: 12px;
+    /* TYPOGRAPHY: one family */
+    --font-family: var(--font-sans);
+    --font-family-display: var(--font-sans);
+    --font-size-h1: var(--type-page-title-size);
+    --font-size-h2: var(--type-section-size);
+    --font-size-h3: var(--type-section-size);
+    --font-size-body-large: var(--type-body-size);
+    --font-size-body: var(--type-body-size);
+    --font-size-body-small: var(--type-label-size);
+    --font-size-caption: var(--type-label-size);
 
-    /* SPACING (8px system, unchanged) */
-    --space-xs: 4px;
-    --space-sm: 8px;
-    --space-md: 12px;
-    --space-base: 16px;
-    --space-lg: 24px;
-    --space-xl: 32px;
-    --space-2xl: 48px;
+    /* SPACING (older names on the token scale) */
+    --space-xs: var(--space-1);
+    --space-sm: var(--space-2);
+    --space-md: var(--space-3);
+    --space-base: var(--space-4);
+    --space-lg: var(--space-5);
+    --space-xl: var(--space-6);
+    --space-2xl: calc(var(--space-6) + var(--space-4));
 
-    /* SHADOWS (spec §3.4): none on cards; dialogs only */
+    /* SHADOWS: none on cards; dialogs only */
     --shadow-card: none;
     --shadow-card-hover: none;
-    --shadow-modal: 0 24px 48px rgba(26, 26, 24, 0.28);
+    --shadow-modal: 0 24px 48px color-mix(in srgb, var(--surface-0) 70%, transparent);
 
-    /* BORDER RADIUS (spec §3.4): square-cornered */
-    --radius-sm: 3px;
-    --radius-md: 4px;
-    --radius-lg: 4px;
+    /* BORDER RADIUS: --radius-sm, --radius-md, --radius-lg come from the tokens */
     --radius-circle: 50%;
 
     /* TOUCH TARGETS */
-    --touch-target-min: 44px;
+    --touch-target-min: var(--touch-min);
 
     /* TRANSITIONS (unchanged) */
     --transition-fast: 100ms ease-out;
@@ -195,9 +113,10 @@
 body {
     font-family: var(--font-family);
     font-size: var(--font-size-body);
+    font-weight: var(--type-body-weight);
     color: var(--color-text-primary);
     background-color: var(--color-background-secondary);
-    line-height: 1.5;
+    line-height: var(--type-body-line);
     -webkit-font-smoothing: antialiased;
 }
 
@@ -205,7 +124,7 @@ h1, h2, h3, h4, h5, h6 {
     line-height: 1.2;
 }
 
-/* Headings and label classes in Barlow Condensed (spec §3.3) */
+/* Headings and label classes (Beta B05: DM Sans 800, the style guide's page-title and section) */
 h1, h2,
 .page-title,
 .card__title,
@@ -213,9 +132,24 @@ h1, h2,
 .setup-card__title,
 .checkpoint__pacing-label {
     font-family: var(--font-family-display);
-    font-weight: 700;
+    font-weight: var(--type-section-weight);
 }
 
 h1, .page-title {
-    line-height: 1.0;
+    font-size: var(--type-page-title-size);
+    line-height: var(--type-page-title-line);
+    font-weight: var(--type-page-title-weight);
+}
+
+/* Beta B05: one family everywhere (no monospace or system face); numbers line up in tables */
+pre, code, kbd, samp, input, select, textarea, button {
+    font-family: var(--font-family);
+}
+table, .tabular-nums {
+    font-variant-numeric: tabular-nums;
+}
+/* Respect the iPad's text size setting */
+html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
 }

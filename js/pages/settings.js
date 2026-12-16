@@ -446,7 +446,7 @@ pages.settings = {
                     <div><strong>${epochLabel}:</strong> <span id="data-check-epoch">${escapeHtml(epochText)}</span></div>
                 </div>
                 ${identityLines.length ? `<p id="data-check-identity" style="font-size: var(--font-size-body-small); white-space: pre-line;">${escapeHtml(identityLines.join('\n'))}</p>` : ''}
-                ${pausedMsg ? `<p id="data-check-paused" style="color: var(--color-error); font-weight: 600; font-size: var(--font-size-body-small);">⛔ ${escapeHtml(pausedMsg)}</p>` : ''}
+                ${pausedMsg ? `<p id="data-check-paused" style="color: var(--color-error); font-weight: 600; font-size: var(--font-size-body-small);">✗ ${escapeHtml(pausedMsg)}</p>` : ''}
                 <table class="data-check-table" style="width: 100%; border-collapse: collapse; font-size: var(--font-size-body-small);">
                     <thead><tr style="text-align: left; border-bottom: 1px solid var(--color-border);">
                         <th style="padding: 4px 6px;">Table</th>
@@ -491,9 +491,9 @@ pages.settings = {
             }
 
             const actionIcons = {
-                create: '➕', update: '✏️', delete: '🗑️', archive: '📦',
-                restore: '♻️', import: '📤', export: '📥', grade: '📝',
-                attendance: '📋', undo: '↩️'
+                create: icon('plus'), update: icon('pencil'), delete: icon('trash'), archive: icon('box'),
+                restore: icon('restore'), import: icon('upload'), export: icon('download'), grade: icon('note'),
+                attendance: icon('clipboard'), undo: icon('undo')
             };
 
             let html = '<div style="max-height: 400px; overflow-y: auto;">';
@@ -504,7 +504,7 @@ pages.settings = {
                     <span style="flex-shrink: 0; font-size: 1.1em;">${icon}</span>
                     <div style="flex: 1; min-width: 0;">
                         <span style="font-size: var(--font-size-body-small);">${escapeHtml(log.description)}</span>
-                        <div style="font-size: 11px; color: var(--color-text-tertiary); margin-top: 2px;">${timeAgo}</div>
+                        <div style="font-size: var(--type-label-size); color: var(--color-text-tertiary); margin-top: 2px;">${timeAgo}</div>
                     </div>
                 </div>`;
             }
@@ -632,7 +632,7 @@ pages.settings = {
 
     renderClassCard: function(cls, container, isArchived, masteryMode) {
         const periods = (cls.periods || []).map(p =>
-            `<span class="badge" style="background-color: ${isArchived ? '#a3a3a3' : cls.color}; color: white;">
+            `<span class="badge" style="background-color: var(--surface-2); color: var(--ink); border-left: 4px solid ${isArchived ? 'var(--ink-3)' : courseShade(cls)};">
                 ${p === 'wildcat' ? 'Wildcat' : 'P' + p}
             </span>`
         ).join('');
@@ -641,7 +641,7 @@ pages.settings = {
         card.className = 'card';
         card.style.cssText = `display: flex; align-items: center; gap: var(--space-base); padding: var(--space-base); margin-bottom: var(--space-sm); ${isArchived ? 'opacity: 0.6;' : ''}`;
         card.innerHTML = `
-            <div style="width: 32px; height: 32px; border-radius: 50%; background-color: ${isArchived ? '#a3a3a3' : escapeHtml(cls.color)}; flex-shrink: 0;"></div>
+            <div style="width: 32px; height: 32px; border-radius: 50%; background-color: ${isArchived ? 'var(--surface-2)' : courseShade(cls)}; flex-shrink: 0;" data-course-shade="${isArchived ? '' : courseShade(cls)}"></div>
             <div style="flex: 1;">
                 <div style="font-weight: 600; margin-bottom: var(--space-xs);">
                     ${escapeHtml(cls.name)}
@@ -655,7 +655,7 @@ pages.settings = {
                 </label>` : ''}
             </div>
             <div style="display: flex; gap: var(--space-xs);">
-                ${!isArchived && isSkillsGradedMode(masteryMode) ? `<button class="btn btn--secondary" onclick="progressbookExport.open(${cls.id})">📤 Progressbook</button>` : ''}
+                ${!isArchived && isSkillsGradedMode(masteryMode) ? `<button class="btn btn--secondary" onclick="progressbookExport.open(${cls.id})">${icon('upload')}Progressbook</button>` : ''}
                 ${!isArchived ? `<button class="btn btn--secondary" onclick="pages.settings.showEditClassModal(${cls.id})">Edit</button>` : ''}
                 ${!isArchived ? `<button class="btn btn--secondary" onclick="pages.settings.archiveClass(${cls.id})">Archive</button>` : ''}
                 ${isArchived ? `<button class="btn btn--secondary" onclick="pages.settings.restoreClass(${cls.id})">Restore</button>` : ''}
@@ -686,7 +686,9 @@ pages.settings = {
         modals._openCreate('class');   // s360 (i115): Save decides by the form's own record, as Full Edit does
         document.getElementById('class-modal-title').textContent = 'Add Class';
         document.getElementById('class-name').value = '';
-        document.getElementById('class-color').value = '#3b82f6';
+        // Beta B05: a new class starts on the accent's value (read from the tokens; offered with the four course shades)
+        courseShadeOptions.fill();
+        document.getElementById('class-color').value = courseShadeOptions.value('--accent');
         document.getElementById('delete-class-btn').style.display = 'none';
         await this.renderClassPeriodCheckboxes([]);
         ui.showModal('modal-class');
@@ -699,6 +701,7 @@ pages.settings = {
         document.getElementById('delete-class-btn').style.display = 'inline-flex';
         const cls = await db.classes.get(id);
         document.getElementById('class-name').value = cls.name;
+        courseShadeOptions.fill();
         document.getElementById('class-color').value = cls.color;
         await this.renderClassPeriodCheckboxes(cls.periods || []);
         modals._finishEdit('class', openToken, cls.id);   // s360: Save writes to this class only
@@ -981,7 +984,7 @@ pages.settings = {
     exportData: async function() {
         try {
             // Typed twice (plan row 1-02): one typo would make the backup file unreadable
-            const password = prompt(`🔒 Enter a password to encrypt this backup (at least ${this.EXPORT_PASSWORD_MIN} characters):`);
+            const password = prompt(`Enter a password to encrypt this backup (at least ${this.EXPORT_PASSWORD_MIN} characters):`);
             if (!password) {
                 ui.showToast('Export cancelled. Password required for security.', 'error');
                 return;
@@ -990,7 +993,7 @@ pages.settings = {
                 ui.showToast(`That password is too short. Use at least ${this.EXPORT_PASSWORD_MIN} characters. Nothing was exported.`, 'error');
                 return;
             }
-            const confirmPassword = prompt('🔒 Type the same password again to confirm:');
+            const confirmPassword = prompt('Type the same password again to confirm:');
             if (confirmPassword === null) {
                 ui.showToast('Export cancelled.', 'error');
                 return;
@@ -1014,11 +1017,11 @@ pages.settings = {
             if (isIOS) {
                 // iPad: show overlay with a button that triggers navigator.share on tap (fresh user gesture)
                 const overlay = document.createElement('div');
-                overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:10000;';
+                overlay.style.cssText = 'position:fixed;inset:0;background:color-mix(in srgb, var(--surface-0) 50%, transparent);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:10000;';
 
                 const shareBtn = document.createElement('button');
-                shareBtn.textContent = '📥 Tap to Save Backup File';
-                shareBtn.style.cssText = 'padding:16px 32px;background:#C8102E;color:white;border:none;border-radius:8px;font-size:16px;font-weight:600;cursor:pointer;max-width:320px;';
+                shareBtn.textContent = 'Tap to Save Backup File';
+                shareBtn.style.cssText = 'padding:16px 32px;background:var(--accent);color:var(--accent-ink);border:none;border-radius:var(--radius-md);font-size:var(--type-body-size);font-weight:600;cursor:pointer;max-width:320px;';
                 shareBtn.onclick = async () => {
                     try {
                         const file = new File([blob], filename, { type: 'application/json' });
@@ -1037,7 +1040,7 @@ pages.settings = {
 
                 const closeBtn = document.createElement('button');
                 closeBtn.textContent = 'Cancel';
-                closeBtn.style.cssText = 'margin-top:12px;padding:10px 24px;background:white;border:1px solid #ccc;border-radius:8px;font-size:14px;cursor:pointer;';
+                closeBtn.style.cssText = 'margin-top:12px;padding:10px 24px;background: var(--surface-1);color:var(--ink);border:1px solid var(--line-strong);border-radius:var(--radius-md);font-size:var(--type-body-size);cursor:pointer;';
                 closeBtn.onclick = () => overlay.remove();
 
                 overlay.appendChild(shareBtn);
@@ -1371,7 +1374,7 @@ pages.settings = {
             let decryptedText = fileText;
 
             if (isEncryptedFile) {
-                const password = prompt("🔓 Enter the password to unlock this backup:");
+                const password = prompt("Enter the password to unlock this backup:");
                 if (!password) {
                     ui.showToast('Import cancelled.', 'error');
                     event.target.value = '';
@@ -1405,7 +1408,7 @@ pages.settings = {
 
             // Warn if from a newer schema
             if (data.schemaVersion && data.schemaVersion > db.verno) {
-                if (!confirm('⚠️ This backup was made with a newer version of the app (schema v' + data.schemaVersion + ', yours is v' + db.verno + '). Some data may not import correctly. Continue anyway?')) {
+                if (!confirm('This backup was made with a newer version of the app (schema v' + data.schemaVersion + ', yours is v' + db.verno + '). Some data may not import correctly. Continue anyway?')) {
                     event.target.value = '';
                     return;
                 }
@@ -1577,7 +1580,7 @@ pages.settings = {
                 <p><strong>Replace All:</strong> Wipe current data and use backup data only.</p>
                 <p><strong>Sync Setup Only:</strong> Import assignments, students, teams, skills, standards, and other setup data from the backup. Students, assignments and checkpoints are <em>merged</em> (newer wins) and never removed. <em>Never touches</em> attendance, submissions, or checkpoint completions — your daily classroom data stays safe.</p>
                 <p><strong>Merge (Newer Wins):</strong> Keep all local records. Add new records from backup. For conflicts, keep whichever has the newer timestamp.</p>
-                <p id="import-merge-warning" style="color: var(--color-warning);">⚠️ ${escapeHtml(this.MERGE_WARNING)}</p>
+                <p id="import-merge-warning" style="color: var(--color-warning);">${icon('alert')}${escapeHtml(this.MERGE_WARNING)}</p>
             </div>`;
 
             // P16 N6: say which side of the skills migration the file and this device are on
@@ -2491,7 +2494,7 @@ pages.settings = {
             else {
                 const count = r.hub.length;
                 parts.push(`<p style="font-weight: 600; margin: var(--space-sm) 0 var(--space-xs);">Sync ${count === 1 ? 'this assignment' : `these ${count} assignments`} to the Hub?</p>
-                 <p class="form-helper" style="margin: 0;">${count === 1 ? 'It is' : 'They are'} on the Student Hub with the old dates. Each one is re-sent whole, as ShopFlow has it now, the same as its 📤 Sync to Hub, so any other change you made since its last sync goes to the Hub too. Nothing goes to the Hub until you tap Sync to the Hub.</p>`);
+                 <p class="form-helper" style="margin: 0;">${count === 1 ? 'It is' : 'They are'} on the Student Hub with the old dates. Each one is re-sent whole, as ShopFlow has it now, the same as its ${icon('upload')}Sync to Hub, so any other change you made since its last sync goes to the Hub too. Nothing goes to the Hub until you tap Sync to the Hub.</p>`);
                 buttons.push(`<button class="btn btn--primary" style="min-height: 44px;" id="ripple-hub-btn" onclick="pages.settings.sendRippleToHub()">Sync to the Hub</button>`);
             }
         }
@@ -2539,7 +2542,7 @@ pages.settings = {
         ui.showToast(failed.length ? `Classroom: ${ok} updated, ${failed.length} didn't update.` : `Classroom: ${ok} due date${ok === 1 ? '' : 's'} updated.`, failed.length ? 'warning' : 'success', 8000);
     },
 
-    // META's decision 2 (Dec 10): one Hub sync per ticked assignment already on the Hub, as its 📤 Sync to Hub does
+    // META's decision 2 (Dec 10): one Hub sync per ticked assignment already on the Hub, as its Sync to Hub does
     // (hubSync.buildPayload, the webhook's sync_to_hub_sheet, lastHubSync on success). Nothing is sent before the tap.
     sendRippleToHub: async function() {
         const r = this._ripple;
@@ -2576,7 +2579,7 @@ pages.settings = {
         }
         if (ok) driveSync.markDirty();
         const list = failed.length
-            ? `<p style="font-weight: 600; margin: var(--space-sm) 0 var(--space-xs);">These didn't sync to the Hub (ShopFlow's dates stay shifted; press 📤 Sync to Hub on each one later):</p>
+            ? `<p style="font-weight: 600; margin: var(--space-sm) 0 var(--space-xs);">These didn't sync to the Hub (ShopFlow's dates stay shifted; press ${icon('upload')}Sync to Hub on each one later):</p>
                <ul id="ripple-hub-failed" style="margin: 0; padding-left: 1.2em;">${failed.map(f => `<li>${escapeHtml(f.name)}: ${escapeHtml(f.why)}</li>`).join('')}</ul>` : '';
         r.hubResult = `<p style="margin: var(--space-sm) 0 0;">Synced to the Hub: <strong>${ok}</strong>${failed.length ? ` · didn't sync: <strong>${failed.length}</strong>` : ''}.</p>${list}`;
         this._rippleAfter();
@@ -4270,7 +4273,7 @@ pages.settings = {
                     </div>`;
                 }
                 setTimeout(() => {
-                    ui.showToast(`⚠️ ${warnings.length} warning(s), listed under the import box.`, 'warning', 8000);
+                    ui.showToast(`${warnings.length} warning(s), listed under the import box.`, 'warning', 8000);
                 }, 1500);
             }
 

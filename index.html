@@ -9,9 +9,9 @@
     <!-- 1-16 (s390): nothing but the PIN screen shows until the PIN lock has started (pinLock.showPanel removes the class) -->
     <style>html.pin-pending body > :not(#pin-lock-screen) { display: none !important; }</style>
     <link rel="manifest" href="manifest.json">
-    <meta name="theme-color" content="#C8102E">
+    <meta name="theme-color" content="#121417">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
     <meta name="apple-mobile-web-app-title" content="ShopFlow">
     <link rel="apple-touch-icon" href="icon-192.png">
     <!-- Beta B01 (i576): the build's settings, the storage-name helper and the app's identity, before everything else -->
@@ -60,13 +60,13 @@
                 toast.id = 'sw-update-toast';
                 toast.style.cssText = `
                     position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
-                    background: #171717; color: white; padding: 12px 24px;
-                    border-radius: 8px; font-size: 14px; font-family: -apple-system, sans-serif;
-                    box-shadow: 0 4px 12px rgba(0,0,0,0.3); z-index: 9999;
+                    background: var(--surface-sheet); color: var(--ink); padding: 12px 24px;
+                    border: 1px solid var(--line-strong); border-radius: var(--radius-md); font-size: var(--type-body-size); font-family: var(--font-family);
+                    box-shadow: 0 4px 12px color-mix(in srgb, var(--surface-0) 30%, transparent); z-index: 9999;
                     display: flex; align-items: center; gap: 12px; cursor: pointer;
                     animation: slideUp 300ms ease-out;
                 `;
-                toast.innerHTML = '🔄 App updated — <strong>tap to reload</strong>';
+                toast.innerHTML = '' + icon('refresh') + 'App updated — <strong>tap to reload</strong>';
                 toast.addEventListener('click', () => {
                     if (toast.dataset.reloading) return;   // one tap is enough
                     toast.dataset.reloading = 'true';
@@ -83,8 +83,8 @@
                 // lost): ask for it to be saved first, and keep the bar. Attendance marks, then any form
                 // or page that guards.js (#45) counts as unsaved, the same ones its leave question covers.
                 const unsavedMessage = () => {
-                    if (typeof pages !== 'undefined' && pages.attendance && pages.attendance.hasUnsavedChanges()) return '💾 Save the attendance marks first, then <strong>tap to reload</strong>';
-                    if (typeof guards !== 'undefined' && guards.anyUnsaved()) return '💾 Save or close what you\'re editing first, then <strong>tap to reload</strong>';
+                    if (typeof pages !== 'undefined' && pages.attendance && pages.attendance.hasUnsavedChanges()) return '' + icon('save') + 'Save the attendance marks first, then <strong>tap to reload</strong>';
+                    if (typeof guards !== 'undefined' && guards.anyUnsaved()) return '' + icon('save') + 'Save or close what you\'re editing first, then <strong>tap to reload</strong>';
                     return '';
                 };
                 const holdForUnsaved = () => {
@@ -96,7 +96,7 @@
                 };
                 if (holdForUnsaved()) return;
                 const tracked = typeof syncWork !== 'undefined';
-                if (tracked && syncWork.busy()) toast.textContent = '⏳ Finishing a sync first…';
+                if (tracked && syncWork.busy()) toast.innerHTML = icon('hourglass') + 'Finishing a sync first…';
                 const reloadNow = () => {
                     if (holdForUnsaved()) return;
                     if (tracked && !syncWork.startClosing()) { setTimeout(reloadNow, 250); return; }
@@ -118,6 +118,7 @@
     <script src="https://unpkg.com/@phosphor-icons/web@2.1.1/src/index.js" crossorigin="anonymous"></script>
 
     <!-- Core -->
+    <script src="js/ui/icons.js"></script>
     <script src="js/core/constants.js"></script>
     <script src="js/core/utils.js"></script>
     <script src="js/core/state.js"></script>
@@ -168,6 +169,7 @@
     <script src="js/core/router.js"></script>
     <script src="js/init.js"></script>
         
+    <link rel="stylesheet" href="css/tokens.css">
     <link rel="stylesheet" href="css/base.css">
     <link rel="stylesheet" href="css/layout.css">
     <link rel="stylesheet" href="css/components.css">
@@ -184,10 +186,10 @@
 
         <!-- Panel: Enter PIN -->
         <div id="pin-panel-unlock" style="text-align: center; max-width: 320px; width: 100%; padding: var(--space-lg);">
-            <i class="ph ph-lock-key" style="font-size: 48px; color: var(--color-primary); margin-bottom: var(--space-md);"></i>
+            <i class="ph ph-lock-key" style="font-size: var(--type-now-title-size); color: var(--color-primary); margin-bottom: var(--space-md);"></i>
             <h1 style="font-size: var(--font-size-h2); margin-bottom: var(--space-xl);">ShopFlow for Teachers</h1>
             <div class="form-group">
-                <input type="password" id="pin-input" class="form-input" placeholder="Enter PIN" style="font-size: 24px; letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
+                <input type="password" id="pin-input" class="form-input" placeholder="Enter PIN" style="font-size: var(--type-big-number-size); letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
             </div>
             <p id="pin-error-msg" style="color: var(--color-error); font-size: var(--font-size-body-small); min-height: 20px; margin-bottom: var(--space-sm);"></p>
             <button onclick="pinLock.attemptUnlock()" class="btn btn--primary" style="width: 100%; margin-bottom: var(--space-md);">Unlock</button>
@@ -196,16 +198,16 @@
 
         <!-- Panel: Setup PIN (first time) -->
         <div id="pin-panel-setup" style="display: none; text-align: center; max-width: 320px; width: 100%; padding: var(--space-lg);">
-            <i class="ph ph-lock-key-open" style="font-size: 48px; color: var(--color-primary); margin-bottom: var(--space-md);"></i>
+            <i class="ph ph-lock-key-open" style="font-size: var(--type-now-title-size); color: var(--color-primary); margin-bottom: var(--space-md);"></i>
             <h1 style="font-size: var(--font-size-h2); margin-bottom: var(--space-sm);">Set Up PIN Lock</h1>
             <p style="color: var(--color-text-secondary); font-size: var(--font-size-body-small); margin-bottom: var(--space-xl);">Protect your classroom data with a 4-digit PIN and a recovery phrase.</p>
             <div class="form-group">
                 <label class="form-label">Choose a 4-digit PIN</label>
-                <input type="password" id="pin-setup-pin" class="form-input" placeholder="____" style="font-size: 24px; letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
+                <input type="password" id="pin-setup-pin" class="form-input" placeholder="____" style="font-size: var(--type-big-number-size); letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
             </div>
             <div class="form-group">
                 <label class="form-label">Confirm PIN</label>
-                <input type="password" id="pin-setup-confirm" class="form-input" placeholder="____" style="font-size: 24px; letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
+                <input type="password" id="pin-setup-confirm" class="form-input" placeholder="____" style="font-size: var(--type-big-number-size); letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
             </div>
             <div class="form-group">
                 <label class="form-label">Recovery Phrase</label>
@@ -218,7 +220,7 @@
 
         <!-- Panel: Forgot PIN -->
         <div id="pin-panel-forgot" style="display: none; text-align: center; max-width: 320px; width: 100%; padding: var(--space-lg);">
-            <i class="ph ph-question" style="font-size: 48px; color: var(--color-warning); margin-bottom: var(--space-md);"></i>
+            <i class="ph ph-question" style="font-size: var(--type-now-title-size); color: var(--color-warning); margin-bottom: var(--space-md);"></i>
             <h1 style="font-size: var(--font-size-h2); margin-bottom: var(--space-sm);">Forgot PIN?</h1>
             <p style="color: var(--color-text-secondary); font-size: var(--font-size-body-small); margin-bottom: var(--space-xl);">Enter your recovery phrase to set a new PIN.</p>
             <div class="form-group">
@@ -231,15 +233,15 @@
 
         <!-- Panel: Reset PIN (after recovery phrase verified) -->
         <div id="pin-panel-reset" style="display: none; text-align: center; max-width: 320px; width: 100%; padding: var(--space-lg);">
-            <i class="ph ph-lock-key-open" style="font-size: 48px; color: var(--color-success); margin-bottom: var(--space-md);"></i>
+            <i class="ph ph-lock-key-open" style="font-size: var(--type-now-title-size); color: var(--color-success); margin-bottom: var(--space-md);"></i>
             <h1 style="font-size: var(--font-size-h2); margin-bottom: var(--space-sm);">Set New PIN</h1>
             <div class="form-group">
                 <label class="form-label">New 4-digit PIN</label>
-                <input type="password" id="pin-reset-new" class="form-input" placeholder="____" style="font-size: 24px; letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
+                <input type="password" id="pin-reset-new" class="form-input" placeholder="____" style="font-size: var(--type-big-number-size); letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
             </div>
             <div class="form-group">
                 <label class="form-label">Confirm New PIN</label>
-                <input type="password" id="pin-reset-confirm" class="form-input" placeholder="____" style="font-size: 24px; letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
+                <input type="password" id="pin-reset-confirm" class="form-input" placeholder="____" style="font-size: var(--type-big-number-size); letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
             </div>
             <div class="form-group">
                 <label class="form-label">New Recovery Phrase</label>
@@ -289,7 +291,7 @@
             
             <!-- Global Search -->
             <div class="header__search" style="position: relative;">
-                <i class="ph ph-magnifying-glass" style="position: absolute; left: var(--space-sm); top: 50%; transform: translateY(-50%); color: var(--color-text-tertiary); font-size: 18px;"></i>
+                <i class="ph ph-magnifying-glass" style="position: absolute; left: var(--space-sm); top: 50%; transform: translateY(-50%); color: var(--color-text-tertiary); font-size: var(--type-section-size);"></i>
                 <input type="text" id="global-search" placeholder="Search students, activities..." style="padding-left: var(--space-xl);">
                 <div id="search-results" class="hidden card" style="position: absolute; top: 100%; left: 0; width: 100%; margin-top: var(--space-xs); z-index: 100;"></div>
             </div>
@@ -297,7 +299,7 @@
             <!-- Profile/Settings -->
             <div class="header__profile">
                 <button class="btn--icon" id="settings-btn" onclick="router.navigate('settings')" aria-label="Settings">
-                    <i class="ph ph-user" style="font-size: 20px;"></i>
+                    <i class="ph ph-user" style="font-size: var(--type-section-size);"></i>
                 </button>
             </div>
         </header>
@@ -309,7 +311,7 @@
         <div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
         <!-- The menu button sits outside the sidebar: on phones the sidebar is hidden until opened -->
         <button class="sidebar__toggle" id="sidebar-toggle" aria-label="Open menu">
-            <i class="ph ph-list" style="font-size: 24px;"></i>
+            <i class="ph ph-list" style="font-size: var(--type-big-number-size);"></i>
         </button>
         <aside class="sidebar" id="sidebar">
             <!-- R2: the wordmark and subline (Blueprint 3.5) -->
@@ -323,61 +325,61 @@
                 <ul>
                     <li class="sidebar__nav-item sidebar__nav-item--active">
                         <a href="#dashboard" data-page="dashboard">
-                            <i class="ph ph-house" style="font-size: 20px;"></i>
+                            <i class="ph ph-house" style="font-size: var(--type-section-size);"></i>
                             <span>Dashboard</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#students" data-page="students">
-                            <i class="ph ph-users" style="font-size: 20px;"></i>
+                            <i class="ph ph-users" style="font-size: var(--type-section-size);"></i>
                             <span>Students</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#teams" data-page="teams">
-                            <i class="ph ph-users-three" style="font-size: 20px;"></i>
+                            <i class="ph ph-users-three" style="font-size: var(--type-section-size);"></i>
                             <span>Teams</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#activities" data-page="activities">
-                            <i class="ph ph-clipboard-text" style="font-size: 20px;"></i>
+                            <i class="ph ph-clipboard-text" style="font-size: var(--type-section-size);"></i>
                             <span>Assignments</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#inventory" data-page="inventory">
-                            <i class="ph ph-toolbox" style="font-size: 20px;"></i>
+                            <i class="ph ph-toolbox" style="font-size: var(--type-section-size);"></i>
                             <span>Inventory</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#calendar" data-page="calendar">
-                            <i class="ph ph-calendar" style="font-size: 20px;"></i>
+                            <i class="ph ph-calendar" style="font-size: var(--type-section-size);"></i>
                             <span>Calendar</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#tasks" data-page="tasks">
-                            <i class="ph ph-check-square" style="font-size: 20px;"></i>
+                            <i class="ph ph-check-square" style="font-size: var(--type-section-size);"></i>
                             <span>Tasks</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#progress" data-page="progress">
-                            <i class="ph ph-chart-line-up" style="font-size: 20px;"></i>
+                            <i class="ph ph-chart-line-up" style="font-size: var(--type-section-size);"></i>
                             <span>Progress</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#skills" data-page="skills">
-                            <i class="ph ph-certificate" style="font-size: 20px;"></i>
+                            <i class="ph ph-certificate" style="font-size: var(--type-section-size);"></i>
                             <span>Skills</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#settings" data-page="settings">
-                            <i class="ph ph-gear" style="font-size: 20px;"></i>
+                            <i class="ph ph-gear" style="font-size: var(--type-section-size);"></i>
                             <span>Settings</span>
                         </a>
                     </li>
@@ -388,7 +390,7 @@
         
         <!-- Offline indicator -->
     <div id="offline-bar" class="offline-bar hidden">
-        ⚡ You're offline — changes are saved locally and will sync when reconnected.
+        <span data-icon="bolt"></span>You're offline — changes are saved locally and will sync when reconnected.
     </div>
 
     <!-- ============================================ -->
@@ -458,7 +460,7 @@
                     <section id="dashboard-behind-card" class="dashboard__section dashboard__row-full">
                         <h3 class="dashboard__section-title" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-sm);">
                             <span>Behind</span>
-                            <button id="behind-names-btn" type="button" class="btn btn--secondary" style="font-size: 0.8em; padding: 4px 12px;" onclick="pages.dashboard.toggleBehindNames()">Show names</button>
+                            <button id="behind-names-btn" type="button" class="btn btn--secondary" style="font-size: var(--type-label-size); padding: 4px 12px;" onclick="pages.dashboard.toggleBehindNames()">Show names</button>
                         </h3>
                         <div id="dashboard-behind-list">
                             <p style="color: var(--color-text-tertiary); font-style: italic;">Loading...</p>
@@ -521,7 +523,7 @@
                             <section class="dashboard__section">
                                 <h3 class="dashboard__section-title" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-sm);">
                                     <span data-flex-label>Wildcat</span> Roster
-                                    <button id="btn-send-roster-emails" class="btn btn--dark" onclick="pages.dashboard.sendRosterNotifications()" style="font-size: 0.8em; padding: 4px 12px; display: none;">
+                                    <button id="btn-send-roster-emails" class="btn btn--dark" onclick="pages.dashboard.sendRosterNotifications()" style="font-size: var(--type-label-size); padding: 4px 12px; display: none;">
                                         Notify teachers
                                     </button>
                                 </h3>
@@ -562,7 +564,7 @@
                         <button class="btn btn--secondary" onclick="exportManager.prompt((ferpa) => pages.students.exportToCSV(ferpa))">
                             Export CSV
                         </button>                                               
-                        <button class="btn btn--secondary" onclick="pages.students.openProgressbookNumbers()">🔢 Progressbook numbers</button>
+                        <button class="btn btn--secondary" onclick="pages.students.openProgressbookNumbers()"><span data-icon="hash"></span>Progressbook numbers</button>
                         <button class="btn btn--primary" onclick="modals.showAddStudent()">+ Add Student</button>
                     </div>
                 </header>
@@ -632,7 +634,7 @@
                 <!-- TAB: Notes -->
                 <div id="sd-tab-notes" class="hidden">
                     <div style="display: flex; gap: 10px; margin-bottom: var(--space-md);">
-                        <textarea id="note-input-student" class="form-control" placeholder="Add a note about this student..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: 4px; border: 1px solid var(--color-border);"></textarea>
+                        <textarea id="note-input-student" class="form-control" placeholder="Add a note about this student..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);"></textarea>
                         <button id="save-note-btn-student" class="btn btn--primary" style="align-self: flex-start;">Save Note</button>
                     </div>
                     <div id="notes-list-student"></div>
@@ -648,10 +650,10 @@
                     <h2 class="page-title">Take Attendance</h2>
                     <div style="display: flex; gap: var(--space-sm);">
                         <button class="btn btn--secondary" onclick="exportManager.prompt((ferpa) => pages.attendance.exportAttendanceCSV('daily', ferpa))" style="font-size: var(--font-size-body-small);">
-                            📥 Export Today
+                            <span data-icon="download"></span>Export Today
                         </button>
                         <button class="btn btn--secondary" onclick="exportManager.prompt((ferpa) => pages.attendance.exportAttendanceCSV('summary', ferpa))" style="font-size: var(--font-size-body-small);">
-                            📊 Export Summary
+                            <span data-icon="chart"></span>Export Summary
                         </button>
                     </div>
                 </header>
@@ -676,7 +678,7 @@
                     
                     <div class="form-group">
                         <label class="form-label" for="attendance-date">Select Date:</label>
-                        <input type="date" id="attendance-date" class="form-select" style="font-family: inherit; padding: 0.5rem; border-radius: 4px; border: 1px solid var(--color-border);">
+                        <input type="date" id="attendance-date" class="form-select" style="font-family: inherit; padding: 0.5rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border);">
                     </div>
                 </div>
                 
@@ -728,7 +730,7 @@
 
                 <!-- Team History (Sprint 13.1) -->
                 <div class="mt-4 card p-4">
-                    <h3 class="mb-3">📋 Membership History</h3>
+                    <h3 class="mb-3"><span data-icon="clipboard"></span>Membership History</h3>
                     <div id="team-detail-history-list" style="font-size: var(--font-size-body-small);">
                         <p style="color: var(--color-text-tertiary); font-style: italic;">No history recorded yet.</p>
                     </div>
@@ -736,9 +738,9 @@
 
                 <!-- Team Details Notes Section-->
                 <div class="mt-4 card p-4">
-                    <h3 class="mb-3">📝 Team Notes</h3>
+                    <h3 class="mb-3"><span data-icon="note"></span>Team Notes</h3>
                     <div style="display: flex; gap: 10px; margin-bottom: var(--space-md);">
-                        <textarea id="note-input-team" class="form-control" placeholder="Add a note about this group..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: 4px; border: 1px solid var(--color-border);"></textarea>
+                        <textarea id="note-input-team" class="form-control" placeholder="Add a note about this group..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);"></textarea>
                         <button id="save-note-btn-team" class="btn btn--primary" style="align-self: flex-start;">Save Note</button>
                     </div>
                     <div id="notes-list-team">
@@ -760,7 +762,7 @@
                 <!-- Segmented Toggle Filter -->
                 <div class="activities-filters" style="margin-bottom: var(--space-base);">
                     <div style="display: inline-flex; border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden;">
-                        <button class="activity-filter-btn active" data-filter="active" style="padding: 8px 20px; font-size: var(--font-size-body-small); font-weight: 500; border: none; cursor: pointer; background: var(--color-primary); color: white; transition: background 0.2s, color 0.2s;">Active</button>
+                        <button class="activity-filter-btn active" data-filter="active" style="padding: 8px 20px; font-size: var(--font-size-body-small); font-weight: 500; border: none; cursor: pointer; background: var(--color-primary); color: var(--accent-ink); transition: background 0.2s, color 0.2s;">Active</button>
                         <button class="activity-filter-btn" data-filter="upcoming" style="padding: 8px 20px; font-size: var(--font-size-body-small); font-weight: 500; border: none; border-left: 1px solid var(--color-border); cursor: pointer; background: var(--color-background); color: var(--color-text); transition: background 0.2s, color 0.2s;">Upcoming</button>
                         <button class="activity-filter-btn" data-filter="past" style="padding: 8px 20px; font-size: var(--font-size-body-small); font-weight: 500; border: none; border-left: 1px solid var(--color-border); cursor: pointer; background: var(--color-background); color: var(--color-text); transition: background 0.2s, color 0.2s;">Past</button>
                     </div>
@@ -811,10 +813,10 @@
 
                     <!-- Collapsible Notes -->
                     <details style="margin-bottom: var(--space-lg);">
-                        <summary style="cursor: pointer; font-weight: 600; padding: var(--space-sm); background: var(--color-surface); border-radius: var(--radius-md); border: 1px solid var(--color-border);">📝 Assignment Notes (Next Year Improvements, etc.)</summary>
+                        <summary style="cursor: pointer; font-weight: 600; padding: var(--space-sm); background: var(--color-surface); border-radius: var(--radius-md); border: 1px solid var(--color-border);"><span data-icon="note"></span>Assignment Notes (Next Year Improvements, etc.)</summary>
                         <div style="padding: var(--space-base); border: 1px solid var(--color-border); border-top: none; border-radius: 0 0 var(--radius-md) var(--radius-md);">
                             <div style="display: flex; gap: 10px; margin-bottom: var(--space-md);">
-                                <textarea id="note-input-activity" class="form-control" placeholder="Jot down thoughts on how this assignment went, things to fix next year..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: 4px; border: 1px solid var(--color-border);"></textarea>
+                                <textarea id="note-input-activity" class="form-control" placeholder="Jot down thoughts on how this assignment went, things to fix next year..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);"></textarea>
                                 <button id="save-note-btn-activity" class="btn btn--primary" style="align-self: flex-start;">Save Note</button>
                             </div>
                             <div id="notes-list-activity"></div>
@@ -840,16 +842,16 @@
                         <span id="submissions-scoring-badge" class="badge badge--info"></span>
                         <div style="display: flex; gap: var(--space-sm); align-items: center; flex-wrap: wrap;">
                             <button id="export-grades-classroom-btn" class="btn btn--secondary" onclick="exportManager.prompt((ferpa) => pages.activityDetail.exportGradesCSV('classroom', ferpa))" style="display: none; font-size: var(--font-size-body-small);">
-                                📥 Export Classroom CSV
+                                <span data-icon="download"></span>Export Classroom CSV
                             </button>
                             <button id="export-grades-progressbook-btn" class="btn btn--secondary" onclick="exportManager.prompt((ferpa) => pages.activityDetail.exportGradesCSV('progressbook', ferpa))" style="display: none; font-size: var(--font-size-body-small);">
-                                📥 Export Progressbook CSV
+                                <span data-icon="download"></span>Export Progressbook CSV
                             </button>
                             <button id="push-classroom-btn" class="btn btn--secondary" onclick="pages.activityDetail.pushToClassroom()" style="display: none; font-size: var(--font-size-body-small);">
-                                🎓 Push to Classroom
+                                <span data-icon="cap"></span>Push to Classroom
                             </button>
                             <button id="send-feedback-btn" class="btn btn--primary" onclick="pages.activityDetail.sendAllFeedback()" style="display: none; font-size: var(--font-size-body-small);">
-                                ✉ Send All Feedback
+                                <span data-icon="send"></span>Send All Feedback
                             </button>
                         </div>
                     </div>
@@ -904,7 +906,7 @@
                                 <h3>Dates</h3>
                                 <p class="edit-section__summary" id="edit-summary-scoring">Not configured</p>
                             </div>
-                            <span class="edit-section__chevron">▶</span>
+                            <span class="edit-section__chevron">▸</span>
                         </div>
                         <div class="edit-section__body" style="display: none;">
                             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-base);">
@@ -936,7 +938,7 @@
                                 <h3>Checkpoints</h3>
                                 <p class="edit-section__summary" id="edit-summary-checkpoints">No checkpoints</p>
                             </div>
-                            <span class="edit-section__chevron">▶</span>
+                            <span class="edit-section__chevron">▸</span>
                         </div>
                         <div class="edit-section__body" style="display: none;">
                             <div id="fe-checkpoints-list" style="margin-bottom: var(--space-sm);"></div>
@@ -952,7 +954,7 @@
                             <h3>Activity Guide</h3>
                             <p class="edit-section__summary" id="edit-summary-student-guide">Not configured</p>
                         </div>
-                        <span class="edit-section__chevron">▶</span>
+                        <span class="edit-section__chevron">▸</span>
                     </div>
                     <div class="edit-section__body" style="display: none;">
 
@@ -1208,7 +1210,7 @@
                                 <h3>Google Classroom</h3>
                                 <p class="edit-section__summary" id="edit-summary-classroom">Not linked</p>
                             </div>
-                            <span class="edit-section__chevron">▶</span>
+                            <span class="edit-section__chevron">▸</span>
                         </div>
                         <div class="edit-section__body" style="display: none;">
                             <!-- Course selector -->
@@ -1335,7 +1337,7 @@
                                 <h3>Student Hub</h3>
                                 <p class="edit-section__summary" id="edit-summary-hub">Not synced</p>
                             </div>
-                            <span class="edit-section__chevron">▶</span>
+                            <span class="edit-section__chevron">▸</span>
                         </div>
                         <div class="edit-section__body" style="display: none;">
                             <div class="form-group">
@@ -1344,7 +1346,7 @@
                                 <p class="form-helper">Paste the Google Sites page URL for this assignment.</p>
                             </div>
                             <div class="form-group">
-                                <button type="button" class="btn btn--primary" onclick="pages.activityEdit.syncToHub()">📤 Sync to Student Hub</button>
+                                <button type="button" class="btn btn--primary" onclick="pages.activityEdit.syncToHub()"><span data-icon="upload"></span>Sync to Student Hub</button>
                                 <p id="hub-sync-status" style="margin-top: var(--space-xs); color: var(--text-secondary); font-size: var(--font-sm);">Not synced yet</p>
                             </div>
                             <p class="form-helper">Tip: Sync to Student Hub before creating the Classroom assignment — the Site page URL will be auto-attached.</p>
@@ -1354,14 +1356,14 @@
                                 <p style="font-weight: 600; margin-bottom: var(--space-sm); font-size: var(--font-sm); color: var(--color-text-secondary);">WIDGET EMBED URLS</p>
                                 <p class="form-helper" style="margin-bottom: var(--space-sm);">Copy these URLs to embed widgets in your Google Site.</p>
                                 <div class="form-group">
-                                    <label class="form-label">📊 Progress Widget:</label>
+                                    <label class="form-label"><span data-icon="chart"></span>Progress Widget:</label>
                                     <div style="display: flex; gap: var(--space-sm);">
                                         <input type="text" id="hub-progress-url" class="form-input" readonly style="flex: 1; font-size: var(--font-sm);">
                                         <button type="button" class="btn btn--secondary btn--sm" onclick="pages.activityEdit.copyWidgetUrl('hub-progress-url')">Copy</button>
                                     </div>
                                 </div>
                                 <div class="form-group">
-                                    <label class="form-label">📄 Assignment Page Widget:</label>
+                                    <label class="form-label"><span data-icon="file"></span>Assignment Page Widget:</label>
                                     <div style="display: flex; gap: var(--space-sm);">
                                         <input type="text" id="hub-assignment-url" class="form-input" readonly style="flex: 1; font-size: var(--font-sm);">
                                         <button type="button" class="btn btn--secondary btn--sm" onclick="pages.activityEdit.copyWidgetUrl('hub-assignment-url')">Copy</button>
@@ -1378,7 +1380,7 @@
                                 <h3>Skills & Standards</h3>
                                 <p class="edit-section__summary" id="edit-summary-skills">None linked</p>
                             </div>
-                            <span class="edit-section__chevron">▶</span>
+                            <span class="edit-section__chevron">▸</span>
                         </div>
                         <div class="edit-section__body" style="display: none;">
                             <div class="form-group">
@@ -1669,7 +1671,7 @@
                 <div id="settings-tab-calendar" class="settings-content hidden">
                     <div class="card">
                         <div class="card__header">
-                            <h3>🗓️ School Calendar</h3>
+                            <h3><span data-icon="calendar"></span>School Calendar</h3>
                             <p class="text-secondary text-sm">Define the school year and non-instructional days.</p>
                         </div>
                         <div class="card__body">
@@ -1766,8 +1768,8 @@
                                     <div style="position: relative; width: 48px; height: 26px;">
                                         <input type="checkbox" id="automations-enabled-toggle" style="opacity: 0; width: 0; height: 0; position: absolute;"
                                             onchange="pages.settings.handleAutomationsToggle(this.checked)">
-                                        <div id="automations-toggle-track" style="position: absolute; inset: 0; background: var(--color-border); border-radius: 13px; transition: background 0.2s;"></div>
-                                        <div id="automations-toggle-thumb" style="position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; background: white; border-radius: 50%; transition: transform 0.2s; box-shadow: 0 1px 3px rgba(0,0,0,0.3);"></div>
+                                        <div id="automations-toggle-track" style="position: absolute; inset: 0; background: var(--color-border); border-radius: var(--radius-md); transition: background 0.2s;"></div>
+                                        <div id="automations-toggle-thumb" style="position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; background:  var(--surface-1); border-radius: 50%; transition: transform 0.2s; box-shadow: 0 1px 3px color-mix(in srgb, var(--surface-0) 30%, transparent);"></div>
                                     </div>
                                 </label>
                             </div>
@@ -1776,9 +1778,9 @@
                             <div id="webhook-config-section" style="display: none;">
 
                                 <!-- FERPA Notice -->
-                                <div style="background: #fff8e1; border: 1px solid #f59e0b; border-radius: var(--radius-md); padding: var(--space-base); margin-bottom: var(--space-lg);">
-                                    <strong style="color: #92400e;">⚠️ FERPA Notice — Automations Enabled</strong>
-                                    <p style="color: #92400e; font-size: var(--font-size-body-small); margin-top: var(--space-xs);">
+                                <div style="background: var(--surface-1); border: 1px solid var(--caution); border-radius: var(--radius-md); padding: var(--space-base); margin-bottom: var(--space-lg);">
+                                    <strong style="color: var(--warn);"><span data-icon="alert"></span>FERPA Notice — Automations Enabled</strong>
+                                    <p style="color: var(--warn); font-size: var(--font-size-body-small); margin-top: var(--space-xs);">
                                         Email automations are <strong>ON</strong>. When <span data-flex-label>Wildcat</span> attendance is saved, student name and email will be transmitted to your Google Apps Script webhook URL. This data leaves this device and is processed by your Google account. You have agreed to this. To stop data transmission, turn off Email Automations above.
                                     </p>
                                 </div>
@@ -1840,7 +1842,7 @@
                 <div id="modal-ferpa-agreement" class="modal-backdrop hidden" role="dialog" aria-modal="true">
                     <div class="modal" style="max-width: 500px;">
                         <div class="modal__header">
-                            <h3 class="modal__title">⚠️ FERPA Data Notice</h3>
+                            <h3 class="modal__title"><span data-icon="alert"></span>FERPA Data Notice</h3>
                         </div>
                         <div class="modal__body">
                             <p style="margin-bottom: var(--space-base);">Enabling Email Automations will allow this app to send <strong>student data</strong> to an external Google Apps Script URL you configure.</p>
@@ -1861,9 +1863,9 @@
                                 <li data-destination="email"><strong>Email from your Google account</strong>: no-show emails, absence summaries, roster notices and feedback emails, to students and teachers.</li>
                             </ul>
                             <p style="margin-bottom: var(--space-base);">This data <strong>leaves this device</strong> and is processed by your Google account. You are responsible for ensuring this complies with your school's FERPA obligations.</p>
-                            <div style="background: #fff8e1; border: 1px solid #f59e0b; border-radius: var(--radius-md); padding: var(--space-base);">
-                                <strong style="color: #92400e;">By clicking "I Agree & Enable", you confirm that:</strong>
-                                <ul style="margin-left: var(--space-lg); margin-top: var(--space-xs); color: #92400e; font-size: var(--font-size-body-small);">
+                            <div style="background: var(--surface-1); border: 1px solid var(--caution); border-radius: var(--radius-md); padding: var(--space-base);">
+                                <strong style="color: var(--warn);">By clicking "I Agree & Enable", you confirm that:</strong>
+                                <ul style="margin-left: var(--space-lg); margin-top: var(--space-xs); color: var(--warn); font-size: var(--font-size-body-small);">
                                     <li>You understand student data will leave this device</li>
                                     <li>You have appropriate authorization to transmit this data</li>
                                     <li>The Google Apps Script destination is under your control</li>
@@ -1881,7 +1883,7 @@
                     <!-- Google Drive Auto-Sync (Sprint 8) -->
                     <div class="card mb-md" style="margin-bottom:var(--space-md);">
                         <div class="card__header">
-                            <h3>🔄 Google Drive Sync</h3>
+                            <h3><span data-icon="refresh"></span>Google Drive Sync</h3>
                             <p class="text-secondary text-sm">Automatically sync data between PC and iPad via Google Drive. Data is encrypted before upload.</p>
                         </div>
                         <div class="card__body">
@@ -1908,10 +1910,10 @@
 
                                 <div style="display:flex; gap:var(--space-sm); margin-bottom:var(--space-sm);">
                                     <button class="btn btn--secondary btn--sm" onclick="driveSyncNow()">
-                                        🔄 Sync Now
+                                        <span data-icon="refresh"></span>Sync Now
                                     </button>
                                     <button class="btn btn--secondary btn--sm" onclick="driveSyncPull.checkOnLoad({ manual: true });">
-                                        🔍 Check for Updates
+                                        <span data-icon="search"></span>Check for Updates
                                     </button>
                                     <button class="btn btn--secondary btn--sm" onclick="
                                         const newPass = document.getElementById('drive-sync-password-input').value.trim();
@@ -1919,7 +1921,7 @@
                                         appStorage.local.setItem('drive-sync-password', newPass);
                                         ui.showToast('Sync password saved!', 'success');
                                     ">
-                                        💾 Save Password
+                                        <span data-icon="save"></span>Save Password
                                     </button>
                                 </div>
                                 <p id="drive-sync-auto-off" class="text-sm" role="status" style="display: none; margin: 0 0 var(--space-sm); font-weight: 600; color: var(--color-warning);"></p>
@@ -1929,11 +1931,11 @@
                                 <!-- i177: clear a left-over "Sync paused" line (the next pull shows it again if it still applies) -->
                                 <button id="drive-sync-paused-clear" class="btn btn--secondary btn--sm" style="display: none; margin: 0 0 var(--space-sm);" onclick="driveSync.clearSyncPaused()">✕ Clear this message</button>
                                 <div style="margin-bottom: var(--space-sm);">
-                                    <button id="drive-upload-only-btn" class="btn btn--secondary btn--sm" onclick="driveSyncUploadOnly()">⬆ Upload only: replace this device's Drive copy</button>
+                                    <button id="drive-upload-only-btn" class="btn btn--secondary btn--sm" onclick="driveSyncUploadOnly()"><span data-icon="upload"></span>Upload only: replace this device's Drive copy</button>
                                     <p id="drive-upload-only-result" class="text-sm" role="status" aria-live="polite" style="margin: 4px 0 0; font-weight: 600;"></p>
                                     <!-- P20 (identity cutover): a refused upload, and the undo (shown only after a refusal, with sync off) -->
                                     <p id="drive-sync-format-refused" class="text-sm" role="status" style="display: none; margin: 4px 0 0; font-weight: 600; color: var(--color-error);"></p>
-                                    <button id="drive-upload-undo-btn" class="btn btn--secondary btn--sm" style="display: none; margin-top: 4px;" onclick="driveSyncUploadOnly({ formatReset: true })">↩ Upload only (undo the cutover)</button>
+                                    <button id="drive-upload-undo-btn" class="btn btn--secondary btn--sm" style="display: none; margin-top: 4px;" onclick="driveSyncUploadOnly({ formatReset: true })"><span data-icon="undo"></span>Upload only (undo the cutover)</button>
                                 </div>
 
                                 <div style="display:flex; gap:var(--space-lg);">
@@ -1965,7 +1967,7 @@
                             <div id="data-check-body"><p style="color: var(--color-text-tertiary);">Loading…</p></div>
                             <!-- Skills migration (P16 N5): read-only look at the other device's Drive copy -->
                             <div style="margin-top: var(--space-base); border-top: 1px solid var(--color-border); padding-top: var(--space-sm);">
-                                <button class="btn btn--secondary btn--sm" onclick="driveSyncLook.run()">🔍 Look at the other device's Drive copy (changes nothing)</button>
+                                <button class="btn btn--secondary btn--sm" onclick="driveSyncLook.run()"><span data-icon="search"></span>Look at the other device's Drive copy (changes nothing)</button>
                                 <div id="drive-look-result" role="status" aria-live="polite" style="margin-top: var(--space-sm);"></div>
                             </div>
                         </div>
@@ -1991,10 +1993,10 @@
                                 For the November skills migration only, following the run sheet. Preview and Verify change nothing. Run needs sync off and a JSON export from the last 2 hours.
                             </p>
                             <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap; margin-bottom: var(--space-sm);">
-                                <button class="btn btn--secondary btn--sm" onclick="skillsMigration.preview()">🔍 Preview (changes nothing)</button>
-                                <button id="skills-migration-run-btn" class="btn btn--secondary btn--sm" onclick="skillsMigration.run()">▶ Run migration</button>
-                                <button class="btn btn--secondary btn--sm" onclick="skillsMigration.runVerify()">✔ Verify (changes nothing)</button>
-                                <button class="btn btn--secondary btn--sm" onclick="skillsMigration.copyReport()">📋 Copy report</button>
+                                <button class="btn btn--secondary btn--sm" onclick="skillsMigration.preview()"><span data-icon="search"></span>Preview (changes nothing)</button>
+                                <button id="skills-migration-run-btn" class="btn btn--secondary btn--sm" onclick="skillsMigration.run()"><span data-icon="play"></span>Run migration</button>
+                                <button class="btn btn--secondary btn--sm" onclick="skillsMigration.runVerify()"><span data-icon="check"></span>Verify (changes nothing)</button>
+                                <button class="btn btn--secondary btn--sm" onclick="skillsMigration.copyReport()"><span data-icon="clipboard"></span>Copy report</button>
                             </div>
                             <pre id="skills-migration-output" role="status" aria-live="polite" style="white-space: pre-wrap; font-size: var(--font-size-caption); max-height: 420px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm); margin: 0;"></pre>
                         </div>
@@ -2007,10 +2009,10 @@
                                 For the identity cutover only, following the run sheet. Preview and Verify change nothing. Run needs sync off and a JSON export from the last 2 hours.
                             </p>
                             <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap; margin-bottom: var(--space-sm);">
-                                <button class="btn btn--secondary btn--sm" onclick="identityMigration.preview()">🔍 Preview (changes nothing)</button>
-                                <button id="identity-migration-run-btn" class="btn btn--secondary btn--sm" onclick="identityMigration.run()">▶ Run cutover</button>
-                                <button class="btn btn--secondary btn--sm" onclick="identityMigration.runVerify()">✔ Verify (changes nothing)</button>
-                                <button class="btn btn--secondary btn--sm" onclick="identityMigration.copyReport()">📋 Copy report</button>
+                                <button class="btn btn--secondary btn--sm" onclick="identityMigration.preview()"><span data-icon="search"></span>Preview (changes nothing)</button>
+                                <button id="identity-migration-run-btn" class="btn btn--secondary btn--sm" onclick="identityMigration.run()"><span data-icon="play"></span>Run cutover</button>
+                                <button class="btn btn--secondary btn--sm" onclick="identityMigration.runVerify()"><span data-icon="check"></span>Verify (changes nothing)</button>
+                                <button class="btn btn--secondary btn--sm" onclick="identityMigration.copyReport()"><span data-icon="clipboard"></span>Copy report</button>
                             </div>
                             <pre id="identity-migration-output" role="status" aria-live="polite" style="white-space: pre-wrap; font-size: var(--font-size-caption); max-height: 420px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm); margin: 0;"></pre>
                         </div>
@@ -2019,13 +2021,13 @@
                         <div class="card__header"><h3>Backup & Export</h3></div>
                         <div class="card__body">
                             <div style="display: flex; gap: var(--space-base); flex-wrap: wrap;">
-                                <button class="btn btn--primary" onclick="pages.settings.exportData()">📥 Export JSON</button>
-                                <button class="btn btn--secondary" onclick="document.getElementById('import-file-input').click()">📤 Import JSON</button>
+                                <button class="btn btn--primary" onclick="pages.settings.exportData()"><span data-icon="download"></span>Export JSON</button>
+                                <button class="btn btn--secondary" onclick="document.getElementById('import-file-input').click()"><span data-icon="upload"></span>Import JSON</button>
                                 <input type="file" id="import-file-input" accept=".json" style="display: none;" onchange="pages.settings.importData(event)">
                             </div>
                             <div style="margin-top: var(--space-base); padding-top: var(--space-base); border-top: 1px solid var(--color-border);">
                                 <button class="btn btn--secondary" onclick="pages.settings.exportStudentAnalytics()" style="display: flex; align-items: center; gap: var(--space-sm);">
-                                    📊 Export Student Analytics (FERPA-Safe)
+                                    <span data-icon="chart"></span>Export Student Analytics (FERPA-Safe)
                                 </button>
                                 <p style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-top: var(--space-xs);">
                                     One CSV with all student data — attendance, grades, checkpoints and skills, identified only by anonymous ID.
@@ -2034,7 +2036,7 @@
                             <!-- i263 / i299: the ratings export page, as a button -->
                             <div style="margin-top: var(--space-base); padding-top: var(--space-base); border-top: 1px solid var(--color-border);">
                                 <button id="ratings-export-btn" class="btn btn--secondary" onclick="ratingsExport.open()" style="display: flex; align-items: center; gap: var(--space-sm);">
-                                    📈 Export ratings (CSV)
+                                    <span data-icon="chart"></span>Export ratings (CSV)
                                 </button>
                                 <p style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-top: var(--space-xs);">
                                     One row per skill rating (Student, Skill, Date, Rating) for your ratings spreadsheet. Saved to this device only; it holds student names.
@@ -2050,13 +2052,13 @@
                         </div>
                         <div class="card__body">
                             <div style="display: flex; gap: var(--space-base); flex-wrap: wrap;">
-                                <button class="btn btn--secondary" onclick="document.getElementById('import-skills-file').click()">📚 Import Skills</button>
+                                <button class="btn btn--secondary" onclick="document.getElementById('import-skills-file').click()"><span data-icon="book"></span>Import Skills</button>
                                 <input type="file" id="import-skills-file" accept=".json" style="display: none;" onchange="pages.settings.importSkillsLibrary(event)">
-                                <button class="btn btn--secondary" onclick="document.getElementById('import-equipment-file').click()">🔧 Import Equipment</button>
+                                <button class="btn btn--secondary" onclick="document.getElementById('import-equipment-file').click()"><span data-icon="wrench"></span>Import Equipment</button>
                                 <input type="file" id="import-equipment-file" accept=".json" style="display: none;" onchange="pages.settings.importEquipment(event)">
-                                <button class="btn btn--secondary" id="update-equipment-btn" onclick="document.getElementById('update-equipment-file').click()">🔄 Update existing equipment (preview first)</button>
+                                <button class="btn btn--secondary" id="update-equipment-btn" onclick="document.getElementById('update-equipment-file').click()"><span data-icon="refresh"></span>Update existing equipment (preview first)</button>
                                 <input type="file" id="update-equipment-file" accept=".csv,.json" style="display: none;" onchange="pages.settings.updateEquipmentPreview(event)">
-                                <button class="btn btn--secondary" onclick="document.getElementById('import-standards-file').click()">📋 Import Standards</button>
+                                <button class="btn btn--secondary" onclick="document.getElementById('import-standards-file').click()"><span data-icon="clipboard"></span>Import Standards</button>
                                 <input type="file" id="import-standards-file" accept=".json" style="display: none;" multiple onchange="pages.settings.importStandards(event)">
                             </div>
                         </div>
@@ -2068,10 +2070,10 @@
                             <p class="text-secondary text-sm">Import a contract guide JSON to create or update an activity with checkpoints, skills, certifications, and standards. If a matching activity exists (by contractCode), it will be updated.</p>
                         </div>
                         <div class="card__body">
-                            <textarea id="import-contract-json" rows="8" class="form-input" style="width: 100%; font-family: monospace; font-size: 12px;" placeholder="Paste contract guide JSON here..."></textarea>
+                            <textarea id="import-contract-json" rows="8" class="form-input" style="width: 100%; font-family: var(--font-family); font-size: var(--type-label-size);" placeholder="Paste contract guide JSON here..."></textarea>
                             <div style="display: flex; gap: var(--space-base); flex-wrap: wrap; margin-top: var(--space-base);">
-                                <button class="btn btn--primary" onclick="pages.settings.importContractGuide('paste')">📋 Import from Paste</button>
-                                <button class="btn btn--secondary" onclick="document.getElementById('import-contract-file').click()">📁 Import from File</button>
+                                <button class="btn btn--primary" onclick="pages.settings.importContractGuide('paste')"><span data-icon="clipboard"></span>Import from Paste</button>
+                                <button class="btn btn--secondary" onclick="document.getElementById('import-contract-file').click()"><span data-icon="folder"></span>Import from File</button>
                                 <input type="file" id="import-contract-file" accept=".json" style="display: none;" onchange="pages.settings.importContractGuide('file', event)">
                             </div>
                             <div id="import-contract-warnings" role="status" style="margin-top: var(--space-base); font-size: var(--font-size-body-small);"></div>
@@ -2115,7 +2117,7 @@
                                 'crypto.subtle: ' + typeof crypto.subtle + '\n' +
                                 'location: ' + window.location.href;
                             ">Run Debug Check</button>
-                            <pre id="debug-output" style="margin-top: var(--space-sm); background: var(--color-background-secondary); padding: var(--space-base); border-radius: var(--radius-md); font-size: 12px;"></pre>
+                            <pre id="debug-output" style="margin-top: var(--space-sm); background: var(--color-background-secondary); padding: var(--space-base); border-radius: var(--radius-md); font-size: var(--type-label-size);"></pre>
                         </div>
                     </div>
 
@@ -2130,15 +2132,15 @@
                         <div class="card__body">
                             <div class="form-group">
                                 <label class="form-label">Current PIN</label>
-                                <input type="password" id="settings-pin-current" class="form-input" placeholder="____" style="font-size: 20px; letter-spacing: 6px; max-width: 160px;" maxlength="4" inputmode="numeric">
+                                <input type="password" id="settings-pin-current" class="form-input" placeholder="____" style="font-size: var(--type-section-size); letter-spacing: 6px; max-width: 160px;" maxlength="4" inputmode="numeric">
                             </div>
                             <div class="form-group">
                                 <label class="form-label">New PIN</label>
-                                <input type="password" id="settings-pin-new" class="form-input" placeholder="____" style="font-size: 20px; letter-spacing: 6px; max-width: 160px;" maxlength="4" inputmode="numeric">
+                                <input type="password" id="settings-pin-new" class="form-input" placeholder="____" style="font-size: var(--type-section-size); letter-spacing: 6px; max-width: 160px;" maxlength="4" inputmode="numeric">
                             </div>
                             <div class="form-group">
                                 <label class="form-label">Confirm New PIN</label>
-                                <input type="password" id="settings-pin-confirm" class="form-input" placeholder="____" style="font-size: 20px; letter-spacing: 6px; max-width: 160px;" maxlength="4" inputmode="numeric">
+                                <input type="password" id="settings-pin-confirm" class="form-input" placeholder="____" style="font-size: var(--type-section-size); letter-spacing: 6px; max-width: 160px;" maxlength="4" inputmode="numeric">
                             </div>
                             <div class="form-group">
                                 <label class="form-label">New Recovery Phrase</label>
@@ -2213,7 +2215,7 @@
                 <div id="settings-tab-about" class="settings-content hidden">
                     <div class="card">
                         <div class="card__body" style="text-align: center; padding: var(--space-xl);">
-                            <div style="font-size: 3rem; margin-bottom: var(--space-md);">⚙️</div>
+                            <div style="font-size: 3rem; margin-bottom: var(--space-md);"><span data-icon="gear"></span></div>
                             <h3 id="about-app-name">ShopFlow for Teachers</h3>
                             <p class="text-secondary">Version 1.0</p>
                             <p class="text-secondary" id="about-build-number" hidden></p>
@@ -2530,7 +2532,7 @@
                   <div class="form-group">
                       <div style="display: flex; justify-content: space-between; align-items: baseline;">
                           <label class="form-label" for="student-wp-teacher"><span data-flex-label>Wildcat</span> Teacher</label>
-                          <button type="button" onclick="modals.showTeacherManager()" style="background: none; border: none; color: var(--color-primary); font-size: 0.85em; cursor: pointer; text-decoration: underline;">Manage Teachers</button>
+                          <button type="button" onclick="modals.showTeacherManager()" style="background: none; border: none; color: var(--color-primary); font-size: var(--type-label-size); cursor: pointer; text-decoration: underline;">Manage Teachers</button>
                       </div>
                       <select id="student-wp-teacher" class="form-select">
                           <option value="">Select a Teacher...</option>
@@ -2933,7 +2935,7 @@
                 <!-- Step 1: Team Station Checkout -->
                 <div class="card end-class-step" data-step="stationCheckout" style="margin-bottom: var(--space-base);">
                     <div class="card__header">
-                        <h4>✅ Team Station Checkout</h4>
+                        <h4><span data-icon="check"></span>Team Station Checkout</h4>
                     </div>
                     <div class="card__body">
                         <p style="margin-bottom: var(--space-base); color: var(--color-text-secondary);">Check in with each team to verify stations are clean and supplies are put away.</p>
@@ -2943,7 +2945,7 @@
                 <!-- Step 2: Return Borrowed Tools -->
                 <div class="card end-class-step" data-step="returnTools" style="margin-bottom: var(--space-base);">
                     <div class="card__header">
-                        <h4>🔧 Return Borrowed Tools</h4>
+                        <h4><span data-icon="wrench"></span>Return Borrowed Tools</h4>
                     </div>
                     <div class="card__body">
                         <p style="margin-bottom: var(--space-base); color: var(--color-text-secondary);">Students who borrowed tools this period must return them.</p>
@@ -2953,7 +2955,7 @@
                 <!-- Step 3: PC Restart Reminder -->
                 <div class="card end-class-step" data-step="pcRestart" style="margin-bottom: var(--space-base);">
                     <div class="card__header">
-                        <h4>💻 PC Restart Reminder</h4>
+                        <h4><span data-icon="computer"></span>PC Restart Reminder</h4>
                     </div>
                     <div class="card__body">
                         <p style="color: var(--color-text-secondary);">Remind students to restart their computers before leaving.</p>
@@ -2964,7 +2966,7 @@
                 <!-- Step 4: Absent Student Notifications -->
                 <div class="card end-class-step" data-step="absentNotifications" style="margin-bottom: var(--space-base);">
                     <div class="card__header">
-                        <h4>📧 Absent Student Notifications</h4>
+                        <h4><span data-icon="send"></span>Absent Student Notifications</h4>
                     </div>
                     <div class="card__body">
                         <p style="margin-bottom: var(--space-base); color: var(--color-text-secondary);">
@@ -2980,7 +2982,7 @@
                 <!-- Step 5: Flex Period Scheduling -->
                 <div class="card end-class-step" data-step="wildcatScheduling">
                     <div class="card__header">
-                        <h4>🐾 Next <span data-flex-label>Wildcat</span> Period</h4>
+                        <h4><span data-icon="paw"></span>Next <span data-flex-label>Wildcat</span> Period</h4>
                     </div>
                     <div class="card__body">
                         <p style="margin-bottom: var(--space-base); color: var(--color-text-secondary);">Select students who need to attend the next <span data-flex-label>Wildcat</span> period.</p>
@@ -2992,7 +2994,7 @@
                 <!-- Step 6: Student Hub Sync -->
                 <div class="card end-class-step" data-step="hubSync" id="end-class-hub-sync-card" style="display: none;">
                     <div class="card__header">
-                        <h4>📤 Sync to Student Hub</h4>
+                        <h4><span data-icon="upload"></span>Sync to Student Hub</h4>
                     </div>
                     <div class="card__body">
                         <p style="margin-bottom: var(--space-base); color: var(--color-text-secondary);">Push latest progress to the Student Hub so students see updated data on the website.</p>
@@ -3097,8 +3099,8 @@
                 <span id="ratings-export-status" role="status" style="margin-left: var(--space-sm); font-size: var(--font-size-body-small);"></span>
                 <pre id="ratings-export-out" style="display: none; white-space: pre-wrap; font-size: var(--font-size-caption); max-height: 300px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm); margin-top: var(--space-sm);"></pre>
                 <div id="ratings-export-actions" style="display: none; gap: var(--space-sm); flex-wrap: wrap; margin-top: var(--space-sm);">
-                    <button type="button" class="btn btn--primary" onclick="ratingsExport.download()">📥 Save as CSV (with header)</button>
-                    <button type="button" class="btn btn--secondary" onclick="ratingsExport.copy()">📋 Copy rows (no header) for pasting</button>
+                    <button type="button" class="btn btn--primary" onclick="ratingsExport.download()"><span data-icon="download"></span>Save as CSV (with header)</button>
+                    <button type="button" class="btn btn--secondary" onclick="ratingsExport.copy()"><span data-icon="clipboard"></span>Copy rows (no header) for pasting</button>
                 </div>
                 <p style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-top: var(--space-sm);">The CSV is saved as <code id="ratings-export-fname"></code> on this device only. It holds student names: keep it on this device, and delete it once it's in your sheet.</p>
             </div>
@@ -3187,7 +3189,7 @@
                 <label style="display: flex; gap: var(--space-xs); align-items: center; margin-bottom: var(--space-sm);">
                     <input type="checkbox" id="progressbook-missing-only" data-no-dirty onchange="pages.students.renderProgressbookNumbers()"> Show only students with no number
                 </label>
-                <div id="progressbook-list" style="max-height: 55vh; overflow-y: auto; border: 1px solid var(--color-border); border-radius: 4px; padding: var(--space-xs);"></div>
+                <div id="progressbook-list" style="max-height: 55vh; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: var(--space-xs);"></div>
             </div>
             <div class="modal__footer" style="display: flex; gap: var(--space-sm); justify-content: flex-end;">
                 <button type="button" class="btn btn--secondary" onclick="pages.students.closeProgressbookNumbers()">Close</button>
@@ -3210,7 +3212,7 @@
                 </div>
                 
                 <div style="font-weight: bold; margin-bottom: var(--space-xs);">Current Teachers:</div>
-                <div id="teacher-list" style="max-height: 250px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: 4px; padding: var(--space-xs);">
+                <div id="teacher-list" style="max-height: 250px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: var(--space-xs);">
                     </div>
             </div>
         </div>
@@ -3322,7 +3324,8 @@
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="class-color">Color *</label>
-                    <input type="color" id="class-color" class="form-input" value="#3b82f6" style="height: 44px; padding: 4px;">
+                    <input type="color" id="class-color" class="form-input" list="class-color-shades" style="height: 44px; padding: 4px;">
+                    <datalist id="class-color-shades"></datalist>
                 </div>
                 <div class="form-group">
                     <label class="form-label">Periods</label>
@@ -3367,12 +3370,12 @@
                 <p style="margin-bottom: var(--space-lg); color: var(--color-text-secondary);">Choose what student information to include:</p>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-base);">
                     <button class="btn btn--secondary" onclick="exportManager.execute(false)" style="padding: var(--space-lg) var(--space-base); display: flex; flex-direction: column; align-items: center; gap: var(--space-sm); height: auto; white-space: normal;">
-                        <span style="font-size: 1.5em;">👤</span>
+                        <span style="font-size: 1.5em;"><span data-icon="user"></span></span>
                         <strong>Full Export</strong>
                         <span style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary);">Names, emails, and anonymous IDs</span>
                     </button>
                     <button class="btn btn--primary" onclick="exportManager.execute(true)" style="padding: var(--space-lg) var(--space-base); display: flex; flex-direction: column; align-items: center; gap: var(--space-sm); height: auto; white-space: normal;">
-                        <span style="font-size: 1.5em;">🔒</span>
+                        <span style="font-size: 1.5em;"><span data-icon="lock"></span></span>
                         <strong>FERPA-Safe</strong>
                         <span style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary);">Anonymous IDs only — no names or emails</span>
                     </button>

@@ -123,7 +123,7 @@ pages.activities = {
                     ${escapeHtml(activity.description) ? `<p style="color: var(--color-text-secondary); font-size: var(--font-size-body-small); margin-top: var(--space-xs);">${escapeHtml(activity.description)}</p>` : ''}
                     ${guideImportTag(activity) ? `<p class="guide-version-tag" id="guide-version-tag-${activity.id}" title="${escapeHtml(guideImportTag(activity).title)}" style="color: var(--color-text-tertiary); font-size: var(--font-size-caption); margin-top: var(--space-xs);">${guideImportTagHtml(activity)}</p>` : ''}
                 </div>
-                <span class="badge" id="class-badge-${activity.id}" style="background-color: var(--color-primary); color: white;">Loading...</span>
+                <span class="badge" id="class-badge-${activity.id}" style="background-color: var(--surface-2); color: var(--ink);">Loading...</span>
             </div>
             <div class="card__body">
                 <p><strong>Start:</strong> ${escapeHtml(formattedStart)} &nbsp;|&nbsp; <strong>End:</strong> ${escapeHtml(formattedEnd)} &nbsp; <span class="badge ${statusBadge}">${escapeHtml(statusText)}</span></p>
@@ -142,7 +142,7 @@ pages.activities = {
                 <button class="btn btn--primary" onclick="state.updateCurrentPage('checkpoint')">Mark Checkpoints</button>
                 <button class="btn btn--secondary" onclick="modals.openFullEdit(${activity.id})">Full Edit</button>
                 <button class="btn btn--secondary" id="behind-mode-btn-${activity.id}" onclick="pages.activities.toggleBehindMode(${activity.id})">Behind list</button>
-                ${hubOn ? `<button class="btn btn--secondary" id="hub-sync-btn-${activity.id}" onclick="hubSync.syncFromCard(${activity.id}, this)">📤 Sync to Hub</button>` : ''}
+                ${hubOn ? `<button class="btn btn--secondary" id="hub-sync-btn-${activity.id}" onclick="hubSync.syncFromCard(${activity.id}, this)">${icon('upload')}Sync to Hub</button>` : ''}
                 <button class="btn btn--danger" onclick="pages.activities.deleteActivity(${activity.id})">Delete</button>
             </div>
             ${hubOn ? `<p class="hub-sync-line" id="hub-sync-line-${activity.id}" style="margin: var(--space-xs) var(--space-base) var(--space-sm); color: var(--color-text-tertiary); font-size: var(--font-size-caption);">${activity.lastHubSync ? 'Hub: synced ' + escapeHtml(new Date(activity.lastHubSync).toLocaleString()) : 'Hub: not synced yet'}</p>` : ''}
@@ -154,7 +154,9 @@ pages.activities = {
                 const badge = document.getElementById(`class-badge-${activity.id}`);
                 if (badge && cls) {
                     badge.textContent = cls.name;
-                    badge.style.backgroundColor = cls.color;
+                    badge.style.backgroundColor = 'var(--surface-2)';
+                    badge.style.color = 'var(--ink)';
+                    badge.style.borderLeft = '4px solid ' + courseShade(cls);
                 }
             });
         }
@@ -334,7 +336,7 @@ pages.activities = {
 
                 // Chevron + click only for active/past
                 const chevronHtml = !isUpcoming
-                    ? `<span id="act-assign-chevron-${activityId}" style="font-size: 0.8em; color: var(--color-text-tertiary); transition: transform 0.2s; width: 16px;">▶</span>`
+                    ? `<span id="act-assign-chevron-${activityId}" style="font-size: var(--type-label-size); color: var(--color-text-tertiary); transition: transform 0.2s; width: 16px;">▸</span>`
                     : `<span style="width: 16px;"></span>`;
 
                 const clickAttr = !isUpcoming
@@ -351,10 +353,10 @@ pages.activities = {
                                 <span style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); white-space: nowrap;">${className}</span>
                             </div>
                             <div style="display: flex; align-items: center; gap: var(--space-sm); margin-top: 4px;">
-                                <div style="flex: 1; height: 6px; background: var(--color-background-secondary); border-radius: 3px; overflow: hidden;">
-                                    <div style="width: ${dayPercent}%; height: 100%; background: ${dayBarColor}; border-radius: 3px; transition: width 0.3s;"></div>
+                                <div style="flex: 1; height: 6px; background: var(--color-background-secondary); border-radius: var(--radius-sm); overflow: hidden;">
+                                    <div style="width: ${dayPercent}%; height: 100%; background: ${dayBarColor}; border-radius: var(--radius-sm); transition: width 0.3s;"></div>
                                 </div>
-                                <span style="font-size: 11px; color: var(--color-text-tertiary); white-space: nowrap;">${dayLabel}</span>
+                                <span style="font-size: var(--type-label-size); color: var(--color-text-tertiary); white-space: nowrap;">${dayLabel}</span>
                             </div>
                         </div>
                     </div>
@@ -381,12 +383,12 @@ pages.activities = {
             <div style="margin-bottom: var(--space-xs);">
                 <div style="display: flex; align-items: center; gap: var(--space-sm); cursor: pointer; padding: 4px 0;"
                       onclick="pages.activities.toggleProgressTeamExpand(${activityId}, ${teamId})">
-                    <span id="act-team-chevron-${activityId}-${teamId}" style="font-size: 0.7em; color: var(--color-text-tertiary); width: 14px;">▶</span>
+                    <span id="act-team-chevron-${activityId}-${teamId}" style="font-size: var(--type-label-size); color: var(--color-text-tertiary); width: 14px;">▸</span>
                     <span style="font-size: var(--font-size-body-small); font-weight: 500; min-width: 80px;">${escapeHtml(td.team.name)}</span>
-                    <div style="flex: 1; height: 5px; background: var(--color-background-secondary); border-radius: 3px; overflow: hidden;">
-                        <div style="width: ${teamPercent}%; height: 100%; background: var(--color-primary); border-radius: 3px;"></div>
+                    <div style="flex: 1; height: 5px; background: var(--color-background-secondary); border-radius: var(--radius-sm); overflow: hidden;">
+                        <div style="width: ${teamPercent}%; height: 100%; background: var(--color-primary); border-radius: var(--radius-sm);"></div>
                     </div>
-                    <span style="font-size: 11px; color: var(--color-text-tertiary); white-space: nowrap;">${td.teamCompletedCps}/${totalCps}</span>
+                    <span style="font-size: var(--type-label-size); color: var(--color-text-tertiary); white-space: nowrap;">${td.teamCompletedCps}/${totalCps}</span>
                 </div>
 
                 <div id="act-team-expand-${activityId}-${teamId}" style="display: none; padding-left: 22px;">
@@ -395,10 +397,10 @@ pages.activities = {
                         return `
                         <div style="display: flex; align-items: center; gap: var(--space-sm); padding: 2px 0;">
                             <span style="font-size: var(--font-size-body-small); width: 100px; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(displayName(mp.student))}</span>
-                            <div style="flex: 1; height: 4px; background: var(--color-background-secondary); border-radius: 2px; overflow: hidden;">
-                                <div style="width: ${pct}%; height: 100%; background: var(--color-success); border-radius: 2px;"></div>
+                            <div style="flex: 1; height: 4px; background: var(--color-background-secondary); border-radius: var(--radius-sm); overflow: hidden;">
+                                <div style="width: ${pct}%; height: 100%; background: var(--color-success); border-radius: var(--radius-sm);"></div>
                             </div>
-                            <span style="font-size: 10px; color: var(--color-text-tertiary); white-space: nowrap;">${mp.completed}/${totalCps}</span>
+                            <span style="font-size: var(--type-label-size); color: var(--color-text-tertiary); white-space: nowrap;">${mp.completed}/${totalCps}</span>
                         </div>`;
                     }).join('')}
                 </div>
@@ -414,10 +416,10 @@ pages.activities = {
                 html += `
                 <div style="display: flex; align-items: center; gap: var(--space-sm); padding: 2px 0;">
                     <span style="font-size: var(--font-size-body-small); width: 100px; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(displayName(sp.student))}</span>
-                    <div style="flex: 1; height: 4px; background: var(--color-background-secondary); border-radius: 2px; overflow: hidden;">
-                        <div style="width: ${pct}%; height: 100%; background: var(--color-success); border-radius: 2px;"></div>
+                    <div style="flex: 1; height: 4px; background: var(--color-background-secondary); border-radius: var(--radius-sm); overflow: hidden;">
+                        <div style="width: ${pct}%; height: 100%; background: var(--color-success); border-radius: var(--radius-sm);"></div>
                     </div>
-                    <span style="font-size: 10px; color: var(--color-text-tertiary); white-space: nowrap;">${sp.completed}/${totalCps}</span>
+                    <span style="font-size: var(--type-label-size); color: var(--color-text-tertiary); white-space: nowrap;">${sp.completed}/${totalCps}</span>
                 </div>`;
             }
 
@@ -437,7 +439,7 @@ pages.activities = {
         if (!expandEl) return;
         const isHidden = expandEl.style.display === 'none';
         expandEl.style.display = isHidden ? '' : 'none';
-        if (chevron) chevron.textContent = isHidden ? '▼' : '▶';
+        if (chevron) chevron.textContent = isHidden ? '▼' : '▸';
     },
 
     toggleProgressSection: function() {
@@ -455,7 +457,7 @@ pages.activities = {
         if (!expandEl) return;
         const isHidden = expandEl.style.display === 'none';
         expandEl.style.display = isHidden ? '' : 'none';
-        if (chevron) chevron.textContent = isHidden ? '▼' : '▶';
+        if (chevron) chevron.textContent = isHidden ? '▼' : '▸';
     },
     
     // i396: show or hide the card's Behind list choice
@@ -1068,7 +1070,7 @@ pages.activityEdit = {
             <div class="checkpoint-qa-row" style="display: grid; grid-template-columns: 1fr 1fr auto; gap: var(--space-xs); margin-top: var(--space-xs); align-items: start;">
                 <input type="text" class="form-input cp-question" placeholder="Teacher asks/checks..." value="${escapeHtml(qa.question || '')}" style="font-size: var(--font-size-body-small);">
                 <input type="text" class="form-input cp-expected-response" placeholder="Student should answer/demo..." value="${escapeHtml(qa.expectedResponse || '')}" style="font-size: var(--font-size-body-small);">
-                <button type="button" class="btn--icon" onclick="this.parentElement.remove()" style="color: var(--color-error); font-size: 14px; padding: 4px;">✕</button>
+                <button type="button" class="btn--icon" onclick="this.parentElement.remove()" style="color: var(--color-error); font-size: var(--type-body-size); padding: 4px;">✕</button>
             </div>
         `).join('');
 
@@ -1203,7 +1205,7 @@ pages.activityEdit = {
         div.innerHTML = `
             <input type="text" class="form-input cp-question" placeholder="Teacher asks/checks..." value="" style="font-size: var(--font-size-body-small);">
             <input type="text" class="form-input cp-expected-response" placeholder="Student should answer/demo..." value="" style="font-size: var(--font-size-body-small);">
-            <button type="button" class="btn--icon" onclick="this.parentElement.remove()" style="color: var(--color-error); font-size: 14px; padding: 4px;">✕</button>
+            <button type="button" class="btn--icon" onclick="this.parentElement.remove()" style="color: var(--color-error); font-size: var(--type-body-size); padding: 4px;">✕</button>
         `;
         container.appendChild(div);
     },
@@ -2177,7 +2179,7 @@ pages.activityEdit = {
                 if (statusEl) statusEl.textContent = 'Last synced: ' + new Date(now).toLocaleString();
                 // i388: "not synced yet" goes (only if this form still shows the synced assignment)
                 if (this._formFor && this._formFor.id === activityId) showGuideImportTag(document.getElementById('fe-guide-version-tag'), await db.activities.get(activityId));
-                ui.showToast('📤 Synced to Student Hub', 'success');
+                ui.showToast('Synced to Student Hub', 'success');
                 pages.activityEdit.updateWidgetUrls();
                 logAction('hub-sync', 'activity', activityId, 'Synced to Student Hub');
                 if (typeof driveSync !== 'undefined') driveSync.markDirty();
@@ -2320,7 +2322,7 @@ pages.activityEdit = {
                 const savedCwId = (state._classroomLinksTemp || {})[courseId];
                 const listed = !!savedCwId && result.coursework.some(cw => String(cw.id) === String(savedCwId));
                 if (this._pendingFor(courseId)) {
-                    cwSelect.innerHTML = '<option value="PENDING_CREATE" selected>⏳ Will create on Save</option>';
+                    cwSelect.innerHTML = '<option value="PENDING_CREATE" selected>Will create on Save</option>';
                     this._showCwButtons('pending');
                 } else if (listed) {
                     cwSelect.value = savedCwId;
@@ -2493,13 +2495,13 @@ pages.activityEdit = {
         }
 
         container.innerHTML = this._materials.map((m, i) => {
-            const icon = m.type === 'link' ? '🔗' : m.type === 'driveFile' ? '📄' : '▶️';
+            const matIcon = m.type === 'link' ? icon('link') : m.type === 'driveFile' ? icon('file') : icon('video');
             const label = m.title || m.url || m.driveFileId || m.youtubeId;
             const upDisabled = i === 0 ? 'disabled' : '';
             const downDisabled = i === this._materials.length - 1 ? 'disabled' : '';
             return `
                 <div class="fe-material-row">
-                    <span class="fe-material-icon">${icon}</span>
+                    <span class="fe-material-icon">${matIcon}</span>
                     <span class="fe-material-label">${escapeHtml(label)}</span>
                     <button type="button" class="fe-material-reorder" ${upDisabled} onclick="pages.activityEdit.moveMaterial(${i}, -1)" title="Move up">▲</button>
                     <button type="button" class="fe-material-reorder" ${downDisabled} onclick="pages.activityEdit.moveMaterial(${i}, 1)" title="Move down">▼</button>
@@ -2608,7 +2610,7 @@ pages.activityEdit = {
 
         // Show visual confirmation
         const cwSelect = document.getElementById('fe-classroom-cw');
-        cwSelect.innerHTML = '<option value="PENDING_CREATE" selected>⏳ Will create on Save</option>';
+        cwSelect.innerHTML = '<option value="PENDING_CREATE" selected>Will create on Save</option>';
         this._showCwButtons('pending');
 
         ui.showToast('Assignment will be created in Classroom when you save', 'info');
@@ -2657,7 +2659,7 @@ pages.activityEdit = {
             if (result.status === 'success') {
                 // P29f's webhook also says how many links the description lists (older webhooks don't)
                 const linkNote = result.linksInDescription > 0 ? ' · ' + result.linksInDescription + ' link' + (result.linksInDescription === 1 ? '' : 's') + ' listed in the description' : '';
-                ui.showToast('✅ Updated in Classroom: ' + result.title + ' (' + result.maxPoints + ' pts)' + linkNote, 'success');
+                ui.showToast('✓ Updated in Classroom: ' + result.title + ' (' + result.maxPoints + ' pts)' + linkNote, 'success');
                 if (result.linksError) ui.showToast('Links not added to the description: ' + result.linksError, 'warning');
             } else {
                 ui.showToast('Update failed: ' + (result.message || 'Unknown error'), 'error');
@@ -2715,7 +2717,7 @@ pages.activityEdit = {
 
                 if (result.status === 'success') {
                     links[courseId] = result.courseworkId;
-                    ui.showToast('✅ Created "' + result.title + '" in Classroom' + hubSync.leftNote(capped.left), 'success');
+                    ui.showToast('✓ Created "' + result.title + '" in Classroom' + hubSync.leftNote(capped.left), 'success');
                 } else {
                     ui.showToast('Classroom create failed: ' + (result.message || 'Unknown error'), 'error');
                     // Reset UI so teacher can retry on next save

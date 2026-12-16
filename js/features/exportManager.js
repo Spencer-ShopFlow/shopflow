@@ -34,8 +34,8 @@ const exportReminder = {
 
     showReminder(isFirstTime, threshold) {
         const message = isFirstTime
-            ? '💾 You haven\'t exported a backup yet. Export your data regularly to protect against data loss — browser cache clears will permanently delete everything.'
-            : `💾 It's been over ${threshold || 7} days since your last export. Consider exporting a backup now.`;
+            ? 'You haven\'t exported a backup yet. Export your data regularly to protect against data loss — browser cache clears will permanently delete everything.'
+            : `It's been over ${threshold || 7} days since your last export. Consider exporting a backup now.`;
         ui.showToast(message, 'warning', 8000);
     }
 };

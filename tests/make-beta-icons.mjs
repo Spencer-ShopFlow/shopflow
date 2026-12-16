@@ -1,7 +1,8 @@
 // ============================================
 // Draws the beta's home-screen icons (Beta B01, item i576): today's mark (icon-512.png), recoloured
 // cyan on the dark ground, with a BETA band. The letters are drawn as blocks, so no font and no
-// image is fetched. Colours from the style guide: ground #121417, cyan #22D3EE, text on cyan #062A31.
+// image is fetched. Colours read from css/tokens.css (Beta B05): ground --surface-0, cyan --accent,
+// text on cyan --accent-ink.
 // Writes icons/beta-192.png and icons/beta-512.png (the sizes the manifest and the Apple touch icon use).
 // Run: node tests/make-beta-icons.mjs
 // ============================================
@@ -13,14 +14,22 @@ import { chromium } from 'playwright';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SIZES = [192, 512];
+const tokensCss = fs.readFileSync(path.join(ROOT, 'css', 'tokens.css'), 'utf8');
+const token = name => {
+    const m = tokensCss.match(new RegExp(`${name}:\\s*(\\S+);`));
+    if (!m) throw new Error('token not found: ' + name);
+    return m[1];
+};
+const rgbOf = v => [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16));
+const COLOURS = { ground: rgbOf(token('--surface-0')), cyan: rgbOf(token('--accent')), onCyan: token('--accent-ink') };
 const source = 'data:image/png;base64,' + fs.readFileSync(path.join(ROOT, 'icon-512.png')).toString('base64');
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 const page = await browser.newPage();
 fs.mkdirSync(path.join(ROOT, 'icons'), { recursive: true });
 for (const size of SIZES) {
-    const dataUrl = await page.evaluate(async ({ source, size }) => {
-        const GROUND = [0x12, 0x14, 0x17], CYAN = [0x22, 0xd3, 0xee], ON_CYAN = '#062A31';
+    const dataUrl = await page.evaluate(async ({ source, size, COLOURS }) => {
+        const GROUND = COLOURS.ground, CYAN = COLOURS.cyan, ON_CYAN = COLOURS.onCyan;
         const img = new Image();
         img.src = source;
         await img.decode();
@@ -77,7 +86,7 @@ for (const size of SIZES) {
             x += 5 * cell + gap;
         }
         return c.toDataURL('image/png');
-    }, { source, size });
+    }, { source, size, COLOURS });
     const out = path.join(ROOT, 'icons', `beta-${size}.png`);
     fs.writeFileSync(out, Buffer.from(dataUrl.split(',')[1], 'base64'));
     console.log(`wrote icons/beta-${size}.png (${size}x${size})`);

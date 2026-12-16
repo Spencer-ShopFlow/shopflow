@@ -64,7 +64,7 @@ pages.teams = {
         card.innerHTML = `
             <div class="card__header">
                 <h3 class="card__title">${escapeHtml(team.name)}</h3>
-                <span class="badge" id="team-class-badge-${team.id}" style="background-color: var(--color-primary); color: white;">Loading...</span>
+                <span class="badge" id="team-class-badge-${team.id}" style="background-color: var(--surface-2); color: var(--ink);">Loading...</span>
             </div>
             <div class="card__body">
                 <p><strong>Members (${escapeHtml(team.members.length)}):</strong></p>
@@ -83,7 +83,9 @@ pages.teams = {
                 const badge = document.getElementById(`team-class-badge-${team.id}`);
                 if (badge && cls) {
                     badge.textContent = cls.name;
-                    badge.style.backgroundColor = cls.color;
+                    badge.style.backgroundColor = 'var(--surface-2)';
+                    badge.style.color = 'var(--ink)';
+                    badge.style.borderLeft = '4px solid ' + courseShade(cls);
                 }
             });
         }
@@ -174,16 +176,16 @@ pages.teamDetail = {
             } else {
                 // Draw nice little cards for each student
                 membersListEl.innerHTML = validStudents.map(student => `
-                    <div class="card student-badge" style="padding: 10px 15px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-background-secondary); display: flex; align-items: center; gap: 10px; cursor: pointer; transition: transform 0.1s ease;" 
+                    <div class="card student-badge" style="padding: 10px 15px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-background-secondary); display: flex; align-items: center; gap: 10px; cursor: pointer; transition: transform 0.1s ease;" 
                         onmouseover="this.style.transform='translateY(-2px)'" 
                         onmouseout="this.style.transform='translateY(0)'"
                         onclick="router.navigate('student-detail', ${student.id})">
-                        <div style="width: 32px; height: 32px; border-radius: 50%; background: var(--color-primary); color: white; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 1.1em;">
+                        <div style="width: 32px; height: 32px; border-radius: 50%; background: var(--color-primary); color: var(--accent-ink); display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 1.1em;">
                             ${escapeHtml(displayName(student)).charAt(0).toUpperCase()}
                         </div>
                         <div>
-                            <strong style="display: block; color: var(--color-text-primary); font-size: 0.95em;">${escapeHtml(displayName(student))}</strong>
-                            <span style="font-size: 0.8em; color: var(--color-text-tertiary);" id="team-student-class-${student.id}">Loading...</span>
+                            <strong style="display: block; color: var(--color-text-primary); font-size: var(--type-label-size);">${escapeHtml(displayName(student))}</strong>
+                            <span style="font-size: var(--type-label-size); color: var(--color-text-tertiary);" id="team-student-class-${student.id}">Loading...</span>
                         </div>
                     </div>
                 `).join('');
@@ -233,9 +235,9 @@ pages.teamDetail = {
                     
                     return `
                         <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px; opacity: ${isFullyDone ? '1' : '0.6'}">
-                            <span style="font-size: 1.2em;">${isFullyDone ? '✅' : '⬜'}</span>
+                            <span style="font-size: 1.2em;">${isFullyDone ? '' + icon('check') + '' : '' + icon('square') + ''}</span>
                             <div style="flex-grow: 1;">
-                                <div style="font-weight: 500; font-size: 0.95em;">CP ${escapeHtml(cp.number)}: ${escapeHtml(cp.title)}</div>
+                                <div style="font-weight: 500; font-size: var(--type-label-size);">CP ${escapeHtml(cp.number)}: ${escapeHtml(cp.title)}</div>
                                 ${!isFullyDone ? `<small style="color: var(--color-text-tertiary);">${studentCompletions.length}/${validStudents.length} members finished</small>` : ''}
                             </div>
                         </div>
@@ -250,18 +252,18 @@ pages.teamDetail = {
                         <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 10px;">
                             <div>
                                 <h4 style="margin: 0; color: var(--color-primary);">${escapeHtml(currentActivity.name)}</h4>
-                                <p style="margin: 0; font-size: 0.85em; color: var(--color-text-tertiary);">Team Completion: ${percent}%</p>
+                                <p style="margin: 0; font-size: var(--type-label-size); color: var(--color-text-tertiary);">Team Completion: ${percent}%</p>
                             </div>
-                            <span class="badge" style="background: ${percent === 100 ? '#27ae60' : 'var(--color-primary)'}; color: white; padding: 4px 8px; border-radius: 4px; font-size: 0.8em;">
+                            <span class="badge" style="background: ${percent === 100 ? 'var(--ok-bg)' : 'var(--accent-soft)'}; color: ${percent === 100 ? 'var(--ok)' : 'var(--accent-text)'}; padding: 4px 8px; border-radius: var(--radius-sm); font-size: var(--type-label-size);">
                                 ${percent === 100 ? 'COMPLETED' : 'IN PROGRESS'}
                             </span>
                         </div>
                         
-                        <div style="width: 100%; height: 12px; background: var(--color-border); border-radius: 6px; overflow: hidden; margin-bottom: 20px;">
+                        <div style="width: 100%; height: 12px; background: var(--color-border); border-radius: var(--radius-sm); overflow: hidden; margin-bottom: 20px;">
                             <div style="width: ${escapeHtml(percent)}%; height: 100%; background: var(--color-primary); transition: width 0.5s ease;"></div>
                         </div>
 
-                        <div class="checkpoint-list" style="background: var(--color-background-secondary); padding: 15px; border-radius: 8px;">
+                        <div class="checkpoint-list" style="background: var(--color-background-secondary); padding: 15px; border-radius: var(--radius-sm);">
                             ${checklistHtml}
                         </div>
                     </div>

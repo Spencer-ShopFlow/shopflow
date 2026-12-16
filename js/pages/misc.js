@@ -231,18 +231,18 @@ pages.inventory = {
         
         // Category icon
         const categoryIcons = {
-            tools: '🔧',
-            materials: '📦',
-            electronics: '⚡',
-            safety: '🦺',
-            other: '📋'
+            tools: icon('wrench'),
+            materials: icon('box'),
+            electronics: icon('bolt'),
+            safety: icon('shield'),
+            other: icon('clipboard')
         };
-        const icon = categoryIcons[item.category] || '📋';
+        const itemIcon = categoryIcons[item.category] || icon('clipboard');
         
         card.innerHTML = `
             <div class="card__header">
                 <div style="display: flex; align-items: center; gap: var(--space-sm);">
-                    <span style="font-size: 24px;">${escapeHtml(icon)}</span>
+                    <span style="font-size: var(--type-big-number-size);">${itemIcon}</span>
                     <h3 class="card__title">${escapeHtml(item.name)}</h3>
                 </div>
                 ${isLowStock ? '<span class="badge badge--error">Low Stock</span>' : ''}
@@ -252,7 +252,7 @@ pages.inventory = {
                 <p><strong>Total Quantity:</strong> ${escapeHtml(item.quantity)}${item.unit ? ' ' + escapeHtml(item.unit) : ''}${item.consumable ? ' <span class="badge badge--info">Consumable</span>' : ''}</p>
                 <p><strong>Available:</strong> ${escapeHtml(available)} ${checkedOutQty > 0 ? `(${escapeHtml(checkedOutQty)} checked out)` : ''}</p>
                 ${escapeHtml(item.location) ? `<p><strong>Location:</strong> ${escapeHtml(item.location)}</p>` : ''}
-                ${isLowStock ? `<p style="color: var(--color-error); margin-top: var(--space-sm);">⚠️ Below threshold of ${escapeHtml(item.threshold)}</p>` : ''}
+                ${isLowStock ? `<p style="color: var(--color-error); margin-top: var(--space-sm);">${icon('alert')}Below threshold of ${escapeHtml(item.threshold)}</p>` : ''}
             </div>
             <div class="card__footer">
                 <button class="btn btn--primary" onclick="pages.inventory.showCheckoutModal(${item.id})">Check Out</button>
@@ -350,7 +350,7 @@ pages.calendar = {
         const events = await db.events.toArray();
         const allClasses = await db.classes.toArray();
         const classColorMap = {};
-        allClasses.forEach(cls => classColorMap[cls.id] = cls.color);
+        allClasses.forEach(cls => classColorMap[cls.id] = courseShade(cls));
         const nonInstructionalDays = await getActiveNonInstructionalDays();
         
         // Load school year
@@ -403,7 +403,7 @@ pages.calendar = {
             );
 
             if (isNoSchool || isWeekend || isOutsideSchoolYear) {
-                cellStyle += ' background-color: #f5f5f5; opacity: 0.7;';
+                cellStyle += ' background-color: var(--surface-2); opacity: 0.7;';
             } else if (isToday) {
                 cellStyle += ' background-color: var(--color-primary-light); border: 2px solid var(--color-primary);';
             }
@@ -414,33 +414,33 @@ pages.calendar = {
             // Add non-instructional day labels
             dayNonInstructional.forEach(ni => {
                 const typeColors = {
-                    'holiday': '#16a34a',
-                    'break': '#0891b2',
-                    'no-school': '#71717a',
-                    'delay-2hr': '#ea580c',
-                    'delay-3hr': '#ea580c',
-                    'early-dismissal': '#ea580c'
+                    'holiday': 'var(--ok)',
+                    'break': 'var(--accent-text)',
+                    'no-school': 'var(--ink-3)',
+                    'delay-2hr': 'var(--warn)',
+                    'delay-3hr': 'var(--warn)',
+                    'early-dismissal': 'var(--warn)'
                 };
-                const color = typeColors[ni.type] || '#71717a';
+                const color = typeColors[ni.type] || 'var(--ink-3)';
                 
-                html += `<div style="background-color: ${color}; color: white; padding: 2px 4px; margin-bottom: 2px; font-size: 10px; border-radius: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600;">${escapeHtml(ni.name)}</div>`;
+                html += `<div style="background-color: var(--surface-2); border-left: 3px solid ${color}; color: var(--ink); padding: 2px 4px; margin-bottom: 2px; font-size: var(--type-label-size); border-radius: var(--radius-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600;">${escapeHtml(ni.name)}</div>`;
             });
 
             // Add activities
             dayActivities.forEach(activity => {
                 const isStart = activity.startDate === dateString;
                 const isEnd = activity.endDate === dateString;
-                const label = isStart ? '▶' : (isEnd ? '◀' : '');
-                const color = classColorMap[activity.classId] || '#71717a';
+                const label = isStart ? '▸' : (isEnd ? '◂' : '');
+                const color = classColorMap[activity.classId] || 'var(--ink-3)';
                 
-                html += `<div style="background-color: ${color}; color: white; padding: 2px 4px; margin-bottom: 2px; font-size: 10px; border-radius: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;" title="${escapeHtml(activity.name)}" onclick="pages.calendar.navigateToActivity(${activity.id});">${label} ${activity.name.substring(0, 15)}...</div>`;
+                html += `<div style="background-color: var(--surface-2); border-left: 3px solid ${color}; color: var(--ink); padding: 2px 4px; margin-bottom: 2px; font-size: var(--type-label-size); border-radius: var(--radius-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;" title="${escapeHtml(activity.name)}" onclick="pages.calendar.navigateToActivity(${activity.id});">${label} ${activity.name.substring(0, 15)}...</div>`;
             });
             
             // Add checkpoints (color-coded by their activity's Engineering Year)
             for (const cp of dayCheckpoints) {
                 const activity = activities.find(a => a.id === cp.activityId);
                 if (activity) {
-                    const color = classColorMap[activity.classId] || '#71717a';
+                    const color = classColorMap[activity.classId] || 'var(--ink-3)';
                     
                     // Abbreviate activity name inline
                     let activityAbbrev = activity.name.substring(0, 8);
@@ -451,24 +451,24 @@ pages.calendar = {
                         activityAbbrev = typeCode + match[2] + match[3] + match[4];
                     }
                     
-                    html += `<div style="background-color: ${color}; color: white; padding: 2px 4px; margin-bottom: 2px; font-size: 10px; border-radius: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;" title="${activity.name} - ${escapeHtml(cp.title)}" onclick="pages.calendar.navigateToActivity(${cp.activityId});">📌 ${activityAbbrev} CP${cp.number}</div>`;
+                    html += `<div style="background-color: var(--surface-2); border-left: 3px solid ${color}; color: var(--ink); padding: 2px 4px; margin-bottom: 2px; font-size: var(--type-label-size); border-radius: var(--radius-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;" title="${activity.name} - ${escapeHtml(cp.title)}" onclick="pages.calendar.navigateToActivity(${cp.activityId});">${icon('pin')}${activityAbbrev} CP${cp.number}</div>`;
                 }
             }
             
             // Add events
             dayEvents.forEach(event => {
                 const categoryColors = {
-                    'field-trip': '#0891b2',
-                    'assembly': '#ea580c',
-                    'testing': '#dc2626',
-                    'no-school': '#71717a',
-                    'holiday': '#16a34a',
-                    'general': '#C8102E',
-                    'other': '#525252'
+                    'field-trip': 'var(--accent-text)',
+                    'assembly': 'var(--warn)',
+                    'testing': 'var(--warn)',
+                    'no-school': 'var(--ink-3)',
+                    'holiday': 'var(--ok)',
+                    'general': 'var(--warn)',
+                    'other': 'var(--ink)'
                 };
-                const color = categoryColors[event.category] || '#C8102E';
+                const color = categoryColors[event.category] || 'var(--warn)';
                 
-                html += `<div style="background-color: ${color}; color: white; padding: 2px 4px; margin-bottom: 2px; font-size: 10px; border-radius: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;" title="${escapeHtml(event.title)}" onclick="modals.showEditEvent(${event.id})">📅 ${event.title.substring(0, 12)}...</div>`;
+                html += `<div style="background-color: var(--surface-2); border-left: 3px solid ${color}; color: var(--ink); padding: 2px 4px; margin-bottom: 2px; font-size: var(--type-label-size); border-radius: var(--radius-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;" title="${escapeHtml(event.title)}" onclick="modals.showEditEvent(${event.id})">${icon('calendar')}${event.title.substring(0, 12)}...</div>`;
             });
 
             html += '</td>';
@@ -700,7 +700,7 @@ pages.tasks = {
         snoozeDiv.className = 'snooze-ui';
         snoozeDiv.innerHTML = `
             <input type="date" value="${tomorrowStr}" min="${tomorrowStr}" style="flex: 1;">
-            <button style="background: var(--color-info); color: white;" onclick="pages.tasks.snoozeTask(${taskId}, this.parentElement.querySelector('input').value); this.parentElement.remove();">Snooze</button>
+            <button style="background: var(--color-info); color: var(--accent-ink);" onclick="pages.tasks.snoozeTask(${taskId}, this.parentElement.querySelector('input').value); this.parentElement.remove();">Snooze</button>
             <button style="background: var(--color-background-tertiary); color: var(--color-text-primary);" onclick="this.parentElement.remove();">Cancel</button>
             <button style="background: var(--color-background-tertiary); color: var(--color-text-primary); font-size: var(--font-size-body-small);" onclick="this.parentElement.querySelector('input').value='${tomorrowStr}'; pages.tasks.snoozeTask(${taskId}, '${tomorrowStr}'); this.parentElement.remove();">Tomorrow</button>
             <button style="background: var(--color-background-tertiary); color: var(--color-text-primary); font-size: var(--font-size-body-small);" onclick="pages.tasks.snoozeTask(${taskId}, '${nextMondayStr}'); this.parentElement.remove();">Mon</button>
@@ -733,7 +733,7 @@ pages.progress = {
             btn.className = 'btn btn--secondary progress-year-btn' + (index === 0 ? ' active' : '');
             btn.dataset.classId = cls.id;
             btn.textContent = cls.name;
-            btn.style.cssText = index === 0 ? `border-color: ${cls.color}; color: ${cls.color};` : '';
+            btn.style.cssText = index === 0 ? `border-color: ${courseShade(cls)}; color: ${courseShade(cls)};` : '';
             btn.onclick = () => this.selectClass(cls);
             container.appendChild(btn);
         });
@@ -751,7 +751,7 @@ pages.progress = {
         document.querySelectorAll('.progress-year-btn').forEach(btn => {
             const isActive = parseInt(btn.dataset.classId) === cls.id;
             btn.classList.toggle('active', isActive);
-            btn.style.cssText = isActive ? `border-color: ${cls.color}; color: ${cls.color};` : '';
+            btn.style.cssText = isActive ? `border-color: ${courseShade(cls)}; color: ${courseShade(cls)};` : '';
         });
 
         await this.renderChart(cls);
@@ -843,10 +843,10 @@ pages.progress = {
                             ? latestDate.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' })
                             : '';
 
-                        html += `<td style="padding: var(--space-sm); border: 1px solid var(--color-border); text-align: center; color: var(--color-success);">✅<br><small>${formattedDate}</small></td>`;
+                        html += `<td style="padding: var(--space-sm); border: 1px solid var(--color-border); text-align: center; color: var(--color-success);">${icon('check')}<br><small>${formattedDate}</small></td>`;
                     } else {
                         const ratio = `${completedCheckpoints.length}/${activityCheckpoints.length}`;
-                        html += `<td style="padding: var(--space-sm); border: 1px solid var(--color-border); text-align: center; color: var(--color-error);">❌<br><small>${ratio}</small></td>`;
+                        html += `<td style="padding: var(--space-sm); border: 1px solid var(--color-border); text-align: center; color: var(--color-error);">${icon('x')}<br><small>${ratio}</small></td>`;
                     }
                 });
 

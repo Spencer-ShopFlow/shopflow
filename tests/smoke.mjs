@@ -6658,7 +6658,8 @@ const tests = [
             }));
             // R1: the Workshop Blueprint palette (--color-success = --bp-good, --color-error = --bp-red,
             // --color-text-tertiary = --bp-disabled); before R1 these were #16a34a, #C8102E and #a3a3a3.
-            const green = 'rgb(47, 107, 47)', red = 'rgb(184, 20, 43)', grey = 'rgb(94, 90, 82)';
+            // B05: the style guide's tokens (--color-success = --ok, --color-error = --warn, --color-text-tertiary = --ink-3)
+            const green = 'rgb(134, 239, 172)', red = 'rgb(253, 186, 140)', grey = 'rgb(163, 168, 176)';
             const want = [
                 ['activityLog', '10', '12', 'Expected to change', grey],
                 ['alerts', '2', '2', 'Expected to change', grey],
@@ -10301,7 +10302,7 @@ const tests = [
     },
     // ── R1: the new look's style foundation (Workshop Blueprint §3.2–3.5) ──
     {
-        name: 'R1 fonts: every @font-face file is in fonts/ and in sw.js LOCAL_FILES, and Barlow 400–700 and Barlow Condensed 600/700 are declared (R1)',
+        name: 'R1 fonts: every @font-face file is in fonts/ and in sw.js LOCAL_FILES, and DM Sans 500-800 is declared (R1; B05: DM Sans replaces Barlow)',
         fn: async () => {
             const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
             const cssFiles = fs.readdirSync(path.join(root, 'css')).filter(f => f.endsWith('.css'));
@@ -10317,7 +10318,7 @@ const tests = [
                     faces.push({ file: f, family, weight, display, urls });
                 }
             }
-            const want = ['Barlow 400', 'Barlow 500', 'Barlow 600', 'Barlow 700', 'Barlow Condensed 600', 'Barlow Condensed 700'];
+            const want = ['DM Sans 500'];   // B05: one variable face, weights 500-800
             const have = faces.map(x => `${x.family} ${x.weight}`);
             const missing = want.filter(w => !have.includes(w));
             assert(!missing.length, `${faces.length} @font-face rule(s) in css/; missing: ${missing.join(', ')}`);
@@ -10435,16 +10436,16 @@ const tests = [
                 return { family: cs.fontFamily, words, room, tertiary };
             });
             assert(!out.missing, 'the skills matrix drew no dropdown');
-            assert(/^"?Barlow Condensed/.test(out.family), 'matrix dropdown font: ' + out.family);
+            assert(/^"?DM Sans/.test(out.family), 'matrix dropdown font: ' + out.family);   // B05: one family
             const cut = out.words.filter(x => x.px > out.room);
             assert(!cut.length, `words wider than the ${out.room.toFixed(1)} px room: ` + cut.map(x => `${x.w} ${x.px.toFixed(1)} px`).join(', '));
-            assert(out.tertiary === 'rgb(94, 90, 82)', 'hint text colour: ' + out.tertiary);
+            assert(out.tertiary === 'rgb(163, 168, 176)', 'hint text colour: ' + out.tertiary);   // B05: --ink-3
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
     },
     {
-        name: 'R1 fonts load: after load Barlow 600 and Barlow Condensed 700 are ready, and no font request leaves the app (R1)',
+        name: 'R1 fonts load: after load DM Sans 600 and 800 are ready, and no font request leaves the app (R1; B05: DM Sans replaces Barlow)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
             const fontRequests = [];
@@ -10452,30 +10453,30 @@ const tests = [
             await page.reload({ waitUntil: 'load' });
             await waitForStartup(page);
             const out = await page.evaluate(async () => {
-                await Promise.all([document.fonts.load('400 16px "Barlow"'), document.fonts.load('600 16px "Barlow"'), document.fonts.load('700 16px "Barlow Condensed"')]);
+                await Promise.all([document.fonts.load('600 16px "DM Sans"'), document.fonts.load('800 16px "DM Sans"')]);
                 await document.fonts.ready;
                 const loaded = [...document.fonts].filter(f => f.status === 'loaded').map(f => `${f.family.replace(/["']/g, '')} ${f.weight}`);
                 return {
                     loaded,
-                    check600: document.fonts.check('600 16px "Barlow"'),
-                    checkCond700: document.fonts.check('700 16px "Barlow Condensed"'),
+                    check600: document.fonts.check('600 16px "DM Sans"'),
+                    checkCond700: document.fonts.check('800 16px "DM Sans"'),
                     body: getComputedStyle(document.body).fontFamily
                 };
             });
-            assert(out.loaded.includes('Barlow 600') && out.loaded.includes('Barlow Condensed 700'),
-                'Barlow 600 / Barlow Condensed 700 did not load: loaded = ' + JSON.stringify(out.loaded));
+            assert(out.loaded.includes('DM Sans 500 800'),
+                'DM Sans did not load: loaded = ' + JSON.stringify(out.loaded));
             assert(out.check600 && out.checkCond700, 'document.fonts.check is false: ' + JSON.stringify(out));
-            assert(/^"?Barlow"?\s*,/.test(out.body), 'body font is not Barlow first: ' + out.body);
+            assert(/^"?DM Sans"?\s*,/.test(out.body), 'body font is not DM Sans first: ' + out.body);
             const origin = new URL(base).origin;
             const outside = fontRequests.filter(u => new URL(u).origin !== origin);
             assert(!outside.length, 'font requests outside the app: ' + outside.join(', '));
-            assert(fontRequests.some(u => /\/fonts\/barlow/.test(u)), 'no font file was requested from the app: ' + JSON.stringify(fontRequests));
+            assert(fontRequests.some(u => /\/fonts\/dm-sans/.test(u)), 'no font file was requested from the app: ' + JSON.stringify(fontRequests));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
     },
     {
-        name: 'R1 offline: with the service worker installed and the server gone, a reload still renders Barlow from the cache (R1)',
+        name: 'R1 offline: with the service worker installed and the server gone, a reload still renders DM Sans from the cache (R1; B05: DM Sans replaces Barlow)',
         fn: async ({ browser }) => {
             // Its own server, so it can be closed: anything that renders after that came from the service worker's cache.
             const { server, base } = await startServer();
@@ -10513,7 +10514,7 @@ const tests = [
                 const out = await page.evaluate(async () => {
                     let network = 'reachable';
                     try { await fetch('./README.md?offline-probe=' + Date.now(), { cache: 'no-store' }); } catch (e) { network = 'unreachable'; }
-                    await Promise.all([document.fonts.load('400 16px "Barlow"'), document.fonts.load('600 16px "Barlow"'), document.fonts.load('700 16px "Barlow Condensed"')]);
+                    await Promise.all([document.fonts.load('600 16px "DM Sans"'), document.fonts.load('800 16px "DM Sans"')]);
                     await document.fonts.ready;
                     return {
                         network,
@@ -10523,8 +10524,8 @@ const tests = [
                     };
                 });
                 assert(out.network === 'unreachable', 'the network was still reachable; the test proves nothing');
-                for (const f of ['Barlow 400', 'Barlow 600', 'Barlow Condensed 700']) assert(out.loaded.includes(f), `${f} did not load offline: ${JSON.stringify(out)}`);
-                assert(/^"?Barlow"?\s*,/.test(out.body), 'body font is not Barlow first offline: ' + out.body);
+                for (const f of ['DM Sans 500 800']) assert(out.loaded.includes(f), `${f} did not load offline: ${JSON.stringify(out)}`);
+                assert(/^"?DM Sans"?\s*,/.test(out.body), 'body font is not DM Sans first offline: ' + out.body);
             } finally {
                 await context.close();
                 if (server.listening) server.close();
@@ -11140,7 +11141,7 @@ const tests = [
                     notify: q('#btn-send-roster-emails').className
                 };
             });
-            assert(v.brand === 'ShopFlow | Room 118 · 2026–27' && v.sidebarBg === 'rgb(26, 26, 24)' && v.sidebarW === 200, 'sidebar: ' + JSON.stringify([v.brand, v.sidebarBg, v.sidebarW]));
+            assert(v.brand === 'ShopFlow | Room 118 · 2026–27' && v.sidebarBg === 'rgb(24, 27, 32)' && v.sidebarW === 200, 'sidebar: ' + JSON.stringify([v.brand, v.sidebarBg, v.sidebarW]));
             const today = await page.evaluate(() => new Date());
             assert(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/.test(v.day) && /^H1:[A-Z][a-z]+ \d{1,2}, \d{4}$/.test(v.h1), 'header: ' + JSON.stringify([v.day, v.h1, today]));
             assert(/^Synced \d{1,2}:\d{2} [AP]M from iPad$/.test(v.sync) && /sync-line--ok/.test(v.syncCls), 'sync line: ' + JSON.stringify([v.sync, v.syncCls]));
@@ -12767,7 +12768,7 @@ const tests = [
             assert(r.label === 'Checkpoint 2' && r.title === 'Fake Weld Check', 'left card label/title: ' + r.label + ' / ' + r.title);
             assert(r.milestone === 'Milestone: Fake frame tacked' && r.lookFor === 'What to look for' && /Fake Skill R3 One/.test(r.skillsHere), 'left card: ' + JSON.stringify(r));
             assert(r.segs.join() === 'done,now,ahead' && /· now$/.test(r.rulerLabels[1]) && /^1\. Fake Layout/.test(r.rulerLabels[0]), 'ruler: ' + r.segs + ' ' + r.rulerLabels);
-            assert(r.doneText === 'Complete' && r.doneOn && r.notDoneText === 'Not yet' && r.doneBg === 'rgb(26, 26, 24)', 'toggle: ' + JSON.stringify(r));
+            assert(r.doneText === 'Complete' && r.doneOn && r.notDoneText === 'Not yet' && r.doneBg === 'rgb(15, 42, 48)', 'toggle: ' + JSON.stringify(r));
             assert(r.rate && r.rate.w === 48 && r.rate.h === 44, 'rating button size: ' + JSON.stringify(r.rate));
             assert(r.pacing === 'false,false,true', 'segmented pacing aria-pressed: ' + r.pacing);
             assert(r.primaries.length === 1 && r.primaries[0] === 'Save & next team', 'red buttons: ' + JSON.stringify(r.primaries));
@@ -13041,7 +13042,7 @@ const tests = [
                 return { suggested: b.classList.contains('checkpoint__skill-btn--suggested'), active: b.classList.contains('active'), pressed: b.getAttribute('aria-pressed'),
                     bg: getComputedStyle(b).backgroundColor, word: document.getElementById(`suggest-${sid}-${sk}`).textContent, pending: Object.keys(pages.checkpoint._pendingSkillRatings).length };
             }, { sid, sk });
-            assert(sug.suggested && !sug.active && sug.pressed === 'false' && sug.bg !== 'rgb(31, 78, 121)' && sug.word === 'Suggested: Developing' && sug.pending === 0, 'suggested: ' + JSON.stringify(sug));
+            assert(sug.suggested && !sug.active && sug.pressed === 'false' && sug.bg !== 'rgb(14, 116, 144)' && sug.word === 'Suggested: Developing' && sug.pending === 0, 'suggested: ' + JSON.stringify(sug));
             // She taps Developing and saves: exactly one observation, at Developing
             await page.click(`#skill-btn-${sid}-${sk}-D`);
             await page.evaluate(() => pages.checkpoint.saveProgress());

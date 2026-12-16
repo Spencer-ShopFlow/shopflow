@@ -13456,6 +13456,256 @@ const tests = [
             } finally { await context.close(); }
         }
     },
+    // ── Beta B05 (i580): the new look, part 1 (colours, type, icons; no layout change) ──
+    {
+        name: 'beta B05 (i580) look: the page takes the style guide\'s tokens (surface-0 page, ink text, DM Sans), the primary button is accent with accent-ink, and no shown text is red',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                await seedFakeData(page);
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(800);
+                const out = await page.evaluate(() => {
+                    const cs = getComputedStyle(document.body);
+                    const tok = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+                    const b = document.createElement('button');
+                    b.className = 'btn btn--primary'; b.textContent = 'Fake';
+                    document.body.appendChild(b);
+                    const pb = getComputedStyle(b);
+                    const primary = { bg: pb.backgroundColor, color: pb.color };
+                    b.remove();
+                    const red = [];
+                    for (const el of document.querySelectorAll('body *')) {
+                        if (!el.getClientRects().length || !el.childNodes.length) continue;
+                        if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
+                        const m = /rgba?\((\d+), (\d+), (\d+)/.exec(getComputedStyle(el).color);
+                        if (m && +m[1] > 150 && +m[2] < 90 && +m[3] < 90) red.push(el.tagName + ':' + el.textContent.trim().slice(0, 30));
+                    }
+                    return { bg: cs.backgroundColor, color: cs.color, family: cs.fontFamily, primary, red, tokens: { s0: tok('--surface-0'), ink: tok('--ink'), accent: tok('--accent') } };
+                });
+                assert(out.tokens.s0 === '#121417' && out.tokens.ink === '#F2F3F5' && out.tokens.accent === '#22D3EE', 'tokens.css is not loaded: ' + JSON.stringify(out.tokens));
+                assert(out.bg === 'rgb(18, 20, 23)', 'page background is not surface-0: ' + out.bg);
+                assert(out.color === 'rgb(242, 243, 245)', 'body text is not ink: ' + out.color);
+                assert(/^"?DM Sans"?/.test(out.family), 'body font is not DM Sans: ' + out.family);
+                assert(out.primary.bg === 'rgb(34, 211, 238)' && out.primary.color === 'rgb(6, 42, 49)', 'primary button: ' + JSON.stringify(out.primary));
+                assert(!out.red.length, 'red text on the dashboard: ' + out.red.join(' | '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B05 (i580) class colours (map row #240): a stored class colour is unchanged after a save and a reload, and it is shown as its course\'s shade; the colour field offers the four shades; no match shows the accent',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const ids = await page.evaluate(async () => {
+                    const now = new Date().toISOString();
+                    return {
+                        e2: await db.classes.add({ name: 'Fake Engineering 2', color: '#3b82f6', periods: [2], createdAt: now }),
+                        pe: await db.classes.add({ name: 'Fake Pre-Engineering', color: '#ec4899', periods: [3], createdAt: now }),
+                        other: await db.classes.add({ name: 'Fake Elective', color: '#10b981', periods: [4], createdAt: now })
+                    };
+                });
+                // Open the class form and save it unchanged
+                await page.evaluate(() => router.navigate('settings'));
+                await page.waitForTimeout(500);
+                await page.evaluate(id => pages.settings.showEditClassModal(id), ids.e2);
+                await page.waitForTimeout(300);
+                const form = await page.evaluate(() => ({
+                    value: document.getElementById('class-color').value,
+                    list: document.getElementById('class-color').getAttribute('list'),
+                    shades: [...document.querySelectorAll('#class-color-shades option')].map(o => o.value)
+                }));
+                assert(form.value === '#3b82f6', 'the form does not show the stored colour: ' + form.value);
+                assert(form.list === 'class-color-shades' && JSON.stringify(form.shades) === JSON.stringify(['#a5f3fc', '#22d3ee', '#2dd4bf', '#7aa2f7']), 'the colour field does not offer the four shades: ' + JSON.stringify(form));
+                await page.evaluate(() => pages.settings.saveClass());
+                await page.waitForTimeout(500);
+                await page.reload({ waitUntil: 'load' });
+                await waitForStartup(page);
+                const stored = await page.evaluate(async ids => ({ e2: (await db.classes.get(ids.e2)).color, pe: (await db.classes.get(ids.pe)).color, other: (await db.classes.get(ids.other)).color }), ids);
+                assert(stored.e2 === '#3b82f6' && stored.pe === '#ec4899' && stored.other === '#10b981', 'a stored colour changed: ' + JSON.stringify(stored));
+                await page.evaluate(() => router.navigate('settings'));
+                await page.waitForTimeout(800);
+                const shown = await page.evaluate(() => {
+                    const out = {};
+                    for (const sw of document.querySelectorAll('#page-settings [data-course-shade]')) {
+                        const row = sw.parentElement.textContent;
+                        const key = /Engineering 2/.test(row) ? 'e2' : /Pre-Engineering/.test(row) ? 'pe' : /Elective/.test(row) ? 'other' : null;
+                        if (key) out[key] = getComputedStyle(sw).backgroundColor;
+                    }
+                    return out;
+                });
+                assert(shown.e2 === 'rgb(45, 212, 191)' && shown.pe === 'rgb(165, 243, 252)' && shown.other === 'rgb(34, 211, 238)', 'classes are not shown in their course shade: ' + JSON.stringify(shown));
+                const shade = await page.evaluate(() => ['Pre-Engineering', 'Engineering 0', 'Engineering 1', 'Engineering 2', 'Engineering 3', 'Engineering III', 'E2 Robotics', 'Art'].map(n => courseShade({ name: n })));
+                assert(JSON.stringify(shade) === JSON.stringify(['var(--course-pe)', 'var(--course-pe)', 'var(--course-e1)', 'var(--course-e2)', 'var(--course-e3)', 'var(--course-e3)', 'var(--course-e2)', 'var(--accent)']), 'course match: ' + JSON.stringify(shade));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B05 (i580) privacy mode (map row #35): names are hidden as before, and no frame is drawn over the page',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T14:00:00-05:00' });
+            try {
+                const ids = await seedFakeData(page);
+                await page.evaluate(async ids => {
+                    await db.attendance.add({ studentId: String(ids.studentIds[0]), date: getTodayString(), period: '1', status: 'absent', createdAt: new Date().toISOString() });
+                }, ids);
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(1500);
+                await page.click('#privacy-toggle');
+                await page.waitForTimeout(1500);
+                const v = await page.evaluate(() => {
+                    const frames = [];
+                    for (const el of [document.documentElement, document.body, ...document.querySelectorAll('body *')]) {
+                        if (!el.getClientRects().length) continue;
+                        const cs = getComputedStyle(el);
+                        const r = el.getBoundingClientRect();
+                        const big = r.width >= window.innerWidth * 0.6 && r.height >= window.innerHeight * 0.5;
+                        if (big && cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) >= 3) frames.push(el.id || el.className || el.tagName);
+                        if (big && ['top', 'right', 'bottom', 'left'].every(s => parseFloat(cs['border-' + s + '-width']) >= 4)) frames.push(el.id || el.className || el.tagName);
+                        if (big && /inset/.test(cs.boxShadow)) frames.push(el.id || el.className || el.tagName);
+                    }
+                    const pageEl = document.getElementById('page-dashboard');
+                    return { frames, on: document.getElementById('privacy-toggle').getAttribute('aria-pressed'), text: pageEl.textContent, outline: getComputedStyle(pageEl).outlineStyle };
+                });
+                assert(v.on === 'true', 'privacy mode did not turn on');
+                assert(!/\b(Ada|Liam|Maya|Noah)\b|example\.test/.test(v.text), 'a name shows in privacy mode');
+                assert(/1 student absent/.test(v.text), 'the count is not shown: ' + v.text.replace(/\s+/g, ' ').slice(0, 300));
+                assert(v.outline === 'none' && !v.frames.length, 'a frame is drawn in privacy mode: ' + JSON.stringify(v.frames) + ' outline ' + v.outline);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B05 (i580) offline font: with the network off after the first load, the text renders in DM Sans (computed font-family and a loaded FontFace), and no font is fetched from outside the app',
+        fn: async ({ browser, base }) => {
+            const { context } = await b01Context(browser);
+            const outside = [];
+            context.on('request', r => { if (/fonts\.(googleapis|gstatic)\.com/.test(r.url())) outside.push(r.url()); });
+            try {
+                const page = await context.newPage();
+                await b01Open(page, base + 'index.html');
+                await page.evaluate(async () => {
+                    const files = ['fonts/dm-sans-latin-500-800.woff2', 'css/tokens.css'];
+                    for (let i = 0; i < 100; i++) {
+                        const names = await caches.keys();
+                        let all = true;
+                        for (const n of names) { const c = await caches.open(n); for (const f of files) if (!(await c.match(f))) all = false; }
+                        if (names.length && all) return;
+                        await new Promise(r => setTimeout(r, 100));
+                    }
+                });
+                await context.setOffline(true);
+                await page.reload({ waitUntil: 'load' });
+                await b01Ready(page);
+                const out = await page.evaluate(async () => {
+                    await document.fonts.load('600 15px "DM Sans"');
+                    await document.fonts.load('800 34px "DM Sans"');
+                    await document.fonts.ready;
+                    return {
+                        online: navigator.onLine,
+                        family: getComputedStyle(document.body).fontFamily,
+                        loaded: [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/["']/g, '')),
+                        check: document.fonts.check('600 15px "DM Sans"') && document.fonts.check('800 34px "DM Sans"'),
+                        families: [...new Set([...document.fonts].map(f => f.family.replace(/["']/g, '')))]
+                    };
+                });
+                assert(out.online === false, 'the page is not offline');
+                assert(/^"?DM Sans"?/.test(out.family), 'body font: ' + out.family);
+                assert(out.loaded.includes('DM Sans') && out.check, 'DM Sans did not load offline: ' + JSON.stringify(out));
+                assert(JSON.stringify(out.families) === JSON.stringify(['DM Sans']), 'a second font family is declared: ' + JSON.stringify(out.families));
+                assert(!outside.length, 'fonts fetched from outside: ' + outside.join(', '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B05 (i580) skill levels (map rows #86, #131, #187, #232-#233): grid squares, portfolio badges and the B / D / P / A buttons use the level shades and still carry their letter or word',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const ids = await seedFakeData(page);
+                await page.evaluate(async ids => {
+                    const now = new Date().toISOString();
+                    const levels = ['Beginning', 'Developing', 'Proficient', 'Advanced'];
+                    for (let i = 0; i < 4; i++) {
+                        const skillId = await db.skills.add({ name: 'Fake Skill ' + (i + 1), category: 'Technical', createdAt: now, updatedAt: now });
+                        await db.skillLevels.add({ studentId: ids.studentIds[i], skillId, level: levels[i], updatedAt: now, createdAt: now });
+                    }
+                    router.navigate('skills');
+                    await pages.skills.renderMatrix();
+                }, ids);
+                await page.waitForTimeout(500);
+                const grid = await page.evaluate(() => [...document.querySelectorAll('#skills-matrix select')].filter(s => s.value).map(s => ({ v: s.value, bg: getComputedStyle(s).backgroundColor, color: getComputedStyle(s).color, text: s.options[s.selectedIndex].textContent })));
+                const want = { Beginning: ['rgb(22, 78, 90)', 'rgb(242, 243, 245)'], Developing: ['rgb(14, 116, 144)', 'rgb(242, 243, 245)'], Proficient: ['rgb(34, 211, 238)', 'rgb(6, 42, 49)'], Advanced: ['rgb(165, 243, 252)', 'rgb(6, 42, 49)'] };
+                assert(grid.length === 4, 'the grid shows ' + grid.length + ' rated squares: ' + JSON.stringify(grid));
+                for (const g of grid) assert(g.bg === want[g.v][0] && g.color === want[g.v][1] && g.text.includes(g.v.slice(0, 1)), 'grid square ' + JSON.stringify(g));
+                // The B / D / P / A buttons on the Checkpoints screen, chosen
+                const btns = await page.evaluate(() => {
+                    const host = document.getElementById('page-checkpoint');
+                    const out = {};
+                    for (const L of ['B', 'D', 'P', 'A']) {
+                        const b = document.createElement('button');
+                        b.className = `checkpoint__skill-btn checkpoint__skill-btn--${L} active`;
+                        b.textContent = L;
+                        host.appendChild(b);
+                        out[L] = { bg: getComputedStyle(b).backgroundColor, color: getComputedStyle(b).color, text: b.textContent };
+                        b.remove();
+                    }
+                    return out;
+                });
+                const map = { B: 'Beginning', D: 'Developing', P: 'Proficient', A: 'Advanced' };
+                for (const L of Object.keys(map)) assert(btns[L].bg === want[map[L]][0] && btns[L].color === want[map[L]][1] && btns[L].text === L, 'rating button ' + L + ': ' + JSON.stringify(btns[L]));
+                // The portfolio (student detail) badges
+                await page.evaluate(id => router.navigate('student-detail', id), ids.studentIds[2]);
+                await page.waitForTimeout(800);
+                const fills = await page.evaluate(() => [LEVEL_FILL.Proficient, LEVEL_TEXT.Proficient, LEVEL_FILL.Beginning, LEVEL_TEXT.Beginning]);
+                assert(JSON.stringify(fills) === JSON.stringify(['var(--level-p)', 'var(--accent-ink)', 'var(--level-b)', 'var(--ink)']), 'level fills: ' + JSON.stringify(fills));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B05 (i580) walk (map rows #1-#291, look only): every page and every Settings tab opens with no console error and no emoji in its visible text; labels that carried an emoji carry a line icon',
+        fn: async ({ browser, base }) => {
+            const { page, errors, logs, context } = await openApp(browser, base);
+            try {
+                const ids = await seedFakeData(page);
+                const ALL = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'activity-edit', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
+                const seen = [];
+                const check = async label => {
+                    const r = await page.evaluate(() => ({ emoji: (document.body.innerText.match(/\p{Extended_Pictographic}/gu) || []).join('') }));
+                    seen.push({ label, ...r });
+                };
+                for (const p of ALL) {
+                    await page.evaluate(({ p, ids }) => {
+                        if (p === 'activity-detail') return pages.activityDetail.open(ids.activityId);
+                        router.navigate(p, p === 'student-detail' ? ids.studentIds[0] : p === 'team-detail' ? ids.teamId : undefined);
+                    }, { p, ids });
+                    await page.waitForTimeout(400);
+                    await check(p);
+                }
+                const tabs = await page.evaluate(() => [...document.querySelectorAll('#page-settings .tab-btn')].filter(b => !b.hidden).map(b => b.textContent.trim()));
+                for (const t of tabs) {
+                    await page.evaluate(t => [...document.querySelectorAll('#page-settings .tab-btn')].find(b => b.textContent.trim() === t).click(), t);
+                    await page.waitForTimeout(300);
+                    await check('settings/' + t);
+                }
+                const icons = await page.evaluate(() => ({
+                    sync: !!document.querySelector('#page-settings svg.icon') ,
+                    filled: [...document.querySelectorAll('[data-icon]')].every(el => el.querySelector('svg.icon')),
+                    count: document.querySelectorAll('[data-icon]').length
+                }));
+                const bad = seen.filter(s => s.emoji);
+                assert(!bad.length, 'emoji shown: ' + JSON.stringify(bad));
+                assert(icons.count > 40 && icons.filled, 'line icons not drawn: ' + JSON.stringify(icons));
+                const consoleErrors = logs.filter(l => /^error: /.test(l) && !/Failed to load resource|ERR_|favicon/.test(l));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                assert(!consoleErrors.length, 'console errors: ' + consoleErrors.join(' | '));
+                assert(tabs.length >= 9, 'Settings tabs seen: ' + tabs.join(', '));
+            } finally { await context.close(); }
+        }
+    },
 ];
 
 

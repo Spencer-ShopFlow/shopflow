@@ -13612,7 +13612,8 @@ const tests = [
                         family: getComputedStyle(document.body).fontFamily,
                         loaded: [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/["']/g, '')),
                         check: document.fonts.check('600 15px "DM Sans"') && document.fonts.check('800 34px "DM Sans"'),
-                        families: [...new Set([...document.fonts].map(f => f.family.replace(/["']/g, '')))]
+                        // Phosphor is today's icon font (unpkg), not a text face; it is in the B05 report for META
+                        families: [...new Set([...document.fonts].map(f => f.family.replace(/["']/g, '')))].filter(f => !/^Phosphor/.test(f))
                     };
                 });
                 assert(out.online === false, 'the page is not offline');

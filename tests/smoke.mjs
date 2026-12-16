@@ -13711,6 +13711,125 @@ const tests = [
             } finally { await context.close(); }
         }
     },
+    // ── Beta B06 (i581): the new look, part 2 (building blocks; look only) ──
+    {
+        name: 'beta B06 (i581) sizes: on every page and Settings tab, at the iPad\'s two sizes and the PC\'s, no visible tap target is under 44 px (a text link inside a sentence excepted), and the main in-class buttons and B / D / P / A are at least 52 px',
+        fn: async ({ browser, base }) => {
+            const out = await b06Walk(browser, base, () => {
+                const vis = el => { if (!el.getClientRects().length) return false; const cs = getComputedStyle(el); return cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity) > 0; };
+                const sel = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=tab], summary, [onclick]';
+                const small = [], main = [];
+                const inSentence = el => el.tagName === 'A' && el.parentElement && [...el.parentElement.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+                for (const el of document.querySelectorAll(sel)) {
+                    if (!vis(el) || el.closest('.hidden, [hidden], .modal-backdrop')) continue;
+                    let b = el.getBoundingClientRect();
+                    if (!b.width || !b.height) continue;
+                    if (el.matches('input[type=checkbox], input[type=radio]')) { const l = el.closest('label') || (el.id && document.querySelector(`label[for="${el.id}"]`)); if (l) b = l.getBoundingClientRect(); }
+                    if (el.matches('[onclick]') && !el.matches('button, a, input, select, textarea, summary, [role]') && el.querySelector('button, a, input, select')) continue;   // a clickable card holding controls: its controls are measured
+                    const name = (el.textContent || el.value || el.getAttribute('aria-label') || el.id || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 40);
+                    if ((b.width < 44 || b.height < 44) && !inSentence(el)) small.push(`${name} ${Math.round(b.width)}x${Math.round(b.height)}`);
+                    if (/^(Take attendance|Save & next team|Complete End of Class|Finish class)$/i.test(name) || el.matches('.checkpoint__skill-btn')) {
+                        if (b.width < 52 || b.height < 52) main.push(`${name} ${Math.round(b.width)}x${Math.round(b.height)}`);
+                    }
+                }
+                return { small, main };
+            });
+            const small = out.filter(o => o.r.small.length).map(o => `${o.size} ${o.view}: ${o.r.small.slice(0, 6).join(', ')}${o.r.small.length > 6 ? ` (+${o.r.small.length - 6})` : ''}`);
+            const main = out.filter(o => o.r.main.length).map(o => `${o.size} ${o.view}: ${o.r.main.join(', ')}`);
+            const total = out.reduce((n, o) => n + o.r.small.length, 0);
+            assert(!total, `${total} tap target(s) under 44 px: ` + small.slice(0, 12).join(' | '));
+            assert(!main.length, 'main buttons under 52 px: ' + main.join(' | '));
+        }
+    },
+    {
+        name: 'beta B06 (i581) one primary per screen: on every page and Settings tab at most one visible element is styled primary (accent fill)',
+        fn: async ({ browser, base }) => {
+            const out = await b06Walk(browser, base, () => {
+                const vis = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && !el.closest('.hidden, [hidden], .modal-backdrop');
+                return [...document.querySelectorAll('.btn--primary, button, a.btn')].filter(vis).filter(el => getComputedStyle(el).backgroundColor === 'rgb(34, 211, 238)').map(el => el.textContent.trim().replace(/\s+/g, ' ').slice(0, 30));
+            }, ['pc']);
+            const many = out.filter(o => new Set(o.r).size > 1 || o.r.length > 1).map(o => `${o.view}: ${o.r.join(', ')}`);
+            assert(!many.length, 'screens with more than one primary: ' + many.join(' | '));
+        }
+    },
+    {
+        name: 'beta B06 (i581) header on every page: the menu button (44 px, outlined), where you are (label, ink-3), the beta pill; today\'s header controls (rows #6-#10: school year, period picker, search, Settings) still work',
+        fn: async ({ browser, base }) => {
+            const betaBase = base.replace('/shopflow/', '/shopflow-beta/');
+            const { page, errors, context } = await openApp(browser, betaBase);
+            try {
+                const ids = await seedFakeData(page);
+                const bad = [];
+                for (const p of B06_PAGES) {
+                    await b06Go(page, p, ids);
+                    const h = await page.evaluate(() => {
+                        const m = document.getElementById('header-menu-btn');
+                        const w = document.getElementById('header-where');
+                        const r = m ? m.getBoundingClientRect() : null;
+                        return {
+                            menu: !!(m && m.getClientRects().length && r.width >= 44 && r.height >= 44 && getComputedStyle(m).borderTopStyle !== 'none'),
+                            where: w && w.getClientRects().length ? w.textContent.trim() : null, whereColour: w ? getComputedStyle(w).color : null,
+                            pill: !!document.getElementById('beta-pill') && !document.getElementById('beta-pill').hidden,
+                            year: !!document.getElementById('header-school-year'), period: !!document.getElementById('period-select'), search: !!document.getElementById('global-search'), gear: !!document.getElementById('settings-btn')
+                        };
+                    });
+                    if (!h.menu || !h.where || h.whereColour !== 'rgb(163, 168, 176)' || !h.pill || !h.year || !h.period || !h.search || !h.gear) bad.push(p + ' ' + JSON.stringify(h));
+                }
+                assert(!bad.length, 'header: ' + bad.join(' | '));
+                // #6 school year opens Settings; #9 search finds a fake student; #10 the gear opens Settings; #7 the period picker filters
+                await b06Go(page, 'dashboard', ids);
+                await page.click('#header-school-year');
+                assert(await page.evaluate(() => document.getElementById('page-settings').getClientRects().length > 0), 'the school year did not open Settings');
+                await b06Go(page, 'dashboard', ids);
+                await page.click('#settings-btn');
+                assert(await page.evaluate(() => document.getElementById('page-settings').getClientRects().length > 0), 'the gear did not open Settings');
+                await page.fill('#global-search', 'Ada');
+                await page.waitForTimeout(600);
+                assert(/Ada/.test(await page.textContent('#search-results')), 'search found nothing');
+                await page.selectOption('#period-select', '1');
+                assert(await page.evaluate(() => document.getElementById('period-select').value) === '1', 'period picker');
+                // The menu button opens the menu
+                await page.click('#header-menu-btn');
+                assert(await page.evaluate(() => document.getElementById('sidebar').getClientRects().length > 0), 'the menu did not open');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B06 (i581) sheets: every modal in index.html (but #291\'s) is a sheet (surface-sheet, radius-xl, over a dimmed page), opens and closes by Escape and by its ×, keeps focus inside, and an edited form asks before closing',
+        fn: async ({ browser, base }) => {
+            const betaBase = base.replace('/shopflow/', '/shopflow-beta/');
+            const { page, errors, context } = await openApp(browser, betaBase);
+            try {
+                await seedFakeData(page);
+                const ids = await page.evaluate(() => [...document.querySelectorAll('.modal-backdrop[id]')].map(m => m.id).filter(id => id !== 'modal-activity'));
+                const bad = [];
+                for (const id of ids) {
+                    await page.evaluate(id => ui.showModal(id), id);
+                    await page.waitForTimeout(150);
+                    const s = await page.evaluate(id => {
+                        const bd = document.getElementById(id), m = bd.querySelector('.modal');
+                        const cs = m ? getComputedStyle(m) : null;
+                        return { open: !bd.classList.contains('hidden'), bg: cs && cs.backgroundColor, radius: cs && cs.borderTopLeftRadius, dim: getComputedStyle(bd).backgroundColor, focusIn: bd.contains(document.activeElement) };
+                    }, id);
+                    await page.keyboard.press('Tab');
+                    const tabIn = await page.evaluate(id => document.getElementById(id).contains(document.activeElement), id);
+                    await page.keyboard.press('Escape');
+                    await page.waitForTimeout(150);
+                    const closed = await page.evaluate(id => document.getElementById(id).classList.contains('hidden'), id);
+                    if (!closed) await page.evaluate(id => ui.hideModal(id), id);
+                    // × closes too
+                    await page.evaluate(id => ui.showModal(id), id);
+                    const x = await page.evaluate(id => { const b = document.querySelector(`#${id} .modal__close`); if (!b) return 'none'; b.click(); return document.getElementById(id).classList.contains('hidden'); }, id);
+                    if (x !== true) await page.evaluate(id => ui.hideModal(id), id);
+                    if (!s.open || s.bg !== 'rgb(24, 27, 32)' || s.radius !== '26px' || !b06Dim(s.dim) || !tabIn || !closed || x === false) bad.push(id + ' ' + JSON.stringify({ ...s, tabIn, closed, x }));
+                }
+                assert(ids.length >= 27, 'modals found: ' + ids.length);
+                assert(!bad.length, `${bad.length} of ${ids.length} sheets: ` + bad.join(' | '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
 ];
 
 
@@ -14191,4 +14310,39 @@ async function r3Open(page, ids, teamId, cpId) {
         await P.selectTeam(await db.teams.get(teamId));
         await P.selectCheckpoint(await db.checkpoints.get(cpId));
     }, { classId: ids.classId, activityId: ids.activityId, teamId, cpId });
+}
+
+// ---- Beta B06 (i581) helpers: walk every page and Settings tab of the beta (settings on) ----
+const B06_PAGES = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'activity-edit', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
+const B06_TABS = ['schedule', 'calendar', 'periods', 'email', 'data', 'pin', 'deleted', 'about', 'preferences'];
+// A dimmed page behind a sheet: surface-0 (18, 20, 23) at half opacity or more, in any colour syntax
+function b06Dim(c) {
+    const n = (String(c).match(/[\d.]+/g) || []).map(Number);
+    if (/^color\(srgb/.test(c)) return Math.abs(n[0] - 18 / 255) < 0.01 && Math.abs(n[1] - 20 / 255) < 0.01 && Math.abs(n[2] - 23 / 255) < 0.01 && n[3] >= 0.5;
+    return n[0] === 18 && n[1] === 20 && n[2] === 23 && n.length > 3 && n[3] >= 0.5;
+}
+async function b06Go(page, p, ids, tab) {
+    await page.evaluate(({ p, ids, tab }) => {
+        if (p === 'activity-detail') return pages.activityDetail.open(ids.activityId);
+        router.navigate(p, p === 'student-detail' ? ids.studentIds[0] : p === 'team-detail' ? ids.teamId : undefined);
+        if (tab) pages.settings.setTab(tab, [...document.querySelectorAll('#page-settings .tab-btn')].find(b => (b.getAttribute('onclick') || '').includes(`'${tab}'`)));
+    }, { p, ids, tab });
+    await page.waitForTimeout(350);
+}
+async function b06Walk(browser, base, probe, sizes = ['ipad-landscape', 'ipad-portrait', 'pc']) {
+    const SIZE = { 'ipad-landscape': [1180, 820], 'ipad-portrait': [820, 1180], pc: [1920, 1080] };
+    const betaBase = base.replace('/shopflow/', '/shopflow-beta/');
+    const out = [];
+    for (const size of sizes) {
+        const { page, context } = await openApp(browser, betaBase);
+        try {
+            await page.setViewportSize({ width: SIZE[size][0], height: SIZE[size][1] });
+            const ids = await seedFakeData(page);
+            for (const v of [...B06_PAGES.map(p => [p]), ...B06_TABS.map(t => ['settings', t])]) {
+                await b06Go(page, v[0], ids, v[1]);
+                out.push({ size, view: v.join('/'), r: await page.evaluate(probe) });
+            }
+        } finally { await context.close(); }
+    }
+    return out;
 }

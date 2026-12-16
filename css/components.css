@@ -1151,7 +1151,5 @@
     flex-shrink: 0;
     margin-right: 0.4em;
 }
-.icon:last-child { margin-right: 0; }
 [data-icon] { display: inline-flex; vertical-align: -0.18em; margin-right: 0.4em; }
-[data-icon]:last-child { margin-right: 0; }
 [data-icon] > .icon { margin-right: 0; vertical-align: 0; }

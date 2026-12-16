@@ -1,5 +1,6 @@
 // ===== Backup DB (separate Dexie database) =====
-const backupDb = new Dexie("EngineeringSecondBrain_Backups");
+// B01 (i576): the names go through js/core/storage.js (the beta prefixes them; today's names otherwise)
+const backupDb = appStorage.newDexie("EngineeringSecondBrain_Backups");
 backupDb.version(1).stores({
     backups: "++id, createdAt, label"
 });
@@ -17,7 +18,7 @@ backupDb.version(3).stores({
 // DATABASE MODULE (IndexedDB with Dexie.js)
 // ============================================
 
-const db = new Dexie('EngineeringSecondBrain');
+const db = appStorage.newDexie('EngineeringSecondBrain');
 
 // Define database schema
 db.version(1).stores({

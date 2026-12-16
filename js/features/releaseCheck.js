@@ -17,7 +17,7 @@ const releaseCheck = {
 
     _versions: async function() {
         try {
-            const names = (typeof caches !== 'undefined') ? await caches.keys() : [];
+            const names = await appStorage.caches.keys();   // B01: this build's caches only
             return names.filter(n => /^esb-v\d+$/.test(n)).sort((a, b) => parseInt(a.slice(5)) - parseInt(b.slice(5)));
         } catch (e) { return []; }   // caches unavailable (private mode)
     },
@@ -29,14 +29,14 @@ const releaseCheck = {
 
     _read: function() {
         try {
-            const raw = localStorage.getItem(this.STORAGE_KEY);
+            const raw = appStorage.local.getItem(this.STORAGE_KEY);
             const data = raw ? JSON.parse(raw) : null;
             return (data && typeof data === 'object') ? data : {};
         } catch (e) { return {}; }
     },
 
     _write: function(data) {
-        try { localStorage.setItem(this.STORAGE_KEY, JSON.stringify(data)); return true; } catch (e) { return false; }
+        try { appStorage.local.setItem(this.STORAGE_KEY, JSON.stringify(data)); return true; } catch (e) { return false; }
     },
 
     // The Data check's per-table counts (all records, deleted ones included). Reads only.

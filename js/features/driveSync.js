@@ -154,7 +154,7 @@ const autoBackup = {
             await this.prune(id);
 
             console.log(`✅ Auto-backup saved: ${label}`);
-            localStorage.removeItem('auto-backup-last-failure');
+            appStorage.local.removeItem('auto-backup-last-failure');
             this.refreshFailureLine();   // i419: the next success clears the dashboard line
             return true;
         } catch (err) {
@@ -170,7 +170,7 @@ const autoBackup = {
     // because at start-up the PIN screen can cover the toast. Returns the message.
     recordFailure(err) {
         const msg = err && err.message ? err.message : String(err);
-        try { localStorage.setItem('auto-backup-last-failure', `${new Date().toISOString()} ${msg}`.slice(0, 300)); } catch (e) { /* storage full: the toast still shows */ }
+        try { appStorage.local.setItem('auto-backup-last-failure', `${new Date().toISOString()} ${msg}`.slice(0, 300)); } catch (e) { /* storage full: the toast still shows */ }
         this.refreshFailureLine();
         return msg;
     },
@@ -339,7 +339,7 @@ const autoBackup = {
             }
 
             const s = await this.restoreData(backup);
-            const syncOn = localStorage.getItem('drive-sync-enabled') === 'true';
+            const syncOn = appStorage.local.getItem('drive-sync-enabled') === 'true';
             ui.showToast(`Restored to: ${backup.label} (${s.records} records${s.keptAsDeleted ? `; ${s.keptAsDeleted} made later kept as deleted` : ''})${syncOn ? (s.uploaded ? ' · uploaded' : ' · upload failed: press Sync Now') : ''}. Reloading...`, 'success', 4000);
             setTimeout(() => window.location.reload(), 1500);
         } catch (err) {
@@ -434,11 +434,11 @@ const driveSync = {
     // back-online upload) runs only while Email Automations are on. Turning automations off stops it;
     // what she presses herself (Sync Now, Check for Updates, the upload a Restore makes) passes { manual: true }.
     autoSyncAllowed: function() {
-        return localStorage.getItem('automations-enabled') === 'true';
+        return appStorage.local.getItem('automations-enabled') === 'true';
     },
 
     markDirty: function() {
-        if (localStorage.getItem('drive-sync-enabled') !== 'true') return;
+        if (appStorage.local.getItem('drive-sync-enabled') !== 'true') return;
         this._dirty = true;
         this._changeSeq++;
         clearTimeout(this._timer);
@@ -462,7 +462,7 @@ const driveSync = {
 
         data.webhooks = {};
         ['wildcat', 'absent'].forEach(type => {
-            const url = localStorage.getItem(`webhook_${type}`);
+            const url = appStorage.local.getItem(`webhook_${type}`);
             if (url) data.webhooks[type] = url;
         });
         if (uidMode) identity.markSyncFile(data, await identity.spaceToken());   // P20: syncFormat 2, the epoch marker, no activityLog or alerts
@@ -494,24 +494,24 @@ const driveSync = {
     // while this device is from before the cutover it offers "Upload only (undo the cutover)".
     noteFormatRefusal: function(result) {
         if (result && result.status === 'error' && result.code === 'sync-format-older') {
-            localStorage.setItem('drive-sync-format-refused', `Upload refused (${new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}): ${result.message || 'this device\'s ShopFlow is older than the Drive copy.'}`);
+            appStorage.local.setItem('drive-sync-format-refused', `Upload refused (${new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}): ${result.message || 'this device\'s ShopFlow is older than the Drive copy.'}`);
         } else if (result && result.status === 'success') {
-            localStorage.removeItem('drive-sync-format-refused');
+            appStorage.local.removeItem('drive-sync-format-refused');
         }
         this.updateSyncStatusUI();
     },
 
     // Records (or clears) the "Sync paused" message, shown on the sync card and the Data check
     setSyncPaused: function(message) {
-        if (message) localStorage.setItem('drive-sync-paused', message);
-        else localStorage.removeItem('drive-sync-paused');
+        if (message) appStorage.local.setItem('drive-sync-paused', message);
+        else appStorage.local.removeItem('drive-sync-paused');
         this.updateSyncStatusUI();
     },
 
     // i177: she clears a left-over "Sync paused" line by hand. Only the message goes: the check
     // behind it runs on every download, so if the two copies still don't match, it comes back.
     clearSyncPaused: function() {
-        if (!localStorage.getItem('drive-sync-paused')) { this.updateSyncStatusUI(); return; }
+        if (!appStorage.local.getItem('drive-sync-paused')) { this.updateSyncStatusUI(); return; }
         if (!confirm('Clear the "Sync paused" message? Nothing else changes. If the two Drive copies still don\'t match, the next sync pauses again and says why.')) return;
         this.setSyncPaused(null);
         ui.showToast('"Sync paused" message cleared.', 'success');
@@ -523,13 +523,13 @@ const driveSync = {
         if (!navigator.onLine) return false;
         if (!(opts && opts.manual) && !this.autoSyncAllowed()) return false;   // 1-16 (s390): automations off
 
-        const syncEnabled = localStorage.getItem('drive-sync-enabled') === 'true';
-        const syncPassword = localStorage.getItem('drive-sync-password');
+        const syncEnabled = appStorage.local.getItem('drive-sync-enabled') === 'true';
+        const syncPassword = appStorage.local.getItem('drive-sync-password');
         if (!syncEnabled || !syncPassword) return false;
 
-        const webhookUrl = localStorage.getItem('webhook_absent') ||
-                            localStorage.getItem('webhook_wildcat');
-        const webhookToken = localStorage.getItem('webhook_token');
+        const webhookUrl = appStorage.local.getItem('webhook_absent') ||
+                            appStorage.local.getItem('webhook_wildcat');
+        const webhookToken = appStorage.local.getItem('webhook_token');
         if (!webhookUrl || !webhookToken) return false;
 
         this._pushing = true;
@@ -562,7 +562,7 @@ const driveSync = {
                 ok = true;
                 // Only clean if nothing changed while uploading; otherwise the next cycle uploads the newer data
                 if (this._changeSeq === seqAtStart) this._dirty = false;
-                localStorage.setItem('last-drive-sync-push', new Date().toISOString());
+                appStorage.local.setItem('last-drive-sync-push', new Date().toISOString());
                 this.updateSyncStatusUI();
                 console.log('Drive sync: pushed successfully');
             } else {
@@ -875,12 +875,12 @@ const driveSync = {
                 console.error('Drive sync: task deduplication error', e);
             }
 
-            localStorage.setItem('last-drive-sync-received', new Date().toISOString());
+            appStorage.local.setItem('last-drive-sync-received', new Date().toISOString());
             if (rosterJoined) this.markDirty();
-            if (remoteTimestamp) localStorage.setItem('last-drive-sync-remote-ts', remoteTimestamp);
+            if (remoteTimestamp) appStorage.local.setItem('last-drive-sync-remote-ts', remoteTimestamp);
             this._pendingMerge = null;
             this._pendingMergeTs = null;
-            localStorage.removeItem('drive-sync-paused');
+            appStorage.local.removeItem('drive-sync-paused');
             this.updateSyncStatusUI();
             console.log(`Drive sync: applied pulled data — ${added} added, ${updated} updated, ${skipped} unchanged`);
             return 'applied';
@@ -894,11 +894,11 @@ const driveSync = {
     // P20: the pull in uid mode. The same bookkeeping as applyPulledData's; the merge is identity.merge.
     applyPulledDataByUid: async function(data, remoteTimestamp) {
         const s = await identity.merge(data, { mode: 'pull' });
-        localStorage.setItem('last-drive-sync-received', new Date().toISOString());
-        if (remoteTimestamp) localStorage.setItem('last-drive-sync-remote-ts', remoteTimestamp);
+        appStorage.local.setItem('last-drive-sync-received', new Date().toISOString());
+        if (remoteTimestamp) appStorage.local.setItem('last-drive-sync-remote-ts', remoteTimestamp);
         this._pendingMerge = null;
         this._pendingMergeTs = null;
-        localStorage.removeItem('drive-sync-paused');
+        appStorage.local.removeItem('drive-sync-paused');
         this._lastUnresolved = s.unresolved;
         this._lastSkippedNoUid = s.skippedNoUid;
         this.updateSyncStatusUI();
@@ -922,46 +922,46 @@ const driveSync = {
         const lastPushEl = document.getElementById('drive-sync-last-push');
         const lastPullEl = document.getElementById('drive-sync-last-pull');
         if (lastPushEl) {
-            const lastPush = localStorage.getItem('last-drive-sync-push');
+            const lastPush = appStorage.local.getItem('last-drive-sync-push');
             lastPushEl.textContent = lastPush ? formatTimeAgo(new Date(lastPush)) : 'Never';
         }
         if (lastPullEl) {
-            const lastPull = localStorage.getItem('last-drive-sync-received');
+            const lastPull = appStorage.local.getItem('last-drive-sync-received');
             lastPullEl.textContent = lastPull ? formatTimeAgo(new Date(lastPull)) : 'Never';
         }
         // The last Sync Now result stays on screen, so it can't be missed (plan row 1-14, i077)
         const resultEl = document.getElementById('drive-sync-now-result');
-        if (resultEl) resultEl.textContent = localStorage.getItem('last-sync-now-result') || '';
+        if (resultEl) resultEl.textContent = appStorage.local.getItem('last-sync-now-result') || '';
         // 1-16 (s390): sync is on but automations are off, so only Sync Now syncs
         const autoOffEl = document.getElementById('drive-sync-auto-off');
         if (autoOffEl) {
-            const autoOff = localStorage.getItem('drive-sync-enabled') === 'true' && !this.autoSyncAllowed();
+            const autoOff = appStorage.local.getItem('drive-sync-enabled') === 'true' && !this.autoSyncAllowed();
             autoOffEl.textContent = autoOff ? '⏸️ Automatic sync is off because Email Automations are off. Sync Now still works.' : '';
             autoOffEl.style.display = autoOff ? '' : 'none';
         }
         // P16 N6: "Sync paused" stays on screen until a copy is applied again
         const pausedEl = document.getElementById('drive-sync-paused');
         if (pausedEl) {
-            const paused = localStorage.getItem('drive-sync-paused') || '';
+            const paused = appStorage.local.getItem('drive-sync-paused') || '';
             pausedEl.textContent = paused ? '⛔ ' + paused : '';
             pausedEl.style.display = paused ? '' : 'none';
         }
         const pausedClear = document.getElementById('drive-sync-paused-clear');
-        if (pausedClear) pausedClear.style.display = localStorage.getItem('drive-sync-paused') ? '' : 'none';
+        if (pausedClear) pausedClear.style.display = appStorage.local.getItem('drive-sync-paused') ? '' : 'none';
         // P16 N4: Upload only is offered only while sync is off
         const uploadOnlyBtn = document.getElementById('drive-upload-only-btn');
-        if (uploadOnlyBtn) uploadOnlyBtn.style.display = localStorage.getItem('drive-sync-enabled') === 'true' ? 'none' : '';
+        if (uploadOnlyBtn) uploadOnlyBtn.style.display = appStorage.local.getItem('drive-sync-enabled') === 'true' ? 'none' : '';
         const uploadOnlyEl = document.getElementById('drive-upload-only-result');
-        if (uploadOnlyEl) uploadOnlyEl.textContent = localStorage.getItem('last-upload-only-result') || '';
+        if (uploadOnlyEl) uploadOnlyEl.textContent = appStorage.local.getItem('last-upload-only-result') || '';
         // P20: a refused upload shows here; the undo button only with sync off and a refusal on record
-        const refused = localStorage.getItem('drive-sync-format-refused') || '';
+        const refused = appStorage.local.getItem('drive-sync-format-refused') || '';
         const refusedEl = document.getElementById('drive-sync-format-refused');
         if (refusedEl) { refusedEl.textContent = refused ? '⛔ ' + refused : ''; refusedEl.style.display = refused ? '' : 'none'; }
         const undoBtn = document.getElementById('drive-upload-undo-btn');
         if (undoBtn) {
             undoBtn.style.display = 'none';
-            if (refused && localStorage.getItem('drive-sync-enabled') !== 'true') {
-                identity.uidMode().then(u => { if (!u && localStorage.getItem('drive-sync-format-refused')) undoBtn.style.display = ''; }).catch(() => {});
+            if (refused && appStorage.local.getItem('drive-sync-enabled') !== 'true') {
+                identity.uidMode().then(u => { if (!u && appStorage.local.getItem('drive-sync-format-refused')) undoBtn.style.display = ''; }).catch(() => {});
             }
         }
     }
@@ -1092,7 +1092,7 @@ async function driveSyncNow() {
 
     const allOk = pushOk && pullOk;
     const when = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-    localStorage.setItem('last-sync-now-result', `Last Sync Now (${when}): ${pullMsg} · ${pushMsg}`);
+    appStorage.local.setItem('last-sync-now-result', `Last Sync Now (${when}): ${pullMsg} · ${pushMsg}`);
     driveSync.updateSyncStatusUI();
     ui.showToast(pullMsg + ' · ' + pushMsg, allOk ? 'success' : 'error', 8000);
 }
@@ -1104,14 +1104,14 @@ const driveSyncPull = {
      */
     checkOnLoad: async function(opts) {
         if (driveSync._restoring) return 'disabled';   // 3-18: paused during a restore
-        const syncEnabled = localStorage.getItem('drive-sync-enabled') === 'true';
-        const syncPassword = localStorage.getItem('drive-sync-password');
+        const syncEnabled = appStorage.local.getItem('drive-sync-enabled') === 'true';
+        const syncPassword = appStorage.local.getItem('drive-sync-password');
         if (!syncEnabled || !syncPassword || !navigator.onLine) return 'disabled';
         if (!(opts && opts.manual) && !driveSync.autoSyncAllowed()) return 'disabled';   // 1-16 (s390): automations off
 
-        const webhookUrl = localStorage.getItem('webhook_absent') ||
-                            localStorage.getItem('webhook_wildcat');
-        const webhookToken = localStorage.getItem('webhook_token');
+        const webhookUrl = appStorage.local.getItem('webhook_absent') ||
+                            appStorage.local.getItem('webhook_wildcat');
+        const webhookToken = appStorage.local.getItem('webhook_token');
         if (!webhookUrl || !webhookToken) return 'disabled';
 
         const deviceId = syncThisDevice();
@@ -1140,7 +1140,7 @@ const driveSyncPull = {
             // device's timestamp against the last timestamp we applied *from that device*, never
             // against this device's own clock. Until one has been recorded, apply (the merge is
             // newer-wins, so applying the same data twice changes nothing).
-            const lastRemote = localStorage.getItem('last-drive-sync-remote-ts');
+            const lastRemote = appStorage.local.getItem('last-drive-sync-remote-ts');
             if (lastRemote && result.timestamp && result.timestamp <= lastRemote) {
                 console.log('Drive sync: remote data is not newer, skipping');
                 return 'none';
@@ -1199,21 +1199,21 @@ async function driveSyncUploadOnly(options) {
     const undo = !!(options && options.formatReset);
     const device = syncThisDevice();
     const stamp = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-    const show = msg => { localStorage.setItem('last-upload-only-result', msg); driveSync.updateSyncStatusUI(); };
+    const show = msg => { appStorage.local.setItem('last-upload-only-result', msg); driveSync.updateSyncStatusUI(); };
     const refuse = msg => { ui.showToast(msg, 'error', 8000); return 'refused'; };
 
-    if (localStorage.getItem('drive-sync-enabled') === 'true') return refuse('Turn sync off first; Sync Now already uploads.');
-    const syncPassword = localStorage.getItem('drive-sync-password');
+    if (appStorage.local.getItem('drive-sync-enabled') === 'true') return refuse('Turn sync off first; Sync Now already uploads.');
+    const syncPassword = appStorage.local.getItem('drive-sync-password');
     if (!syncPassword) return refuse('No sync password is saved on this device.');
-    const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
-    const webhookToken = localStorage.getItem('webhook_token');
+    const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
+    const webhookToken = appStorage.local.getItem('webhook_token');
     if (!webhookUrl || !webhookToken) return refuse('No webhook address or token on this device.');
     if (!navigator.onLine) return refuse('This device is offline.');
     if (driveSync._pushing || driveSync._uploadOnlyRunning) return refuse('An upload is already running. Wait for it to finish.');
     if (driveSync._pendingMerge) return refuse('A downloaded update is still waiting to be applied. Close any open form, then try again.');
     if (undo) {
         if (await identity.uidMode()) return refuse('This device is from after the identity cutover, so there is nothing to undo here.');
-        if (!localStorage.getItem('drive-sync-format-refused')) return refuse('The Drive copy has not refused this device, so a normal Upload only is enough.');
+        if (!appStorage.local.getItem('drive-sync-format-refused')) return refuse('The Drive copy has not refused this device, so a normal Upload only is enough.');
         const typed = prompt(`This puts the ${device} copy on Google Drive back to the format from before the identity cutover. Use it only to undo the cutover. Type UNDO to continue.`);
         if (typed !== 'UNDO') return refuse('Not undone: UNDO was not typed. Nothing was changed.');
     } else if (!confirm(`This replaces the ${device} copy on Google Drive with this device's data. The other device receives it the next time it syncs. Continue?`)) return 'cancelled';
@@ -1246,7 +1246,7 @@ async function driveSyncUploadOnly(options) {
             result = null;
         }
         if (result && result.status === 'success') {
-            localStorage.setItem('last-drive-sync-push', new Date().toISOString());
+            appStorage.local.setItem('last-drive-sync-push', new Date().toISOString());
             show(`Upload only (${stamp()}): ✅ ${device} copy replaced${undo ? ' (cutover undone)' : ''} · sync-epoch: ${epoch || 'none'}`);
             return 'uploaded';
         }
@@ -1273,9 +1273,9 @@ const driveSyncLook = {
         const out = document.getElementById('drive-look-result');
         const show = html => { if (out) out.innerHTML = html; };
         const note = msg => { show(`<p style="font-weight: 600;">${escapeHtml(msg)}</p>`); return msg; };
-        const syncPassword = localStorage.getItem('drive-sync-password');
-        const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
-        const webhookToken = localStorage.getItem('webhook_token');
+        const syncPassword = appStorage.local.getItem('drive-sync-password');
+        const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
+        const webhookToken = appStorage.local.getItem('webhook_token');
         if (!syncPassword) return note('No sync password is saved on this device. Nothing was changed.');
         if (!webhookUrl || !webhookToken) return note('No webhook address or token on this device. Nothing was changed.');
         if (!navigator.onLine) return note('This device is offline. Nothing was changed.');

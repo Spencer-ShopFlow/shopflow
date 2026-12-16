@@ -670,6 +670,10 @@
     color: white;
 }
 
+/* Beta B01 (i576): the "Beta · sending off" pill in the header (js/core/appIdentity.js); B06 restyles it */
+.beta-pill { white-space: nowrap; flex-shrink: 0; }
+.beta-pill[hidden] { display: none; }
+
 .badge--priority {
     font-weight: 700;
     text-transform: uppercase;

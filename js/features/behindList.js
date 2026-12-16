@@ -237,16 +237,16 @@ const behindList = {
     // ---- Pop-up memory (this device only) ----
     popupShown: function(today, period) {
         try {
-            const v = JSON.parse(localStorage.getItem(this.POPUP_KEY) || 'null');
+            const v = JSON.parse(appStorage.local.getItem(this.POPUP_KEY) || 'null');
             return !!(v && v.date === today && Array.isArray(v.periods) && v.periods.includes(String(period)));
         } catch (e) { return false; }
     },
 
     markPopupShown: function(today, period) {
         let v = null;
-        try { v = JSON.parse(localStorage.getItem(this.POPUP_KEY) || 'null'); } catch (e) { v = null; }
+        try { v = JSON.parse(appStorage.local.getItem(this.POPUP_KEY) || 'null'); } catch (e) { v = null; }
         if (!v || v.date !== today || !Array.isArray(v.periods)) v = { date: today, periods: [] };
         if (!v.periods.includes(String(period))) v.periods.push(String(period));
-        try { localStorage.setItem(this.POPUP_KEY, JSON.stringify(v)); } catch (e) { /* storage full: shows again */ }
+        try { appStorage.local.setItem(this.POPUP_KEY, JSON.stringify(v)); } catch (e) { /* storage full: shows again */ }
     }
 };

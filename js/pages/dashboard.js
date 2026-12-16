@@ -10,13 +10,13 @@ const privacyMode = {
     KEY: 'dashboard-privacy-mode',
 
     isOn: function() {
-        try { return localStorage.getItem(this.KEY) === 'on'; } catch (e) { return false; }
+        try { return appStorage.local.getItem(this.KEY) === 'on'; } catch (e) { return false; }
     },
 
     set: function(on) {
         try {
-            if (on) localStorage.setItem(this.KEY, 'on');
-            else localStorage.removeItem(this.KEY);
+            if (on) appStorage.local.setItem(this.KEY, 'on');
+            else appStorage.local.removeItem(this.KEY);
         } catch (e) { /* storage unavailable: stays as it was for this visit */ }
     },
 
@@ -32,11 +32,11 @@ const privacyMode = {
 
 pages.dashboard = {
     // i419 (b102): "Last automatic backup failed: <date>" from the failure autoBackup stores in this
-    // device's localStorage. The next automatic backup that works removes it (autoBackup.save).
+    // device's appStorage.local. The next automatic backup that works removes it (autoBackup.save).
     renderBackupFailure: function() {
         const line = document.getElementById('dashboard-backup-failure');
         if (!line) return;
-        const stored = localStorage.getItem('auto-backup-last-failure') || '';
+        const stored = appStorage.local.getItem('auto-backup-last-failure') || '';
         if (!stored) {
             line.style.display = 'none';
             line.textContent = '';
@@ -427,7 +427,7 @@ loadWildcatTasks: async function() {
     const container = document.getElementById('wildcat-tasks-list');
     const section = document.getElementById('dashboard-wildcat-tasks');
     
-    const isAutomationEnabled = localStorage.getItem('automations-enabled') === 'true'; 
+    const isAutomationEnabled = appStorage.local.getItem('automations-enabled') === 'true'; 
     if (isAutomationEnabled) {
         if (section) section.classList.add('hidden');
         return;
@@ -666,7 +666,7 @@ processWildcatSchedule: async function() {
 // Read only: loadActiveSchedule clears an old or broken override.
 manualScheduleOverride: function() {
     try {
-        const override = JSON.parse(localStorage.getItem('schedule-override') || 'null');
+        const override = JSON.parse(appStorage.local.getItem('schedule-override') || 'null');
         return override && override.date === getTodayString() && override.schedule ? override.schedule : null;
     } catch (e) {
         return null;
@@ -728,8 +728,8 @@ loadWildcatRoster: async function() {
 
         // Show the Notify Teachers button if automations are enabled and webhook is set
         const rosterBtn = document.getElementById('btn-send-roster-emails');
-        const automationsOn = localStorage.getItem('automations-enabled') === 'true';
-        const webhookExists = !!localStorage.getItem('webhook_wildcat');
+        const automationsOn = appStorage.local.getItem('automations-enabled') === 'true';
+        const webhookExists = !!appStorage.local.getItem('webhook_wildcat');
         rosterBtn.style.display = (automationsOn && webhookExists) ? 'inline-flex' : 'none';
         
         // Get student names
@@ -803,8 +803,8 @@ loadWildcatRoster: async function() {
 
 sendRosterNotifications: async function() {
     // Step 1: Check that automations are on and webhook exists
-    const webhookUrl = localStorage.getItem('webhook_wildcat');
-    const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
+    const webhookUrl = appStorage.local.getItem('webhook_wildcat');
+    const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
 
     if (!automationsEnabled || !webhookUrl) {
         ui.showToast('Email automations are not enabled. Turn them on in Settings.', 'error');
@@ -943,7 +943,7 @@ sendRosterNotifications: async function() {
                 action: 'send_roster_notifications',
                 groups: groups,
                 date: todayString,
-                token: localStorage.getItem('webhook_token') || ''
+                token: appStorage.local.getItem('webhook_token') || ''
             })
         }).then(response => response.json()).then(async result => {
             // 1-19 / i236: the script's reply says what was sent; a lost reply or a script error is
@@ -1023,7 +1023,7 @@ changeSchedule: async function() {
     // Save manual override to localStorage (expires at midnight)
     const today = new Date();
     const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-    localStorage.setItem('schedule-override', JSON.stringify({
+    appStorage.local.setItem('schedule-override', JSON.stringify({
         date: todayString,
         schedule: selectedSchedule
     }));
@@ -1134,7 +1134,7 @@ loadActiveSchedule: async function() {
     let scheduleToUse = autoDetectedSchedule;
     let wasAutoDetected = true;
 
-    const overrideRaw = localStorage.getItem('schedule-override');
+    const overrideRaw = appStorage.local.getItem('schedule-override');
     if (overrideRaw) {
         try {
             const override = JSON.parse(overrideRaw);
@@ -1143,10 +1143,10 @@ loadActiveSchedule: async function() {
                 wasAutoDetected = false;
             } else {
                 // Override is from a previous day — clear it
-                localStorage.removeItem('schedule-override');
+                appStorage.local.removeItem('schedule-override');
             }
         } catch (e) {
-            localStorage.removeItem('schedule-override');
+            appStorage.local.removeItem('schedule-override');
         }
     }
 
@@ -1637,8 +1637,8 @@ navigateToTask: async function(taskId) {
 },
 
 checkAllFormSubmissions: async function(btn) {
-    const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
-    const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
+    const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
+    const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
     if (!automationsEnabled || !webhookUrl) {
         ui.showToast('Email automations must be enabled in Settings', 'error');
         return;
@@ -1715,11 +1715,11 @@ startAutoCheckTimer: function() {
     }
 
     this._autoCheckInterval = setInterval(() => {
-        const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
+        const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
         if (!automationsEnabled) return;
 
-        const time1 = localStorage.getItem('auto-check-time-1') || '';
-        const time2 = localStorage.getItem('auto-check-time-2') || '';
+        const time1 = appStorage.local.getItem('auto-check-time-1') || '';
+        const time2 = appStorage.local.getItem('auto-check-time-2') || '';
         if (!time1 && !time2) return;
 
         const now = new Date();
@@ -1929,7 +1929,7 @@ togglePrivacy: async function() {
 
 // ---- R2 header: the sync line (Blueprint 3.5), from the existing last upload / download times ----
 syncLineState: function() {
-    const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+    const get = k => { try { return appStorage.local.getItem(k); } catch (e) { return null; } };
     const fmt = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     if (get('drive-sync-enabled') !== 'true') return { kind: 'off', text: 'Sync is off on this device' };
     const push = get('last-drive-sync-push');

@@ -496,7 +496,7 @@ const skillsMigration = {
     // Refusals that depend on this device rather than the data (C7 run refusals 1–5)
     environmentRefusals: async function() {
         const out = [];
-        if (localStorage.getItem('drive-sync-enabled') === 'true') out.push('Turn Drive sync off first.');
+        if (appStorage.local.getItem('drive-sync-enabled') === 'true') out.push('Turn Drive sync off first.');
         if (syncThisDevice() === 'iPad') out.push('The migration runs on the PC only.');
         const exp = await db.settings.get('last-manual-export');
         const t = exp && exp.value ? new Date(exp.value).getTime() : 0;

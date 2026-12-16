@@ -25,10 +25,10 @@ pages.attendance = {
     // Helper to securely handle the Webhook URL without GitHub seeing it
     getGoogleScriptUrl: function() {
         // Check automations are enabled before returning the URL
-        const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
+        const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
         if (!automationsEnabled) return null;
 
-        let url = localStorage.getItem('webhook_wildcat');
+        let url = appStorage.local.getItem('webhook_wildcat');
         if (!url) {
             ui.showToast('Missing Webhook URL — add it in Settings → Email Automations.', 'error');
             return null; 
@@ -400,7 +400,7 @@ pages.attendance = {
         try {
             const response = await webhookFetch(webhookUrl, {
                 method: 'POST',
-                body: JSON.stringify(Object.assign({}, body, { token: localStorage.getItem('webhook_token') || '' }))
+                body: JSON.stringify(Object.assign({}, body, { token: appStorage.local.getItem('webhook_token') || '' }))
             });
             const result = await response.json();
             return result && result.status !== 'error';

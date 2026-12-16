@@ -10498,7 +10498,7 @@ const tests = [
                 await page.goto(appUrl, { waitUntil: 'load' });
                 const cached = await page.evaluate(async () => {
                     await navigator.serviceWorker.ready;
-                    const files = ['fonts/barlow-latin-400-normal.woff2', 'fonts/barlow-latin-600-normal.woff2', 'fonts/barlow-condensed-latin-700-normal.woff2', 'css/base.css', 'index.html'];
+                    const files = ['fonts/dm-sans-latin-500-800.woff2', 'css/tokens.css', 'css/base.css', 'index.html'];   // B05: DM Sans and the tokens
                     for (let i = 0; i < 100; i++) {
                         const hits = await Promise.all(files.map(f => caches.match(new URL(f, location.href).href)));
                         if (hits.every(Boolean) && navigator.serviceWorker.controller) return true;
@@ -11166,10 +11166,13 @@ const tests = [
             const { context, page, errors } = await openApp(browser, base);
             const r = await page.evaluate(() => {
                 const task = { id: 999, description: 'Fake follow-up', type: 'auto', subtype: 'absence-followup', completed: false, status: 'pending', absenceDates: ['2026-12-09'], createdAt: '2026-12-09T12:00:00.000Z' };
-                return { full: renderTaskCard(task, { compact: false }).textContent, compact: renderTaskCard(task, { compact: true }).textContent };
+                // B05: the house prefix is a line icon (svg.icon) instead of the emoji
+                const full = renderTaskCard(task, { compact: false }), compact = renderTaskCard(task, { compact: true });
+                const iconBefore = el => [...el.querySelectorAll('svg.icon')].some(s => s.nextSibling && /^Fake follow-up/.test(s.nextSibling.textContent));
+                return { full: full.textContent, compact: compact.textContent, fullIcon: iconBefore(full), compactIcon: iconBefore(compact) };
             });
-            assert(r.full.includes('\u{1F3E0} Fake follow-up'), 'Tasks page card lost its prefix: ' + r.full.replace(/\s+/g, ' '));
-            assert(!/\u{1F3E0}/u.test(r.compact), 'the dashboard row still has the emoji: ' + r.compact.replace(/\s+/g, ' '));
+            assert(r.fullIcon && r.full.includes('Fake follow-up'), 'Tasks page card lost its prefix: ' + r.full.replace(/\s+/g, ' '));
+            assert(!r.compactIcon, 'the dashboard row still has the prefix: ' + r.compact.replace(/\s+/g, ' '));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }

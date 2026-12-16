@@ -48,6 +48,7 @@ pages.settings = {
         if (tabId === 'calendar') this.populateArchiveYearDropdown();
         if (tabId === 'data') { this.renderDataCheck(); this.renderActivityLog(); skillsMigration.initCard(); identityMigration.initCard(); }
         if (tabId === 'data') releaseCheck.render();   // i304
+        if (tabId === 'beta') betaCopy.renderPanel();   // B03: copy in, refresh, sample data, storage
         if (tabId === 'preferences') {
             this.loadDefaultPeriod();
             this.loadBackupReminderDays();
@@ -232,10 +233,17 @@ pages.settings = {
         if (!toggle) return;
 
         // Restore saved state
+        betaCopy.enforceSyncOff();   // B03: Auto-Sync is always off in the beta
         const enabled = appStorage.local.getItem('drive-sync-enabled') === 'true';
         toggle.checked = enabled;
         label.textContent = enabled ? 'On' : 'Off';
         config.style.display = 'block';
+        // B03 (map row #260): in the beta the switch is shown off and disabled, with one line saying why
+        if (betaCopy.isBeta()) {
+            toggle.disabled = true;
+            const why = document.getElementById('drive-sync-beta-off');
+            if (why) why.hidden = false;
+        }
 
         // Restore saved password
         const savedPassword = appStorage.local.getItem('drive-sync-password');
@@ -253,6 +261,11 @@ pages.settings = {
             const webhookUrl = appStorage.local.getItem('webhook_absent') ||
                                 appStorage.local.getItem('webhook_wildcat');
 
+            if (toggle.checked && betaCopy.isBeta()) {   // B03: never on in the beta
+                toggle.checked = false;
+                betaCopy.enforceSyncOff();
+                return;
+            }
             if (toggle.checked && (!automationsEnabled || !webhookUrl)) {
                 ui.showToast('Automations must be enabled and webhook URL set before enabling sync.', 'error', 5000);
                 toggle.checked = false;
@@ -1644,13 +1657,13 @@ pages.settings = {
                 return;
             }
 
-            // Restore webhook URLs
-            if (data.webhooks) {
+            // Restore webhook URLs (B03: never in the beta: no import takes a sync target from the file)
+            if (data.webhooks && !betaCopy.isBeta()) {
                 Object.keys(data.webhooks).forEach(type => {
                     appStorage.local.setItem(`webhook_${type}`, data.webhooks[type]);
                 });
             }
-            if (data.webhookUrl !== undefined) {
+            if (data.webhookUrl !== undefined && !betaCopy.isBeta()) {
                 if (typeof data.webhookUrl === 'string' && data.webhookUrl.trim().startsWith('https://')) {
                     appStorage.local.setItem('webhook_wildcat', data.webhookUrl);
                 }
@@ -1665,7 +1678,10 @@ pages.settings = {
                         await table.clear();
                         if (data[tableName] && Array.isArray(data[tableName]) && data[tableName].length > 0) {
                             // P20 (§10.2): the epoch is stored without a file's /f2 marker, and never with another database's id-space token
-                            await table.bulkAdd(tableName === 'settings' ? identity.stripEpochRow(data[tableName]) : data[tableName]);
+                            let rows = tableName === 'settings' ? identity.stripEpochRow(data[tableName]) : data[tableName];
+                            // B03: in the beta, Replace All stamps the copy like a copy-in
+                            if (tableName === 'settings' && betaCopy.isBeta()) rows = betaCopy.stampSettings(rows, { route: 'import', file: 'backup', fileTime: data.exportDate || null, copiedAt: new Date().toISOString() });
+                            await table.bulkAdd(rows);
                         }
                     }
                     // P20: after the cutover, the ids are now the file's, so this database gets a new id space, in this same transaction
@@ -1885,6 +1901,7 @@ pages.settings = {
                 console.error('Post-merge deduplication error:', e);
             }
 
+            betaCopy.enforceSyncOff();   // B03: no import turns syncing on in the beta
             driveSync.markDirty(); await logAction('import', 'settings', null, `Imported data (${mode} mode)`);
             this._importStaged = null;
             setTimeout(() => window.location.reload(), 1200);

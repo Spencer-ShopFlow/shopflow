@@ -1765,6 +1765,385 @@ const tests = [
         }
     },
     {
+        name: 'conclusion questions (B27): the bands at 80, 79, 40 and 39 percent, the minimum setting, and untagged questions change nothing (spec §7, B27 tests 3-5)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            await seedFakeData(page);
+            const r = await page.evaluate(async () => {
+                const now = new Date().toISOString();
+                await db.skills.add({ name: 'Fake Skill T', category: 'Design', createdAt: now });
+                const skills = await db.skills.toArray();
+                // n questions tagged Fake Skill T, the first `right` answered correctly (a scored quiz), plus untagged ones
+                const make = (n, right, untagged) => {
+                    const qs = [], answers = [];
+                    for (let i = 1; i <= n; i++) {
+                        qs.push({ question: 'Fake T' + i + '?', optionA: 'a', optionB: 'b', optionC: 'c', optionD: 'd', correctAnswer: 'A', skill: 'Fake Skill T' });
+                        answers.push({ question: 'Fake T' + i + '?', answer: i <= right ? 'a' : 'b', score: i <= right ? 1 : 0, maxPoints: 1 });
+                    }
+                    for (let i = 1; i <= (untagged ? untagged.n : 0); i++) {
+                        qs.push({ question: 'Fake U' + i + '?', optionA: 'a', optionB: 'b', optionC: 'c', optionD: 'd', correctAnswer: 'A' });
+                        answers.push({ question: 'Fake U' + i + '?', answer: untagged.right ? 'a' : 'b', score: untagged.right ? 1 : 0, maxPoints: 1 });
+                    }
+                    return [{ assessmentQuestions: qs }, { answers }];
+                };
+                const run = (n, right, cfg, untagged) => { const [a, f] = make(n, right, untagged); return masteryEngine.conclusionProposals(a, f, skills, masteryEngine.mergeConfig(cfg || null)); };
+                const level = (...a) => { const s = run(...a).skills.find(x => x.skillName === 'Fake Skill T'); return s ? s.level : 'none'; };
+                const strip = res => JSON.stringify({ ...res, untagged: undefined });
+                const untaggedSame = [[5, 4], [2, 0], [3, 1], [14, 11]].map(([n, k]) => {
+                    const plain = strip(run(n, k)), allRight = strip(run(n, k, null, { n: 4, right: true })), allWrong = strip(run(n, k, null, { n: 4, right: false }));
+                    return plain === allRight && plain === allWrong;
+                });
+                return {
+                    bands: { p80: level(5, 4), d79: level(14, 11), d40: level(5, 2), b33: level(3, 1), p22: level(2, 2), b02: level(2, 0) },
+                    min: { min3two: level(2, 2, { mcq: { minQuestions: 3 } }), min3three: level(3, 3, { mcq: { minQuestions: 3 } }), defaultTwo: level(2, 2) },
+                    untaggedSame,
+                    untaggedOnly: run(0, 0, null, { n: 5, right: true }).skills.length,
+                    untaggedCount: run(2, 2, null, { n: 3, right: true }).untagged
+                };
+            });
+            assert(JSON.stringify(r.bands) === JSON.stringify({ p80: 'Proficient', d79: 'Developing', d40: 'Developing', b33: 'Beginning', p22: 'Proficient', b02: 'Beginning' }), 'bands: ' + JSON.stringify(r.bands));
+            assert(r.min.min3two === null && r.min.min3three === 'Proficient' && r.min.defaultTwo === 'Proficient', 'minimum: ' + JSON.stringify(r.min));
+            assert(r.untaggedSame.every(Boolean) && r.untaggedOnly === 0 && r.untaggedCount === 3, 'untagged questions changed a result: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'conclusion questions (B27): review before commit: nothing is saved until Save; Cancel (leaving) saves nothing; a changed level saves as changed; Don\'t count saves no rating; no inline handlers in the panel (B27 test 6)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const setup = await page.evaluate(async ({ classId, aid, s0 }) => {
+                const now = new Date().toISOString();
+                const sx = await db.skills.add({ name: 'Fake Skill X', category: 'Design', createdAt: now });
+                const sy = await db.skills.add({ name: 'Fake Skill Y', category: 'Design', createdAt: now });
+                const sz = await db.skills.add({ name: 'Fake Skill Z', category: 'Design', createdAt: now });
+                const q = (n, skill) => ({ question: 'Fake Q' + n + '?', optionA: 'a', optionB: 'b', optionC: 'c', optionD: 'd', correctAnswer: 'A', skill });
+                await db.activities.update(aid, { assessmentQuestions: [q(1, 'Fake Skill X'), q(2, 'Fake Skill X'), q(3, 'Fake Skill X'), q(4, 'Fake Skill Y'), q(5, 'Fake Skill Y'), q(6, 'Fake Skill Z')] });
+                const ans = (n, ok) => ({ question: 'Fake Q' + n + '?', answer: ok ? 'a' : 'b', score: ok ? 1 : 0, maxPoints: 1 });
+                await db.submissions.add({ activityId: aid, studentId: s0, status: 'submitted', statusSetBy: 'teacher', submittedAt: now, updatedAt: now,
+                    formResponses: { answers: [ans(1, true), ans(2, true), ans(3, true), ans(4, true), ans(5, false), ans(6, true)], importedAt: now } });
+                await setClassMasteryMode(classId, 'weighted-average');
+                state.selectedActivity = aid;
+                window.__render = async () => { await pages.activityDetail.renderSubmissions(await db.activities.get(aid), excludeDeleted(await db.students.toArray())); };
+                window.__cq = () => db.skillObservations.toArray().then(all => all.filter(o => o.evidenceType === 'conclusion-questions'));
+                return { sx, sy, sz };
+            }, { classId: ids.classId, aid: ids.activityId, s0: ids.studentIds[0] });
+            const s0 = ids.studentIds[0];
+            const read = () => page.evaluate(({ s0, sx, sy, sz }) => {
+                const p = document.getElementById('cq-proposals');
+                const row = id => p && p.querySelector(`.cq-student[data-student-id="${s0}"] .cq-row[data-skill-id="${id}"]`);
+                const sel = id => row(id) && row(id).querySelector('select.cq-level');
+                const inline = p ? [...p.querySelectorAll('*')].filter(e => [...e.attributes].some(a => /^on/i.test(a.name))).length : -1;
+                return {
+                    panel: !!p, pending: p ? Number(p.dataset.pending) : null,
+                    x: sel(sx) && sel(sx).value, y: sel(sy) && sel(sy).value,
+                    xState: row(sx) && row(sx).dataset.state, yState: row(sy) && row(sy).dataset.state,
+                    zText: row(sz) ? row(sz).textContent.replace(/\s+/g, ' ').trim() : '', zSelect: !!sel(sz),
+                    inline, saveBtn: !!(p && p.querySelector(`button.cq-save[data-student-id="${s0}"]`))
+                };
+            }, { s0, ...setup });
+            await page.evaluate(() => window.__render());
+            const first = await read();
+            assert(first.panel && first.pending === 2 && first.x === 'Proficient' && first.y === 'Developing', 'suggestions: ' + JSON.stringify(first));
+            assert(first.xState === 'pending' && first.yState === 'pending', 'rows are not marked as waiting for her: ' + JSON.stringify(first));
+            assert(/Not enough questions to rate/.test(first.zText) && !first.zSelect, 'one question: ' + JSON.stringify(first));
+            assert(first.inline === 0 && first.saveBtn, 'the panel has inline handlers or no Save button: ' + JSON.stringify(first));
+            // She changes both, then leaves without saving (Cancel): nothing is written, and the suggestions come back
+            await page.evaluate(({ s0, sx, sy }) => {
+                const p = document.getElementById('cq-proposals');
+                p.querySelector(`.cq-student[data-student-id="${s0}"] .cq-row[data-skill-id="${sx}"] select.cq-level`).value = 'Developing';
+                p.querySelector(`.cq-student[data-student-id="${s0}"] .cq-row[data-skill-id="${sy}"] select.cq-level`).value = '';
+            }, { s0, ...setup });
+            assert((await page.evaluate(() => window.__cq())).length === 0, 'a change was written before Save');
+            await page.evaluate(() => window.__render());
+            const cancelled = await read();
+            assert((await page.evaluate(() => window.__cq())).length === 0 && cancelled.x === 'Proficient' && cancelled.y === 'Developing' && cancelled.pending === 2, 'Cancel: ' + JSON.stringify(cancelled));
+            // Changed and dropped, then the panel's own Save button (its listener, not an inline handler)
+            await page.evaluate(({ s0, sx, sy }) => {
+                const p = document.getElementById('cq-proposals');
+                p.querySelector(`.cq-student[data-student-id="${s0}"] .cq-row[data-skill-id="${sx}"] select.cq-level`).value = 'Developing';
+                p.querySelector(`.cq-student[data-student-id="${s0}"] .cq-row[data-skill-id="${sy}"] select.cq-level`).value = '';
+                p.querySelector(`button.cq-save[data-student-id="${s0}"]`).click();
+            }, { s0, ...setup });
+            await page.waitForFunction(() => window.__cq().then(o => o.length > 0), null, { timeout: 5000 });
+            await page.waitForTimeout(300);
+            const saved = await page.evaluate(() => window.__cq());
+            const live = saved.filter(o => !o.deletedAt);
+            assert(live.length === 1 && live[0].skillId === setup.sx && live[0].rating === 'Developing' && live[0].originalRating === 'Proficient', 'saved: ' + JSON.stringify(live));
+            assert(!saved.some(o => o.skillId === setup.sy && !o.deletedAt), 'Don\'t count saved a rating: ' + JSON.stringify(saved));
+            await page.evaluate(() => window.__render());
+            const after = await read();
+            assert(after.pending === 0 && after.xState === 'saved' && after.yState === 'not-counted' && after.x === 'Developing' && after.y === '', 'after Save: ' + JSON.stringify(after));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'conclusion questions (B27): saved Form ratings go through the engine at the submission time: 85.0 first, 72.75 from 50, 79.0 from 85, deleting rewinds, each in its own category (B27 test 7, spec tests 1, 3, 6, 8)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, aid, s0 }) => {
+                const day = n => new Date(Date.now() - n * 86400000).toISOString();
+                const now = new Date().toISOString();
+                const add = (name, category) => db.skills.add({ name, category, createdAt: now });
+                const sNew = await add('Fake Skill New', 'Design'), sLow = await add('Fake Skill Low', 'Design'), sHigh = await add('Fake Skill High', 'Design'), sProf = await add('Fake Skill Team', 'Professional');
+                // Earlier ratings, before the Form: Low at Beginning (50), High at Proficient (85)
+                await db.skillObservations.add({ studentId: s0, skillId: sLow, activityId: aid, rating: 'Beginning', evidenceType: 'checkpoint', createdAt: day(3), updatedAt: day(3) });
+                await db.skillObservations.add({ studentId: s0, skillId: sHigh, activityId: aid, rating: 'Proficient', evidenceType: 'checkpoint', createdAt: day(3), updatedAt: day(3) });
+                const q = (n, skill) => ({ question: 'Fake Q' + n + '?', optionA: 'a', optionB: 'b', optionC: 'c', optionD: 'd', correctAnswer: 'A', skill });
+                const qs = [];
+                const answers = [];
+                const put = (n, skill, ok) => { qs.push(q(n, skill)); answers.push({ question: 'Fake Q' + n + '?', answer: ok ? 'a' : 'b', score: ok ? 1 : 0, maxPoints: 1 }); };
+                put(1, 'Fake Skill New', true); put(2, 'Fake Skill New', true);
+                put(3, 'Fake Skill Low', true); put(4, 'Fake Skill Low', true);
+                put(5, 'Fake Skill High', true); put(6, 'Fake Skill High', false);     // 50%: Developing
+                put(7, 'Fake Skill Team', true); put(8, 'Fake Skill Team', true);
+                await db.activities.update(aid, { assessmentQuestions: qs });
+                const submittedAt = day(1);
+                await db.submissions.add({ activityId: aid, studentId: s0, status: 'submitted', statusSetBy: 'teacher', submittedAt, updatedAt: now, formResponses: { answers, importedAt: now } });
+                await setClassMasteryMode(classId, 'weighted-average');
+                state.selectedActivity = aid;
+                await pages.activityDetail.renderSubmissions(await db.activities.get(aid), excludeDeleted(await db.students.toArray()));
+                await pages.activityDetail.saveConclusionRatings(aid, s0);
+                const cq = (await db.skillObservations.toArray()).filter(o => o.evidenceType === 'conclusion-questions' && !o.deletedAt);
+                const scores = async () => {
+                    const st = (await masteryEngine.recomputeAll(classId)).students.find(s => String(s.studentId) === String(s0));
+                    const pick = list => Object.fromEntries(list.skills.map(s => [s.name, s.score]));
+                    return { tech: pick(st.technical), prof: pick(st.professional) };
+                };
+                const before = await scores();
+                const high = cq.find(o => o.skillId === sHigh);
+                await db.skillObservations.update(high.id, { deletedAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+                const afterDelete = await scores();
+                const one = await masteryEngine.recomputeSkillScore(s0, sLow, classId);
+                return { n: cq.length, observedAt: cq.map(o => o.observedAt === submittedAt), before, afterDelete, lowSteps: one.steps.map(s => s.score) };
+            }, { classId: ids.classId, aid: ids.activityId, s0: ids.studentIds[0] });
+            assert(r.n === 4 && r.observedAt.every(Boolean), 'four saved, each at the submission time: ' + JSON.stringify(r));
+            assert(r.before.tech['Fake Skill New'] === 85 && r.before.tech['Fake Skill Low'] === 72.8 && r.before.tech['Fake Skill High'] === 79, 'technical scores: ' + JSON.stringify(r.before));
+            assert(JSON.stringify(r.lowSteps) === JSON.stringify([50, 72.8]), 'the 72.75 step (stored to one decimal): ' + JSON.stringify(r.lowSteps));
+            assert(r.before.prof['Fake Skill Team'] === 85 && !('Fake Skill Team' in r.before.tech) && !('Fake Skill New' in r.before.prof), 'categories: ' + JSON.stringify(r.before));
+            assert(r.afterDelete.tech['Fake Skill High'] === 85 && r.afterDelete.tech['Fake Skill New'] === 85, 'deleting did not rewind: ' + JSON.stringify(r.afterDelete));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'conclusion questions (B27): no duplicates: Check Form Submissions twice proposes once, after Save a third check and a scheduled check propose nothing, Don\'t count is remembered, a new submission proposes again (B27 test 8, rows #118, #59)',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const [ada, liam] = ids.studentIds;
+            const sx = await page.evaluate(async ({ classId, aid }) => {
+                const now = new Date().toISOString();
+                const sx = await db.skills.add({ name: 'Fake Skill X', category: 'Design', createdAt: now });
+                const q = n => ({ question: 'Fake Q' + n + '?', optionA: 'a', optionB: 'b', optionC: 'c', optionD: 'd', correctAnswer: 'A', skill: 'Fake Skill X' });
+                await db.activities.update(aid, { formSpreadsheetId: 'FAKE-SHEET', assessmentQuestions: [q(1), q(2)] });
+                await setClassMasteryMode(classId, 'weighted-average');
+                state.selectedActivity = aid;
+                window.__state = async () => {
+                    await pages.activityDetail.renderSubmissions(await db.activities.get(aid), excludeDeleted(await db.students.toArray()));
+                    const p = document.getElementById('cq-proposals');
+                    const all = (await db.skillObservations.toArray()).filter(o => o.evidenceType === 'conclusion-questions');
+                    return { pending: p ? Number(p.dataset.pending) : null, rows: p ? p.querySelectorAll('.cq-row:not(.cq-too-few)').length : 0, records: all.length, live: all.filter(o => !o.deletedAt).length };
+                };
+                return sx;
+            }, { classId: ids.classId, aid: ids.activityId });
+            const reply = ts => ({ status: 'success', headers: [], submissions: [
+                { timestamp: ts, email: 'ada@example.test', answers: [{ question: 'Fake Q1?', answer: 'a', score: 1, maxPoints: 1 }, { question: 'Fake Q2?', answer: 'a', score: 1, maxPoints: 1 }], totalScore: 2, totalPossible: 2 },
+                { timestamp: '2026-09-20T13:05:00.000Z', email: 'liam@example.test', answers: [{ question: 'Fake Q1?', answer: 'b', score: 0, maxPoints: 1 }, { question: 'Fake Q2?', answer: 'a', score: 1, maxPoints: 1 }], totalScore: 1, totalPossible: 2 }
+            ] });
+            const check = () => page.evaluate(async () => { await pages.activityDetail.checkFormSubmissions(); });
+            const scheduled = () => page.evaluate(async () => { const b = document.createElement('button'); await pages.dashboard.checkAllFormSubmissions(b); });
+            const state = () => page.evaluate(() => window.__state());
+            stub.reply('check_form_submissions', reply('2026-09-20T13:00:00.000Z'));
+            await check(); await check();
+            const twice = await state();
+            assert(stub.callsFor('check_form_submissions').length === 2, 'the checks did not run');
+            assert(twice.pending === 2 && twice.rows === 2 && twice.records === 0, 'two checks on the same responses: ' + JSON.stringify(twice));
+            // Ada's suggestion saved; Liam's dropped (Don't count)
+            await page.evaluate(async ({ aid, ada, liam, sx }) => {
+                await pages.activityDetail.saveConclusionRatings(aid, ada);
+                await pages.activityDetail.renderSubmissions(await db.activities.get(aid), excludeDeleted(await db.students.toArray()));
+                document.querySelector(`#cq-proposals .cq-student[data-student-id="${liam}"] .cq-row[data-skill-id="${sx}"] select.cq-level`).value = '';
+                await pages.activityDetail.saveConclusionRatings(aid, liam);
+            }, { aid: ids.activityId, ada, liam, sx });
+            const saved = await state();
+            assert(saved.pending === 0 && saved.live === 1, 'after Save: ' + JSON.stringify(saved));
+            await check();
+            const third = await state();
+            assert(third.pending === 0 && third.live === 1 && third.records === saved.records, 'a third check proposed or saved again: ' + JSON.stringify({ saved, third }));
+            await scheduled();
+            const sched = await state();
+            assert(stub.callsFor('check_form_submissions').length === 4, 'the scheduled check did not run');
+            assert(sched.pending === 0 && sched.live === 1 && sched.records === saved.records, 'the scheduled check proposed or saved again: ' + JSON.stringify(sched));
+            // Ada sends the Form again, later: her new answers are proposed again; saving adds a rating and keeps the first
+            stub.reply('check_form_submissions', reply('2026-09-27T13:00:00.000Z'));
+            await check();
+            const resub = await state();
+            assert(resub.pending === 1, 'a new submission was not proposed again: ' + JSON.stringify(resub));
+            await page.evaluate(({ aid, ada }) => pages.activityDetail.saveConclusionRatings(aid, ada), { aid: ids.activityId, ada });
+            const final = await state();
+            const ratings = await page.evaluate(ada => db.skillObservations.toArray().then(a => a.filter(o => o.evidenceType === 'conclusion-questions' && !o.deletedAt && o.studentId === ada).map(o => o.observedAt).sort()), ada);
+            assert(final.pending === 0 && JSON.stringify(ratings) === JSON.stringify(['2026-09-20T13:00:00.000Z', '2026-09-27T13:00:00.000Z']), 'the second submission: ' + JSON.stringify({ final, ratings }));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'conclusion questions (B27): no conclusion-questions column: the Progressbook files keep their four columns and count the saved rating through the skill; the ratings export and the grading table add none (B27 test 9, rows #139, #242)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, aid, s0 }) => {
+                const now = new Date().toISOString();
+                const sx = await db.skills.add({ name: 'Fake Skill X', category: 'Design', createdAt: now });
+                await db.students.update(s0, { progressbookId: '00123' });
+                const q = n => ({ question: 'Fake Q' + n + '?', optionA: 'a', optionB: 'b', optionC: 'c', optionD: 'd', correctAnswer: 'A', skill: 'Fake Skill X' });
+                await db.activities.update(aid, { assessmentQuestions: [q(1), q(2)] });
+                const ans = n => ({ question: 'Fake Q' + n + '?', answer: 'a', score: 1, maxPoints: 1 });
+                await db.submissions.add({ activityId: aid, studentId: s0, status: 'submitted', statusSetBy: 'teacher', submittedAt: now, updatedAt: now, formResponses: { answers: [ans(1), ans(2)], importedAt: now } });
+                await setClassMasteryMode(classId, 'weighted-average');
+                state.selectedActivity = aid;
+                await pages.activityDetail.renderSubmissions(await db.activities.get(aid), excludeDeleted(await db.students.toArray()));
+                await pages.activityDetail.saveConclusionRatings(aid, s0);
+                await progressbookExport.open(classId);
+                const rows = progressbookExport._last.rows;
+                const tech = progressbookExport.buildCsv(rows, 'technical'), prof = progressbookExport.buildCsv(rows, 'professional');
+                progressbookExport.close();
+                const data = { students: await db.students.toArray(), skills: await db.skills.toArray(), skillObservations: await db.skillObservations.toArray() };
+                const ratings = ratingsExport.toCsv(ratingsExport.buildRows(data, { nameFmt: 'first-last', skillFmt: 'current', from: '', ratingFmt: 'word' }).rows);
+                await pages.activityDetail.renderSubmissions(await db.activities.get(aid), excludeDeleted(await db.students.toArray()));
+                const heads = [...document.querySelectorAll('#activity-submissions th, #activity-submissions thead td')].map(e => e.textContent.trim());
+                return { tech, prof, ratingsHead: ratings.split(/\r?\n/)[0], ratingsLines: ratings.trim().split(/\r?\n/).length, heads };
+            }, { classId: ids.classId, aid: ids.activityId, s0: ids.studentIds[0] });
+            const techLines = r.tech.trim().split('\n');
+            assert(techLines[0].trim() === 'Student Number,First Name,Last Name,Mark' && r.prof.trim().split('\n')[0].trim() === techLines[0].trim(), 'Progressbook header: ' + JSON.stringify(r));
+            assert(techLines.length === 2 && techLines[1].trim() === '123,Ada,Tester,85', 'the saved Form rating does not reach the mark through the skill: ' + JSON.stringify(techLines));
+            assert(!/conclusion|form question/i.test(r.tech + r.prof + r.ratingsHead + r.heads.join('|')), 'a conclusion-questions column: ' + JSON.stringify(r));
+            assert(r.ratingsLines === 2, 'the ratings export should list the one saved rating: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'conclusion questions (B27): the two settings per class (minimum questions, highest rating) in Settings > Classes, no inline handlers, used by the panel, and kept through Export and Replace All (B27 test 10, row #241)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const classB = await page.evaluate(async classId => {
+                const now = new Date().toISOString();
+                const b = await db.classes.add({ name: 'Fake Class B', color: '#228833', periods: [2], createdAt: now });
+                await setClassMasteryMode(classId, 'weighted-average');
+                await db.settings.put({ key: 'mastery-config-' + classId, value: { weights: { up: 0.6, down: 0.4 } }, createdAt: now, updatedAt: now });
+                await router.navigate('settings');
+                await pages.settings.renderClasses();
+                return b;
+            }, ids.classId);
+            const card = (cid) => page.evaluate(cid => {
+                const box = document.querySelector(`.class-mcq-settings[data-class-id="${cid}"]`);
+                if (!box) return null;
+                const inline = [...box.querySelectorAll('*'), box].filter(e => [...e.attributes].some(a => /^on/i.test(a.name))).length;
+                return { hidden: box.hidden, min: box.querySelector('input.class-mcq-min').value, cap: box.querySelector('select.class-mcq-cap').value,
+                    caps: [...box.querySelector('select.class-mcq-cap').options].map(o => o.value), inline };
+            }, cid);
+            const a0 = await card(ids.classId), b0 = await card(classB);
+            assert(a0 && !a0.hidden && a0.min === '2' && a0.cap === 'proficient' && !a0.caps.includes('advanced') && a0.inline === 0, 'class A settings: ' + JSON.stringify(a0));
+            assert(b0 && b0.hidden, 'a class not graded by skills shows the settings: ' + JSON.stringify(b0));
+            // Turning skills grading on shows them
+            await page.evaluate(cid => { const t = document.querySelector(`.class-skills-grading-toggle[data-class-id="${cid}"]`); t.checked = true; t.dispatchEvent(new Event('change', { bubbles: true })); }, classB);
+            await page.waitForFunction(cid => !document.querySelector(`.class-mcq-settings[data-class-id="${cid}"]`).hidden, classB, { timeout: 5000 });
+            // Class A: at least 3 questions, at most Developing
+            await page.evaluate(cid => {
+                const box = document.querySelector(`.class-mcq-settings[data-class-id="${cid}"]`);
+                const min = box.querySelector('input.class-mcq-min'); min.value = '3'; min.dispatchEvent(new Event('change', { bubbles: true }));
+            }, ids.classId);
+            await page.waitForTimeout(300);
+            await page.evaluate(cid => {
+                const box = document.querySelector(`.class-mcq-settings[data-class-id="${cid}"]`);
+                const cap = box.querySelector('select.class-mcq-cap'); cap.value = 'developing'; cap.dispatchEvent(new Event('change', { bubbles: true }));
+            }, ids.classId);
+            await page.waitForTimeout(300);
+            const cfg = () => page.evaluate(async ({ a, b }) => {
+                const row = await db.settings.get('mastery-config-' + a);
+                return { a: (await masteryEngine.configFor(a)).mcq, b: (await masteryEngine.configFor(b)).mcq, keptWeights: row && row.value && row.value.weights && row.value.weights.up, stamped: !!(row && row.updatedAt) };
+            }, { a: ids.classId, b: classB });
+            const c1 = await cfg();
+            assert(c1.a.minQuestions === 3 && c1.a.levelCap === 'developing' && c1.b.minQuestions === 2 && c1.b.levelCap === 'proficient' && c1.keptWeights === 0.6 && c1.stamped, 'saved settings: ' + JSON.stringify(c1));
+            // The panel uses them: 2 questions on a skill are too few now; 3 of 3 rate Developing at most
+            const panel = await page.evaluate(async ({ classId, aid, s0 }) => {
+                const now = new Date().toISOString();
+                await db.skills.add({ name: 'Fake Skill Two', category: 'Design', createdAt: now });
+                await db.skills.add({ name: 'Fake Skill Three', category: 'Design', createdAt: now });
+                const q = (n, skill) => ({ question: 'Fake Q' + n + '?', optionA: 'a', optionB: 'b', optionC: 'c', optionD: 'd', correctAnswer: 'A', skill });
+                await db.activities.update(aid, { assessmentQuestions: [q(1, 'Fake Skill Two'), q(2, 'Fake Skill Two'), q(3, 'Fake Skill Three'), q(4, 'Fake Skill Three'), q(5, 'Fake Skill Three')] });
+                const ans = n => ({ question: 'Fake Q' + n + '?', answer: 'a', score: 1, maxPoints: 1 });
+                await db.submissions.add({ activityId: aid, studentId: s0, status: 'submitted', statusSetBy: 'teacher', submittedAt: now, updatedAt: now, formResponses: { answers: [1, 2, 3, 4, 5].map(ans), importedAt: now } });
+                state.selectedActivity = aid;
+                await pages.activityDetail.renderSubmissions(await db.activities.get(aid), excludeDeleted(await db.students.toArray()));
+                const p = document.getElementById('cq-proposals');
+                return { tooFew: p.querySelectorAll('.cq-too-few').length, levels: [...p.querySelectorAll('select.cq-level')].map(s => s.value), options: [...p.querySelectorAll('select.cq-level option')].map(o => o.value) };
+            }, { classId: ids.classId, aid: ids.activityId, s0: ids.studentIds[0] });
+            assert(panel.tooFew === 1 && JSON.stringify(panel.levels) === JSON.stringify(['Developing']) && !panel.options.includes('Proficient'), 'the panel did not use the class settings: ' + JSON.stringify(panel));
+            // Export, then Replace All with that file: the settings are kept
+            const file = await page.evaluate(async () => JSON.parse(JSON.stringify(await pages.settings.buildExportData())));
+            await page.evaluate(async () => { await db.settings.where('key').startsWith('mastery-config-').delete(); });
+            await page.evaluate(async f => {
+                const st = window.setTimeout;
+                window.setTimeout = (fn, ms, ...a) => (ms === 1200 && /reload/.test(String(fn))) ? 0 : st(fn, ms, ...a);
+                pages.settings._importStaged = f;
+                await pages.settings.executeImport('replace');
+                window.setTimeout = st;
+            }, file);
+            const c2 = await cfg();
+            assert(c2.a.minQuestions === 3 && c2.a.levelCap === 'developing' && c2.b.minQuestions === 2 && c2.keptWeights === 0.6, 'after Export and Replace All: ' + JSON.stringify(c2));
+            await page.evaluate(() => pages.settings.renderClasses());
+            const a2 = await card(ids.classId);
+            assert(a2.min === '3' && a2.cap === 'developing', 'the card after Replace All: ' + JSON.stringify(a2));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'conclusion questions (B27): Full Edit shows each assessment question\'s skill tag and keeps it on save; a changed tag saves, a cleared tag is removed (rows #158, #159)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, {});
+            const ids = await seedFakeData(page);
+            await page.evaluate(async aid => {
+                const now = new Date().toISOString();
+                await db.skills.add({ name: 'Fake Skill X', category: 'Design', createdAt: now });
+                await db.skills.add({ name: 'Fake Skill Y', category: 'Design', createdAt: now });
+                await db.skills.add({ name: 'Fake Retired', category: 'Design', retiredAt: now, createdAt: now });
+                const q = (n, skill) => ({ question: 'Fake Q' + n + '?', optionA: 'a', optionB: 'b', optionC: 'c', optionD: 'd', correctAnswer: 'A', explanation: 'e', ...(skill ? { skill } : {}) });
+                await db.activities.update(aid, { conclusionQuestions: ['Fake conclusion?'], assessmentQuestions: [q(1, 'Fake Skill X'), q(2, 'Fake Skill X'), q(3, 'Fake Skill X'), q(4)] });
+            }, ids.activityId);
+            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
+            await page.waitForFunction(() => document.querySelectorAll('#fe-assessment-questions-list .fe-aq-skill').length === 4, null, { timeout: 5000 });
+            await page.waitForFunction(() => document.querySelectorAll('#fe-aq-skill-names option').length > 0, null, { timeout: 5000 });
+            const shown = await page.evaluate(() => {
+                const inputs = [...document.querySelectorAll('#fe-assessment-questions-list .fe-aq-skill')];
+                const inline = inputs.filter(e => [...e.attributes].some(a => /^on/i.test(a.name))).length;
+                return { values: inputs.map(i => i.value), list: inputs.map(i => i.getAttribute('list')), names: [...document.querySelectorAll('#fe-aq-skill-names option')].map(o => o.value), inline };
+            });
+            assert(JSON.stringify(shown.values) === JSON.stringify(['Fake Skill X', 'Fake Skill X', 'Fake Skill X', '']) && shown.list.every(l => l === 'fe-aq-skill-names') && shown.inline === 0, 'tags shown: ' + JSON.stringify(shown));
+            assert(shown.names.includes('Fake Skill X') && shown.names.includes('Fake Skill Y') && !shown.names.includes('Fake Retired'), 'the skill names offered: ' + JSON.stringify(shown.names));
+            await page.evaluate(() => {
+                const inputs = document.querySelectorAll('#fe-assessment-questions-list .fe-aq-skill');
+                inputs[1].value = 'Fake Skill Y'; inputs[1].dispatchEvent(new Event('change', { bubbles: true }));
+                inputs[2].value = '  '; inputs[2].dispatchEvent(new Event('change', { bubbles: true }));
+            });
+            await page.evaluate(() => pages.activityEdit.save());
+            await page.waitForTimeout(800);
+            const stored = await page.evaluate(aid => db.activities.get(aid).then(a => ({ aq: a.assessmentQuestions.map(q => ('skill' in q) ? q.skill : null), cq: a.conclusionQuestions, rest: a.assessmentQuestions[0].explanation })), ids.activityId);
+            assert(JSON.stringify(stored.aq) === JSON.stringify(['Fake Skill X', 'Fake Skill Y', null, null]) && JSON.stringify(stored.cq) === JSON.stringify(['Fake conclusion?']) && stored.rest === 'e', 'saved: ' + JSON.stringify(stored));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 'grading: a cleared score clears; a status she sets stays; feedback "sent today" is per activity (3-02, DL12, BUG8)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);

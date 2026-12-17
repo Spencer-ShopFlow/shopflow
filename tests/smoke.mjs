@@ -14226,6 +14226,37 @@ const tests = [
         }
     },
     {
+        name: 'i460 team builder (B07, follow-up for #128/i430): the period roster leaves out an enrollment she ended; a student who moved periods is offered only in the new period; an end date still ahead keeps the student',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const add = async (first, enrs) => {
+                    const id = await db.students.add({ firstName: first, lastName: 'Enderson', name: first + ' Enderson', email: first.toLowerCase().replace(/ /g, '.') + '@example.test',
+                        classId, status: 'active', createdAt: now, updatedAt: now });
+                    for (const e of enrs) await db.enrollments.add({ studentId: id, schoolYear: year, createdAt: now, ...e });
+                    return id;
+                };
+                const ended = await add('Fake Ended', [{ period: '1', endedOn: '2026-12-09' }]);
+                const endsToday = await add('Fake Endstoday', [{ period: '1', endedOn: '2026-12-10' }]);
+                const moved = await add('Fake Moved', [{ period: '1', endedOn: '2026-12-01' }, { period: '2' }]);
+                const later = await add('Fake Later', [{ period: '1', endedOn: '2026-12-20' }]);
+                const g = await teamBuilder.gather('1');
+                const students = await db.students.toArray(), enrollments = await db.enrollments.toArray();
+                const p2 = teamBuilder.roster({ period: '2', enrollments, students, activeYear: year });
+                return { p1: g.input.studentIds.map(String), p2: p2.map(String), ended: String(ended), endsToday: String(endsToday), moved: String(moved), later: String(later) };
+            }, { classId: ids.classId });
+            assert(!r.p1.includes(r.ended) && !r.p1.includes(r.endsToday), 'an ended enrollment is offered in period 1: ' + JSON.stringify(r));
+            assert(!r.p1.includes(r.moved) && r.p2.includes(r.moved), 'the moved student is not only in the new period: ' + JSON.stringify(r));
+            assert(r.p1.includes(r.later), 'an end date still ahead dropped the student: ' + JSON.stringify(r));
+            assert(ids.studentIds.every(id => r.p1.includes(String(id))), 'a current student is missing: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 'i460 team builder: Save reuses the period\'s teams in name order, creates "Team n" for more, empties a spare team without deleting it, writes history as team-builder, all in one transaction',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });

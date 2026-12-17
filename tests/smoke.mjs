@@ -13750,6 +13750,54 @@ const tests = [
         }
     },
     {
+        name: 's620 (i233) R5 fix 6 (B07 check): a deletion-list write that fails takes its Permanently Delete, Replace All or Auto-Backup restore back with it (all or nothing)',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            await T.cutover(page);
+            const failing = (fn, which) => page.evaluate(async ({ src, which }) => {
+                const real = deletionLog[which];
+                deletionLog[which] = async () => { throw new Error('B07 test: the list write fails'); };
+                try { await eval('(' + src + ')')(); } catch (e) { /* the app's own catch may also report it */ } finally { deletionLog[which] = real; }
+            }, { src: fn.toString(), which });
+            // 1. Permanently Delete of a deleted assignment: flush fails, so nothing goes
+            await page.evaluate(id => db.activities.update(id, { deletedAt: new Date().toISOString() }), ids.activityId);
+            await failing(async () => { const id = (await db.activities.toArray())[0].id; await pages.settings.permanentlyDelete('activities', id); }, 'flush');
+            const p = await page.evaluate(async aid => ({ perm: !!(await db.activities.get(aid)).permanentlyDeleted, cps: await db.checkpoints.where('activityId').equals(aid).count() }), ids.activityId);
+            assert(!p.perm && p.cps === ids.checkpointIds.length, 'Permanently Delete went ahead without its list entries: ' + JSON.stringify(p));
+            await page.evaluate(id => db.activities.update(id, { deletedAt: null }), ids.activityId);
+            // 2. Replace All from an export that still has a deleted note: revoke fails, so nothing is replaced
+            const n0 = await page.evaluate(sid => db.notes.add({ entityType: 'student', entityId: sid, content: 'Fake note in the export' }), ids.studentIds[0]);
+            const file = await T.exportFile(page);
+            await page.evaluate(n0 => db.notes.delete(n0), n0);
+            await D.settle(page);
+            await page.evaluate(sid => db.notes.add({ entityType: 'student', entityId: sid, content: 'Fake note made after the export' }), ids.studentIds[0]);
+            await page.evaluate(() => { window.__b07file = null; });
+            await page.evaluate(f => { window.__b07file = f; }, file);
+            await failing(async () => {
+                const st = window.setTimeout;
+                window.setTimeout = (fn, ms, ...a) => (ms === 1200 && /reload/.test(String(fn))) ? 0 : st(fn, ms, ...a);
+                try { pages.settings._importStaged = window.__b07file; await pages.settings.executeImport('replace'); } finally { window.setTimeout = st; }
+            }, 'revoke');
+            const r = await page.evaluate(async () => ({ inExport: (await db.notes.toArray()).filter(n => n.content === 'Fake note in the export').length, after: (await db.notes.toArray()).filter(n => n.content === 'Fake note made after the export').length }));
+            assert(r.inExport === 0 && r.after === 1, 'Replace All went ahead without its revoke: ' + JSON.stringify(r));
+            // 3. An Auto-Backup restore that brings the deleted note back: revoke fails, so nothing is restored
+            await page.evaluate(sid => db.notes.add({ entityType: 'student', entityId: sid, content: 'Fake note in the snapshot' }), ids.studentIds[0]);
+            const snap = await page.evaluate(() => autoBackup.saveSafety('Fake B07 restore point'));
+            await page.evaluate(async () => { const n = (await db.notes.toArray()).find(x => x.content === 'Fake note in the snapshot'); await db.notes.delete(n.id); });
+            await D.settle(page);
+            await page.evaluate(sid => db.notes.add({ entityType: 'student', entityId: sid, content: 'Fake note made after the snapshot' }), ids.studentIds[0]);
+            await page.evaluate(id => { window.__b07snap = id; }, snap);
+            await failing(async () => { await autoBackup.restoreData(await backupDb.backups.get(window.__b07snap)); }, 'revoke');
+            const s = await page.evaluate(async () => ({ inSnap: (await db.notes.toArray()).filter(n => n.content === 'Fake note in the snapshot').length, after: (await db.notes.toArray()).filter(n => n.content === 'Fake note made after the snapshot').length }));
+            assert(s.inSnap === 0 && s.after === 1, 'the restore went ahead without its revoke: ' + JSON.stringify(s));
+            const left = await page.evaluate(async () => (await db.settings.toArray()).filter(x => deletionLog.isKey(x.key) && deletionLog.isActive(x) && x.value.table === 'notes').length);
+            assert(left === 2, 'the two note deletions are not still listed: ' + left);
+            await context.close();
+        }
+    },
+    {
         name: 's620 (i233): Permanently Delete a student removes everything that points at them on both devices, leaves no name in the tombstone, and scrubs the stored backups',
         fn: async ({ browser, base }) => {
             const T = p20Helpers, D = s620Helpers;

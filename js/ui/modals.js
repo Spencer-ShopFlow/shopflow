@@ -239,7 +239,7 @@ const modals = {
                 studentData.updatedAt = new Date().toISOString();
                 
                 await db.students.update(editId, studentData);
-                driveSync.markDirty(); await logAction('update', 'student', editId, `Updated student ${studentData.name}`);
+                driveSync.markDirty(); await logAction('update', 'student', editId, `Updated student ${editId}`);
                 studentId = editId;
                 
                 // Only delete enrollments for the ACTIVE school year — preserve history
@@ -258,7 +258,7 @@ const modals = {
                 studentData.anonId = await getNextAnonId();
                 
                 studentId = await db.students.add(studentData);
-                driveSync.markDirty(); await logAction('create', 'student', studentId, `Added student ${studentData.name}`);
+                driveSync.markDirty(); await logAction('create', 'student', studentId, `Added student ${studentId}`);
             }
 
             // Add new enrollments tagged with active school year (dedup at write time)
@@ -829,7 +829,7 @@ const modals = {
         };
 
         await db.activities.update(activityId, updates);
-        logAction('update', 'activity', activityId, 'Quick edit: ' + activity.name);
+        logAction('update', 'activity', activityId, 'Quick edit: assignment ' + activityId);
         if (typeof driveSync !== 'undefined') driveSync.markDirty();
 
         modals.hideQuickEdit();
@@ -2867,7 +2867,7 @@ const modals = {
             await db.tasks.add(taskData);
 
             driveSync.markDirty();
-            logAction('create', 'task', null, description);
+            logAction('create', 'task', null, linkType && linkId ? `Added a task for ${linkType} ${linkId}` : 'Added a task');
             ui.showToast('Task added!', 'success');
             this.hideAddTask();
             pages.dashboard.loadTasks();

@@ -13696,6 +13696,60 @@ const tests = [
         }
     },
     {
+        name: 's620 (i233) with #137 (B07): the library matching skips listed rows: a skill and a standard deleted and made again by name on one device arrive on the other as the new rows, not matched onto the deleted ones, even when the other device edited the deleted ones later',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            await seedFakeData(A.page);
+            await A.page.evaluate(async () => {
+                const now = new Date().toISOString();
+                await db.skills.add({ name: 'Fake Lib Skill', category: 'Fake', createdAt: now });
+                await db.standards.add({ code: 'FAKE.LIB.1', name: 'Fake lib standard', createdAt: now });
+            });
+            await T.cutover(A.page);
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // On B: delete both (unused, so allowed), then make each again with the same name or code
+            const ids = await B.page.evaluate(async () => {
+                const now = new Date().toISOString();
+                const sk = (await db.skills.toArray()).find(s => s.name === 'Fake Lib Skill');
+                const st = (await db.standards.toArray()).find(s => s.code === 'FAKE.LIB.1');
+                await db.skills.delete(sk.id);
+                await db.standards.delete(st.id);
+                await new Promise(r => setTimeout(r, 300));
+                const sk2 = await db.skills.add({ name: 'Fake Lib Skill', category: 'Fake', createdAt: now, updatedAt: now });
+                const st2 = await db.standards.add({ code: 'FAKE.LIB.1', name: 'Fake lib standard', createdAt: now, updatedAt: now });
+                await new Promise(r => setTimeout(r, 300));
+                return { oldSkill: sk.uid, oldStd: st.uid, newSkill: (await db.skills.get(sk2)).uid, newStd: (await db.standards.get(st2)).uid };
+            });
+            await D.settle(B.page);
+            assert(ids.oldSkill && ids.newSkill && ids.oldSkill !== ids.newSkill && ids.oldStd !== ids.newStd, 'setup: ' + JSON.stringify(ids));
+            // Meanwhile A edits its copies (before syncing), so the deleted rows are newer than B's new ones
+            await A.page.waitForTimeout(50);
+            await A.page.evaluate(async () => {
+                const sk = (await db.skills.toArray()).find(s => s.name === 'Fake Lib Skill');
+                const st = (await db.standards.toArray()).find(s => s.code === 'FAKE.LIB.1');
+                await db.skills.update(sk.id, { category: 'Fake Edited', updatedAt: new Date().toISOString() });
+                await db.standards.update(st.id, { name: 'Fake lib standard, edited', updatedAt: new Date().toISOString() });
+            });
+            const listed = (await D.list(B.page)).filter(r => !r.value.revokedAt).map(r => r.value.table + ':' + r.value.uid);
+            assert(listed.includes('skills:' + ids.oldSkill) && listed.includes('standards:' + ids.oldStd), 'B did not list the deletions: ' + JSON.stringify(listed));
+            await T.pull(A.page, await T.syncFile(B.page));
+            await T.pull(B.page, await T.syncFile(A.page));
+            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
+                const got = await X.page.evaluate(async () => ({
+                    skills: (await db.skills.toArray()).filter(s => s.name === 'Fake Lib Skill' && !s.deletedAt).map(s => s.uid),
+                    standards: (await db.standards.toArray()).filter(s => s.code === 'FAKE.LIB.1' && !s.deletedAt).map(s => s.uid)
+                }));
+                assert(JSON.stringify(got.skills) === JSON.stringify([ids.newSkill]), `${who}: the skill is not just the new one: ` + JSON.stringify({ got, ids }));
+                assert(JSON.stringify(got.standards) === JSON.stringify([ids.newStd]), `${who}: the standard is not just the new one: ` + JSON.stringify({ got, ids }));
+            }
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
         name: 's620 (i233): Permanently Delete a student removes everything that points at them on both devices, leaves no name in the tombstone, and scrubs the stored backups',
         fn: async ({ browser, base }) => {
             const T = p20Helpers, D = s620Helpers;

@@ -379,6 +379,24 @@ for (const [file, src] of Object.entries(sources)) {
     }
 }
 
+// ---- 11. Beta B29 (i590, R4 K3b): the cleanup board is never opened by anything but her tap ----
+// endClassKeepers.showCleanupBoard has exactly one caller in index.html and js/: the click handler on the
+// "Show cleanup board" button (endClassKeepers.init). Nothing else (the bell, a timer, End Class, Wildcat) opens it.
+{
+    const files = ['index.html', ...jsFiles];
+    const calls = [];
+    for (const f of files) {
+        const text = read(f);
+        // a call; the definition (showCleanupBoard: function) does not match
+        for (const m of text.matchAll(/showCleanupBoard\s*\(/g)) {
+            calls.push(`${f}:${text.slice(0, m.index).split('\n').length}`);
+        }
+    }
+    const defined = files.some(f => /showCleanupBoard\s*:\s*(async\s+)?function/.test(read(f)));
+    if (!defined) problems.push('endClassKeepers.showCleanupBoard is not defined (R4 K3)');
+    if (calls.length !== 1) problems.push(`the cleanup board's open function has ${calls.length} caller(s) (${calls.join(', ')}); only the "Show cleanup board" click handler may open it (R4 K3b)`);
+}
+
 const unique = [...new Set(problems)];
 if (unique.length) { console.log(unique.map(p => 'FAIL  ' + p).join('\n')); console.log(`\n${unique.length} problem(s)`); process.exit(1); }
-console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete; storage only through js/core/storage.js; colours only from css/tokens.css; no emoji; one font family (DM Sans); token contrast; no stylesheet, font or icon font from outside');
+console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete; storage only through js/core/storage.js; colours only from css/tokens.css; no emoji; one font family (DM Sans); token contrast; no stylesheet, font or icon font from outside; the cleanup board has one caller');

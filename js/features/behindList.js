@@ -159,9 +159,14 @@ const behindList = {
                 const body = JSON.stringify({ action: 'queue_missing_plan', token: localStorage.getItem('webhook_token') || '', ...plan });
                 // keepalive only on a page-hide flush, and only under the browser's 64 KB keepalive limit
                 const keepalive = !!(opts && opts.keepalive) && body.length < 60000;
-                const res = await webhookFetch(url, keepalive ? { method: 'POST', body, keepalive: true } : { method: 'POST', body });
+                // betaAutomatic (B08, for the beta's send-blocker B02): every plan push is started by the app, not a
+                // tap, so in the beta it is logged in the would-send log with no sheet. Ignored before B02.
+                const opts2 = { method: 'POST', body, betaAutomatic: true };
+                if (keepalive) opts2.keepalive = true;
+                const res = await webhookFetch(url, opts2);
                 const reply = await res.json();
-                answer = reply && reply.replyLost ? 'lost' : (reply && reply.status === 'success' ? 'stored' : 'not stored');
+                answer = reply && reply.replyLost ? 'lost' : (reply && reply.beta_would_send ? 'not sent (beta: sending is off)'
+                    : (reply && reply.status === 'success' ? 'stored' : 'not stored'));
             } catch (e) { answer = 'lost'; }
             // Before her webhook stores plans it answers "not stored" every time: log that once a day per device,
             // so a run of Excused ticks doesn't fill the activity log. Every other answer is logged each time.

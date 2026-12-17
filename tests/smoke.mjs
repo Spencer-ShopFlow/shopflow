@@ -8654,8 +8654,9 @@ const tests = [
             // The harness answers confirm() yes; here it records each question and answers window.__answer
             await page.evaluate(() => { window.__asked = []; window.__answer = false; window.confirm = m => { window.__asked.push(String(m)); return window.__answer; }; });
             const asked = () => page.evaluate(() => window.__asked.slice());
-            // R8: after OK on a saved checkpoint with records, Full Edit tells #135's deletion sync (its hook, stubbed here)
-            await page.evaluate(() => { window.__noted = []; pages.activityEdit.noteCheckpointRemovalConfirmed = id => { window.__noted.push(String(id)); }; });
+            // R8: after OK on a saved checkpoint with records, Full Edit tells #135's deletion sync (its hook, recorded here and
+            // then called through, so #135's save really removes the confirmed checkpoint; B07 setup fix 1, no assertion changed)
+            await page.evaluate(() => { window.__noted = []; const realHook = pages.activityEdit.noteCheckpointRemovalConfirmed; pages.activityEdit.noteCheckpointRemovalConfirmed = function (id) { window.__noted.push(String(id)); if (typeof realHook === 'function') return realHook.apply(this, arguments); }; });
             const noted = () => page.evaluate(() => window.__noted.slice());
             await page.evaluate(id => modals.openFullEdit(id), activityId);
             await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="ShopFlow for Teachers - Classroom management for engineering & CTE teachers">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://unpkg.com blob:; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src 'self' https://unpkg.com https://fonts.gstatic.com data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com wss: ws:; img-src 'self' data:; object-src 'none'; worker-src 'self'; manifest-src 'self';">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://unpkg.com blob:; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com wss: ws:; img-src 'self' data:; object-src 'none'; worker-src 'self'; manifest-src 'self';">
     <title>ShopFlow for Teachers</title>
     <!-- 1-16 (s390): nothing but the PIN screen shows until the PIN lock has started (pinLock.showPanel removes the class) -->
     <style>html.pin-pending body > :not(#pin-lock-screen) { display: none !important; }</style>
@@ -115,7 +115,6 @@
         }
     </script>
     <script src="https://unpkg.com/dexie@4.0.8/dist/dexie.js" crossorigin="anonymous"></script>
-    <script src="https://unpkg.com/@phosphor-icons/web@2.1.1/src/index.js" crossorigin="anonymous"></script>
 
     <!-- Core -->
     <script src="js/ui/icons.js"></script>
@@ -186,7 +185,7 @@
 
         <!-- Panel: Enter PIN -->
         <div id="pin-panel-unlock" style="text-align: center; max-width: 320px; width: 100%; padding: var(--space-lg);">
-            <i class="ph ph-lock-key" style="font-size: var(--type-now-title-size); color: var(--color-primary); margin-bottom: var(--space-md);"></i>
+            <i data-icon="lock" class="icon-slot" style="font-size: var(--type-now-title-size); color: var(--color-primary); margin-bottom: var(--space-md);"></i>
             <h1 style="font-size: var(--font-size-h2); margin-bottom: var(--space-xl);">ShopFlow for Teachers</h1>
             <div class="form-group">
                 <input type="password" id="pin-input" class="form-input" placeholder="Enter PIN" style="font-size: var(--type-big-number-size); letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
@@ -198,7 +197,7 @@
 
         <!-- Panel: Setup PIN (first time) -->
         <div id="pin-panel-setup" style="display: none; text-align: center; max-width: 320px; width: 100%; padding: var(--space-lg);">
-            <i class="ph ph-lock-key-open" style="font-size: var(--type-now-title-size); color: var(--color-primary); margin-bottom: var(--space-md);"></i>
+            <i data-icon="unlock" class="icon-slot" style="font-size: var(--type-now-title-size); color: var(--color-primary); margin-bottom: var(--space-md);"></i>
             <h1 style="font-size: var(--font-size-h2); margin-bottom: var(--space-sm);">Set Up PIN Lock</h1>
             <p style="color: var(--color-text-secondary); font-size: var(--font-size-body-small); margin-bottom: var(--space-xl);">Protect your classroom data with a 4-digit PIN and a recovery phrase.</p>
             <div class="form-group">
@@ -220,7 +219,7 @@
 
         <!-- Panel: Forgot PIN -->
         <div id="pin-panel-forgot" style="display: none; text-align: center; max-width: 320px; width: 100%; padding: var(--space-lg);">
-            <i class="ph ph-question" style="font-size: var(--type-now-title-size); color: var(--color-warning); margin-bottom: var(--space-md);"></i>
+            <i data-icon="question" class="icon-slot" style="font-size: var(--type-now-title-size); color: var(--color-warning); margin-bottom: var(--space-md);"></i>
             <h1 style="font-size: var(--font-size-h2); margin-bottom: var(--space-sm);">Forgot PIN?</h1>
             <p style="color: var(--color-text-secondary); font-size: var(--font-size-body-small); margin-bottom: var(--space-xl);">Enter your recovery phrase to set a new PIN.</p>
             <div class="form-group">
@@ -233,7 +232,7 @@
 
         <!-- Panel: Reset PIN (after recovery phrase verified) -->
         <div id="pin-panel-reset" style="display: none; text-align: center; max-width: 320px; width: 100%; padding: var(--space-lg);">
-            <i class="ph ph-lock-key-open" style="font-size: var(--type-now-title-size); color: var(--color-success); margin-bottom: var(--space-md);"></i>
+            <i data-icon="unlock" class="icon-slot" style="font-size: var(--type-now-title-size); color: var(--color-success); margin-bottom: var(--space-md);"></i>
             <h1 style="font-size: var(--font-size-h2); margin-bottom: var(--space-sm);">Set New PIN</h1>
             <div class="form-group">
                 <label class="form-label">New 4-digit PIN</label>
@@ -291,7 +290,7 @@
             
             <!-- Global Search -->
             <div class="header__search" style="position: relative;">
-                <i class="ph ph-magnifying-glass" style="position: absolute; left: var(--space-sm); top: 50%; transform: translateY(-50%); color: var(--color-text-tertiary); font-size: var(--type-section-size);"></i>
+                <i data-icon="search" class="icon-slot" style="position: absolute; left: var(--space-sm); top: 50%; transform: translateY(-50%); color: var(--color-text-tertiary); font-size: var(--type-section-size);"></i>
                 <input type="text" id="global-search" placeholder="Search students, activities..." style="padding-left: var(--space-xl);">
                 <div id="search-results" class="hidden card" style="position: absolute; top: 100%; left: 0; width: 100%; margin-top: var(--space-xs); z-index: 100;"></div>
             </div>
@@ -299,7 +298,7 @@
             <!-- Profile/Settings -->
             <div class="header__profile">
                 <button class="btn--icon" id="settings-btn" onclick="router.navigate('settings')" aria-label="Settings">
-                    <i class="ph ph-user" style="font-size: var(--type-section-size);"></i>
+                    <i data-icon="user" class="icon-slot" style="font-size: var(--type-section-size);"></i>
                 </button>
             </div>
         </header>
@@ -311,7 +310,7 @@
         <div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
         <!-- The menu button sits outside the sidebar: on phones the sidebar is hidden until opened -->
         <button class="sidebar__toggle" id="sidebar-toggle" aria-label="Open menu">
-            <i class="ph ph-list" style="font-size: var(--type-big-number-size);"></i>
+            <i data-icon="menu" class="icon-slot" style="font-size: var(--type-big-number-size);"></i>
         </button>
         <aside class="sidebar" id="sidebar">
             <!-- R2: the wordmark and subline (Blueprint 3.5) -->
@@ -325,61 +324,61 @@
                 <ul>
                     <li class="sidebar__nav-item sidebar__nav-item--active">
                         <a href="#dashboard" data-page="dashboard">
-                            <i class="ph ph-house" style="font-size: var(--type-section-size);"></i>
+                            <i data-icon="home" class="icon-slot" style="font-size: var(--type-section-size);"></i>
                             <span>Dashboard</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#students" data-page="students">
-                            <i class="ph ph-users" style="font-size: var(--type-section-size);"></i>
+                            <i data-icon="users" class="icon-slot" style="font-size: var(--type-section-size);"></i>
                             <span>Students</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#teams" data-page="teams">
-                            <i class="ph ph-users-three" style="font-size: var(--type-section-size);"></i>
+                            <i data-icon="team" class="icon-slot" style="font-size: var(--type-section-size);"></i>
                             <span>Teams</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#activities" data-page="activities">
-                            <i class="ph ph-clipboard-text" style="font-size: var(--type-section-size);"></i>
+                            <i data-icon="clipboard" class="icon-slot" style="font-size: var(--type-section-size);"></i>
                             <span>Assignments</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#inventory" data-page="inventory">
-                            <i class="ph ph-toolbox" style="font-size: var(--type-section-size);"></i>
+                            <i data-icon="toolbox" class="icon-slot" style="font-size: var(--type-section-size);"></i>
                             <span>Inventory</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#calendar" data-page="calendar">
-                            <i class="ph ph-calendar" style="font-size: var(--type-section-size);"></i>
+                            <i data-icon="calendar" class="icon-slot" style="font-size: var(--type-section-size);"></i>
                             <span>Calendar</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#tasks" data-page="tasks">
-                            <i class="ph ph-check-square" style="font-size: var(--type-section-size);"></i>
+                            <i data-icon="check-square" class="icon-slot" style="font-size: var(--type-section-size);"></i>
                             <span>Tasks</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#progress" data-page="progress">
-                            <i class="ph ph-chart-line-up" style="font-size: var(--type-section-size);"></i>
+                            <i data-icon="chart-up" class="icon-slot" style="font-size: var(--type-section-size);"></i>
                             <span>Progress</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#skills" data-page="skills">
-                            <i class="ph ph-certificate" style="font-size: var(--type-section-size);"></i>
+                            <i data-icon="certificate" class="icon-slot" style="font-size: var(--type-section-size);"></i>
                             <span>Skills</span>
                         </a>
                     </li>
                     <li class="sidebar__nav-item">
                         <a href="#settings" data-page="settings">
-                            <i class="ph ph-gear" style="font-size: var(--type-section-size);"></i>
+                            <i data-icon="gear" class="icon-slot" style="font-size: var(--type-section-size);"></i>
                             <span>Settings</span>
                         </a>
                     </li>
@@ -1530,7 +1529,7 @@
                 
                 <!-- Search Bar -->
                 <div style="margin-bottom: var(--space-lg); position: relative;">
-                    <i class="ph ph-magnifying-glass" style="position: absolute; left: var(--space-sm); top: 50%; transform: translateY(-50%); color: var(--color-text-tertiary);"></i>
+                    <i data-icon="search" class="icon-slot" style="position: absolute; left: var(--space-sm); top: 50%; transform: translateY(-50%); color: var(--color-text-tertiary);"></i>
                     <input type="text" id="inventory-search" class="form-input" placeholder="Search inventory..." style="padding-left: var(--space-xl);">
                 </div>
 

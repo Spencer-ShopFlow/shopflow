@@ -15036,13 +15036,24 @@ async function b06Sheets(browser, base, size) {
             await db.activities.add({ name: 'Fake Bridge Lab', classId: cid, startDate: '2026-12-07', endDate: '2026-12-14', status: 'active', scoringType: 'points', defaultPoints: 20, createdAt: t, updatedAt: t });
             window.print = () => {};
         }, { aid: seed.activityId, cp: seed.checkpointIds[0], cid: seed.classId });
-        const closed = async s => page.evaluate(s => s.kind === 'js' ? !document.getElementById(s.id) : document.getElementById(s.id).classList.contains('hidden'), s);
+        const isClosed = s => s.kind === 'js' ? !document.getElementById(s.id) : document.getElementById(s.id).classList.contains('hidden');
+        const closed = async s => page.evaluate(isClosed, s);
+        // Waits on the sheet's state, not a fixed time (CI's job has 15 minutes for the whole suite)
+        const until = async (s, want, ms) => page.waitForFunction(({ s, want }) => (s.kind === 'js' ? !document.getElementById(s.id) : document.getElementById(s.id).classList.contains('hidden')) === want, { s, want }, { timeout: ms }).catch(() => {});
         const open = async s => {
             await page.evaluate(() => { document.querySelectorAll('.modal-backdrop:not(.hidden)').forEach(m => ui.hideModal(m.id)); });
             if (s.page === 'grading') await i411OpenGrading(page, seed.activityId);
-            else await b06Go(page, s.page, seed, s.tab);
+            else {
+                await page.evaluate(({ p, ids, tab }) => {
+                    if (p === 'activity-detail') return pages.activityDetail.open(ids.activityId);
+                    router.navigate(p, p === 'student-detail' ? ids.studentIds[0] : undefined);
+                    if (tab) pages.settings.setTab(tab, [...document.querySelectorAll('#page-settings .tab-btn')].find(b => (b.getAttribute('onclick') || '').includes(`'${tab}'`)));
+                }, { p: s.page, ids: seed, tab: s.tab });
+                await page.waitForTimeout(100);
+                if (s.tap && !s.skills) await page.waitForSelector(s.tap, { state: 'attached', timeout: 3000 }).catch(() => {});
+            }
             if (s.ipad) await page.evaluate(() => Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X)', configurable: true }));
-            if (s.pre) { await page.evaluate(sel => document.querySelector(sel).click(), s.pre); await page.waitForTimeout(250); }
+            if (s.pre) { await page.evaluate(sel => document.querySelector(sel).click(), s.pre); await page.waitForTimeout(150); }
             await page.evaluate(async ({ on, cid }) => { await setClassMasteryMode(cid, on ? MASTERY_MODES[0] : 'off'); if (on) await pages.settings.render(); }, { on: !!s.skills, cid: seed.classId });
             const has = s.tap ? await page.evaluate(sel => !!document.querySelector(sel), s.tap) : false;
             if (has) await page.evaluate(sel => document.querySelector(sel).click(), s.tap);
@@ -15053,7 +15064,10 @@ async function b06Sheets(browser, base, size) {
             else if (s.call === 'behind') await page.evaluate(async () => { appStorage.local.removeItem(behindList.POPUP_KEY); pages.dashboard._behindPopupBusy = false; await pages.dashboard.maybeShowBehindPopup('1'); });
             else if (s.call === 'confirm') await page.evaluate(() => ui.showModal('modal-confirm'));   // nothing in the code opens it (the app asks with the browser's confirm)
             else throw new Error(s.id + ': its trigger is missing: ' + s.tap);
-            await page.waitForTimeout(450);
+            await until(s, false, 4000);
+            // Measured once the sheet's opening animation has finished
+            await page.evaluate(() => Promise.race([Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))), new Promise(r => setTimeout(r, 1500))]));
+            await page.waitForTimeout(50);
             return has ? 'tap' : s.file ? 'file' : s.call;
         };
         for (const s of B06_SHEETS) {
@@ -15095,7 +15109,7 @@ async function b06Sheets(browser, base, size) {
             if (!focusIn) probs.push('focus left the sheet');
             // Escape closes it
             await page.keyboard.press('Escape');
-            await page.waitForTimeout(250);
+            await until(s, true, 1500);
             if (!(await closed(s))) { probs.push('Escape did not close it'); await page.evaluate(s => { if (s.kind === 'js') { const e = document.getElementById(s.id); if (e) e.remove(); } else ui.hideModal(s.id); }, s); }
             if (size === 'pc') {
                 // × (where it has one) and its own Cancel / Close button close it too
@@ -15111,7 +15125,7 @@ async function b06Sheets(browser, base, size) {
                         b.click();
                         return 'clicked';
                     }, { s, by });
-                    await page.waitForTimeout(250);
+                    if (r === 'clicked') await until(s, true, 1500);
                     if (r === 'missing' && !s.noOwn) probs.push('no Cancel or Close button');
                     if (r !== 'missing' && s.noOwn && by === 'own') probs.push('has a Cancel or Close now: take noOwn off');
                     if (r === 'clicked' && !(await closed(s))) probs.push((by === 'x' ? '×' : 'Cancel/Close') + ' did not close it');

@@ -16217,6 +16217,324 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+  {
+        name: 'B08 i435 fix 1 (META, Dec 15): an Excused tick, then pagehide before the 1.5 s wait ends, sends exactly one queue_missing_plan at once; visibilitychange to hidden does the same; no toast, no banner',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            const toasts = [];
+            await page.exposeFunction('recordToastB08a', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToastB08a(String(m)); return orig.call(this, m, ...rest); }; });
+            stub.reply('queue_missing_plan', { status: 'success' });
+            const plans = () => stub.callsFor('queue_missing_plan').length;
+            const waitFor = async n => { for (let i = 0; i < 20 && plans() < n; i++) await page.waitForTimeout(25); };
+            // 1. pagehide: the tick's waiting push goes at once (well inside the 1.5 s wait)
+            const t0 = Date.now();
+            await page.evaluate(async ({ a1, s }) => {
+                await pages.activityDetail.setExcused(a1, s, true);
+                window.dispatchEvent(new Event('pagehide'));
+            }, { a1: x.a1, s: ids.studentIds[0] });
+            await waitFor(1);
+            const atHide = { plans: plans(), ms: Date.now() - t0 };
+            await page.waitForTimeout(1900);   // past the old 1.5 s wait: the timer was cleared, so no second push
+            const afterWait = plans();
+            const body = stub.callsFor('queue_missing_plan')[0] ? stub.callsFor('queue_missing_plan')[0].body : null;
+            const a = body ? body.classes.flatMap(c => c.assignments).find(z => z.uid === x.uid1) : null;
+            // 2. visibilitychange to hidden does the same
+            await page.evaluate(async ({ a1, s }) => {
+                await pages.activityDetail.setExcused(a1, s, false);
+                Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+                document.dispatchEvent(new Event('visibilitychange'));
+            }, { a1: x.a1, s: ids.studentIds[0] });
+            await waitFor(2);
+            const atHidden = plans();
+            await page.waitForTimeout(1900);
+            const afterWait2 = plans();
+            // 3. hiding with nothing waiting sends nothing
+            await page.evaluate(() => { window.dispatchEvent(new Event('pagehide')); document.dispatchEvent(new Event('visibilitychange')); });
+            await page.waitForTimeout(300);
+            const idle = plans();
+            assert(atHide.plans === 1 && atHide.ms < 1400, 'pagehide did not send the waiting push at once: ' + JSON.stringify(atHide));
+            assert(afterWait === 1, 'a second push after the wait: ' + afterWait);
+            assert(a && a.excusedEmails.length === 1, 'the plan sent on pagehide does not carry the Excused mark: ' + JSON.stringify(a));
+            assert(atHidden === 2 && afterWait2 === 2, `visibilitychange to hidden: ${atHidden} then ${afterWait2} (want 2, 2)`);
+            assert(idle === 2, 'hiding with nothing waiting sent a plan: ' + idle);
+            const quietToasts = toasts.filter(t => /Missing-work|\bplan\b|Google|reply|webhook|\bstored\b|\blost\b/i.test(t));
+            assert(quietToasts.length === 0, 'toasts: ' + JSON.stringify(quietToasts));
+            const bannerText = await page.evaluate(() => { const el = document.getElementById('webhook-banner'); return el ? el.textContent.trim() : ''; });
+            assert(bannerText === '', 'banner: ' + bannerText);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B08 i435 fix 2 (META, Dec 15): a failed save that keeps a new Classroom link on an existing assignment pushes one queue_missing_plan at once; a failed save of a new assignment (nothing kept) pushes none; no toast or banner about the plan',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            const toasts = [];
+            await page.exposeFunction('recordToastB08b', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToastB08b(String(m)); return orig.call(this, m, ...rest); }; });
+            stub.reply('queue_missing_plan', { status: 'success' });
+            const plans = () => stub.callsFor('queue_missing_plan').length;
+            // A new assignment whose save failed: nothing is kept, so the plan is unchanged and nothing is pushed
+            const keptNew = await page.evaluate(() => keepClassroomLinksAfterFailedSave(null, { 'FAKE-COURSE-9': 'FAKE-WORK-9' }, {}));
+            await page.waitForTimeout(600);
+            const afterNew = plans();
+            // An existing assignment: the new link is written on its own, so the plan's classroom field changed
+            const t0 = Date.now();
+            const kept = await page.evaluate(a1 => keepClassroomLinksAfterFailedSave(a1, { 'FAKE-COURSE-1': 'FAKE-WORK-1', 'FAKE-COURSE-2': 'FAKE-WORK-NEW' }, { 'FAKE-COURSE-1': 'FAKE-WORK-1' }), x.a1);
+            for (let i = 0; i < 40 && plans() < 1; i++) await page.waitForTimeout(25);
+            const ms = Date.now() - t0;
+            await page.waitForTimeout(600);
+            const body = stub.callsFor('queue_missing_plan')[0] ? stub.callsFor('queue_missing_plan')[0].body : null;
+            const a = body ? body.classes.flatMap(c => c.assignments).find(z => z.uid === x.uid1) : null;
+            assert(keptNew === false && afterNew === 0, `a new assignment's failed save pushed: kept ${keptNew}, plans ${afterNew}`);
+            assert(kept === true && plans() === 1 && ms < 1000, `the kept link did not push one plan at once: kept ${kept}, plans ${plans()}, ${ms} ms`);
+            assert(a && a.classroom.some(c => c.courseId === 'FAKE-COURSE-2' && c.courseWorkId === 'FAKE-WORK-NEW'), 'the plan does not carry the kept link: ' + JSON.stringify(a));
+            const quietToasts = toasts.filter(t => /Missing-work|\bplan\b|Google|reply|webhook|\bstored\b|\blost\b/i.test(t));
+            assert(quietToasts.length === 0, 'toasts: ' + JSON.stringify(quietToasts));
+            const bannerText = await page.evaluate(() => { const el = document.getElementById('webhook-banner'); return el ? el.textContent.trim() : ''; });
+            assert(bannerText === '', 'banner: ' + bannerText);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B08 i570: Approve on a snow-day shift that moves one due date pushes exactly one queue_missing_plan with the new date; Skip and Cancel push none; no toast or banner about the plan',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls, clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            const toasts = [];
+            await page.exposeFunction('recordToastB08c', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToastB08c(String(m)); return orig.call(this, m, ...rest); }; });
+            stub.reply('queue_missing_plan', { status: 'success' });
+            const plans = () => stub.callsFor('queue_missing_plan').length;
+            const act = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const act = await db.activities.add({ name: 'Fake Snow Plan', uid: 'b08-snow', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active', scoringType: 'points', defaultPoints: 10, classroomLinks: { 'FAKE-COURSE-1': 'FAKE-WORK-S' }, createdAt: now, updatedAt: now });
+                const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                window._b08Day = newDay;
+                return act;
+            }, { classId: ids.classId });
+            // Skip (the offer's first button) and Cancel (after the preview) push nothing
+            await page.evaluate(async () => { await pages.settings.offerRipple(window._b08Day, []); await pages.settings.cancelRipple(); });
+            await page.evaluate(async () => { await pages.settings.offerRipple(window._b08Day, []); await pages.settings.previewRipple(); await pages.settings.cancelRipple(); });
+            await page.waitForTimeout(600);
+            const afterSkip = plans();
+            // Approve
+            await page.evaluate(async () => { await pages.settings.offerRipple(window._b08Day, []); await pages.settings.previewRipple(); await pages.settings.applyRipple(); });
+            for (let i = 0; i < 40 && plans() < 1; i++) await page.waitForTimeout(50);
+            await page.waitForTimeout(600);
+            const body = stub.callsFor('queue_missing_plan')[0] ? stub.callsFor('queue_missing_plan')[0].body : null;
+            const a = body ? body.classes.flatMap(c => c.assignments).find(z => z.uid === 'b08-snow') : null;
+            const end = await page.evaluate(id => db.activities.get(id).then(r => r.endDate), act);
+            assert(afterSkip === 0, 'Skip or Cancel pushed a plan: ' + afterSkip);
+            assert(end === '2026-12-21', 'the due date did not move: ' + end);
+            assert(plans() === 1, 'Approve should push exactly one queue_missing_plan: ' + plans());
+            assert(a && a.dueDate === '2026-12-21', 'the plan does not carry the moved due date: ' + JSON.stringify(a));
+            const quietToasts = toasts.filter(t => /Missing-work|\bplan\b|Google|reply|webhook|\bstored\b|\blost\b/i.test(t));
+            assert(quietToasts.length === 0, 'toasts: ' + JSON.stringify(quietToasts));
+            const bannerText = await page.evaluate(() => { const el = document.getElementById('webhook-banner'); return el ? el.textContent.trim() : ''; });
+            assert(bannerText === '', 'banner: ' + bannerText);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B08 i566 test 1: a checkpoint whose certificationDemos holds one inventory id shows exactly one demo toggle, for the member who lacks that certification, with the inventory name, off, at least 44 px',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            const tool = await page.evaluate(async ({ cps, s0 }) => {
+                const now = new Date().toISOString();
+                const saw = await db.inventory.add({ name: 'Fake Demo Saw', category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+                await db.checkpoints.update(cps[0], { certificationDemos: [saw, 987654] });   // 987654: no inventory row (skipped)
+                await db.certifications.add({ studentId: s0, toolId: saw, certifiedAt: now, createdAt: now, updatedAt: now });
+                return saw;
+            }, { cps: s.cps, s0: ids.studentIds[0] });
+            await r3Open(page, ids, s.teamA, s.cps[0]);
+            const r = await page.evaluate(({ s0, s1, tool }) => {
+                const boxes = [...document.querySelectorAll('#checkpoint-students-list input[id^="cert-"]')];
+                const label = boxes[0] ? boxes[0].closest('label') : null;
+                const rect = label ? label.getBoundingClientRect() : null;
+                return {
+                    ids: boxes.map(b => b.id), checked: boxes.map(b => b.checked),
+                    text: label ? label.textContent.replace(/\s+/g, ' ').trim() : '', h: rect ? rect.height : 0,
+                    want: `cert-${s1}-${tool}`, not: `cert-${s0}-${tool}`
+                };
+            }, { s0: ids.studentIds[0], s1: ids.studentIds[1], tool });
+            assert(r.ids.length === 1 && r.ids[0] === r.want, 'toggles: ' + JSON.stringify(r.ids) + ' (want only ' + r.want + ')');
+            assert(r.checked[0] === false, 'the toggle is not off by default');
+            assert(/Fake Demo Saw/.test(r.text), 'the toggle is not labelled with the inventory name: ' + r.text);
+            assert(r.h >= 44, 'the toggle is under 44 px tall: ' + r.h);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B08 i566 test 2: Save writes a certification only when the toggle is on at Save (off: none; on: one {studentId, toolId}; on then off: none; a member already certified keeps one unchanged row; a double tap writes one); the banner clears for that member',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            const tool = await page.evaluate(async ({ cps, s0 }) => {
+                const now = new Date().toISOString();
+                const saw = await db.inventory.add({ name: 'Fake Demo Saw', category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+                await db.checkpoints.update(cps[0], { certificationDemos: [saw] });
+                await db.checkpoints.update(cps[1], { certificationDemos: [saw] });   // Team A's next checkpoint: the R3-5 banner
+                await db.checkpointCompletions.where('checkpointId').equals(cps[1]).delete();
+                await db.certifications.add({ studentId: s0, toolId: saw, certifiedAt: '2026-11-01T12:00:00.000Z', createdAt: now, updatedAt: now });
+                return saw;
+            }, { cps: s.cps, s0: ids.studentIds[0] });
+            const s0 = ids.studentIds[0], s1 = ids.studentIds[1];
+            const certRows = () => page.evaluate(t => db.certifications.toArray().then(r => r.filter(c => c.toolId === t && !c.deletedAt).map(c => ({ studentId: c.studentId, toolId: c.toolId, certifiedAt: c.certifiedAt }))), tool);
+            const banner = () => page.evaluate(() => { const b = document.getElementById('checkpoint-cert-banner'); return b && !b.hidden ? b.textContent.trim() : ''; });
+            await r3Open(page, ids, s.teamA, s.cps[0]);
+            const bannerBefore = await banner();
+            // Off at Save: nothing
+            await page.evaluate(() => pages.checkpoint.saveProgress());
+            const off = await certRows();
+            // On, then off, then Save: nothing
+            await r3Open(page, ids, s.teamA, s.cps[0]);
+            await page.evaluate(({ s1, tool }) => { const b = document.getElementById(`cert-${s1}-${tool}`); if (!b) throw new Error('no toggle'); b.click(); b.click(); }, { s1, tool });
+            await page.evaluate(() => pages.checkpoint.saveProgress());
+            const onOff = await certRows();
+            // On, then a double tap on Save: one row
+            await r3Open(page, ids, s.teamA, s.cps[0]);
+            await page.evaluate(async ({ s1, tool }) => {
+                document.getElementById(`cert-${s1}-${tool}`).click();
+                await Promise.all([pages.checkpoint.saveProgress(), pages.checkpoint.saveProgress()]);
+            }, { s1, tool });
+            const on = await certRows();
+            await r3Open(page, ids, s.teamA, s.cps[0]);
+            const bannerAfter = await banner();
+            const left = await page.evaluate(() => document.querySelectorAll('#checkpoint-students-list input[id^="cert-"]').length);
+            assert(off.length === 1 && off[0].studentId === s0, 'Save with the toggle off wrote a certification: ' + JSON.stringify(off));
+            assert(onOff.length === 1, 'on then off then Save wrote a certification: ' + JSON.stringify(onOff));
+            assert(on.length === 2 && on.filter(c => c.studentId === s1).length === 1, 'on + double Save should write exactly one row for the member: ' + JSON.stringify(on));
+            assert(on.filter(c => c.studentId === s0).length === 1 && on.find(c => c.studentId === s0).certifiedAt === '2026-11-01T12:00:00.000Z', 'the member already certified changed: ' + JSON.stringify(on));
+            assert(/1 member not certified/.test(bannerBefore), 'the R3-5 banner before Save: ' + bannerBefore);
+            assert(bannerAfter === '', 'the R3-5 banner did not clear: ' + bannerAfter);
+            assert(left === 0, 'a toggle still shows for a certified member: ' + left);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B08 i566 tests 3 and 5: a certification write that throws leaves no completion, observation or certification; the Hub payload is byte-identical with and without a switched-on demo, and no request carries certifications',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const { page, errors, context } = await openApp(browser, base, { stub });
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            const tool = await page.evaluate(async ({ cps }) => {
+                const now = new Date().toISOString();
+                const saw = await db.inventory.add({ name: 'Fake Demo Saw', category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+                await db.checkpoints.update(cps[2], { certificationDemos: [saw] });
+                return saw;
+            }, { cps: s.cps });
+            const s1 = ids.studentIds[1];
+            const hub = () => page.evaluate(async aid => JSON.stringify(await hubSync.buildPayload(await db.activities.get(aid), 'test-token', {})), ids.activityId);
+            const hubBefore = await hub();
+            const count = () => page.evaluate(async cp => ({
+                comp: (await db.checkpointCompletions.where('checkpointId').equals(cp).toArray()).length,
+                obs: (await db.skillObservations.toArray()).filter(o => o.checkpointId === cp).length,
+                cert: await db.certifications.count()
+            }), s.cps[2]);
+            await r3Open(page, ids, s.teamA, s.cps[2]);
+            const before = await count();
+            // Force the certification write to throw inside the save's transaction
+            await page.evaluate(({ s1, tool }) => {
+                document.getElementById(`check-${s1}`).click();
+                document.getElementById(`cert-${s1}-${tool}`).click();
+                window._b08add = db.certifications.add;
+                db.certifications.add = function () { throw new Error('forced'); };
+            }, { s1, tool });
+            await page.evaluate(() => pages.checkpoint.saveProgress());
+            await page.evaluate(() => { db.certifications.add = window._b08add; });
+            const afterThrow = await count();
+            await page.evaluate(() => pages.checkpoint.saveProgress());
+            const afterSave = await count();
+            const hubAfter = await hub();
+            const bodies = JSON.stringify(stub.calls.map(c => c.body));
+            assert(JSON.stringify(afterThrow) === JSON.stringify(before), 'a failed save wrote something: ' + JSON.stringify({ before, afterThrow }));
+            assert(afterSave.cert === before.cert + 1, 'the save after the failure did not write the certification: ' + JSON.stringify(afterSave));
+            assert(hubBefore === hubAfter, 'the Hub payload changed with a certification');
+            assert(!/certification/i.test(bodies), 'a request carried certifications');
+            assert(real(errors).filter(e => !/forced/.test(e)).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B08 R5 gap 1 (Q8): opening the Skills tab, its summary and the progress report sends no request to the Hub, the webhook or any outside host',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await r5Seed(page);
+            const seen = [];
+            page.on('request', req => { const u = req.url(); if (!u.startsWith(base)) seen.push(req.method() + ' ' + u.replace(/\?.*$/, '')); });
+            const callsBefore = stub.calls.length;
+            await page.evaluate(id => viewStudent(id), ids.studentIds[0]);
+            await page.waitForSelector('#student-print-progress');
+            await page.evaluate(() => pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')));
+            await page.waitForSelector('#sk5-summary li', { timeout: 8000 });
+            await page.click('#student-print-progress');
+            await page.waitForSelector('#progress-report-sheet .progress-report__head');
+            await page.click('#progress-report-close');
+            await page.waitForTimeout(500);
+            const calls = stub.calls.slice(callsBefore).map(c => c.action);
+            assert(calls.length === 0, 'R5 sent webhook or Hub requests: ' + JSON.stringify(calls));
+            const outside = seen.filter(u => !/unpkg\.com|fonts\.(googleapis|gstatic)\.com|cdn/.test(u));
+            assert(outside.length === 0, 'R5 reached an outside host: ' + JSON.stringify(outside));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B08 R5 gap 5: one rounding rule: the Skills tab number, the summary sentence and the progress report mark for each category are the same whole number (fixture A: 69 and 74)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await r5Seed(page);
+            await page.evaluate(id => viewStudent(id), ids.studentIds[0]);
+            await page.waitForSelector('#student-print-progress');
+            await page.evaluate(() => pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')));
+            await page.waitForSelector('#sk5-summary li', { timeout: 8000 });
+            const screen = await page.evaluate(() => ({
+                tech: document.getElementById('sk5-num-technical').textContent.trim(),
+                prof: document.getElementById('sk5-num-professional').textContent.trim(),
+                line: [...document.querySelectorAll('#sk5-summary li')].map(li => li.textContent).find(t => /average/.test(t)) || ''
+            }));
+            await page.click('#student-print-progress');
+            await page.waitForSelector('#progress-report-sheet .progress-report__head');
+            const report = await page.evaluate(() => ({
+                tech: document.querySelector('#progress-report-mark-technical strong').textContent.trim(),
+                prof: document.querySelector('#progress-report-mark-professional strong').textContent.trim(),
+                line: [...document.querySelectorAll('#progress-report-summary li')].map(li => li.textContent).find(t => /average/.test(t)) || ''
+            }));
+            const rule = await page.evaluate(() => [skillsSummary.shownMark(55.06), skillsSummary.shownMark(73.95), skillsSummary.shownMark(68.5), skillsSummary.shownMark(null)]);
+            const m = report.line.match(/average (\d+(?:\.\d+)?)\. Professional practice averages (\d+(?:\.\d+)?)\./) || [];
+            assert(screen.tech === '69' && screen.prof === '74', 'screen: ' + JSON.stringify(screen));
+            assert(report.tech === screen.tech && report.prof === screen.prof, `report marks ${report.tech}/${report.prof} vs screen ${screen.tech}/${screen.prof}`);
+            assert(m[1] === report.tech && m[2] === report.prof, 'report summary vs its marks: ' + report.line + ' / ' + report.tech + ' / ' + report.prof);
+            assert(screen.line === report.line, 'the summary line differs: ' + screen.line + ' | ' + report.line);
+            assert(JSON.stringify(rule) === JSON.stringify(['55', '74', '69', '']), 'the rule: ' + JSON.stringify(rule));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

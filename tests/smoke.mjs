@@ -15143,6 +15143,38 @@ const tests = [
         }
     },
     {
+        name: 's1070 part 6 (i473, B07 check): the salted PIN and phrase hashes stay on the device: never in Export JSON, the sync file or the Hub payload',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async aid => {
+                const sha = async t => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t.toLowerCase().trim())))).map(b => b.toString(16).padStart(2, '0')).join('');
+                localStorage.setItem('pin-hash', await sha('1357'));
+                localStorage.setItem('pin-recovery-hash', await sha('fake phrase one'));
+                pinLock.showPanel('unlock');
+                document.getElementById('pin-input').value = '1357';
+                await pinLock.attemptUnlock();
+                pinLock.showPanel('forgot');
+                document.getElementById('pin-recovery-input').value = 'fake phrase one';
+                await pinLock.verifyRecovery();
+                const pin = JSON.parse(localStorage.getItem('pin-hash')), phrase = JSON.parse(localStorage.getItem('pin-recovery-hash'));
+                const outs = {
+                    exportJson: JSON.stringify(await pages.settings.buildExportData()),
+                    syncFile: JSON.stringify(await driveSync.buildSyncFile()),
+                    hub: JSON.stringify(await hubSync.buildPayload(await db.activities.get(aid), 'test-token', {}))
+                };
+                const needles = [pin.hash, pin.salt, phrase.hash, phrase.salt, 'pin-hash', 'pin-recovery-hash'];
+                const found = Object.entries(outs).flatMap(([k, v]) => needles.filter(n => n && v.includes(n)).map(n => k + ':' + n.slice(0, 12)));
+                return { v: [pin.v, phrase.v], found, sizes: Object.fromEntries(Object.entries(outs).map(([k, v]) => [k, v.length])) };
+            }, ids.activityId);
+            assert(r.v[0] === 2 && r.v[1] === 2, 'setup: not v2: ' + JSON.stringify(r.v));
+            assert(r.sizes.exportJson > 1000 && r.sizes.syncFile > 1000 && r.sizes.hub > 100, 'an output is empty: ' + JSON.stringify(r.sizes));
+            assert(r.found.length === 0, 'a PIN or phrase hash left the device: ' + JSON.stringify(r.found));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 's1070 part 6 (i473): the old "simple-" PIN form still unlocks and becomes v2; if the salted hash can\'t be made, the right PIN still unlocks and the old hash stays; set, reset and change write v2 with a new salt each time',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);

@@ -1754,3 +1754,6 @@
 #student-skills-portfolio .sk5-table__score { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #student-skills-portfolio .sk5-row__unshown { color: var(--bp-red); font-weight: 600; }
 #student-skills-portfolio .sk5-row__history { color: var(--bp-muted); }
+#student-skills-portfolio .sk5-summary__list { margin: 0; padding-left: 1.2em; }
+#student-skills-portfolio .sk5-summary__list li { margin-bottom: var(--space-xs); }
+.progress-report__summary-list { margin: 0 0 var(--space-sm); padding-left: 1.2em; }

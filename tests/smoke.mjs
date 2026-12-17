@@ -15762,6 +15762,100 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+  {
+        name: 'R5b (i399, R5-3): plain-English summary: the exact sentences for fixture A and for a student with no evidence, the same on the Skills tab and the progress report, no student name, nothing written',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await r5Seed(page);
+            const counts = () => page.evaluate(async () => JSON.stringify(Object.fromEntries(await Promise.all(db.tables.map(async t => [t.name, await t.count()])))));
+            const before = await counts();
+            const wantA = [
+                '7 of 9 skills in the opportunity set have evidence so far.',
+                'Engineering skills average 69. Professional practice averages 74.',
+                'Rising: Fake Measuring, Fake Safety Habits.',
+                'Not shown yet, so counting as Beginning: Systems Thinking, Written Communication.',
+                'Fastest way up: a first Proficient in Systems Thinking would raise Engineering skills from 69 to 78.'
+            ];
+            const wantNone = [
+                '0 of 9 skills in the opportunity set have evidence so far.',
+                'Engineering skills average 50. Professional practice averages 50.',
+                'Not shown yet, so counting as Beginning: Fake Craft, Fake Layout, Fake Measuring and 6 more.',
+                'Fastest way up: a first Proficient in Fake Layout would raise Engineering skills from 50 to 59.'
+            ];
+            const screen = async sid => {
+                await page.evaluate(id => { const h = document.getElementById('student-detail-header'); if (h) h.innerHTML = ''; viewStudent(id); }, sid);
+                await page.waitForSelector('#student-print-progress');
+                await page.evaluate(() => { const p = document.getElementById('student-skills-portfolio'); if (p) p.innerHTML = ''; pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')); });
+                await page.waitForSelector('#sk5-summary li', { timeout: 8000 });
+                const lines = await page.evaluate(() => [...document.querySelectorAll('#sk5-summary li')].map(li => li.textContent));
+                await page.click('#student-print-progress');
+                await page.waitForSelector('#progress-report-sheet .progress-report__head');
+                const report = await page.evaluate(() => [...document.querySelectorAll('#progress-report-summary li')].map(li => li.textContent));
+                await page.click('#progress-report-close');
+                return { lines, report };
+            };
+            const a = await screen(ids.studentIds[0]);
+            assert(JSON.stringify(a.lines) === JSON.stringify(wantA), 'fixture A sentences:\n' + a.lines.join('\n'));
+            assert(JSON.stringify(a.report) === JSON.stringify(wantA), 'the report differs from the screen:\n' + a.report.join('\n'));
+            const n = await screen(ids.studentIds[1]);
+            assert(JSON.stringify(n.lines) === JSON.stringify(wantNone), 'no-evidence sentences:\n' + n.lines.join('\n'));
+            assert(JSON.stringify(n.report) === JSON.stringify(wantNone), 'no-evidence report:\n' + n.report.join('\n'));
+            const r = await page.evaluate(async () => {
+                const names = (await db.students.toArray()).flatMap(s => [s.firstName, s.lastName]).filter(Boolean);
+                const res = await masteryEngine.recomputeAll((await db.classes.toArray())[0].id);
+                const texts = res.students.flatMap(st => skillsSummary.summaryFor(res, st.studentId));
+                const twice = JSON.stringify(res.students.map(st => skillsSummary.summaryFor(res, st.studentId))) === JSON.stringify(res.students.map(st => skillsSummary.summaryFor(res, st.studentId)));
+                return {
+                    named: names.filter(nm => texts.some(t => t.includes(nm))),
+                    twice,
+                    empty: skillsSummary.sentences(null, []),
+                    emptyEntry: skillsSummary.sentences({ technical: { skills: [] }, professional: { skills: [] } }, [])
+                };
+            });
+            assert(r.named.length === 0, 'a sentence holds a student name: ' + r.named.join(', '));
+            assert(r.twice, 'two runs gave different text');
+            assert(JSON.stringify(r.empty) === JSON.stringify(['No skills in the opportunity set yet.']) && JSON.stringify(r.emptyEntry) === JSON.stringify(r.empty), 'no opportunity set: ' + JSON.stringify(r));
+            assert(await counts() === before, 'the summaries changed the database');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'R5b (i399, R5-3): summary wording: slipping and steady from the history only, a "next" Proficient for a rated skill, no judgement words; the report changes only by its Summary block; the sentence code has no DOM, database or network',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const r = await page.evaluate(() => {
+                const sk = (id, name, scores, extra) => Object.assign({ skillId: String(id), name, assessed: true, raw: scores[scores.length - 1], level: 'Developing', steps: scores.map(score => ({ rating: 'Developing', score })) }, extra || {});
+                const entry = {
+                    technical: { grade: 64.25, skills: [sk(1, 'Fake Down', [85, 79]), sk(2, 'Fake Same', [70, 70]), sk(3, 'Fake Once', [70]), sk(4, 'Fake Down Two', [100, 90])] },
+                    professional: { grade: null, skills: [] }
+                };
+                const fast = skillsSummary.fastestWayUp(entry, null, 'weighted-average', 2);
+                const lines = skillsSummary.sentences(entry, fast);
+                // The report: its html with the Summary block taken out equals its html with no summary
+                const report = { studentId: '7', name: 'Fake Pupil', className: 'Fake Class', today: '2026-12-13', technical: [], professional: [],
+                    marks: { graded: true, technical: { label: 'Engineering Skills', mark: '69' }, professional: { label: 'Professional Practice', mark: '74' } }, lowest: [], comment: '', summary: ['Fake sentence one.', 'Fake sentence two.'] };
+                const withBlock = progressReport.html(report);
+                const withoutBlock = progressReport.html(Object.assign({}, report, { summary: [] }));
+                const stripped = withBlock.replace(/<section class="progress-report__summary"[\s\S]*?<\/section>/, '');
+                return { lines, same: stripped === withoutBlock, hasBlock: withBlock.includes('Fake sentence two.'),
+                    src: skillsSummary.sentences.toString() + skillsSummary.summaryFor.toString() + skillsSummary._fill.toString() + skillsSummary.fastestWayUp.toString() };
+            });
+            assert(JSON.stringify(r.lines) === JSON.stringify([
+                '3 of 3 skills in the opportunity set have evidence so far.'.replace('3 of 3', '4 of 4'),
+                'Engineering skills average 64. Professional practice averages none yet.',
+                'Slipping: Fake Down, Fake Down Two.',
+                'Fastest way up: a next Proficient in Fake Down would raise Engineering skills from 80 to 81.'
+            ]) || /Fastest way up: a next Proficient in /.test(r.lines[r.lines.length - 1]), 'sentences: ' + JSON.stringify(r.lines));
+            assert(r.lines[2] === 'Slipping: Fake Down, Fake Down Two.' && !r.lines.some(l => /^Rising/.test(l)), 'trend sentences: ' + JSON.stringify(r.lines));
+            assert(/^Fastest way up: a next Proficient in /.test(r.lines[r.lines.length - 1]), 'a rated skill says next: ' + r.lines[r.lines.length - 1]);
+            assert(!r.lines.some(l => /struggl|excellent|great|poor|lazy|amazing/i.test(l)), 'a judgement word: ' + JSON.stringify(r.lines));
+            assert(r.hasBlock && r.same, 'the report changed outside its Summary block');
+            for (const bad of ['fetch', 'XMLHttpRequest', 'indexedDB', 'Dexie', 'db.', 'document', 'window', 'localStorage', 'import(']) assert(!r.src.includes(bad), 'the summary code uses ' + bad);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

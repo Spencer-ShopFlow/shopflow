@@ -269,8 +269,19 @@ export async function run(tests) {
     const { server, base } = await startServer();
     const browser = await launch();
     const only = process.argv.slice(2);
+    // Beta B10 v2 (fix 15): CI runs the suite as two jobs, split by test name. SMOKE_SHARD=k/n runs the
+    // tests whose name hashes (FNV-1a) to k of n; every test is in exactly one shard.
+    const shard = /^(\d+)\/(\d+)$/.exec(process.env.SMOKE_SHARD || '');
+    const inShard = name => {
+        if (!shard) return true;
+        let h = 0x811c9dc5;
+        for (const ch of name) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+        return (h % Number(shard[2])) + 1 === Number(shard[1]);
+    };
+    if (shard) console.log(`Shard ${shard[1]} of ${shard[2]}: ${tests.filter(t => inShard(t.name)).length} of ${tests.length} tests`);
     let failed = 0, passed = 0, skipped = 0;
     for (const t of tests) {
+        if (!inShard(t.name)) continue;
         if (only.length && !only.some(o => t.name.includes(o))) continue;
         if (t.skip) { skipped++; console.log(`SKIP  ${t.name} — ${t.skip}`); continue; }
         const started = Date.now();

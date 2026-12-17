@@ -143,6 +143,12 @@ pages.dashboard = {
             const absentRecords = enrolledAttendance.filter(r => r.status === 'absent');
             const uniqueAbsentStudentIds = new Set(absentRecords.map(r => r.studentId));
             document.getElementById('stats-absent').textContent = uniqueAbsentStudentIds.size;
+            // Beta B10 v2 (fix 6): the Absent today tile's one-line note: not taken yet, or the periods taken
+            const absentNote = document.getElementById('home-absent-note');
+            if (absentNote) {
+                const n = periodsWithAttendance.size;
+                absentNote.textContent = n ? `${n} period${n === 1 ? '' : 's'} taken · ${percentPresent}% present` : 'not taken yet';
+            }
 
             // Display absent students (deduplicated by student ID)
             const absentListContainer = document.getElementById('dashboard-absent-list');
@@ -171,7 +177,7 @@ pages.dashboard = {
                     absentListContainer.appendChild(nameTag);
                 }
             } else {
-                absentListContainer.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic; padding: var(--space-md);">All students present!</p>';
+                absentListContainer.innerHTML = '';   // Beta B10 v2 (fix 6): the tile's number and note say it
             }
 
             const progressBar = document.getElementById('stats-progress');
@@ -1389,10 +1395,8 @@ loadActiveAssignments: async function() {
             }
             unaffiliatedProgress.sort((a, b) => sortByStudentName(a.student, b.student));
 
-            // Day progress bar color — accent; caution past 75%, warn past 90% (B06: the progress block)
-            let dayBarClass = '';
-            if (dayPercent > 90) dayBarClass = ' progress-bar__fill--warn';
-            else if (dayPercent > 75) dayBarClass = ' progress-bar__fill--caution';
+            // Beta B10 v2 (fix 7): the day bar fills in the course shade (B05's mapping; the accent where no course)
+            const dayBarShade = courseShade(cls);
 
             const activityId = activity.id;
 
@@ -1408,7 +1412,7 @@ loadActiveAssignments: async function() {
                         </div>
                         <div class="progress" style="margin-top: 4px;">
                             <div class="progress-bar">
-                                <div class="progress-bar__fill${dayBarClass}" style="width: ${dayPercent}%; transition: width 0.3s;"></div>
+                                <div class="progress-bar__fill home-course-fill" style="width: ${dayPercent}%; background: ${dayBarShade}; transition: width 0.3s;"></div>
                             </div>
                             <span class="progress__pct">${Math.round(dayPercent)}%</span>
                             <span class="progress__note">${dayLabel}</span>

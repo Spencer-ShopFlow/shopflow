@@ -7,12 +7,14 @@
 // No inline handlers: every control here is wired with addEventListener.
 // ============================================
 const homeView = {
-    // "Where we left off" (i450; B10 shows it, B14's End class writes it). One value per class period,
-    // in db.settings under this key, so it rides the same sync, backup, export and copy-in as the other
+    // "Where we left off" (i450; B10 shows it, B14's End class writes it). One db.settings row PER class
+    // period (fix 13: settings rows merge by key in Drive sync, newest wins, so one shared row could lose a
+    // period saved on the other device), so it rides the same sync, backup, export and copy-in as the other
     // settings (End class's own steps setting lives there too):
-    //   { key: 'end-class-left-off', value: { '<period>': { note: '<text>', date: 'YYYY-MM-DD' } }, updatedAt }
-    // It is teacher-only: no Hub or widget payload reads settings.
-    LEFT_OFF_KEY: 'end-class-left-off',
+    //   { key: 'end-class-left-off-<period>', value: { note: '<text>', date: 'YYYY-MM-DD' }, updatedAt: '<ISO>' }
+    // It is teacher-only: only this file names the key, and no Hub or widget payload reads settings.
+    LEFT_OFF_PREFIX: 'end-class-left-off-',
+    leftOffKey: function(period) { return this.LEFT_OFF_PREFIX + String(period); },
 
     // Now card buttons (rows #37, #288): her quick-action choice and order. The default with nothing saved
     // (META, Decisions v2 answer 8). Check Submissions lives on C2 as "Check all forms" (row #39).
@@ -73,6 +75,10 @@ const homeView = {
         if (m && m.kind === 'period') return { screen: 'c1', period: m.period, manual: true };
         const p = this._live;
         if (p && p !== 'wildcat' && await this.classFor(p)) return { screen: 'c1', period: p, manual: false };
+        if (!p) {
+            const next = await this.passingNext();
+            if (next) return { screen: 'c1', period: next, manual: false, passing: true };
+        }
         return { screen: 'c2', period: p, manual: false };
     },
 
@@ -118,9 +124,25 @@ const homeView = {
     },
 
     leftOff: async function(period) {
-        const row = await db.settings.get(this.LEFT_OFF_KEY);
-        const v = row && row.value ? row.value[String(period)] : null;
+        const row = await db.settings.get(this.leftOffKey(period));
+        const v = row && row.value ? row.value : null;
         return v && v.note ? v : null;
+    },
+
+    // Bell times in order, and where "now" sits: the live period, or a passing gap between two periods
+    // (fix 16, META: between two class periods home shows C1 for the NEXT period, "Next · Period n")
+    passingNext: async function() {
+        const times = await this.bellTimes();
+        if (!times.length) return null;
+        const now = new Date();
+        const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const i = times.findIndex(([, t]) => t.start > hm);
+        if (i <= 0) return null;                                   // before the first period, or after the last
+        const prev = times[i - 1][1];
+        if (!(prev.end <= hm)) return null;                         // still inside the previous period
+        const p = String(times[i][0]);
+        if (p === 'wildcat' || !(await this.classFor(p))) return null;   // only a class period comes "next"
+        return p;
     },
 
     // The period's students: enrolled this school year, enrollment not ended, not deleted
@@ -172,6 +194,8 @@ const homeView = {
         const page = document.getElementById('page-dashboard');
         page.dataset.home = pick.screen;
         page.dataset.homePeriod = pick.period || '';
+        page.dataset.homePassing = pick.passing ? 'true' : 'false';
+        this._pick = pick;
         c1.hidden = pick.screen !== 'c1';
         c2.hidden = pick.screen !== 'c2';
         this.renderHead(pick);
@@ -188,6 +212,7 @@ const homeView = {
         const label = p => (p === 'wildcat' ? (state.flexPeriodName || 'Wildcat') : `Period ${p}`);
         if (eyebrow) {
             if (pick.screen === 'c1') eyebrow.textContent = '';
+            else if (pick.manual) eyebrow.textContent = 'All classes';   // she chose All classes (a class may be running)
             else eyebrow.textContent = pick.period ? `Planning · ${label(pick.period)}` : 'Planning';
             eyebrow.hidden = pick.screen === 'c1';
         }
@@ -237,6 +262,13 @@ const homeView = {
         if (!strip) return;
         const today = this.today();
         const events = excludeDeleted(await db.events.toArray()).filter(e => e.date === today);
+        // Fix 8: on C1 the Now card sits right under the head, so the strip goes below C1's cards; on C2 it
+        // stays above today's classes
+        const c1 = document.getElementById('home-c1'), c2 = document.getElementById('home-c2');
+        if (c1 && c2) {
+            if (!c1.hidden) { if (strip.parentNode !== c1) c1.appendChild(strip); }
+            else if (strip.nextElementSibling !== c2) c2.parentNode.insertBefore(strip, c2);
+        }
         strip.textContent = '';
         strip.hidden = !events.length;
         if (!events.length) return;
@@ -292,10 +324,14 @@ const homeView = {
         if (!card) return;
         const pos = act ? getSchoolDayPosition(this.today(), act.startDate, act.endDate, await getActiveNonInstructionalDays()) : null;
         const isLive = String(period) === String(this._live);
+        const passing = !!(this._pick && this._pick.passing && String(this._pick.period) === String(period));
+        // Fix 8: the period row sits inside the Now card, as the board draws it (kept across redraws)
+        const periodRow = document.getElementById('home-period');
+        if (periodRow && periodRow.parentNode) periodRow.parentNode.removeChild(periodRow);
         card.textContent = '';
         const eyebrow = document.createElement('p');
         eyebrow.className = 'now-card__label';
-        eyebrow.textContent = `${isLive ? 'Now' : 'Looking at'} · Period ${period}`;
+        eyebrow.textContent = `${isLive ? 'Now' : passing ? 'Next' : 'Looking at'} · Period ${period}`;
         const hero = document.createElement('h2');
         hero.className = 'now-card__hero';
         hero.textContent = cls ? cls.name : `Period ${period}`;
@@ -323,6 +359,7 @@ const homeView = {
             actions.appendChild(b);
         });
         card.appendChild(actions);
+        if (periodRow) card.appendChild(periodRow);
     },
 
     renderLeftOff: async function(period) {
@@ -556,6 +593,19 @@ const homeView = {
             const running = this._live && (await this.classFor(this._live));
             head.textContent = `${schedName} schedule${running ? '' : ' · no class right now'}${next ? ` · Next up Period ${next[0]}${nextCls ? ' · ' + nextCls.name : ''}` : ''}`;
         }
+        // Fix 8: the board's "Next up" link card: the next class today; it opens that class's C1
+        const nextCard = document.getElementById('home-next-up');
+        if (nextCard) {
+            nextCard.hidden = !next;
+            if (next) {
+                const act = await this.activeAssignment(nextCls);
+                nextCard.dataset.period = next[0];
+                nextCard.querySelector('.home-next__title').textContent = `Period ${next[0]} · ${nextCls.name}`;
+                const fmt = hhmm => { const [h, m] = String(hhmm).split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')}`; };
+                nextCard.querySelector('.home-next__meta').textContent = [next[1].start ? `Starts ${fmt(next[1].start)}` : '', act ? act.name : ''].filter(Boolean).join(' · ');
+                nextCard.querySelector('.home-next__shade').style.background = courseShade(nextCls);
+            }
+        }
         await this.renderTodaysClasses(await this.dayPeriods(), hm);
         this.renderMorningList();
         await this.renderFollowUps();
@@ -575,7 +625,7 @@ const homeView = {
             const isNow = String(p) === String(this._live);
             const done = !isNow && !!t.end && hm > t.end;
             if (p === 'wildcat') {
-                const n = (await this.wildcatToday()).length;
+                const n = (await this.wildcatDropIns()).length;
                 const row = document.createElement('div');
                 row.className = 'home-row home-class-row';
                 row.dataset.period = 'wildcat';
@@ -673,9 +723,23 @@ const homeView = {
         return excludeDeleted(await db.wildcatSchedule.toArray()).filter(w => w.targetDate === today && w.status !== 'cancelled');
     },
 
+    // Fix 14: the drop-ins, counted as the sheet's roster lists them (dashboard.loadWildcatRoster): today's
+    // Wildcat attendance and today's open sign-ups of students NOT regularly in Wildcat, each student once
+    wildcatDropIns: async function() {
+        const today = this.today();
+        const enrolled = await pages.dashboard.wildcatEnrolledIds();
+        const ids = new Set();
+        (await db.attendance.where('[date+period]').equals([today, 'wildcat']).toArray())
+            .filter(r => !r.deletedAt && !enrolled.has(String(r.studentId))).forEach(r => ids.add(String(r.studentId)));
+        excludeDeleted(await db.wildcatSchedule.where('targetDate').equals(today).toArray())
+            .filter(r => ['pending', 'attendance-created', 'emailed'].includes(r.status) && !enrolled.has(String(r.studentId)))
+            .forEach(r => ids.add(String(r.studentId)));
+        return [...ids];
+    },
+
     renderWildcatTile: async function() {
-        const n = (await this.wildcatToday()).length;
-        this.tile('home-tile-wildcat', String(n), `signed up today`);
+        const n = (await this.wildcatDropIns()).length;
+        this.tile('home-tile-wildcat', String(n), n === 1 ? 'drop-in today' : 'drop-ins today');
     },
 
     showWildcat: function() {
@@ -757,6 +821,7 @@ const homeView = {
     init: function() {
         const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
         on('home-all-classes', () => this.chooseAll());
+        on('home-next-up', e => { const p = e.currentTarget.dataset.period; if (p) this.choosePeriod(p); });
         on('header-back-to-now', () => this.backToNow());
         const date = document.getElementById('dashboard-date');
         if (date) {

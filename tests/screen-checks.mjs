@@ -6,7 +6,11 @@
 //   - counts visible tap targets under 44 px (and main in-class buttons under 52 px),
 //   - lists visible text below its contrast (4.5:1; 3:1 for 24 px, or 18.66 px bold, and up),
 //   - checks the page does not scroll sideways, and that nothing logs an error.
-// Run: node tests/screen-checks.mjs [<app folder, default this tree>] [<screenshot folder>]
+// Run: node tests/screen-checks.mjs [<app folder, default this tree>] [<screenshot folder>] [rich]
+// "rich" (Beta B10 v2, fix 9): home's views only, with the clock pinned to Wed 16 Dec 2026, 10:00 AM New York
+// (period 3 is live), a bell schedule, four courses over several periods, a checkpoint due today with team
+// squares, skills not yet rated, teams to check on, check-ins, Behind rows, tools out, a Today strip, C2 with
+// Done / Now / Next / Later and Next up, and a Wildcat sheet with a no-show. Invented fixture names only.
 // Prints one JSON summary line per page and size, then the totals.
 // ============================================
 import fs from 'node:fs';
@@ -15,6 +19,69 @@ import { launch, startSites, openApp, seedFakeData, ROOT } from './harness.mjs';
 
 const dir = path.resolve(process.argv[2] || ROOT);
 const shots = process.argv[3] ? path.resolve(process.argv[3]) : null;
+const RICH = process.argv[4] === 'rich';
+const RICH_CLOCK = '2026-12-16T10:00:00-05:00';
+const RICH_LS = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true', 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-16T14:55:00.000Z' };
+// The rich day (invented): every student is "Test Student NN"
+async function richSeed(page, ids) {
+    await page.evaluate(async ids => {
+        const now = new Date().toISOString(), today = getTodayString(), year = await getActiveSchoolYear();
+        await db.settings.put({ key: 'bell-schedules', value: { normal: {
+            1: { start: '07:50', end: '08:38' }, 2: { start: '08:42', end: '09:30' }, 3: { start: '09:34', end: '10:22' }, 4: { start: '10:26', end: '11:14' },
+            5: { start: '11:18', end: '12:06' }, 6: { start: '12:10', end: '12:58' }, 7: { start: '13:02', end: '13:50' }, 8: { start: '13:54', end: '14:42' },
+            wildcat: { start: '14:46', end: '15:15' } } } });
+        const e1 = ids.classId;
+        await db.classes.update(e1, { name: 'Engineering 1', periods: [3, 4] });
+        const e3 = await db.classes.add({ name: 'Engineering 3', color: '#cc3366', periods: [1], createdAt: now });
+        const e2 = await db.classes.add({ name: 'Engineering 2', color: '#33cc66', periods: [2], createdAt: now });
+        const pe = await db.classes.add({ name: 'Pre-Engineering', color: '#cc9933', periods: [7], createdAt: now });
+        await db.settings.put({ key: 'period-year-map', value: { 1: e3, 2: e2, 3: e1, 4: e1, 7: pe } });
+        // Rename the base four, then add students so each class period has a roster
+        let n = 0;
+        const nm = () => { n++; return ['Test', `Student ${String(n).padStart(2, '0')}`]; };
+        for (const sid of ids.studentIds) { const [f, l] = nm(); await db.students.update(sid, { firstName: f, lastName: l, name: `${f} ${l}` }); }
+        await db.enrollments.clear();
+        const roster = { 3: [...ids.studentIds] };
+        const add = async (period, classId, count) => {
+            roster[period] = roster[period] || [];
+            for (let i = 0; i < count; i++) {
+                const [f, l] = nm();
+                const id = await db.students.add({ firstName: f, lastName: l, name: `${f} ${l}`, classId, status: 'active', anonId: `STU-RICH-${n}`, createdAt: now, updatedAt: now, wildcatTeacher: 'Teacher', wildcatTeacherEmail: 'teacher@example.test' });
+                roster[period].push(id);
+            }
+        };
+        await add(3, e1, 2); await add(1, e3, 3); await add(2, e2, 3); await add(4, e1, 3); await add(7, pe, 3);
+        for (const [p, list] of Object.entries(roster)) for (const sid of list) await db.enrollments.add({ studentId: sid, period: String(p), schoolYear: year, createdAt: now });
+        const p3 = roster[3];
+        // Engineering 1's assignment: CP1 due Monday (team 2 missed it: behind), CP2 due today rating one skill
+        await db.activities.update(ids.activityId, { name: 'Reverse Engineer This', contractCode: 'C2', startDate: '2026-12-10', endDate: '2026-12-22' });
+        await db.checkpoints.update(ids.checkpointIds[0], { title: 'Take it apart', suggestedDate: '2026-12-14' });
+        const skill = await db.skills.add({ name: 'Technical sketching', createdAt: now });
+        const cp2 = await db.checkpoints.add({ activityId: ids.activityId, number: 2, title: 'Sketch the parts', suggestedDate: today, skillsAssessable: [skill], createdAt: now });
+        await db.teamMembers.clear(); await db.teams.clear();
+        const teams = [];
+        for (let i = 0; i < 3; i++) { const t = await db.teams.add({ name: `Test Team ${i + 1}`, classId: e1, period: '3', createdAt: now }); teams.push(t); for (const sid of p3.slice(i * 2, i * 2 + 2)) await db.teamMembers.add({ teamId: t, studentId: sid }); }
+        for (const sid of [...p3.slice(0, 2), ...p3.slice(4, 6)]) await db.checkpointCompletions.add({ checkpointId: ids.checkpointIds[0], studentId: sid, completed: true, completedAt: '2026-12-14T15:00:00.000Z', createdAt: now });
+        for (const sid of p3.slice(0, 2)) await db.checkpointCompletions.add({ checkpointId: cp2, studentId: sid, completed: true, completedAt: '2026-12-16T14:50:00.000Z', createdAt: now });
+        await db.skillObservations.add({ studentId: p3[0], skillId: skill, activityId: ids.activityId, checkpointId: cp2, rating: 3, date: today, createdAt: now });
+        await db.attendance.add({ studentId: p3[4], date: '2026-12-15', period: '3', status: 'absent', createdAt: now });
+        // Engineering 2's and Pre-Engineering's assignments (shades on C2's bars)
+        await db.activities.add({ name: 'The Hoist Test', classId: e2, startDate: '2026-12-08', endDate: '2026-12-18', status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
+        await db.activities.add({ name: 'Bridge Basics', classId: pe, startDate: '2026-12-14', endDate: '2026-12-23', status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
+        // Periods 1 and 2 are done: attendance taken, one absent in each
+        for (const [p, list] of [[1, roster[1]], [2, roster[2]]]) list.forEach(async (sid, i) => { await db.attendance.add({ studentId: sid, date: today, period: String(p), status: i === 0 ? 'absent' : 'present', createdAt: now }); });
+        // Check-ins: two period 3 students with follow-ups
+        for (const sid of [p3[0], p3[2]]) await db.tasks.add({ description: 'Fake follow-up: absent', type: 'auto', subtype: 'absence-followup', linkedEntityType: 'student', linkedEntityId: sid, autoKey: `absence-followup-${sid}`, absenceDates: ['2026-12-15'], completed: false, createdAt: now });
+        // Tools out, a Today strip, where period 3 left off
+        const tool = await db.inventory.add({ name: 'Fake Coping Saw', category: 'tools', quantity: 6, threshold: 0, unit: 'each', createdAt: now, updatedAt: now });
+        for (const sid of p3.slice(0, 3)) await db.checkouts.add({ itemId: tool, studentId: sid, quantity: 1, checkedOutAt: now, createdAt: now });
+        await db.events.add({ title: 'Fire drill', date: today, type: 'event', createdAt: now });
+        await db.settings.put({ key: 'end-class-left-off-3', value: { note: 'Stopped at step 4: parts laid out, not yet labelled', date: '2026-12-14' }, updatedAt: now });
+        // Wildcat: three drop-ins (from periods 1 and 2), one marked a no-show
+        for (const sid of [roster[1][1], roster[2][1], roster[2][2]]) await db.wildcatSchedule.add({ studentId: sid, targetDate: today, status: 'pending', createdAt: now });
+        await db.attendance.add({ studentId: roster[1][1], date: today, period: 'wildcat', status: 'absent', createdAt: now });
+    }, ids);
+}
 if (shots) fs.mkdirSync(shots, { recursive: true });
 const SIZES = [['ipad-landscape', 1180, 820], ['ipad-portrait', 820, 1180], ['pc', 1920, 1080]];
 const PAGES = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'activity-edit', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
@@ -24,21 +91,23 @@ const browser = await launch();
 const totals = { small: 0, mainSmall: 0, contrast: 0, sideways: 0, errors: 0, views: 0 };
 const rows = [];
 for (const [label, width, height] of SIZES) {
-    const { page, context, errors, logs } = await openApp(browser, site.betaBase);
+    const { page, context, errors, logs } = await openApp(browser, site.betaBase, RICH ? { clockTime: RICH_CLOCK, timezoneId: 'America/New_York', localStorageInit: RICH_LS } : {});
     await page.setViewportSize({ width, height });
     const ids = await seedFakeData(page);
+    if (RICH) await richSeed(page, ids);
     // Beta B10 (i586): a little more sample data for home (an event today, where period 1 left off, two
     // Wildcat drop-ins), and home's own views: C1 and C2, the menu (C3), the Wildcat sheet and Quick note,
     // each with Privacy mode off and on
     await page.evaluate(async ids => {
         const now = new Date().toISOString(), today = getTodayString();
         await db.events.add({ title: 'Fake Assembly', date: today, type: 'event', createdAt: now });
-        await db.settings.put({ key: 'end-class-left-off', value: { 1: { note: 'Fake note: stopped at step 4', date: today } }, updatedAt: now });
+        await db.settings.put({ key: 'end-class-left-off-1', value: { note: 'Fake note: stopped at step 4', date: today }, updatedAt: now });
         for (const sid of ids.studentIds.slice(2)) await db.wildcatSchedule.add({ studentId: sid, targetDate: today, status: 'pending', createdAt: now });
     }, ids);
     const HOME = ['home-c1', 'home-c2', 'menu', 'wildcat-sheet', 'quick-note'];
-    const views = [...PAGES.map(p => ({ p })), ...['schedule', 'calendar', 'periods', 'email', 'data', 'pin', 'deleted', 'about', 'preferences'].map(t => ({ p: 'settings', tab: t })),
+    const views = RICH ? [false, true].flatMap(priv => HOME.map(h => ({ p: 'dashboard', home: h, priv }))) : [...PAGES.map(p => ({ p })), ...['schedule', 'calendar', 'periods', 'email', 'data', 'pin', 'deleted', 'about', 'preferences', 'beta'].map(t => ({ p: 'settings', tab: t })),
         ...[false, true].flatMap(priv => HOME.map(h => ({ p: 'dashboard', home: h, priv })))];
+    if (RICH) await page.evaluate(() => { window.__rich = true; });
     for (const v of views) {
         await page.evaluate(async ({ v, ids }) => {
             if (v.home) {
@@ -47,7 +116,10 @@ for (const [label, width, height] of SIZES) {
                 if (privacyMode.isOn() !== v.priv) privacyMode.set(v.priv);
                 router.navigate('dashboard');
                 await pages.dashboard.render();
-                if (v.home === 'home-c2') await homeView.chooseAll(); else await homeView.choosePeriod('1');
+                if (v.home === 'home-c2') await homeView.chooseAll();
+                else if (window.__rich) { homeView._manual = null; await pages.dashboard.updateCurrentPeriod(); await homeView.render(); }
+                else await homeView.choosePeriod('1');
+                ui.hideModal('modal-behind-period');
                 if (v.home === 'menu') await menuSheet.open();
                 if (v.home === 'wildcat-sheet') homeView.showWildcat();
                 if (v.home === 'quick-note') await homeView.showQuickNote();
@@ -55,7 +127,7 @@ for (const [label, width, height] of SIZES) {
             }
             if (v.p === 'activity-detail') return pages.activityDetail.open(ids.activityId);
             router.navigate(v.p, v.p === 'student-detail' ? ids.studentIds[0] : v.p === 'team-detail' ? ids.teamId : undefined);
-            if (v.tab) pages.settings.setTab(v.tab, [...document.querySelectorAll('#page-settings .tab-btn')].find(b => (b.getAttribute('onclick') || '').includes(`'${v.tab}'`)));
+            if (v.tab) pages.settings.setTab(v.tab, [...document.querySelectorAll('#page-settings .tab-btn')].find(b => (b.getAttribute('onclick') || '').includes(`'${v.tab}'`)) || document.getElementById('settings-tab-btn-' + v.tab));
         }, { v, ids });
         await page.waitForTimeout(500);
         const r = await page.evaluate(() => {
@@ -99,7 +171,7 @@ for (const [label, width, height] of SIZES) {
         const row = { size: label, view: name, small: r.small.length, mainSmall: r.mainSmall, contrast: r.low.length, lowSample: r.low.slice(0, 4), sideways: r.sideways };
         rows.push(row); console.log(JSON.stringify(row));
         totals.small += r.small.length; totals.mainSmall += r.mainSmall.length; totals.contrast += r.low.length; totals.sideways += r.sideways ? 1 : 0; totals.views++;
-        if (shots) await page.screenshot({ path: path.join(shots, `${label}_${v.home ? name : v.p + (v.tab ? '-' + v.tab : '')}.png`), fullPage: false });
+        if (shots) await page.screenshot({ path: path.join(shots, `${RICH ? 'sample_' : ''}${label}_${v.home ? name : v.p + (v.tab ? '-' + v.tab : '')}.png`), fullPage: false });
     }
     const consoleErrors = logs.filter(l => /^error: /.test(l) && !/Failed to load resource|ERR_|favicon/.test(l));
     totals.errors += errors.length + consoleErrors.length;

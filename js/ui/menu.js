@@ -22,6 +22,7 @@ const menuSheet = {
         const btn = document.getElementById('header-menu-btn');
         if (btn) btn.setAttribute('aria-expanded', 'true');
         await this.render();
+        this.syncQuery();
         const focus = opts && opts.search ? document.getElementById('global-search') : m.querySelector('.menu-sheet__close');
         if (focus) setTimeout(() => focus.focus(), 30);
     },
@@ -171,5 +172,19 @@ const menuSheet = {
         document.querySelectorAll('#menu-search-chips .search-chip').forEach(c => c.addEventListener('click', () => this.setFilter(c.dataset.kind)));
         const results = document.getElementById('search-results');
         if (results) new MutationObserver(() => this.applyFilter()).observe(results, { childList: true });
+        // Fix 11 (B10 v2): the chips and the results box wait for a query, so no empty box sits under the field
+        const field = document.getElementById('global-search');
+        if (field) { ['input', 'search', 'change'].forEach(ev => field.addEventListener(ev, () => this.syncQuery())); }
+        this.syncQuery();
+    },
+
+    syncQuery: function() {
+        const field = document.getElementById('global-search');
+        const q = !!(field && field.value.trim());
+        const chips = document.getElementById('menu-search-chips');
+        if (chips) chips.hidden = !q;
+        const results = document.getElementById('search-results');
+        if (results && !q) { results.classList.add('hidden'); }
+        if (results) results.dataset.query = q ? 'true' : 'false';
     }
 };

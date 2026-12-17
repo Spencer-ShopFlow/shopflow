@@ -10709,7 +10709,7 @@ const tests = [
             await page.click('#privacy-toggle');
             await page.waitForTimeout(2500);
             v = await snap();
-            assert(v.pressed === 'true' && v.btnText === 'Privacy mode: ON' && v.banner.shown && /PRIVACY MODE ON/.test(v.banner.text) && v.cls && v.stored === 'on', 'on: ' + JSON.stringify({ ...v, text: undefined }));
+            assert(v.pressed === 'true' && v.btnText === 'Privacy mode: ON' && v.banner.shown && /Privacy mode on/.test(v.banner.text) && v.cls && v.stored === 'on', 'on: ' + JSON.stringify({ ...v, text: undefined }));
             const leak = v.text.match(names);
             assert(!leak, 'a name or email on the dashboard in privacy mode: "' + (leak && leak[0]) + '" in ' + v.text.replace(/\s+/g, ' ').slice(0, 1500));
             const attrLeak = v.attrs.match(names);
@@ -11228,7 +11228,7 @@ const tests = [
                 menu.hidden = true;
                 add('header day', '#dashboard-day');
                 add('header date', '#dashboard-date');
-                add('sync line', '#dashboard-sync-line');
+                add('sync line', '#header-sync-pill .sync-pill__text');   // Beta B10 v2 (fix 8): home's line folds into the header pill
                 add('now label', '.now-card__label');
                 add('now hero', '.now-card__hero');
                 add('now line', '.now-card__line');
@@ -13996,14 +13996,16 @@ const tests = [
                 await b06Go(page, 'dashboard', ids);
                 await page.waitForTimeout(500);
                 const dash = await tiles();
-                assert(dash.length >= 2 && dash.every(okTile) && dash.some(t => /%$/.test(t.number)), 'dashboard attendance tiles (#48): ' + JSON.stringify(dash));
+                // Beta B10 v2 (fix 6): the band became the board's Absent today tile (label, number, one-line note; the present share is in the note once taken)
+                assert(dash.length >= 2 && dash.every(okTile) && dash.some(t => t.label === 'Absent today' && /^\d+$/.test(t.number) && /^(not taken yet|\d+ periods? taken · \d+% present)$/.test(t.note)), 'dashboard attendance tiles (#48): ' + JSON.stringify(dash));
                 assert(await page.evaluate(() => !!document.getElementById('stats-present') && !!document.getElementById('stats-absent') && !!document.getElementById('dashboard-absent-list')), 'the attendance band lost a part');
                 // Progress (#48, #47): 8 px track in line-strong, the percent beside it
                 const bars = await page.evaluate(() => [...document.querySelectorAll('#page-dashboard .progress-bar')].filter(b => b.getClientRects().length).map(b => {
                     const row = b.closest('.progress'); const pct = row && row.querySelector('.progress__pct');
                     return { h: b.getBoundingClientRect().height, bg: getComputedStyle(b).backgroundColor, pct: pct ? pct.textContent.trim() : null };
                 }));
-                assert(bars.length >= 2 && bars.every(b => b.h === 8 && b.bg === 'rgb(46, 51, 59)' && /^\d+%$/.test(b.pct || '')), 'progress bars on the dashboard (#47, #48): ' + JSON.stringify(bars));
+                // Beta B10 v2 (fix 6): the attendance band's bar left with the band (#48 is the Absent today tile); #47's bars stay
+                assert(bars.length >= 1 && bars.every(b => b.h === 8 && b.bg === 'rgb(46, 51, 59)' && /^\d+%$/.test(b.pct || '')), 'progress bars on the dashboard (#47): ' + JSON.stringify(bars));
                 // Cards: space-5 padding, section heading (18 px, 800); dashboard sections the same (Beta B10: home's cards are .home-card)
                 const cards = await page.evaluate(() => [...document.querySelectorAll('#page-dashboard .dashboard__section, #page-dashboard .home-card')].filter(c => c.getClientRects().length && !c.style.padding).map(c => ({ p: getComputedStyle(c).paddingTop, r: getComputedStyle(c).borderTopLeftRadius, bg: getComputedStyle(c).backgroundColor, sh: getComputedStyle(c).boxShadow, h: (() => { const h = c.querySelector('.dashboard__section-title, .card__title'); return h ? getComputedStyle(h).fontSize + '/' + getComputedStyle(h).fontWeight : null; })() })));
                 assert(cards.length >= 3 && cards.every(c => c.p === '22px' && c.r === '22px' && c.bg === 'rgb(28, 31, 36)' && c.sh === 'none' && (c.h === null || c.h === '18px/800')), 'dashboard cards: ' + JSON.stringify(cards));
@@ -14158,9 +14160,10 @@ const tests = [
                     const w = document.getElementById('header-where'), logo = document.querySelector('.header__logo');
                     const ws = getComputedStyle(w);
                     const shown = id => { const e = document.getElementById(id); return !!(e && e.getClientRects().length && e.getBoundingClientRect().right <= innerWidth); };
-                    return { where: w.getClientRects().length > 0 && w.getBoundingClientRect().width > 0, text: w.textContent, ellipsis: ws.textOverflow, overflow: ws.overflow, logo: !!(logo && logo.getClientRects().length), all: ['header-menu-btn', 'header-search-btn', 'header-sync-pill', 'settings-btn', 'beta-pill'].filter(id => !shown(id)) };   // Beta B10: the year, period picker and search box left the header (home's head, period row, menu)
+                    return { where: w.getClientRects().length > 0 && w.getBoundingClientRect().width > 0, text: w.textContent, whole: w.scrollWidth <= w.clientWidth + 1 && ws.textOverflow !== 'ellipsis', logo: !!(logo && logo.getClientRects().length), all: ['header-menu-btn', 'header-search-btn', 'header-sync-pill', 'settings-btn', 'beta-pill'].filter(id => !shown(id)) };   // Beta B10: the year, period picker and search box left the header (home's head, period row, menu)
                 });
-                assert(h.where && h.text === 'Assignments · Full Edit' && h.ellipsis === 'ellipsis' && h.overflow === 'hidden' && !h.logo && !h.all.length, 'header at 820 x 1180: ' + JSON.stringify(h));
+                // Beta B10 v2 (fix 2): where-you-are now reads whole at 820 (no ellipsis); B10's v2 header test walks every page
+                assert(h.where && h.text === 'Assignments · Full Edit' && h.whole && !h.logo && !h.all.length, 'header at 820 x 1180: ' + JSON.stringify(h));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
@@ -14602,7 +14605,7 @@ const tests = [
                 assert(/Test Activity 1/.test(c2.act), 'active assignments: ' + c2.act);
                 assert(/Check all forms/.test(c2.follow) && /Students to check in with/i.test(c2.follow), 'follow-ups: ' + c2.follow);
                 assert(/Absent/.test(c2.absent) && /Maya/.test(c2.absent), 'absent today: ' + c2.absent);
-                assert(/^Wildcat 2/.test(c2.wildcat) || /2 signed up today/.test(c2.wildcat), 'wildcat tile: ' + c2.wildcat);
+                assert(/^Wildcat drop-ins 2 drop-ins today/.test(c2.wildcat), 'wildcat tile (B10 v2 fix 14: drop-ins): ' + c2.wildcat);
                 assert(c2.morning === 0 && c2.primary === 0, 'morning list / primaries: ' + JSON.stringify(c2));
                 // Check all forms runs the same check as before (row #39), from C2
                 await page.evaluate(() => { window.__checks = 0; pages.dashboard.checkAllFormSubmissions = async () => { window.__checks++; }; });
@@ -14919,7 +14922,7 @@ const tests = [
         }
     },
     {
-        name: 'beta B10 (i586) Where we left off: stored once per period in settings (end-class-left-off), shown on C1, kept by backup and restore and by export and import, never in a Hub payload',
+        name: 'beta B10 (i586) Where we left off: one settings row per period (end-class-left-off-<period>, so a sync merge by key cannot lose a period), shown on C1, kept by backup and restore and by export and import; only home.js names the key and no payload builder carries it',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await b10Open(browser, base, { at: '08:20' });
             try {
@@ -14927,29 +14930,269 @@ const tests = [
                 await b10Home(page);
                 assert(await page.evaluate(() => document.getElementById('home-left-off').textContent) === 'Last time (Tue, Dec 15): Fake note: stopped at step 4', 'left off on C1');
                 const r = await page.evaluate(async aid => {
-                    const row = () => db.settings.get('end-class-left-off').then(x => x && x.value);
+                    const rows = async () => Object.fromEntries((await db.settings.toArray()).filter(x => /^end-class-left-off/.test(x.key)).map(x => [x.key, x.value]));
                     const out = {};
+                    // A second period, saved on "the other device" later: a separate row, so a merge by key keeps both
+                    await db.settings.put({ key: 'end-class-left-off-3', value: { note: 'Fake note: glue drying', date: '2026-12-15' }, updatedAt: new Date().toISOString() });
+                    out.both = await rows();
+                    // The sync merge (identity.merge, settings by key, newest wins): a file holding only period 3's row
+                    // (newer) does not touch period 1's row
+                    try {
+                        await identity.merge({ settings: [{ key: 'end-class-left-off-3', value: { note: 'Fake note: from the PC', date: '2026-12-16' }, updatedAt: new Date(Date.now() + 60000).toISOString() }] }, { mode: 'pull' });
+                        out.merged = await rows();
+                    } catch (e) { out.mergeError = String(e && e.message || e); }
                     // Backup and restore: a snapshot (the backups' own path), then the restore step it runs
                     const snapId = await autoBackup.saveSafety('Fake B10 snapshot');
-                    await db.settings.delete('end-class-left-off');
-                    out.cleared = await row();
+                    for (const k of Object.keys(await rows())) await db.settings.delete(k);
+                    out.cleared = await rows();
                     await autoBackup.restoreData(await backupDb.backups.get(snapId));
-                    out.restored = await row();
+                    out.restored = await rows();
                     // Export JSON, then Import JSON (Replace All) without the reload after it
                     const file = JSON.parse(JSON.stringify(await pages.settings.buildExportData()));
-                    await db.settings.delete('end-class-left-off');
+                    for (const k of Object.keys(await rows())) await db.settings.delete(k);
                     const st = window.setTimeout;
                     window.setTimeout = (fn, ms, ...a) => (ms === 1200 && /reload/.test(String(fn))) ? 0 : st(fn, ms, ...a);
                     pages.settings._importStaged = file;
                     await pages.settings.executeImport('replace');
                     window.setTimeout = st;
-                    out.imported = await row();
+                    out.imported = await rows();
                     out.hub = JSON.stringify(await hubSync.buildPayload(await db.activities.get(aid), 'test-token', { classroomDetails: true }));
                     return out;
                 }, ids.activityId);
-                assert(!r.cleared && r.restored && r.restored['1'] && r.restored['1'].note === 'Fake note: stopped at step 4', 'backup and restore: ' + JSON.stringify(r.restored));
-                assert(r.imported && r.imported['1'] && r.imported['1'].date === '2026-12-15', 'export and import: ' + JSON.stringify(r.imported));
-                assert(!/stopped at step 4|end-class-left-off/.test(r.hub), 'the note is in the Hub payload');
+                const p1 = 'end-class-left-off-1', p3 = 'end-class-left-off-3';
+                assert(r.both[p1] && r.both[p3] && r.both[p1].note === 'Fake note: stopped at step 4', 'two periods, two rows: ' + JSON.stringify(r.both));
+                assert(!r.mergeError && r.merged[p1] && r.merged[p1].note === 'Fake note: stopped at step 4' && r.merged[p3].note === 'Fake note: from the PC', 'merge by key lost a period: ' + JSON.stringify(r.merged || r.mergeError));
+                assert(!Object.keys(r.cleared).length && r.restored[p1] && r.restored[p1].note === 'Fake note: stopped at step 4' && r.restored[p3], 'backup and restore: ' + JSON.stringify(r.restored));
+                assert(r.imported[p1] && r.imported[p1].date === '2026-12-15' && r.imported[p3], 'export and import: ' + JSON.stringify(r.imported));
+                assert(!/stopped at step 4|from the PC|end-class-left-off/.test(r.hub), 'the note is in the Hub payload');
+                // Every payload the app sends is built in one of these places (each a "body: JSON.stringify(...)" or
+                // a webhookFetch call in js/); none reads db.settings rows by a left-off key: only home.js names it
+                const files = [];
+                const walk = d => fs.readdirSync(d, { withFileTypes: true }).forEach(e => { const f = path.join(d, e.name); if (e.isDirectory()) { if (e.name !== 'lib') walk(f); } else if (/\.js$/.test(e.name)) files.push(f); });
+                walk(path.join(ROOT, 'js'));
+                const naming = files.filter(f => /end-class-left-off|LEFT_OFF_PREFIX|leftOffKey/.test(fs.readFileSync(f, 'utf8'))).map(f => path.relative(ROOT, f));
+                const builders = files.filter(f => /body:\s*JSON\.stringify\(/.test(fs.readFileSync(f, 'utf8'))).map(f => path.relative(ROOT, f));
+                console.log('      payload builders (files with a request body): ' + builders.join(', '));
+                assert(JSON.stringify(naming) === JSON.stringify(['js/pages/home.js']), 'files naming the left-off key: ' + naming.join(', '));
+                assert(!builders.includes('js/pages/home.js'), 'home.js builds a payload');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    // ---- Beta B10 v2 (returned; fixes 1-16 of ShopFlow_Task_Beta_B10_Fixes_v1.md) ----
+    {
+        name: 'beta B10 (i586) v2 header: the search and person buttons match the menu button (44 px, radius-md, line-strong outline, no frame), toasts never cover the header, at all three sizes; at 820 x 1180 where-you-are and the sync pill read whole on every page',
+        fn: async ({ browser, base }) => {
+            const betaBase = base.replace('/shopflow/', '/shopflow-beta/');
+            const SIZE = { 'ipad-landscape': [1180, 820], 'ipad-portrait': [820, 1180], pc: [1920, 1080] };
+            const bad = [];
+            for (const [size, [w, h]] of Object.entries(SIZE)) {
+                const { page, errors, context } = await openApp(browser, betaBase, { localStorageInit: { 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-17T14:05:00.000Z' } });
+                try {
+                    await page.setViewportSize({ width: w, height: h });
+                    const ids = await seedFakeData(page);
+                    // Fix 1: resting border and outline, size and radius, measured against the menu button
+                    const b = await page.evaluate(() => {
+                        const look = id => { const el = document.getElementById(id); const cs = getComputedStyle(el); const r = el.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), border: `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}|${cs.borderLeftWidth} ${cs.borderLeftStyle} ${cs.borderLeftColor}`, radius: cs.borderTopLeftRadius, outline: `${cs.outlineStyle} ${cs.outlineWidth}`, bg: cs.backgroundColor }; };
+                        const holder = getComputedStyle(document.querySelector('.header__profile'));
+                        return { menu: look('header-menu-btn'), search: look('header-search-btn'), person: look('settings-btn'), holder: `${holder.borderTopWidth} ${holder.backgroundColor}` };
+                    });
+                    for (const k of ['search', 'person']) if (JSON.stringify(b[k]) !== JSON.stringify(b.menu)) bad.push(`${size} ${k} ${JSON.stringify(b[k])} vs menu ${JSON.stringify(b.menu)}`);
+                    if (b.menu.w !== 44 || b.menu.h !== 44 || b.menu.radius !== '14px') bad.push(`${size} menu button ${JSON.stringify(b.menu)}`);
+                    if (!/^0px rgba\(0, 0, 0, 0\)$/.test(b.holder)) bad.push(`${size} the person button's holder draws a frame: ${b.holder}`);
+                    // Fix 4: a toast (the backup's, and any other) sits below the header
+                    const t = await page.evaluate(async () => {
+                        ui.showToast('Fake backup saved', 'success');
+                        await new Promise(r => setTimeout(r, 400));
+                        const hd = document.querySelector('header.header').getBoundingClientRect();
+                        return [...document.querySelectorAll('#toast-container .toast')].map(el => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, hb: hd.bottom }; });
+                    });
+                    if (!t.length || t.some(x => x.top < x.hb)) bad.push(`${size} toast over the header: ${JSON.stringify(t)}`);
+                    // Fix 2: at 820 x 1180, every page's where-you-are and the sync pill read whole, in two sync states
+                    if (size === 'ipad-portrait') {
+                        for (const kind of ['ok', 'off']) {
+                            if (kind === 'off') await page.evaluate(() => { appStorage.local.setItem('drive-sync-enabled', 'false'); pages.dashboard.renderSyncLine(); });
+                            for (const p of B06_PAGES) {
+                                await b06Go(page, p, ids);
+                                const r = await page.evaluate(() => {
+                                    const whole = el => !!el && el.getClientRects().length > 0 && el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth;
+                                    const where = document.getElementById('header-where'), pill = document.getElementById('header-sync-pill');
+                                    const text = pill.querySelector('.sync-pill__text');
+                                    const kids = [...document.querySelectorAll('header.header > *')].filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect());
+                                    const overlap = kids.some((k, i) => i && k.left < kids[i - 1].right - 1);
+                                    return { where: where.textContent, whereWhole: whole(where), pill: pill.textContent, pillWhole: whole(pill) && (!text || text.scrollWidth <= text.clientWidth + 1), overlap };
+                                });
+                                if (!r.where || !r.whereWhole || !r.pillWhole || r.overlap) bad.push(`820 ${kind} ${p}: ${JSON.stringify(r)}`);
+                            }
+                        }
+                    }
+                    assert(real(errors).length === 0, `${size} page errors: ` + real(errors).join(' | '));
+                } finally { await context.close(); }
+            }
+            assert(!bad.length, bad.slice(0, 8).join(' || '));
+        }
+    },
+    {
+        name: 'beta B10 (i586) v2 C1 head and passing time: C1\'s head is one line (day, date, schedule; the date opens Settings > Calendar), the Now card right under it holds the period row, one sync display (the header pill, which retries after a failure); between two class periods home shows C1 for the next one ("Next · Period n"), and C2 before the first, after the last and before a free period',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '08:20', ls: { 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-16T13:05:00.000Z' } });
+            try {
+                await b10Seed(page);
+                await b10Home(page);
+                const head = await page.evaluate(() => {
+                    const r = id => document.getElementById(id).getBoundingClientRect();
+                    const vis = id => { const el = document.getElementById(id); return !!(el && el.getClientRects().length && !el.closest('[hidden]')); };
+                    const day = r('dashboard-day'), date = r('dashboard-date'), line = r('home-c2-line'), card = r('dashboard-now-card'), hd = document.querySelector('#page-dashboard .home-head').getBoundingClientRect();
+                    return {
+                        oneLine: Math.abs(day.top - date.top) < 16 && Math.abs(line.top - date.top) < 16 && date.left > day.right - 1 && line.left > date.right - 1,
+                        text: document.querySelector('#page-dashboard .dash-head').innerText.replace(/\s+/g, ' ').trim(),
+                        gap: Math.round(card.top - hd.bottom), syncLine: vis('dashboard-sync-line'), pill: vis('header-sync-pill'),
+                        rowInCard: !!document.querySelector('#dashboard-now-card #home-period-row .period-chip'),
+                        chips: [...document.querySelectorAll('#dashboard-now-card .period-chip')].map(c => c.textContent)
+                    };
+                });
+                assert(head.oneLine && /^Wednesday,? December 16, 2026 (· )?Normal schedule$/.test(head.text), 'head: ' + JSON.stringify(head));
+                assert(head.gap >= 0 && head.gap <= 32 && !head.syncLine && head.pill, 'Now card under the head, one sync display: ' + JSON.stringify(head));
+                assert(head.rowInCard && head.chips[0] === 'P1 · now', 'period row in the Now card: ' + JSON.stringify(head.chips));
+                // The pill carries the line's retry: after a failure it is a button that retries; otherwise a display
+                const retry = await page.evaluate(async () => {
+                    let n = 0; const keep = window.driveSyncNow; window.driveSyncNow = async () => { n++; };
+                    appStorage.local.setItem('drive-sync-paused', 'fake pause'); pages.dashboard.renderSyncLine();
+                    const pill = document.getElementById('header-sync-pill');
+                    const out = { role: pill.getAttribute('role'), text: pill.textContent.trim(), label: pill.getAttribute('aria-label') };
+                    pill.click(); await new Promise(r => setTimeout(r, 200)); out.n = n;
+                    appStorage.local.removeItem('drive-sync-paused'); pages.dashboard.renderSyncLine();
+                    out.after = pill.getAttribute('role'); pill.click(); await new Promise(r => setTimeout(r, 100)); out.n2 = n;
+                    window.driveSyncNow = keep;
+                    return out;
+                });
+                assert(retry.role === 'button' && retry.n === 1 && /tap to retry$/.test(retry.label) && /Retry$/.test(retry.text) && retry.after === 'status' && retry.n2 === 1, 'pill retry: ' + JSON.stringify(retry));
+                // The date still opens Settings > Calendar (#6)
+                await page.click('#dashboard-date');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => !document.getElementById('page-settings').classList.contains('hidden') && !document.getElementById('settings-tab-calendar').classList.contains('hidden')), 'the date did not open Settings > Calendar');
+                // Passing time (fix 16): 9:46 is between P2 (ends 9:44) and P3 (9:48, a class): C1 for P3, "Next · Period 3"
+                const at = async hm => {
+                    await page.evaluate(() => { homeView._manual = null; });
+                    await page.clock.setSystemTime(b10Time(NY, hm));
+                    await b10Unlock(page);
+                    await b10Home(page);
+                    return b10Screen(page);
+                };
+                const NY = 'America/New_York';
+                let s = await at('09:46');
+                assert(s.screen === 'c1' && s.period === '3' && s.nowLabel === 'Next · Period 3' && s.hero === 'Test Engineering 2', '9:46 passing: ' + JSON.stringify(s));
+                s = await at('08:52');
+                assert(s.screen === 'c2', '8:52, before a free period: ' + JSON.stringify(s));
+                s = await at('07:30');
+                assert(s.screen === 'c2', '7:30, before the first period: ' + JSON.stringify(s));
+                s = await at('13:00');
+                assert(s.screen === 'c2', '1:00 PM, after the last period: ' + JSON.stringify(s));
+                s = await at('09:50');
+                assert(s.screen === 'c1' && s.nowLabel === 'Now · Period 3', '9:50 in P3: ' + JSON.stringify(s));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B10 (i586) v2 C2: two columns as the board (a hidden card holds no space) at 1180 and 1920, the Absent today tile (label, number, one-line note; no "!" on home), progress bars in the course shade, the Wildcat tile counts drop-ins as its list does, the h1 date and the Next up card',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '09:00' });
+            try {
+                const ids = await b10Seed(page);
+                // A regular Wildcat student who also signed up today: on the roster's regular list, so not a drop-in
+                await page.evaluate(async ids => {
+                    const year = await getActiveSchoolYear();
+                    await db.enrollments.add({ studentId: ids.studentIds[0], period: 'wildcat', schoolYear: year, createdAt: new Date().toISOString() });
+                    await db.wildcatSchedule.add({ studentId: ids.studentIds[0], targetDate: getTodayString(), status: 'pending', createdAt: new Date().toISOString() });
+                }, ids);
+                await b10Home(page);
+                for (const [w, h] of [[1180, 820], [1920, 1080]]) {
+                    await page.setViewportSize({ width: w, height: h });
+                    await page.waitForTimeout(250);
+                    const g = await page.evaluate(() => {
+                        const r = el => el.getBoundingClientRect();
+                        const L = document.getElementById('home-c2-left'), R = document.getElementById('home-c2-right');
+                        const kids = col => [...col.children].filter(e => e.getClientRects().length).map(e => e.id || e.className);
+                        return { lTop: Math.round(r(L.firstElementChild).top), rTop: Math.round(r(R.querySelector('#home-follow-ups')).top), side: r(L).right <= r(R).left, left: kids(L), right: kids(R), slot: document.getElementById('home-morning-slot').getClientRects().length };
+                    });
+                    assert(g.side && g.lTop === g.rTop && g.slot === 0, `${w}: columns ` + JSON.stringify(g));
+                    assert(JSON.stringify(g.left) === JSON.stringify(['home-classes', 'home-assignments']) && JSON.stringify(g.right) === JSON.stringify(['home-follow-ups', 'dashboard-behind-card', 'home-tiles']), `${w}: card order ` + JSON.stringify(g));
+                }
+                const c = await page.evaluate(() => {
+                    const t = el => el.innerText.replace(/\s+/g, ' ').trim();
+                    const fill = document.querySelector('#dashboard-active-assignments .progress-bar__fill');
+                    const probe = document.createElement('span'); probe.style.color = courseShade({ name: 'Test Engineering 1' }); document.body.appendChild(probe);
+                    const shade = getComputedStyle(probe).color; probe.remove();
+                    return {
+                        absent: t(document.getElementById('home-tile-absent')), note: document.getElementById('home-absent-note').textContent,
+                        fill: fill && getComputedStyle(fill).backgroundColor, shade,
+                        wildcat: t(document.getElementById('home-tile-wildcat')), wildRow: t(document.querySelector('#home-classes .home-class-row[data-period="wildcat"]')),
+                        h1: document.getElementById('dashboard-date').tagName + ':' + document.getElementById('dashboard-date').textContent,
+                        next: t(document.getElementById('home-next-up')), nextShown: !document.getElementById('home-next-up').hidden
+                    };
+                });
+                assert(/^Absent today 1 1 period taken · 75% present/.test(c.absent), 'absent tile: ' + c.absent);
+                assert(c.fill && c.fill === c.shade && c.fill !== 'rgb(253, 186, 140)', 'progress fill: ' + JSON.stringify([c.fill, c.shade]));
+                assert(/^Wildcat drop-ins 2 drop-ins today/.test(c.wildcat) && /2 drop-ins signed up$/.test(c.wildRow), 'wildcat counts: ' + JSON.stringify([c.wildcat, c.wildRow]));
+                assert(/^H1:December 16, 2026$/.test(c.h1) && c.nextShown && /^Next up Period 3 · Test Engineering 2 Starts 9:48$/i.test(c.next), 'h1 and Next up: ' + JSON.stringify([c.h1, c.next]));
+                // The roster lists the same drop-ins the tile counts
+                const roster = await page.evaluate(async () => { await pages.dashboard.loadWildcatRoster(); return document.querySelectorAll('#wildcat-noshows-list > div strong').length; });
+                assert(roster === 2, 'the roster lists ' + roster + ' drop-ins; the tile counts 2');
+                // Before any attendance: "not taken yet", and no "!" anywhere on home (C2, then C1)
+                await page.evaluate(async () => { await db.attendance.clear(); await pages.dashboard.render(); await homeView.render(); });
+                await page.waitForTimeout(400);
+                const bang = async () => page.evaluate(() => { const txt = document.getElementById('page-dashboard').innerText; return { note: document.getElementById('home-absent-note').textContent, bangs: txt.split('\n').filter(l => l.includes('!')) }; });
+                let b = await bang();
+                assert(b.note === 'not taken yet' && !b.bangs.length, 'C2 before attendance: ' + JSON.stringify(b));
+                await page.click('#home-next-up');
+                await page.waitForTimeout(400);
+                assert(await page.evaluate(() => document.getElementById('page-dashboard').dataset.home + document.getElementById('page-dashboard').dataset.homePeriod) === 'c13', 'Next up did not open C1 for P3');
+                b = await bang();
+                assert(!b.bangs.length, 'C1: ' + JSON.stringify(b.bangs));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B10 (i586) v2 menu search, Quick note box and privacy banner: chips and results wait for a query (no gap), the chips sit in one row without a track; the Note box is full width, surface-2, line-strong, radius-md, 15 px, four lines tall; the privacy banner is sentence case',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '08:20' });
+            try {
+                await b10Seed(page);
+                await b10Home(page);
+                await page.click('#header-search-btn');
+                await page.waitForTimeout(300);
+                const empty = await page.evaluate(() => {
+                    const f = document.getElementById('global-search').getBoundingClientRect();
+                    const nav = document.querySelector('#app-menu .menu-sheet__nav').getBoundingClientRect();
+                    return { chips: document.getElementById('menu-search-chips').getClientRects().length, results: document.getElementById('search-results').getClientRects().length, gap: Math.round(nav.top - f.bottom) };
+                });
+                assert(!empty.chips && !empty.results && empty.gap <= 24, 'no query: ' + JSON.stringify(empty));
+                await page.fill('#global-search', 'Test');
+                await page.waitForTimeout(600);
+                const q = await page.evaluate(() => {
+                    const chips = [...document.querySelectorAll('#menu-search-chips .search-chip')].map(c => c.getBoundingClientRect());
+                    const box = getComputedStyle(document.getElementById('menu-search-chips'));
+                    return { shown: chips.length && chips[0].height > 0, oneRow: chips.every(c => Math.abs(c.top - chips[0].top) < 1), track: box.backgroundColor + ' ' + box.borderTopWidth, results: document.getElementById('search-results').getClientRects().length };
+                });
+                assert(q.shown && q.oneRow && /^rgba\(0, 0, 0, 0\) 0px$/.test(q.track) && q.results, 'with a query: ' + JSON.stringify(q));
+                await page.keyboard.press('Escape');
+                await page.waitForTimeout(250);
+                await page.click('#home-quick-note');
+                await page.waitForFunction(() => !document.getElementById('modal-quick-note').classList.contains('hidden'));
+                await page.waitForTimeout(300);
+                const box = await page.evaluate(() => {
+                    const el = document.getElementById('quick-note-text'), cs = getComputedStyle(el), body = el.closest('.form-group').getBoundingClientRect(), r = el.getBoundingClientRect();
+                    const tok = n => { const p = document.createElement('span'); p.style.color = `var(${n})`; document.body.appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c; };
+                    return { full: Math.abs(r.width - body.width) < 2, bg: cs.backgroundColor === tok('--surface-2'), line: cs.borderTopColor === tok('--line-strong') && parseFloat(cs.borderTopWidth) >= 1, radius: cs.borderTopLeftRadius, size: cs.fontSize, tall: r.height >= 4 * parseFloat(cs.lineHeight) };
+                });
+                assert(box.full && box.bg && box.line && box.radius === '14px' && box.size === '15px' && box.tall, 'Note box: ' + JSON.stringify(box));
+                await page.evaluate(() => homeView.hideQuickNote(true));
+                await page.click('#privacy-toggle');
+                await page.waitForTimeout(500);
+                const banner = await page.evaluate(() => { const b = document.getElementById('privacy-banner'); return { text: b.innerText.trim(), tt: getComputedStyle(b).textTransform }; });
+                assert(banner.text === 'Privacy mode on: counts only, no student names' && banner.tt === 'none', 'privacy banner: ' + JSON.stringify(banner));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
@@ -15438,7 +15681,7 @@ async function r3Open(page, ids, teamId, cpId) {
 
 // ---- Beta B06 (i581) helpers: walk every page and Settings tab of the beta (settings on) ----
 const B06_PAGES = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'activity-edit', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
-const B06_TABS = ['schedule', 'calendar', 'periods', 'email', 'data', 'pin', 'deleted', 'about', 'preferences'];
+const B06_TABS = ['schedule', 'calendar', 'periods', 'email', 'data', 'pin', 'deleted', 'about', 'preferences', 'beta'];   // B10 v2 fix 3: the beta's own tab too
 // A dimmed page behind a sheet: surface-0 (18, 20, 23) at half opacity or more, in any colour syntax
 function b06Dim(c) {
     const n = (String(c).match(/[\d.]+/g) || []).map(Number);
@@ -15449,7 +15692,7 @@ async function b06Go(page, p, ids, tab) {
     await page.evaluate(({ p, ids, tab }) => {
         if (p === 'activity-detail') return pages.activityDetail.open(ids.activityId);
         router.navigate(p, p === 'student-detail' ? ids.studentIds[0] : p === 'team-detail' ? ids.teamId : undefined);
-        if (tab) pages.settings.setTab(tab, [...document.querySelectorAll('#page-settings .tab-btn')].find(b => (b.getAttribute('onclick') || '').includes(`'${tab}'`)));
+        if (tab) pages.settings.setTab(tab, [...document.querySelectorAll('#page-settings .tab-btn')].find(b => (b.getAttribute('onclick') || '').includes(`'${tab}'`)) || document.getElementById('settings-tab-btn-' + tab));
     }, { p, ids, tab });
     await page.waitForTimeout(350);
 }
@@ -15749,7 +15992,7 @@ async function b10Seed(page) {
         await db.settings.put({ key: 'dashboard-quick-actions', value: [
             { id: 'check-inventory', enabled: true }, { id: 'take-attendance', enabled: true }, { id: 'end-class', enabled: true }, { id: 'mark-checkpoints', enabled: false }, { id: 'add-task', enabled: false }, { id: 'check-all-submissions', enabled: false }
         ] });
-        await db.settings.put({ key: 'end-class-left-off', value: { 1: { note: 'Fake note: stopped at step 4', date: '2026-12-15' } }, updatedAt: now });
+        await db.settings.put({ key: 'end-class-left-off-1', value: { note: 'Fake note: stopped at step 4', date: '2026-12-15' }, updatedAt: now });
         return { class2, p3, teamB, teamC, skillId, cp2 };
     }, ids);
     return { ...ids, ...more };

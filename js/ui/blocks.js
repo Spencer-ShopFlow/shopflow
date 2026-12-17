@@ -46,9 +46,22 @@ const syncPill = {
         }
         const text = document.createElement('span');
         text.className = 'sync-pill__text';
-        // The pill is short: "· tap to retry" belongs to the dashboard line, which is the control
-        text.textContent = st.text.replace(/ · tap to retry$/, '');
+        // Beta B10 v2 (fix 2): short words that read whole at 820 px; the full words are its label and title
+        text.textContent = this.shortText(st);
         pill.appendChild(text);
+        // Beta B10 v2 (fix 8): one sync display only. Home's sync line is folded into this pill, so after a
+        // failure the pill is the retry the line was (a button by role, tap or Enter); otherwise a display.
+        const retry = st.kind === 'failed';
+        if (retry) { pill.setAttribute('role', 'button'); pill.tabIndex = 0; } else { pill.setAttribute('role', 'status'); pill.removeAttribute('tabindex'); }
+    },
+    shortText: function(st) {
+        if (st.kind === 'off') return 'Sync off';
+        if (st.kind === 'failed') return st.text.replace(/^Last synced /, 'Synced ').replace(/ · tap to retry$/, ' · Retry');
+        return st.text.replace(/ from (iPad|PC)$/, '');
+    },
+    retry: function() {
+        if (typeof pages === 'undefined' || !pages.dashboard || pages.dashboard.syncLineState().kind !== 'failed') return;
+        pages.dashboard.syncLineRetry();
     },
     init: function() {
         if (typeof pages !== 'undefined' && pages.dashboard && typeof pages.dashboard.renderSyncLine === 'function' && !pages.dashboard.renderSyncLine.__pill) {
@@ -57,6 +70,11 @@ const syncPill = {
             pages.dashboard.renderSyncLine.__pill = true;
         }
         window.addEventListener('storage', () => this.render());
+        const pill = document.getElementById('header-sync-pill');
+        if (pill) {
+            pill.addEventListener('click', () => this.retry());
+            pill.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && pill.getAttribute('role') === 'button') { e.preventDefault(); this.retry(); } });
+        }
         setInterval(() => this.render(), 30000);
         this.render();
     }

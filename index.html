@@ -324,7 +324,7 @@
                 <div class="header__search menu-sheet__search">
                     <label class="menu-sheet__label" for="global-search">Search</label>
                     <input type="search" id="global-search" class="form-input" placeholder="Students, teams, assignments, items, tasks" autocomplete="off">
-                    <div id="menu-search-chips" class="filter-switch menu-sheet__chips" role="group" aria-label="Narrow the results">
+                    <div id="menu-search-chips" class="menu-sheet__chips" role="group" aria-label="Narrow the results">
                         <button type="button" class="search-chip" data-kind="all" aria-pressed="true">All</button>
                         <button type="button" class="search-chip" data-kind="students" aria-pressed="false">Students</button>
                         <button type="button" class="search-chip" data-kind="teams" aria-pressed="false">Teams</button>
@@ -398,8 +398,10 @@
                         <!-- Row #6: the date opens Settings > Calendar, as the school-year chip did -->
                         <h1 class="page-title dash-head__date home-head__date" id="dashboard-date" role="button" tabindex="0" aria-label="Today's date: open the school calendar in Settings">Loading date...</h1>
                         <p class="home-head__line"><span id="home-c2-line"></span> <span class="home-head__year" id="header-school-year"></span></p>
-                        <!-- R2: the sync line, from the last upload and download times; tap to retry after a failure -->
-                        <button type="button" id="dashboard-sync-line" class="sync-line"></button>
+                        <!-- R2: the sync line's state. Fix 8 (B10 v2): one sync display only, the header's sync pill, which
+                             carries the same words and offers the retry after a failure; this line stays as the state's
+                             source and is not shown -->
+                        <button type="button" id="dashboard-sync-line" class="sync-line" hidden></button>
                     </div>
                     <div class="page-header__actions">
                         <button type="button" id="home-all-classes" class="btn btn--secondary" hidden>All classes</button>
@@ -407,7 +409,7 @@
                         <button type="button" id="privacy-toggle" class="btn btn--secondary privacy-toggle" aria-pressed="false">Privacy mode: off</button>
                     </div>
                 </header>
-                <div id="privacy-banner" class="privacy-banner" role="status" hidden>PRIVACY MODE ON: counts only, no student names</div>
+                <div id="privacy-banner" class="privacy-banner" role="status" hidden>Privacy mode on: counts only, no student names</div>
 
                 <!-- i419 (b102): a failed automatic backup, shown until the next one works (row #36; B24 gives it J2's status line) -->
                 <p id="dashboard-backup-failure" class="home-warning" role="alert" style="display: none;"></p>
@@ -424,7 +426,7 @@
                 <!-- ============ C1: home during a class ============ -->
                 <section id="home-c1" class="home-c1" aria-label="This period" hidden>
                     <section id="dashboard-now-card" class="now-card" aria-label="Now"></section>
-                    <div class="home-period">
+                    <div class="home-period" id="home-period">
                         <div id="home-period-row" class="period-row" role="group" aria-label="Today's periods"></div>
                         <p id="home-period-hint" class="home-card__note">Tap another period to look at its class. "Back to now" brings you here.</p>
                     </div>
@@ -462,7 +464,15 @@
 
                 <!-- ============ C2: home with no class running (all classes) ============ -->
                 <section id="home-c2" class="home-c2" aria-label="All classes" hidden>
-                    <div class="home-grid">
+                    <!-- Fix 8: the board's "Next up" link card (the next class today; opens its C1) -->
+                    <button type="button" id="home-next-up" class="card home-next" hidden>
+                        <span class="home-next__shade" aria-hidden="true"></span>
+                        <span class="home-next__text"><span class="home-next__label">Next up</span><span class="home-next__title"></span><span class="home-next__meta"></span></span>
+                    </button>
+                    <!-- Fix 5: two columns as the board: left Today's classes, Active assignments; right the Morning list
+                         (only with items), Follow-ups, Behind, then the tiles. A hidden card takes no space. -->
+                    <div class="home-c2-cols">
+                    <div class="home-c2-col" id="home-c2-left">
                         <section id="home-classes" class="card home-card">
                             <h3 class="card__title">Today's classes</h3>
                             <div class="home-card__body"></div>
@@ -473,6 +483,8 @@
                                 <p class="home-card__empty">Loading...</p>
                             </div>
                         </section>
+                    </div>
+                    <div class="home-c2-col" id="home-c2-right">
                         <!-- M-8: the Morning list card, drawn only when its adapter returns items (none today) -->
                         <div id="home-morning-slot"></div>
                         <section id="home-follow-ups" class="card home-card">
@@ -495,33 +507,16 @@
                                 <p class="home-card__empty">Loading...</p>
                             </div>
                         </section>
-                    </div>
                     <div class="home-tiles">
-                        <!-- Row #48: today's attendance (Absent today, with the present share of the periods taken) -->
-                        <section id="home-tile-absent" class="card dashboard__attendance-card">
-                            <div class="attendance-band">
-                                <div class="attendance-band__stat stat-tile">
-                                    <span class="attendance-band__label stat-tile__label">Absent today</span>
-                                    <span class="attendance-band__number attendance-band__number--absent stat-tile__number" id="stats-absent">0</span>
-                                    <span class="stat-tile__note">students today</span>
-                                </div>
-                                <div class="attendance-band__divider"></div>
-                                <div class="attendance-band__stat stat-tile">
-                                    <span class="attendance-band__label stat-tile__label">Present</span>
-                                    <span class="attendance-band__number attendance-band__number--present stat-tile__number" id="stats-present">0%</span>
-                                    <span class="stat-tile__note">of today's taken periods</span>
-                                </div>
-                                <div class="attendance-band__divider"></div>
-                                <div id="dashboard-absent-list" class="attendance-band__names">
-                                    <span class="home-card__empty">All students present!</span>
-                                </div>
-                            </div>
-                            <div class="progress" style="margin-top: var(--space-sm);">
-                                <div class="progress-bar">
-                                    <div id="stats-progress" class="progress-bar__fill" style="width: 0%"></div>
-                                </div>
-                                <span class="progress__pct" id="stats-progress-pct">0%</span>
-                            </div>
+                        <!-- Row #48 (fix 6): the board's tile: label, big number, one-line note. The old band's ids stay:
+                             #stats-absent is the number, #dashboard-absent-list the absent names (privacy: a count),
+                             #stats-present the present share (in the note) -->
+                        <section id="home-tile-absent" class="card stat-tile dashboard__attendance-card">
+                            <span class="stat-tile__label">Absent today</span>
+                            <span class="stat-tile__number" id="stats-absent">0</span>
+                            <span class="stat-tile__note" id="home-absent-note">not taken yet</span>
+                            <span id="stats-present" hidden>0%</span>
+                            <div id="dashboard-absent-list" class="home-absent-names"></div>
                         </section>
                         <!-- Row #50: the Wildcat list opens a sheet (#modal-wildcat) -->
                         <div id="home-tile-wildcat" class="card stat-tile">
@@ -530,6 +525,8 @@
                             <span class="stat-tile__note"></span>
                             <button type="button" id="home-wildcat-open" class="btn btn--secondary">See the list</button>
                         </div>
+                    </div>
+                    </div>
                     </div>
 
                     <!-- B10-1: pieces whose new home a later job builds stay here, folded, until that job removes them:
@@ -2962,7 +2959,7 @@
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="quick-note-text">Note</label>
-                    <textarea id="quick-note-text" class="form-textarea" rows="4"></textarea>
+                    <textarea id="quick-note-text" class="form-textarea" rows="4" placeholder="Type the note"></textarea>
                 </div>
             </div>
             <div class="modal__footer save-bar">

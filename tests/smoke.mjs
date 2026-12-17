@@ -15199,6 +15199,96 @@ const tests = [
         }
     },
     {
+        name: 'i445 (B07, #160\'s rule on #162\'s rows): two students with no row go through the same steps (reload, start-up auto-status, the Grading tab); one gets an extension, the other never; their Hub entries are identical',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const x = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const ni = await getActiveNonInstructionalDays();
+                let d = getTodayString(), due = null;
+                for (let i = 0, n = 0; i < 30 && !due; i++) { const [y, m, dd] = d.split('-').map(Number); d = formatDateString(new Date(y, m - 1, dd - 1)); if (isSchoolDate(d, ni) && ++n === 2) due = d; }
+                const a1 = await db.activities.add({ name: 'Fake Extended One', classId, startDate: due, endDate: due, status: 'active', scoringType: 'points', defaultPoints: 10, uid: 'b07-ext-a1', createdAt: now, updatedAt: now });
+                return { a1, ext: nextSchoolDateAfter(getTodayString(), ni) };
+            }, ids);
+            const [s0, s1] = ids.studentIds;   // same class, same team, no attendance: twins but for the extension
+            const hubPair = () => page.evaluate(async ({ aid, a, b }) => {
+                const p = await hubSync.buildPayload(await db.activities.get(aid), 'test-token', {});
+                const dn = s => { const f = (s.firstName || '').trim(), l = (s.lastName || '').trim(); return l ? f + ' ' + l.charAt(0) + '.' : f; };
+                return (await db.students.bulkGet([a, b])).map(s => { const r = p.activities[0].students.find(z => z.displayName === dn(s)); if (!r) return 'none'; const { displayName, email, teamName, ...rest } = r; return JSON.stringify(rest); });
+            }, { aid: x.a1, a: s0, b: s1 });
+            const grading = () => page.evaluate(async aid => {
+                state.selectedActivity = aid;
+                router.navigate('activity-detail');
+                await new Promise(r => setTimeout(r, 300));
+                pages.activityDetail.setTab('grading', document.querySelector('.tab-btn[onclick*="grading"]'));
+                await new Promise(r => setTimeout(r, 300));
+                const act = await db.activities.get(aid);
+                await pages.activityDetail.renderSubmissions(act, excludeDeleted(await db.students.toArray()).filter(s => s.classId === act.classId));
+            }, x.a1);
+            const rows = sid => page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid).toArray(), { a1: x.a1, sid });
+            assert((await rows(s0)).length === 0 && (await rows(s1)).length === 0, 'a row before the test');
+            const saved = await page.evaluate(({ a1, s0, ext }) => pages.activityDetail.setExtension(a1, s0, ext), { a1: x.a1, s0, ext: x.ext });
+            assert(saved === true, 'the extension was not saved for ' + x.ext);
+            const hubAfterMark = await hubPair();
+            await page.reload(); await waitForStartup(page);   // start-up writes by itself (lesson 8)
+            const hubAfterStartup = await hubPair();
+            await grading();
+            await grading();
+            const hubAfterGrading = await hubPair();
+            const r0 = await rows(s0), r1 = await rows(s1);
+            assert(hubAfterMark[0] === hubAfterMark[1], 'after the extension: ' + hubAfterMark.join(' vs '));
+            assert(hubAfterStartup[0] === hubAfterStartup[1], 'after the reload and start-up: ' + hubAfterStartup.join(' vs '));
+            assert(hubAfterGrading[0] === hubAfterGrading[1], 'after the Grading tab: ' + hubAfterGrading.join(' vs '));
+            assert(r0.length === 1 && r0[0].dueDate === x.ext && r1.length === 1 && r0[0].status === r1[0].status, 'rows: ' + JSON.stringify([r0.map(r => [r.status, r.dueDate, r.markOnly]), r1.map(r => [r.status, r.markOnly])]));
+            assert(!r0[0].markOnly, 'the start-up status write left markOnly on: ' + JSON.stringify({ status: r0[0].status, markOnly: r0[0].markOnly }));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i445 (B07, #160\'s rule on #162\'s rows): every write that sets a status (saveSubmission, feedback, Professional Practice, a rubric level, a Form response) clears markOnly, so the extended student\'s Hub entry matches an unmarked twin\'s and keeps the extension',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const [s0, s1] = ids.studentIds;
+            // One assignment per write, starting in 2099 so start-up never makes rows for it
+            const x = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const aids = [];
+                for (let i = 0; i < 6; i++) aids.push(await db.activities.add({ name: 'Fake Ext Write ' + i, classId, startDate: '2099-01-05', endDate: '2099-01-09', status: 'active', scoringType: 'rubric', rubric: { criteria: [{ name: 'Fake Criterion', levels: [{ name: 'Fake Level' }] }] }, uid: 'b07-ext-w' + i, createdAt: now, updatedAt: now }));
+                return { aids, ext: nextSchoolDateAfter('2099-01-09', await getActiveNonInstructionalDays()) };
+            }, ids);
+            const writes = [
+                ['saveSubmission not-started', (aid, sid) => pages.activityDetail.saveSubmission(aid, sid, 'not-started')],
+                ['saveSubmission in-progress', (aid, sid) => pages.activityDetail.saveSubmission(aid, sid, 'in-progress')],
+                ['saveFeedback', (aid, sid) => pages.activityDetail.saveFeedback(aid, sid, 'Fake feedback')],
+                ['saveProfessionalPractice', (aid, sid) => pages.activityDetail.saveProfessionalPractice(aid, sid, 'P')],
+                ['saveRubricScore', (aid, sid) => pages.activityDetail.saveRubricScore(aid, sid, 'Fake Criterion', 'Fake Level')],
+                ['formImport.applyResponse', async (aid, sid) => { const act = await db.activities.get(aid); const ex = await db.submissions.where('activityId').equals(aid).filter(s => s.studentId === sid).first(); return formImport.applyResponse(act, sid, { timestamp: '2026-12-10T15:00:00Z', answers: [] }, ex); }]
+            ];
+            const hubPair = aid => page.evaluate(async ({ aid, a, b }) => {
+                const p = await hubSync.buildPayload(await db.activities.get(aid), 'test-token', {});
+                const dn = s => { const f = (s.firstName || '').trim(), l = (s.lastName || '').trim(); return l ? f + ' ' + l.charAt(0) + '.' : f; };
+                return (await db.students.bulkGet([a, b])).map(s => { const r = p.activities[0].students.find(z => z.displayName === dn(s)); if (!r) return 'none'; const { displayName, email, teamName, ...rest } = r; return JSON.stringify(rest); });
+            }, { aid, a: s0, b: s1 });
+            const fails = [];
+            for (let i = 0; i < writes.length; i++) {
+                const aid = x.aids[i];
+                const ok = await page.evaluate(({ aid, s0, ext }) => pages.activityDetail.setExtension(aid, s0, ext), { aid, s0, ext: x.ext });
+                if (ok !== true) { fails.push(writes[i][0] + ': extension not saved'); continue; }
+                await page.evaluate(({ aid, s0, s1, src }) => { const f = eval('(' + src + ')'); return (async () => { await f(aid, s0); await f(aid, s1); })(); }, { aid, s0, s1, src: writes[i][1].toString() });
+                const pair = await hubPair(aid);
+                const row = await page.evaluate(({ aid, s0 }) => db.submissions.where('activityId').equals(aid).filter(s => s.studentId === s0).first(), { aid, s0 });
+                if (pair[0] !== pair[1]) fails.push(writes[i][0] + ': Hub ' + pair.join(' vs '));
+                if (!row || row.markOnly || row.dueDate !== x.ext) fails.push(writes[i][0] + ': row ' + JSON.stringify(row && { status: row.status, markOnly: row.markOnly, dueDate: row.dueDate }));
+            }
+            assert(fails.length === 0, fails.join(' | '));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 'i445: an extension set on one device arrives on the other',
         fn: async ({ browser, base }) => {
             const stub = new WebhookStub();

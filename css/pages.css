@@ -1715,3 +1715,10 @@
 #page-checkpoint .checkpoint__skill-btn--suggested { outline: 2px dashed var(--bp-ink); outline-offset: 2px; }
 #page-checkpoint .cp-suggested { font-size: 13px; font-weight: 600; color: var(--bp-ink); }
 #page-checkpoint .cp-suggested:empty { display: none; }
+/* i445 (q22): a student's own due date on the Grading tab (teacher-only): words, 44 px controls */
+.extension { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin-top: var(--space-xs); }
+.extension__due { font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-primary); }
+.extension__btn { min-height: 44px; }
+.extension__form { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.extension__form[hidden] { display: none; }
+.extension__date { min-height: 44px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }

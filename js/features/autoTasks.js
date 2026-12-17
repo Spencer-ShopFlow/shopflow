@@ -178,6 +178,9 @@ const alertsEngine = {
                     if (absentTodayStudentIds.has(student.id)) continue;
                     // Skip students who have submitted/been graded — grade reflects what they did
                     if (hasSubmitted(student.id, activity.id)) continue;
+                    // i445: a student with an extension is overdue only after their own date
+                    const own = dueDateFor(activity, allSubmissions.find(s => s.studentId === student.id && s.activityId === activity.id && !s.deletedAt));
+                    if (!own || own >= todayStr) continue;
                     const completedCount = activityCheckpoints.filter(cp =>
                         allCompletions.some(c => c.checkpointId === cp.id && c.studentId === student.id && c.completed)
                     ).length;
@@ -186,9 +189,9 @@ const alertsEngine = {
                         freshAlerts.push({
                             alertKey: `overdue-${student.id}-${activity.id}`,
                             type: 'overdue',
-                            since: activity.endDate,
+                            since: own,
                             title: `${displayName(student)} — ${activity.name} overdue`,
-                            detail: `${remaining} incomplete checkpoint${remaining > 1 ? 's' : ''} (due ${activity.endDate})`,
+                            detail: `${remaining} incomplete checkpoint${remaining > 1 ? 's' : ''} (due ${own}${own !== activity.endDate ? ', extended' : ''})`,
                             linkedEntityType: 'student',
                             linkedEntityId: student.id
                         });

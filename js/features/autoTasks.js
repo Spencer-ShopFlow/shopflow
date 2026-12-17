@@ -881,7 +881,10 @@ const autoTasks = {
                     const existing = allSubmissions.find(
                         s => s.activityId === activity.id && s.studentId === student.id
                     );
-                    if (existing) continue;
+                    // i435: a placeholder row (markOnly: an Excused mark or an extension) still not started counts
+                    // as no row: it gets the status a new row would, so the Hub sees what it sees for any student
+                    const placeholder = !!(existing && existing.markOnly && !existing.deletedAt && (existing.status || 'not-started') === 'not-started');
+                    if (existing && !placeholder) continue;
 
                     const wasAbsentOnStart = periodsForClass.some(period =>
                         allAttendance.some(a =>
@@ -892,6 +895,14 @@ const autoTasks = {
                         )
                     );
 
+                    if (placeholder) {
+                        await db.submissions.update(existing.id, {
+                            status: wasAbsentOnStart ? 'not-started' : 'in-progress', markOnly: false,
+                            submittedAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+                        });
+                        created++;
+                        continue;
+                    }
                     await db.submissions.add({
                         activityId: activity.id,
                         studentId: student.id,

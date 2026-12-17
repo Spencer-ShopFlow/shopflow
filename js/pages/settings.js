@@ -615,7 +615,10 @@ pages.settings = {
             // 3-01: each active class shows its "Skills grading" switch
             const modes = {};
             for (const cls of active) modes[cls.id] = await getClassMasteryMode(cls.id);
-            active.forEach(cls => this.renderClassCard(cls, container, false, modes[cls.id]));
+            // B27 (i589): each class's two Form-question settings (spec §3: mcq.minQuestions, mcq.levelCap)
+            const mcq = {};
+            for (const cls of active) mcq[cls.id] = (await masteryEngine.configFor(cls.id)).mcq;
+            active.forEach(cls => this.renderClassCard(cls, container, false, modes[cls.id], mcq[cls.id]));
 
             if (archived.length > 0) {
                 const archivedHeader = document.createElement('div');
@@ -630,7 +633,7 @@ pages.settings = {
         }
     },
 
-    renderClassCard: function(cls, container, isArchived, masteryMode) {
+    renderClassCard: function(cls, container, isArchived, masteryMode, mcq) {
         const periods = (cls.periods || []).map(p =>
             `<span class="badge" style="background-color: ${isArchived ? '#a3a3a3' : cls.color}; color: white;">
                 ${p === 'wildcat' ? 'Wildcat' : 'P' + p}
@@ -653,6 +656,7 @@ pages.settings = {
                         onchange="pages.settings.toggleSkillsGrading(${cls.id}, this.checked)">
                     Skills grading <span style="color: var(--color-text-tertiary);">(grading tab shows skill observations and Professional Practice)</span>
                 </label>` : ''}
+                ${!isArchived ? this.mcqSettingsHtml(cls, masteryMode, mcq) : ''}
             </div>
             <div style="display: flex; gap: var(--space-xs);">
                 ${!isArchived && isSkillsGradedMode(masteryMode) ? `<button class="btn btn--secondary" onclick="progressbookExport.open(${cls.id})">📤 Progressbook</button>` : ''}
@@ -662,6 +666,63 @@ pages.settings = {
             </div>
         `;
         container.appendChild(card);
+        // B27: the Form-question settings are wired here (no inline handlers)
+        const mcqBox = card.querySelector('.class-mcq-settings');
+        if (mcqBox) mcqBox.addEventListener('change', e => {
+            if (e.target.matches('input.class-mcq-min')) this.saveMcqSetting(cls.id, { minQuestions: e.target.value });
+            else if (e.target.matches('select.class-mcq-cap')) this.saveMcqSetting(cls.id, { levelCap: e.target.value });
+        });
+    },
+
+    // B27 (i589, spec §3 and §7): a skills-graded class's two Form-question settings, under its Skills grading switch.
+    // Hidden while the class isn't graded by skills. The highest rating offers Beginning to Proficient only:
+    // multiple choice never gives Advanced (§7, the level cap).
+    MCQ_CAPS: ['proficient', 'developing', 'beginning'],
+    mcqSettingsHtml: function(cls, masteryMode, mcq) {
+        const m = mcq || masteryEngine.mergeConfig(null).mcq;
+        const cap = String(m.levelCap || 'proficient').toLowerCase();
+        const id = escapeHtml(String(cls.id));
+        return `<div class="class-mcq-settings" data-class-id="${id}" ${isSkillsGradedMode(masteryMode) ? '' : 'hidden'}>
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-sm); margin-top: var(--space-xs); font-size: var(--font-size-body-small);">
+                        <label style="display: flex; align-items: center; gap: var(--space-xs);">Form questions: rate a skill from
+                            <input type="number" class="form-input class-mcq-min" min="1" max="20" step="1" value="${escapeHtml(String(m.minQuestions))}" style="width: 5em; min-height: 44px;">
+                            questions or more,</label>
+                        <label style="display: flex; align-items: center; gap: var(--space-xs);">never above
+                            <select class="form-input class-mcq-cap" style="width: auto; min-height: 44px;">
+                                ${this.MCQ_CAPS.map(k => `<option value="${k}" ${cap === k ? 'selected' : ''}>${masteryEngine.LEVEL_NAMES[k]}</option>`).join('')}
+                            </select></label>
+                    </div>
+                </div>`;
+    },
+
+    // B27: saves one Form-question setting into the class's mastery-config row, keeping everything else in it
+    saveMcqSetting: async function(classId, patch) {
+        try {
+            const out = {};
+            if ('minQuestions' in patch) {
+                const n = Number(patch.minQuestions);
+                if (!Number.isInteger(n) || n < 1 || n > 20) { ui.showToast('Enter a whole number of questions from 1 to 20. Nothing was saved.', 'error'); this.renderClasses(); return; }
+                out.minQuestions = n;
+            }
+            if ('levelCap' in patch) {
+                if (!this.MCQ_CAPS.includes(patch.levelCap)) return;
+                out.levelCap = patch.levelCap;
+            }
+            const key = 'mastery-config-' + classId;
+            const now = new Date().toISOString();
+            const existing = await db.settings.get(key);
+            const value = (existing && existing.value && typeof existing.value === 'object') ? { ...existing.value } : {};
+            value.mcq = { ...((value.mcq && typeof value.mcq === 'object') ? value.mcq : {}), ...out };
+            await db.settings.put({ key, value, createdAt: (existing && existing.createdAt) || now, updatedAt: now });
+            driveSync.markDirty();
+            logAction('update', 'settings', classId, `Form question settings for class ${classId}: ${JSON.stringify(out)}`);
+            const cls = await db.classes.get(classId);
+            ui.showToast(`Form question settings saved for ${cls ? cls.name : 'this class'}`, 'success');
+        } catch (err) {
+            console.error('Could not save the Form question settings:', err);
+            ui.showToast('Could not save the Form question settings', 'error');
+            this.renderClasses();
+        }
     },
 
     // 3-01: the per-class "Skills grading" switch. On writes the spec's default scoring mode
@@ -671,6 +732,9 @@ pages.settings = {
             const current = await getClassMasteryMode(classId);
             const mode = on ? (isSkillsGradedMode(current) ? current : 'weighted-average') : 'off';
             await setClassMasteryMode(classId, mode);
+            // B27: the class's Form-question settings show only while it is graded by skills
+            const mcqBox = [...document.querySelectorAll('.class-mcq-settings')].find(el => el.dataset.classId === String(classId));
+            if (mcqBox) mcqBox.hidden = !isSkillsGradedMode(mode);
             const cls = await db.classes.get(classId);
             logAction('update', 'settings', classId, `Skills grading ${on ? 'on' : 'off'} for class ${classId}`);
             ui.showToast(`Skills grading ${on ? 'on' : 'off'} for ${cls ? cls.name : 'this class'}`, 'success');

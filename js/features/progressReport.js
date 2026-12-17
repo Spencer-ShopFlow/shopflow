@@ -6,7 +6,8 @@
 //  - Each rated skill: its current level (the grading engine's level for that skill, from the same
 //    replay of the ratings the marks use) and the trend, oldest rating first, with dates.
 //  - The two category marks: masteryEngine.recomputeAll(classId), the call the Progressbook export
-//    makes, and that export's own mark() rounding, so the printout and the CSVs can't disagree.
+//    makes, shown as a whole number (skillsSummary.shownMark: B08, R5 gap 5), the same as the Skills tab
+//    and the summary. The Progressbook CSV keeps two decimals (68.63 prints as 69).
 //  - i410: under each rated skill, "Now (Level): ..." and "Next (Level): ..." with the program-wide
 //    descriptions of the approved Skills List Draft 3 (js/data/skillLevelAnchors.js), matched by the
 //    skill's stored name, capitals ignored. At Advanced, no Next line. A skill whose name isn't in the
@@ -81,7 +82,8 @@ const progressReport = {
         skills.sort(byName);
 
         const st = d.result && d.result.students.find(x => S(x.studentId) === sid);
-        const mark = cat => (st && st[cat].grade != null ? progressbookExport.mark(st[cat].grade) : '');
+        // B08 (R5 gap 5): the same whole number as the Skills tab and the summary (skillsSummary.shownMark)
+        const mark = cat => (st && st[cat].grade != null ? skillsSummary.shownMark(st[cat].grade) : '');
         const marks = {
             graded: !!d.result,
             technical: { label: progressbookExport.CATEGORIES.technical.label, mark: mark('technical') },
@@ -104,6 +106,8 @@ const progressReport = {
             technical: skills.filter(s => s.category === 'technical'),
             professional: skills.filter(s => s.category === 'professional'),
             marks, lowest,
+            // R5-3 (i399): the same sentences as the Skills tab, from the same function (none when not graded)
+            summary: d.result && typeof skillsSummary !== 'undefined' ? skillsSummary.summaryFor(d.result, sid) : [],
             comment: this.cleanComment(d.comment)
         };
     },
@@ -131,6 +135,7 @@ const progressReport = {
                 <div class="progress-report__mark" id="progress-report-mark-professional"><span>${E(r.marks.professional.label)}</span><strong>${markCell(r.marks.professional)}</strong></div>
             </section>
             ${r.marks.graded ? '' : '<p class="progress-report__none">This class is not graded by skills, so there are no category marks.</p>'}
+            ${r.summary && r.summary.length ? `<section class="progress-report__summary" id="progress-report-summary"><h3 class="progress-report__h3">Summary</h3><ul class="progress-report__summary-list">${r.summary.map(t => `<li>${E(t)}</li>`).join('')}</ul></section>` : ''}
             ${section(r.marks.technical.label, r.technical)}
             ${section(r.marks.professional.label, r.professional)}
             <h3 class="progress-report__h3">Next steps</h3>

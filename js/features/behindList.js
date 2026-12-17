@@ -126,12 +126,25 @@ const behindList = {
     // Excused ticks come in runs (a row of students), so they share one push: each tick restarts a short
     // wait, and the plan goes once the ticks stop. It reads the database when it sends, so it carries every tick.
     _excusedPushTimer: null,
+    _excusedPushWhy: null,
     pushMissingPlanSoon: function(why, waitMs) {
         if (this._excusedPushTimer) clearTimeout(this._excusedPushTimer);
+        this._excusedPushWhy = why;
         this._excusedPushTimer = setTimeout(() => { this._excusedPushTimer = null; this.pushMissingPlan(why); }, waitMs || 1500);
     },
 
-    pushMissingPlan: async function(why) {
+    // i435 fix 1 (META, Dec 15): a waiting push must not be lost when the tab closes or the iPad
+    // suspends inside the wait (the morning run could then email an Excused student). On pagehide and
+    // on visibilitychange to hidden, the waiting push goes at once (keepalive, so it can outlive the page).
+    flushMissingPlanSoon: function() {
+        if (!this._excusedPushTimer) return false;
+        clearTimeout(this._excusedPushTimer);
+        this._excusedPushTimer = null;
+        this.pushMissingPlan(this._excusedPushWhy || 'excused', { keepalive: true });
+        return true;
+    },
+
+    pushMissingPlan: async function(why, opts) {
         try {
             const url = localStorage.getItem('webhook_wildcat');
             if (localStorage.getItem('automations-enabled') !== 'true' || !url) return 'off';
@@ -143,7 +156,10 @@ const behindList = {
             const nE = plan.classes.reduce((n, c) => n + c.assignments.reduce((m, a) => m + a.excusedEmails.length, 0), 0);
             let answer = 'lost';
             try {
-                const res = await webhookFetch(url, { method: 'POST', body: JSON.stringify({ action: 'queue_missing_plan', token: localStorage.getItem('webhook_token') || '', ...plan }) });
+                const body = JSON.stringify({ action: 'queue_missing_plan', token: localStorage.getItem('webhook_token') || '', ...plan });
+                // keepalive only on a page-hide flush, and only under the browser's 64 KB keepalive limit
+                const keepalive = !!(opts && opts.keepalive) && body.length < 60000;
+                const res = await webhookFetch(url, keepalive ? { method: 'POST', body, keepalive: true } : { method: 'POST', body });
                 const reply = await res.json();
                 answer = reply && reply.replyLost ? 'lost' : (reply && reply.status === 'success' ? 'stored' : 'not stored');
             } catch (e) { answer = 'lost'; }
@@ -337,3 +353,9 @@ const behindList = {
         try { localStorage.setItem(this.POPUP_KEY, JSON.stringify(v)); } catch (e) { /* storage full: shows again */ }
     }
 };
+
+// i435 fix 1 (META, Dec 15): send a waiting Excused push at once when the page is hidden or closed
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    window.addEventListener('pagehide', () => behindList.flushMissingPlanSoon());
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') behindList.flushMissingPlanSoon(); });
+}

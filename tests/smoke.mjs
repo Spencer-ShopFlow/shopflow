@@ -13798,6 +13798,38 @@ const tests = [
         }
     },
     {
+        name: 's620 (i233) R5 v2 (B07 check): a confirmed checkpoint removal never outlives its Full Edit form: OK on the ✕, close without saving, open Full Edit again, and a save that loses the row without the question keeps the checkpoint and its records',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const { activityId, studentIds, checkpointIds } = await seedFakeData(page);
+            await page.evaluate(async ({ cp1, sid }) => { const now = new Date().toISOString(); await db.checkpointCompletions.add({ checkpointId: cp1, studentId: sid, completed: true, completedAt: now, createdAt: now }); }, { cp1: checkpointIds[0], sid: studentIds[0] });
+            await page.evaluate(() => { window.confirm = () => true; });
+            const open = async () => {
+                await page.evaluate(id => modals.openFullEdit(id), activityId);
+                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
+                await page.waitForTimeout(200);
+            };
+            await open();
+            await page.evaluate(() => document.querySelectorAll('.fe-checkpoint-row')[0].querySelector('div > button').click());
+            await page.waitForTimeout(200);
+            const confirmedThen = await page.evaluate(() => pages.activityEdit._cpRemovalConfirmed.size);
+            // Closed without saving: Full Edit opens again for the same assignment
+            await open();
+            const confirmedNow = await page.evaluate(() => pages.activityEdit._cpRemovalConfirmed.size);
+            const rows = await page.evaluate(() => document.querySelectorAll('.fe-checkpoint-row').length);
+            // The row goes without the ✕ question (as any other path might), then Save
+            await page.evaluate(() => document.querySelectorAll('.fe-checkpoint-row')[0].remove());
+            await page.evaluate(() => pages.activityEdit.save());
+            await page.waitForTimeout(500);
+            const left = await page.evaluate(async cp1 => ({ cp: (await db.checkpoints.get(cp1)) ? 1 : 0, done: await db.checkpointCompletions.where('checkpointId').equals(cp1).count() }), checkpointIds[0]);
+            assert(confirmedThen === 1, 'the OK was not recorded: ' + confirmedThen);
+            assert(confirmedNow === 0 && rows === checkpointIds.length, 'the confirmation outlived its form: ' + JSON.stringify({ confirmedNow, rows }));
+            assert(left.cp === 1 && left.done === 1, 'an old confirmation deleted the checkpoint or its record: ' + JSON.stringify(left));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 's620 (i233): Permanently Delete a student removes everything that points at them on both devices, leaves no name in the tombstone, and scrubs the stored backups',
         fn: async ({ browser, base }) => {
             const T = p20Helpers, D = s620Helpers;

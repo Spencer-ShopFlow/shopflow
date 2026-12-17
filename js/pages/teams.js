@@ -382,12 +382,14 @@ const teamBuilder = {
     },
 
     // This year's roster of a period: i392's rule (loadEndClassTeams): live enrollments of this
-    // school year (no school year counts as this year) of students that exist and aren't deleted.
+    // school year (no school year counts as this year) of students that exist and aren't deleted,
+    // leaving out an enrollment she ended (i430's enrollmentEnded: endedOn today or earlier), so a
+    // student who moved periods is offered only in the new one (B07, the #145 follow-up).
     roster: function({ period, enrollments, students, activeYear }) {
         const p = String(period);
         const live = new Set((students || []).filter(s => s && !s.deletedAt && s.status !== 'deleted').map(s => s.id));
         const ids = (enrollments || [])
-            .filter(e => e && String(e.period) === p && !e.deletedAt && (!e.schoolYear || e.schoolYear === activeYear) && live.has(e.studentId))
+            .filter(e => e && String(e.period) === p && !e.deletedAt && !enrollmentEnded(e) && (!e.schoolYear || e.schoolYear === activeYear) && live.has(e.studentId))
             .map(e => e.studentId);
         return [...new Set(ids)].sort((a, b) => this.idOrder(a, b));
     },

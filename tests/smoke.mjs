@@ -1866,9 +1866,10 @@ const tests = [
                 p.querySelector(`.cq-student[data-student-id="${s0}"] .cq-row[data-skill-id="${sy}"] select.cq-level`).value = '';
                 p.querySelector(`button.cq-save[data-student-id="${s0}"]`).click();
             }, { s0, ...setup });
-            await page.waitForFunction(() => window.__cq().then(o => o.length > 0), null, { timeout: 5000 });
-            await page.waitForTimeout(300);
-            const saved = await page.evaluate(() => window.__cq());
+            const saved = await page.evaluate(async () => {
+                for (let i = 0; i < 50; i++) { const o = await window.__cq(); if (o.length) { await new Promise(res => setTimeout(res, 200)); return window.__cq(); } await new Promise(res => setTimeout(res, 100)); }
+                return [];
+            });
             const live = saved.filter(o => !o.deletedAt);
             assert(live.length === 1 && live[0].skillId === setup.sx && live[0].rating === 'Developing' && live[0].originalRating === 'Proficient', 'saved: ' + JSON.stringify(live));
             assert(!saved.some(o => o.skillId === setup.sy && !o.deletedAt), 'Don\'t count saved a rating: ' + JSON.stringify(saved));

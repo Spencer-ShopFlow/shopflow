@@ -590,6 +590,7 @@ const identity = {
                 if (this.LIBRARY_KEYS[name]) {
                     byLib = new Map();
                     for (const r of localRows[name]) {
+                        if (isGone(name, r.uid)) continue;   // s620 with s700 (R5, #137): going below; never a match
                         const k = this.libraryRowKey(name, r);
                         if (k && !byLib.has(k)) byLib.set(k, r);
                     }

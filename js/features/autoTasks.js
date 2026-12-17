@@ -178,6 +178,9 @@ const alertsEngine = {
                     if (absentTodayStudentIds.has(student.id)) continue;
                     // Skip students who have submitted/been graded — grade reflects what they did
                     if (hasSubmitted(student.id, activity.id)) continue;
+                    // i445: a student with an extension is overdue only after their own date
+                    const own = dueDateFor(activity, allSubmissions.find(s => s.studentId === student.id && s.activityId === activity.id && !s.deletedAt));
+                    if (!own || own >= todayStr) continue;
                     const completedCount = activityCheckpoints.filter(cp =>
                         allCompletions.some(c => c.checkpointId === cp.id && c.studentId === student.id && c.completed)
                     ).length;
@@ -186,9 +189,9 @@ const alertsEngine = {
                         freshAlerts.push({
                             alertKey: `overdue-${student.id}-${activity.id}`,
                             type: 'overdue',
-                            since: activity.endDate,
+                            since: own,
                             title: `${displayName(student)} — ${activity.name} overdue`,
-                            detail: `${remaining} incomplete checkpoint${remaining > 1 ? 's' : ''} (due ${activity.endDate})`,
+                            detail: `${remaining} incomplete checkpoint${remaining > 1 ? 's' : ''} (due ${own}${own !== activity.endDate ? ', extended' : ''})`,
                             linkedEntityType: 'student',
                             linkedEntityId: student.id
                         });
@@ -599,7 +602,7 @@ const autoTasks = {
                             continue;
                         }
                         await db.tasks.delete(existingTask.id);
-                        console.log(`🗑️ Removed stale completed absence task for ${displayName(student)}, creating fresh one`);
+                        console.log(`🗑️ Removed stale completed absence task for student ${studentId}, creating fresh one`);
                         // Fall through to create new task below
                     } else {
                         // UPDATE the existing pending task: add today's date to the absence streak
@@ -627,7 +630,7 @@ const autoTasks = {
                                 missedWork: allMissed,
                                 updatedAt: new Date().toISOString()
                             });
-                            console.log(`📝 Absence follow-up updated: ${displayName(student)} (${absenceDates.length} days)`);
+                            console.log(`📝 Absence follow-up updated: student ${studentId} (${absenceDates.length} days)`);
                         }
                         continue; // Already handled — skip the create block
                     }
@@ -654,7 +657,7 @@ const autoTasks = {
                     updatedAt: new Date().toISOString()
                 });
                 driveSync.markDirty();
-                console.log(`🆕 Absence follow-up created: ${displayName(student)}`);
+                console.log(`🆕 Absence follow-up created: student ${studentId}`);
             }
         } catch (err) {
             console.error('Absence follow-up generation failed:', err);
@@ -776,7 +779,7 @@ const autoTasks = {
                                 description: desc,
                                 updatedAt: new Date().toISOString()
                             });
-                            console.log(`📝 Grading task updated: ${activity.name} (${submittedCount} submitted)`);
+                            console.log(`📝 Grading task updated: assignment ${activity.id} (${submittedCount} submitted)`);
                         }
                     } else if (!existingTask) {
                         // CREATE new task
@@ -794,7 +797,7 @@ const autoTasks = {
                             createdAt: new Date().toISOString(),
                             updatedAt: new Date().toISOString()
                         });
-                        console.log(`🆕 Grading task created: ${activity.name} (${submittedCount} submitted)`);
+                        console.log(`🆕 Grading task created: assignment ${activity.id} (${submittedCount} submitted)`);
                     }
                     // If existingTask is completed but new submissions came in,
                     // delete the completed one so a fresh one can be created
@@ -814,13 +817,13 @@ const autoTasks = {
                             createdAt: new Date().toISOString(),
                             updatedAt: new Date().toISOString()
                         });
-                        console.log(`🔄 Grading task regenerated: ${activity.name} (${submittedCount} new submissions after previous grading)`);
+                        console.log(`🔄 Grading task regenerated: assignment ${activity.id} (${submittedCount} new submissions after previous grading)`);
                     }
                 } else {
                     // No submitted work — remove the task if it exists and isn't completed
                     if (existingTask && !existingTask.completed) {
                         await db.tasks.delete(existingTask.id);
-                        console.log(`✅ Grading task auto-resolved: ${activity.name} (all graded)`);
+                        console.log(`✅ Grading task auto-resolved: assignment ${activity.id} (all graded)`);
                     }
                 }
             }
@@ -878,7 +881,10 @@ const autoTasks = {
                     const existing = allSubmissions.find(
                         s => s.activityId === activity.id && s.studentId === student.id
                     );
-                    if (existing) continue;
+                    // i435: a placeholder row (markOnly: an Excused mark or an extension) still not started counts
+                    // as no row: it gets the status a new row would, so the Hub sees what it sees for any student
+                    const placeholder = !!(existing && existing.markOnly && !existing.deletedAt && (existing.status || 'not-started') === 'not-started');
+                    if (existing && !placeholder) continue;
 
                     const wasAbsentOnStart = periodsForClass.some(period =>
                         allAttendance.some(a =>
@@ -889,6 +895,14 @@ const autoTasks = {
                         )
                     );
 
+                    if (placeholder) {
+                        await db.submissions.update(existing.id, {
+                            status: wasAbsentOnStart ? 'not-started' : 'in-progress', markOnly: false,
+                            submittedAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+                        });
+                        created++;
+                        continue;
+                    }
                     await db.submissions.add({
                         activityId: activity.id,
                         studentId: student.id,

@@ -478,6 +478,28 @@ pages.settings = {
         }
     },
 
+    // s1070 (i473): (log) → the name of the student, group or assignment a row names by id, or ''
+    _activityLogNames: async function(logs) {
+        const kinds = { student: ['students', 'student', s => displayName(s)], team: ['teams', 'group', t => t.name], activity: ['activities', 'assignment', a => a.name] };
+        const maps = {};
+        for (const [type, [table]] of Object.entries(kinds)) {
+            const wanted = [...new Set(logs.filter(l => l.entityType === type && l.entityId != null).map(l => l.entityId))];
+            if (!wanted.length) continue;
+            try {
+                const rows = await db.table(table).bulkGet(wanted);
+                maps[type] = new Map(rows.filter(Boolean).map(r => [r.id, r]));
+            } catch (e) { /* names are only a help on this screen */ }
+        }
+        return (log) => {
+            const kind = kinds[log.entityType];
+            if (!kind || !maps[log.entityType] || typeof log.description !== 'string') return '';
+            // only rows written the ids-only way ("student 412"), so older rows don't show a name twice
+            if (!new RegExp(`\\b${kind[1]} ${log.entityId}\\b`, 'i').test(log.description)) return '';
+            const rec = maps[log.entityType].get(log.entityId);
+            return rec ? String(kind[2](rec) || '') : '';
+        };
+    },
+
     renderActivityLog: async function() {
         const container = document.getElementById('activity-log-list');
         if (!container) return;
@@ -496,14 +518,19 @@ pages.settings = {
                 attendance: '📋', undo: '↩️'
             };
 
+            // s1070 (i473): rows name a student, group or assignment by id; this screen (on this device
+            // only) looks the name up as it draws. Rows are never rewritten.
+            const nameOf = await this._activityLogNames(logs);
+
             let html = '<div style="max-height: 400px; overflow-y: auto;">';
             for (const log of logs) {
                 const icon = actionIcons[log.action] || '•';
                 const timeAgo = formatTimeAgo(new Date(log.timestamp));
+                const who = nameOf(log);
                 html += `<div style="display: flex; gap: var(--space-sm); align-items: flex-start; padding: var(--space-sm) 0; border-bottom: 1px solid var(--color-border);">
                     <span style="flex-shrink: 0; font-size: 1.1em;">${icon}</span>
                     <div style="flex: 1; min-width: 0;">
-                        <span style="font-size: var(--font-size-body-small);">${escapeHtml(log.description)}</span>
+                        <span style="font-size: var(--font-size-body-small);">${escapeHtml(log.description)}${who ? ` · ${escapeHtml(who)}` : ''}</span>
                         <div style="font-size: 11px; color: var(--color-text-tertiary); margin-top: 2px;">${timeAgo}</div>
                     </div>
                 </div>`;
@@ -537,57 +564,84 @@ pages.settings = {
         }
     },
 
+    // s620: open checkouts of an inventory item (an item that is out can't be deleted)
+    openCheckouts: async function(itemId) {
+        return (await db.checkouts.toArray()).filter(c => String(c.itemId) === String(itemId) && !c.returnedAt && !c.deletedAt).length;
+    },
+
     permanentlyDelete: async function(table, id) {
         const record = await db[table].get(id);
         const name = record ? (table === 'students' ? displayName(record) : (record.name || 'this item')) : 'this item';
+        // s620: an inventory item that is checked out can't be deleted
+        if (table === 'inventory') {
+            const out = await this.openCheckouts(id);
+            if (out > 0) {
+                ui.showToast(`"${name}" is checked out (${out}). Check it back in first, then delete it.`, 'error', 8000);
+                return;
+            }
+        }
+        // s620 (R5 note B): nor a student who holds an item (the item would then show as in stock)
+        if (table === 'students') {
+            const held = (await db.checkouts.toArray()).filter(c => String(c.studentId) === String(id) && !c.returnedAt && !c.deletedAt).length;
+            if (held > 0) {
+                ui.showToast(`${held} item${held === 1 ? '' : 's'} checked out to this student: check ${held === 1 ? 'it' : 'them'} in first, then delete.`, 'error', 8000);
+                return;
+            }
+        }
         if (!confirm(`Permanently delete "${name}"? This will remove all associated data and CANNOT be undone.`)) {
             return;
         }
 
         try {
             const now = new Date().toISOString();
-
-            // Keep the main record as a tombstone so Drive sync propagates the deletion.
-            // Only wipe associated data (natural-key tables that don't have this problem).
+            // s620 (i233): every row deleted here goes on the synced deletion list, so the other device
+            // deletes it too and never sends it back. A student is removed everywhere (Mitch Q3): every
+            // row that points at them, and their own record down to a tombstone with no name, email or
+            // anonId; the stored snapshots on both devices are scrubbed the same way. A team, assignment
+            // or inventory item keeps its tombstone (no student data in it), as before.
+            const removed = [];
+            const del = async (t, rows) => {
+                for (const r of rows) {
+                    if (r.uid) removed.push({ table: t, uid: r.uid });
+                    await db.table(t).delete(r.id);
+                }
+            };
             // 3-16: the tombstone and the associated data go together, or not at all
-            await saveTogether([table, 'students', 'enrollments', 'teamMembers', 'attendance', 'checkpointCompletions', 'submissions', 'notes',
-                'skillLevels', 'skillObservations', 'certifications', 'checkouts', 'teams', 'activities', 'checkpoints'], async () => {
+            await saveTogether(db.tables.map(t => t.name), async () => {
             if (table === 'students') {
-                await db.students.update(id, {
-                    deletedAt: now, status: 'deleted', permanentlyDeleted: true, updatedAt: now
+                for (const [t, rows] of await deletionLog.rowsPointingAt('students', [id])) await del(t, rows);
+                await deletionLog.dropStudentLog([id]);   // R5 fix 2a: the log's "Added student <name>" lines
+                const current = await db.students.get(id);
+                await db.students.put({
+                    ...deletionLog.studentTombstone(current || { id }),
+                    deletedAt: (current && current.deletedAt) || now, status: 'deleted', permanentlyDeleted: true, permanentlyDeletedAt: now, updatedAt: now
                 });
-                await Promise.all([
-                    db.enrollments.where('studentId').equals(id).delete(),
-                    db.teamMembers.where('studentId').equals(id).delete(),
-                    db.attendance.where('studentId').equals(String(id)).delete(),
-                    db.checkpointCompletions.where('studentId').equals(id).delete(),
-                    db.submissions.where('studentId').equals(id).delete(),
-                    db.notes.where('entityType').equals('student').filter(n => n.entityId === id).delete(),
-                ]);
-                if (db.skillLevels) await db.skillLevels.where('studentId').equals(id).delete();
-                if (db.skillObservations) await db.skillObservations.where('studentId').equals(id).delete();
-                if (db.certifications) await db.certifications.where('studentId').equals(id).delete();
-                if (db.checkouts) await db.checkouts.where('studentId').equals(id).delete();
             } else if (table === 'teams') {
                 await db.teams.update(id, {
-                    deletedAt: now, permanentlyDeleted: true, updatedAt: now
+                    deletedAt: now, permanentlyDeleted: true, permanentlyDeletedAt: now, updatedAt: now
                 });
-                await db.teamMembers.where('teamId').equals(id).delete();
+                for (const [t, rows] of await deletionLog.rowsPointingAt('teams', [id])) await del(t, rows);
             } else if (table === 'activities') {
-                const checkpointIds = (await db.checkpoints.where('activityId').equals(id).toArray()).map(cp => cp.id);
+                const checkpoints = await db.checkpoints.where('activityId').equals(id).toArray();
+                const checkpointIds = checkpoints.map(cp => cp.id);
                 await db.activities.update(id, {
-                    deletedAt: now, permanentlyDeleted: true, updatedAt: now
+                    deletedAt: now, permanentlyDeleted: true, permanentlyDeletedAt: now, updatedAt: now
                 });
-                await db.checkpoints.where('activityId').equals(id).delete();
                 if (checkpointIds.length > 0) {
-                    await db.checkpointCompletions.where('checkpointId').anyOf(checkpointIds).delete();
+                    await del('checkpointCompletions', await db.checkpointCompletions.where('checkpointId').anyOf(checkpointIds).toArray());
                 }
+                await del('checkpoints', checkpoints);
+                await del('activitySkills', await db.activitySkills.where('activityId').equals(id).toArray());
+                await del('activityStandards', await db.activityStandards.where('activityId').equals(id).toArray());
             } else {
                 await db[table].update(id, {
-                    deletedAt: now, permanentlyDeleted: true, updatedAt: now
+                    deletedAt: now, permanentlyDeleted: true, permanentlyDeletedAt: now, updatedAt: now
                 });
             }
+            // R5 fix 6: the list entries in the same transaction as the deletes
+            await deletionLog.flush(removed, { perm: table === 'students' });
             });
+            if (table === 'students') autoBackup.scrubSoon();
 
             ui.showToast('Permanently deleted', 'success');
             driveSync.markDirty();
@@ -1360,6 +1414,22 @@ pages.settings = {
         return null;
     },
 
+    // s1070 (i473): the webhook address types a backup can bring (Export JSON writes wildcat and absent)
+    WEBHOOK_LABELS: { wildcat: 'Wildcat', absent: 'Absence' },
+
+    // A file's https:// address of one type, or null (an old file's webhookUrl is the Wildcat one)
+    _webhookFromFile: function(data, type) {
+        const ok = v => (typeof v === 'string' && v.trim().startsWith('https://')) ? v : null;
+        const fromList = data && data.webhooks && typeof data.webhooks === 'object' ? ok(data.webhooks[type]) : null;
+        if (fromList) return fromList;
+        return type === 'wildcat' && data ? ok(data.webhookUrl) : null;
+    },
+
+    // The types the file has an address for and this device has none
+    _webhookOffers: function(data) {
+        return Object.keys(this.WEBHOOK_LABELS).filter(type => this._webhookFromFile(data, type) && !localStorage.getItem(`webhook_${type}`));
+    },
+
     importData: async function(event) {
         const file = event.target.files[0];
         if (!file) return;
@@ -1435,6 +1505,8 @@ pages.settings = {
                 });
                 data.webhooks = cleanedWebhooks;
             }
+            // s1070 (i473): addresses this device lacks, offered by type only (never shown), unticked
+            this._importWebhookOffers = this._webhookOffers(data);
 
             // Sanitize all table data
             for (const table of db.tables) {
@@ -1603,6 +1675,17 @@ pages.settings = {
             if (problems.length) {
                 html = `<div id="import-safety-warning" style="margin-bottom: var(--space-base); padding: var(--space-sm) var(--space-base); border: 1px solid var(--color-warning); border-radius: var(--radius-md); font-size: var(--font-size-body-small);"><ul style="margin: 0; padding-left: 1.2em;">${problems.join('')}</ul></div>` + html;
             }
+            // s1070 (i473): a webhook address this device lacks is listed by type, never by its value
+            if (this._importWebhookOffers.length) {
+                html += `<div id="import-webhook-offers" style="margin-top: var(--space-base); font-size: var(--font-size-body-small);">`;
+                for (const type of this._importWebhookOffers) {
+                    const label = this.WEBHOOK_LABELS[type];
+                    const article = /^[AEIOU]/.test(label) ? 'an' : 'a';
+                    html += `<p style="margin: var(--space-sm) 0 0;">The backup has ${article} ${escapeHtml(label)} webhook address; this device has none.</p>
+                        <label style="display: flex; align-items: center; gap: var(--space-sm); min-height: 44px; cursor: pointer;"><input type="checkbox" id="import-webhook-use-${type}" style="width: 22px; height: 22px;"> Use it on this device</label>`;
+                }
+                html += `</div>`;
+            }
             html += `<p style="margin-top: var(--space-base); font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Before anything is imported, the app saves a snapshot of this device's data. It's listed under Auto-Backups as "Before import", so you can restore it.</p>`;
 
             previewBody.innerHTML = html;
@@ -1626,6 +1709,12 @@ pages.settings = {
         // i298: asked again when Merge is pressed; Cancel leaves the preview open
         if (mode === 'merge' && !confirm(this.MERGE_WARNING + '\n\nOK: merge anyway. Cancel: go back.')) return;
 
+        // s1070 (i473): only the addresses she ticked in the preview
+        const ticked = (this._importWebhookOffers || []).filter(type => {
+            const box = document.getElementById(`import-webhook-use-${type}`);
+            return !!(box && box.checked);
+        });
+
         ui.hideModal('modal-import-preview');
 
         try {
@@ -1644,21 +1733,21 @@ pages.settings = {
                 return;
             }
 
-            // Restore webhook URLs
-            if (data.webhooks) {
-                Object.keys(data.webhooks).forEach(type => {
-                    localStorage.setItem(`webhook_${type}`, data.webhooks[type]);
-                });
+            // s1070 (i473): an import never replaces an address this device has; one it lacks is
+            // written only when its box was ticked in the preview (checked again here)
+            const offered = this._webhookOffers(data);
+            for (const type of ticked) {
+                if (!offered.includes(type)) continue;
+                const url = this._webhookFromFile(data, type);
+                if (url) localStorage.setItem(`webhook_${type}`, url);
             }
-            if (data.webhookUrl !== undefined) {
-                if (typeof data.webhookUrl === 'string' && data.webhookUrl.trim().startsWith('https://')) {
-                    localStorage.setItem('webhook_wildcat', data.webhookUrl);
-                }
-            }
+            this._importWebhookOffers = [];
 
             if (mode === 'replace') {
                 await db.transaction('rw', db.tables, async () => {
                     syncHooks.markBulk();   // 3-17: imported records keep the backup's timestamps
+                    // s620 (R5 fix 5): this device's deletion list before the file replaces it
+                    const oldDeletions = (await db.settings.toArray()).filter(r => deletionLog.isKey(r.key) && deletionLog.isActive(r));
                   for (const table of db.tables) {
                         const tableName = table.name;
                         if (tableName === 'activityLog') continue; 
@@ -1670,6 +1759,13 @@ pages.settings = {
                     }
                     // P20: after the cutover, the ids are now the file's, so this database gets a new id space, in this same transaction
                     if (identity.isUidEpoch(syncEpochOf(data))) await db.settings.put({ key: identity.SPACE_KEY, value: identity.newSpaceToken() });
+                    // s620 (R5 fixes 5 and 6): rows the file brings back that the list says were deleted get their
+                    // deletion revoked, in this transaction, so the other device keeps them and gets them back
+                    const fileUids = t => new Set((Array.isArray(data[t]) ? data[t] : []).map(r => r && r.uid).filter(Boolean));
+                    const uidsOf = {};
+                    const back = oldDeletions.filter(r => (uidsOf[r.value.table] = uidsOf[r.value.table] || fileUids(r.value.table)).has(r.value.uid))
+                        .map(r => ({ table: r.value.table, uid: r.value.uid, after: r.updatedAt }));
+                    if (back.length) await deletionLog.revoke(back);
                 });
                 ui.showToast('Data replaced successfully! Refreshing...', 'success');
 
@@ -3442,6 +3538,26 @@ pages.settings = {
     // Level-description keys a guide may use, in any capitals (i176), and the name each is stored under
     CONTRACT_LEVELS: { beginning: 'Beginning', developing: 'Developing', proficient: 'Proficient', advanced: 'Advanced' },
 
+    // s1010 (i071): on a re-import whose guide lists skillsAssessed, the skills she ticked in Full Edit
+    // (entries marked addedInApp) that the guide doesn't list are kept, with their descriptors, as long
+    // as the skill is still visible and still linked. Before, a re-import dropped them. A new assignment,
+    // or a guide without skillsAssessed (which leaves the skills alone), returns [].
+    skillsAddedInAppToKeep: async function(guide, guideSkillIds) {
+        if (!Object.prototype.hasOwnProperty.call(guide, 'skillsAssessed')) return [];
+        const target = excludeDeleted(await db.activities.toArray()).find(a =>
+            typeof a.contractCode === 'string' && a.contractCode.toLowerCase() === String(guide.contractCode).toLowerCase());
+        if (!target || !Array.isArray(target.skillsAssessed)) return [];
+        const inGuide = new Set((guideSkillIds || []).map(String));
+        const linked = new Set((await getLiveSkillLinks(target.id)).map(l => String(l.skillId)));
+        const kept = [];
+        for (const e of target.skillsAssessed) {
+            if (!e || !e.addedInApp || e.skillId == null || inGuide.has(String(e.skillId)) || !linked.has(String(e.skillId))) continue;
+            if (kept.some(k => String(k.skillId) === String(e.skillId))) continue;
+            kept.push(e);
+        }
+        return kept;
+    },
+
     // One skill's levelDescriptors → { Beginning, Developing, Proficient, Advanced } (i176): keys in any
     // capitals, trimmed; an unknown key is warned about and left out; a level given twice keeps the last,
     // with a warning. `label` starts each warning. Used for skillsAssessed and for a checkpoint's
@@ -3480,6 +3596,22 @@ pages.settings = {
 
     // i175: everything in a guide the importer reads as text or as a list, checked before any write.
     // Returns plain-English problems naming the checkpoint (or list) and field; [] if the guide is fine.
+    // s1040 (i468): the name a NEW imported assignment gets: "<contractCode>: <title>". <title> is the guide's
+    // optional "title" key (trimmed, inner spaces collapsed, a trailing full stop dropped, and the code not
+    // repeated when the title starts with it); without one, exactly the name earlier imports gave
+    // (the client name up to its first "(", else "unit", else "Contract"). One place, so a copy can reuse it.
+    importedActivityName: function(guide) {
+        const code = guide.contractCode;
+        if (typeof guide.title === 'string') {
+            const esc = String(code).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const title = guide.title.replace(/\s+/g, ' ').trim()
+                .replace(new RegExp('^' + esc + '\\s*(?::|-|–)?\\s*', 'i'), '')
+                .replace(/\.+$/, '').trim();
+            if (title) return code + ': ' + title;
+        }
+        return code + ': ' + (guide.contractBrief?.clientName ? guide.contractBrief.clientName.split('(')[0].trim() : guide.unit || 'Contract');
+    },
+
     contractGuideProblems: function(guide) {
         const problems = [];
         const kind = v => v === null ? 'empty' : Array.isArray(v) ? 'a list' : typeof v === 'object' ? 'an object' : typeof v === 'string' ? 'text' : `a ${typeof v}`;
@@ -3493,6 +3625,8 @@ pages.settings = {
             v.forEach((item, i) => { if (!isText(item)) problems.push(`${where}"${key}" item ${i + 1} must be text (it's ${kind(item)}).`); });
         };
         if (!isText(guide.contractCode) || !guide.contractCode.trim()) problems.push(`"contractCode" must be text (it's ${kind(guide.contractCode)}).`);
+        // s1040: the activity's real title (optional)
+        if (present(guide, 'title') && !isText(guide.title)) problems.push(`"title" must be text (it's ${kind(guide.title)}).`);
         // i388: the guide's own version label, e.g. "v7" (a plain number is read as text)
         if (present(guide, 'guideVersion') && !isText(guide.guideVersion) && typeof guide.guideVersion !== 'number') problems.push(`"guideVersion" must be text, like "v7" (it's ${kind(guide.guideVersion)}).`);
         if (present(guide, 'contractBrief')) {
@@ -3965,9 +4099,17 @@ pages.settings = {
                 }
             }
 
+            // s1010 (i071): skills added in Full Edit that the guide doesn't list stay (links and descriptors)
+            for (const e of await this.skillsAddedInAppToKeep(guide, resolvedSkillIds)) {
+                resolvedSkillIds.push(e.skillId);
+                resolvedSkillsAssessed.push(e);
+                warnings.push(`Kept the skill "${e.skillName}": it was added in the app (Full Edit) and the guide doesn't list it. Untick it in Full Edit to remove it.`);
+            }
+
             // ── Step 5: Build activity data object ──
+            const builtName = pages.settings.importedActivityName(guide);
             const activityData = {
-                name: guide.contractCode + ': ' + (guide.contractBrief?.clientName ? guide.contractBrief.clientName.split('(')[0].trim() : guide.unit || 'Contract'),
+                name: builtName,   // s1040: one title format (importedActivityName)
                 description: guide.contractBrief?.problemStatement || '',
                 status: 'active',
                 activityType: guide.activityType || 'Contract',
@@ -4222,7 +4364,7 @@ pages.settings = {
             // Build summary
             const parts = [
                 `Imported Contract ${guide.contractCode}`,
-                existingMatch ? '(updated existing)' : '(created new)',
+                existingMatch ? '(updated existing)' : `(created new, named "${builtName}")`,
                 `${checkpointCount} checkpoints`,
                 `${resolvedSkillIds.length} skills linked`,
                 `${resolvedCertsRequired.length + resolvedCertsAvailable.length} certifications`,
@@ -4242,6 +4384,10 @@ pages.settings = {
             if (planFill.noStart) parts.push('target dates not filled: set the start date, then import again to fill them from the day plan');
             if (cpChangeNote) parts.push(cpChangeNote);
             if (removedLinesNote) parts.push(removedLinesNote);
+            // s1040: a re-import never renames (the name is the Hub tab name); say when the guide would name it otherwise
+            if (existingMatch && existingMatch.name && existingMatch.name !== builtName) {
+                parts.push(`Name kept: ${existingMatch.name} (this guide would name it ${builtName}). Assignments are renamed only after the Hub keys tabs by id`);
+            }
             // s700: skill names that weren't linked, in the summary and the activity log, not only the warnings
             if (droppedSkills.size) {
                 const names = [...droppedSkills].map(n => `"${n}"`);

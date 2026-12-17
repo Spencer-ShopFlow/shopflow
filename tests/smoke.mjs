@@ -280,6 +280,24 @@ const p20Helpers = {
     })
 };
 
+// ── s620 (i233) test helpers: the deletion list ──
+const s620Helpers = {
+    // How many rows of each [table, uid] this page holds
+    present: (page, uids) => page.evaluate(async uids => {
+        const out = {};
+        for (const [t, u] of uids) out[t] = (await db.table(t).toArray()).filter(r => r.uid === u).length;
+        return out;
+    }, uids),
+    // Waits until this page's deletions are written to its list (they are written just after their save)
+    settle: async page => {
+        await page.waitForFunction(() => !JSON.parse(localStorage.getItem('deletion-log-pending') || '[]').length, null, { timeout: 10000 });
+        await page.waitForTimeout(200);
+    },
+    list: page => page.evaluate(async () => (await db.settings.toArray()).filter(r => String(r.key).startsWith('deleted-uid-'))),
+    // The stored-backup scrub, run now instead of in the background
+    scrub: page => page.evaluate(async () => { if (typeof autoBackup.scrubDeleted === 'function') await autoBackup.scrubDeleted(); })
+};
+
 const tests = [
     {
         name: 'boot: the app opens with an empty database and no script errors',
@@ -1278,6 +1296,143 @@ const tests = [
             assert(kept && kept.studentId === ids.studentIds[2], 'a free id was not kept');
             assert(real(pc.errors).length === 0 && real(ipad.errors).length === 0, 'page errors: ' + real(pc.errors).concat(real(ipad.errors)).join(' | '));
             await pc.context.close(); await ipad.context.close();
+        }
+    },
+    {
+        name: 'professional practice: one rating gives one observation per Professional Practice skill with opportunity; re-rating updates them, clearing removes them (s810, 3-07)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, activityId, s0, cp1 }) => {
+                const now = new Date().toISOString();
+                const yesterday = formatDateString(new Date(Date.now() - 86400000));
+                const add = (name, category, extra = {}) => db.skills.add({ name, category, createdAt: now, ...extra });
+                const p1 = await add('Fake Prof A', 'Professional'), p2 = await add('Fake Prof B', 'Professional');
+                const p3 = await add('Fake Prof Always', 'Professional'); await add('Fake Prof Not Yet', 'Professional');
+                const p5 = await add('Fake Prof Retired', 'Professional', { retiredAt: now });
+                const t1 = await add('Fake Tech', 'Design');
+                // R6 fix 1: a PP skill named only on this activity's own checkpoint (not yet due) is activity-named too
+                const p6 = await add('Fake Prof On Checkpoint', 'Professional');
+                await db.checkpoints.update(cp1, { skillsAssessable: [p6] });
+                // Another activity of the class, due yesterday, lists p1 (so p1 is open for the class); this one lists p2 and t1
+                await db.activities.add({ name: 'Fake Earlier Contract', classId, startDate: yesterday, endDate: yesterday, status: 'active', skillsAssessed: [{ skillId: p1 }], createdAt: now, updatedAt: now });
+                await db.activities.update(activityId, { skillsAssessed: [{ skillId: p2 }, { skillId: t1 }, { skillId: p5 }] });
+                await db.settings.put({ key: 'mastery-config-' + classId, value: { alwaysOpenSkillIds: [p3] }, updatedAt: now });
+                await setClassMasteryMode(classId, 'weighted-average');
+                const pp = () => db.skillObservations.toArray().then(all => all.filter(o => o.evidenceType === 'professional-practice'));
+                const out = { want: [p1, p2, p3, p6].sort((a, b) => a - b), p6 };
+                await pages.activityDetail.saveProfessionalPractice(activityId, s0, 'Proficient');
+                let o = await pp();
+                out.first = { skills: o.map(x => x.skillId).sort((a, b) => a - b), ratings: [...new Set(o.map(x => x.rating))], acts: [...new Set(o.map(x => x.activityId))], created: o.map(x => x.createdAt), uids: o.filter(x => x.uid).length };
+                out.sub = (await db.submissions.where('activityId').equals(activityId).toArray()).find(s => s.studentId === s0).professionalPractice;
+                await new Promise(res => setTimeout(res, 5));
+                await pages.activityDetail.saveProfessionalPractice(activityId, s0, 'Advanced');
+                o = await pp();
+                out.second = { n: o.length, ratings: [...new Set(o.map(x => x.rating))], sameCreated: JSON.stringify(o.map(x => x.createdAt)) === JSON.stringify(out.first.created) };
+                // The engine reads them: student 0's professional mean rises to Advanced over the three
+                out.engine = (await masteryEngine.recomputeAll(classId)).students.find(s => String(s.studentId) === String(s0)).professional;
+                await pages.activityDetail.saveProfessionalPractice(activityId, s0, '');
+                o = await pp();
+                out.cleared = { n: o.length, removed: o.filter(x => x.deletedAt).length };
+                await pages.activityDetail.saveProfessionalPractice(activityId, s0, 'Developing');
+                o = await pp();
+                out.again = { n: o.length, live: o.filter(x => !x.deletedAt).length, liveRating: [...new Set(o.filter(x => !x.deletedAt).map(x => x.rating))] };
+                out.others = (await db.skillObservations.toArray()).filter(x => x.studentId !== s0).length;
+                out.levels = (await db.skillLevels.toArray()).length;
+                return out;
+            }, { classId: ids.classId, activityId: ids.activityId, s0: ids.studentIds[0], cp1: ids.checkpointIds[0] });
+            assert(r.first.skills.includes(r.p6), 'a PP skill named only on this activity\'s not-yet-due checkpoint got no observation (R6 fix 1): ' + JSON.stringify(r.first.skills));
+            assert(JSON.stringify(r.first.skills) === JSON.stringify(r.want), `observations on ${JSON.stringify(r.first.skills)}, expected the open and activity-named professional skills ${JSON.stringify(r.want)} (not the not-yet-open, retired or technical ones)`);
+            assert(r.first.ratings.join() === 'Proficient' && r.first.acts.length === 1 && r.sub === 'Proficient', 'first rating: ' + JSON.stringify(r.first) + ' ' + r.sub);
+            assert(r.first.uids === 4, 'the new observations carry no uid (they would not sync): ' + r.first.uids);
+            assert(r.second.n === 4 && r.second.ratings.join() === 'Advanced' && r.second.sameCreated, 're-rating did not update in place: ' + JSON.stringify(r.second));
+            assert(r.engine.count === 4 && r.engine.grade === 100, 'engine professional mean: ' + JSON.stringify({ count: r.engine.count, grade: r.engine.grade }));
+            assert(r.cleared.n === 4 && r.cleared.removed === 4, 'clearing: ' + JSON.stringify(r.cleared));
+            assert(r.again.n === 8 && r.again.live === 4 && r.again.liveRating.join() === 'Developing', 'rating again: ' + JSON.stringify(r.again));
+            assert(r.others === 0, 'other students got observations');
+            assert(r.levels === 0, 'skillLevels was written (the engine reads the observations; 3-07 leaves skillLevels alone)');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'professional practice: two live ratings on one skill (two devices rated before syncing) become one when she rates again, keeping the oldest (s810, R6 fix 2)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, aid, s0, s1 }) => {
+                const now = new Date().toISOString();
+                const p1 = await db.skills.add({ name: 'Fake Prof Dup', category: 'Professional', createdAt: now });
+                await db.activities.update(aid, { skillsAssessed: [{ skillId: p1 }] });
+                await setClassMasteryMode(classId, 'weighted-average');
+                const obs = (studentId, createdAt) => db.skillObservations.add({ studentId, skillId: p1, activityId: aid, checkpointId: null, rating: 'Developing', originalRating: 'Developing',
+                    evidenceType: 'professional-practice', note: 'From the Professional Practice rating', createdAt, updatedAt: createdAt });
+                const older = await obs(s0, '2026-12-01T15:00:00.000Z');   // the PC's
+                const newer = await obs(s0, '2026-12-01T15:05:00.000Z');   // the iPad's, before either synced
+                const other = await obs(s1, '2026-12-01T15:00:00.000Z');   // another student's: never touched
+                await pages.activityDetail.saveProfessionalPractice(aid, s0, 'Proficient');
+                const all = await db.skillObservations.toArray();
+                const live = all.filter(o => o.studentId === s0 && o.skillId === p1 && o.evidenceType === 'professional-practice' && !o.deletedAt);
+                return { live: live.map(o => ({ id: o.id, rating: o.rating })), older, newerGone: !!(all.find(o => o.id === newer) || {}).deletedAt,
+                    other: (({ rating, deletedAt }) => ({ rating, deletedAt: deletedAt || null }))(all.find(o => o.id === other)),
+                    engine: (await masteryEngine.recomputeAll(classId)).students.find(s => String(s.studentId) === String(s0)).professional.grade };
+            }, { classId: ids.classId, aid: ids.activityId, s0: ids.studentIds[0], s1: ids.studentIds[1] });
+            assert(r.live.length === 1 && r.live[0].rating === 'Proficient', 'live ratings after re-rating: ' + JSON.stringify(r.live));
+            assert(r.live[0].id === r.older && r.newerGone, 'the oldest was not the one kept: ' + JSON.stringify(r));
+            assert(r.other.rating === 'Developing' && r.other.deletedAt === null, 'another student\'s rating changed: ' + JSON.stringify(r.other));
+            assert(r.engine === 85, 'engine professional grade: ' + r.engine);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'professional practice: a skills-graded activity with no skill links still has the Professional Practice dropdown, for every scoring type; a class not graded by skills has none (s810, i118 gap)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, aid, s0 }) => {
+                const now = new Date().toISOString();
+                const yesterday = formatDateString(new Date(Date.now() - 86400000));
+                const p1 = await db.skills.add({ name: 'Fake Prof Open', category: 'Professional', createdAt: now });
+                await db.activities.add({ name: 'Fake Earlier Contract', classId, startDate: yesterday, endDate: yesterday, status: 'active', skillsAssessed: [{ skillId: p1 }], createdAt: now, updatedAt: now });
+                state.selectedActivity = aid;
+                const students = excludeDeleted(await db.students.toArray());
+                const look = async () => {
+                    await pages.activityDetail.renderSubmissions(await db.activities.get(aid), students);
+                    const c = document.getElementById('activity-submissions');
+                    return { pp: c.querySelectorAll('.mastery-prof-practice select').length, noRubric: /No rubric or skills defined/.test(c.textContent) };
+                };
+                const out = {};
+                out.offCI = await look();
+                await setClassMasteryMode(classId, 'weighted-average');
+                out.ci = await look();
+                await db.activities.update(aid, { scoringType: 'points', defaultPoints: 10 });
+                out.points = await look();
+                await db.activities.update(aid, { scoringType: 'rubric', rubric: { levels: ['Got it', 'Not yet'], criteria: [{ name: 'Fake criterion' }] } });
+                out.rubric = await look();
+                // Her pick in the dropdown saves the rating and its observation on the open professional skill
+                await db.activities.update(aid, { scoringType: 'complete-incomplete', rubric: null });
+                await look();
+                const sel = document.querySelector(`#activity-submissions .mastery-prof-practice[data-student-id="${s0}"] select`)
+                    || [...document.querySelectorAll('#activity-submissions .mastery-prof-practice select')][0];
+                if (sel) { sel.value = 'Proficient'; sel.dispatchEvent(new Event('change')); }
+                await new Promise(res => setTimeout(res, 600));
+                out.sub = ((await db.submissions.where('activityId').equals(aid).toArray()).find(s => s.studentId === s0) || {}).professionalPractice || null;
+                out.obs = (await db.skillObservations.toArray()).filter(o => o.evidenceType === 'professional-practice' && !o.deletedAt).map(o => ({ skillId: o.skillId, rating: o.rating, studentId: o.studentId }));
+                out.p1 = p1;
+                await setClassMasteryMode(classId, 'off');
+                out.offAgain = await look();
+                return out;
+            }, { classId: ids.classId, aid: ids.activityId, s0: ids.studentIds[0] });
+            assert(r.offCI.pp === 0, 'a class not graded by skills shows a Professional Practice dropdown: ' + JSON.stringify(r.offCI));
+            assert(r.ci.pp === 4 && !r.ci.noRubric, 'complete/incomplete, no skill links: ' + JSON.stringify(r.ci));
+            assert(r.points.pp === 4, 'points, no skill links: ' + JSON.stringify(r.points));
+            assert(r.rubric.pp === 4, 'rubric, no skill links: ' + JSON.stringify(r.rubric));
+            assert(r.sub === 'Proficient', 'the dropdown did not save the rating: ' + r.sub);
+            assert(r.obs.length === 1 && r.obs[0].skillId === r.p1 && r.obs[0].rating === 'Proficient' && r.obs[0].studentId === ids.studentIds[0], 'observations: ' + JSON.stringify(r.obs));
+            assert(r.offAgain.pp === 0, 'switch off again: ' + JSON.stringify(r.offAgain));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
         }
     },
     {
@@ -8570,10 +8725,220 @@ const tests = [
                 await pages.activityEdit.save();
             }, ids);
             const r2 = await stored();
-            const want = [ids.sa[0], { skillName: 'Fake Skill Three', skillId: ids.s3, checkpoints: [], levels: {} }];
+            // s1010: an entry added in Full Edit is marked addedInApp (a re-import keeps it)
+            const want = [ids.sa[0], { skillName: 'Fake Skill Three', skillId: ids.s3, checkpoints: [], levels: {}, addedInApp: true }];
             assert(!(r2.sa || []).some(e => e.skillId === ids.s2), 'the unticked Fake Skill Two is still in skillsAssessed: ' + JSON.stringify(r2.sa));
             assert(JSON.stringify(r2.sa) === JSON.stringify(want), 'skillsAssessed after the save: ' + JSON.stringify(r2.sa) + '\nexpected ' + JSON.stringify(want));
             assert(JSON.stringify(r2.engine) === JSON.stringify([String(ids.s1), String(ids.s3)].sort()), 'the mastery engine still counts the unticked skill: ' + JSON.stringify(r2.engine));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    // ── s1010 (i071): Full Edit and grading hardening ──
+    {
+        name: 'full edit: Max Points saves as the assignment\'s points (defaultPoints); left alone it keeps the stored value; a bad value saves nothing (s1010)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const { activityId } = await seedFakeData(page);
+            const open = async () => {
+                await page.evaluate(id => modals.openFullEdit(id), activityId);
+                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
+            };
+            const points = () => page.evaluate(id => db.activities.get(id).then(a => a.defaultPoints), activityId);
+            // Nothing typed: no defaultPoints is written (the box shows 100 for an assignment without one)
+            await open();
+            await page.evaluate(async () => { document.getElementById('fe-description').value = 'Fake description'; await pages.activityEdit.save(); });
+            const p0 = await points();
+            assert(p0 === undefined, 'an untouched Max Points wrote defaultPoints: ' + p0);
+            // Max Points 25 → defaultPoints 25
+            await open();
+            await page.evaluate(async () => { document.getElementById('fe-classroom-max-points').value = '25'; pages.activityEdit.syncMaxPointsToPoints(); await pages.activityEdit.save(); });
+            const p1 = await points();
+            assert(p1 === 25, 'Max Points 25 was not saved: ' + p1);
+            // It opens showing 25; an unrelated change keeps it
+            await open();
+            const shown = await page.evaluate(() => document.getElementById('fe-classroom-max-points').value);
+            assert(shown === '25', 'Max Points shows ' + shown);
+            await page.evaluate(async () => { document.getElementById('fe-description').value = 'Fake description 2'; await pages.activityEdit.save(); });
+            assert(await points() === 25, 'an unrelated save changed defaultPoints');
+            // 0 is refused: nothing saved
+            await open();
+            const r = await page.evaluate(async id => {
+                const before = await db.activities.get(id);
+                document.getElementById('fe-classroom-max-points').value = '0';
+                document.getElementById('fe-description').value = 'Should not save';
+                await pages.activityEdit.save();
+                const after = await db.activities.get(id);
+                return { same: before.updatedAt === after.updatedAt && after.description === before.description, points: after.defaultPoints,
+                    toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };
+            }, activityId);
+            assert(r.same && r.points === 25, 'a Max Points of 0 was saved: ' + JSON.stringify(r));
+            assert(/Max Points must be a number above 0/.test(r.toast), 'no message for the bad value: ' + r.toast);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'full edit: removing a saved checkpoint asks first and names its completion records (Cancel keeps it); a new row goes without asking; adding and removing rows raise no page errors (s1010)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const { activityId, studentIds, checkpointIds } = await seedFakeData(page);
+            const cp2 = await page.evaluate(async ({ activityId, sid, cp1 }) => {
+                const now = new Date().toISOString();
+                await db.checkpointCompletions.add({ checkpointId: cp1, studentId: sid, completed: true, completedAt: now, createdAt: now });
+                return db.checkpoints.add({ activityId, number: 2, title: 'Test CP 2', createdAt: now });
+            }, { activityId, sid: studentIds[0], cp1: checkpointIds[0] });
+            // The harness answers confirm() yes; here it records each question and answers window.__answer
+            await page.evaluate(() => { window.__asked = []; window.__answer = false; window.confirm = m => { window.__asked.push(String(m)); return window.__answer; }; });
+            const asked = () => page.evaluate(() => window.__asked.slice());
+            // R8: after OK on a saved checkpoint with records, Full Edit tells #135's deletion sync (its hook, recorded here and
+            // then called through, so #135's save really removes the confirmed checkpoint; B07 setup fix 1, no assertion changed)
+            await page.evaluate(() => { window.__noted = []; const realHook = pages.activityEdit.noteCheckpointRemovalConfirmed; pages.activityEdit.noteCheckpointRemovalConfirmed = function (id) { window.__noted.push(String(id)); if (typeof realHook === 'function') return realHook.apply(this, arguments); }; });
+            const noted = () => page.evaluate(() => window.__noted.slice());
+            await page.evaluate(id => modals.openFullEdit(id), activityId);
+            await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
+            await page.waitForTimeout(200);
+            const xOf = i => page.evaluate(i => { const row = document.querySelectorAll('.fe-checkpoint-row')[i]; row.querySelector('div > button').click(); }, i);
+            const titles = () => page.evaluate(() => [...document.querySelectorAll('.fe-checkpoint-row .fe-cp-title')].map(el => el.value));
+            // ✕ on checkpoint 1, Cancel: asked, and it stays
+            await xOf(0);
+            await page.waitForTimeout(200);
+            let dialogs = await asked();
+            assert(dialogs.length === 1 && /Remove checkpoint 1 \("Test CP 1"\)/.test(dialogs[0]) && /Removing this checkpoint deletes its 1 completion record on both devices\. This can't be undone\./.test(dialogs[0]), 'no question, or the wrong one: ' + JSON.stringify(dialogs));
+            assert(JSON.stringify(await titles()) === JSON.stringify(['Test CP 1', 'Test CP 2']), 'Cancel removed it: ' + JSON.stringify(await titles()));
+            assert(JSON.stringify(await noted()) === '[]', 'Cancel told the deletion sync: ' + JSON.stringify(await noted()));
+            // + Add Checkpoint, then ✕ on the new row: no question, no page error
+            const addErr = await page.evaluate(() => { try { pages.activityEdit.addCheckpoint(); return null; } catch (e) { return String(e); } });
+            assert(addErr === null, '+ Add Checkpoint threw: ' + addErr);
+            await xOf(2);
+            await page.waitForTimeout(200);
+            dialogs = await asked();
+            assert(dialogs.length === 1, 'a never-saved row asked: ' + JSON.stringify(dialogs));
+            // ✕ on checkpoint 2 (no completions), OK: it goes, and the question says no records
+            await page.evaluate(() => { window.__answer = true; });
+            await xOf(1);
+            await page.waitForTimeout(200);
+            dialogs = await asked();
+            assert(dialogs.length === 2 && /No students have completion records on it/.test(dialogs[1]), 'second question: ' + JSON.stringify(dialogs));
+            assert(JSON.stringify(await titles()) === JSON.stringify(['Test CP 1']), 'OK did not remove it: ' + JSON.stringify(await titles()));
+            assert(JSON.stringify(await noted()) === '[]', 'a checkpoint with no records told the deletion sync: ' + JSON.stringify(await noted()));
+            const summary = await page.evaluate(() => document.getElementById('edit-summary-checkpoints').textContent);
+            assert(summary === '1 checkpoint', 'summary: ' + summary);
+            // ✕ on checkpoint 1 (1 record), OK: it goes, and the deletion sync is told its id, once
+            await xOf(0);
+            await page.waitForTimeout(200);
+            dialogs = await asked();
+            assert(dialogs.length === 3 && /deletes its 1 completion record on both devices/.test(dialogs[2]), 'third question: ' + JSON.stringify(dialogs));
+            assert(JSON.stringify(await titles()) === '[]', 'OK did not remove checkpoint 1: ' + JSON.stringify(await titles()));
+            assert(JSON.stringify(await noted()) === JSON.stringify([String(checkpointIds[0])]), 'the deletion sync was not told (exactly once): ' + JSON.stringify(await noted()));
+            await page.evaluate(() => pages.activityEdit.save());
+            await page.waitForTimeout(500);
+            const left = await page.evaluate(id => db.checkpoints.where('activityId').equals(id).toArray().then(cps => cps.map(c => c.id)), activityId);
+            assert(left.length === 0 && !left.includes(cp2), 'after Save: ' + JSON.stringify(left));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'full edit: one home for an activity\'s skills: a skill skillsAssessed lists without a link opens ticked and Save links it; a skill ticked in Full Edit survives a re-import of the guide (s1010, i071)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const { activityId, classId } = await seedFakeData(page);
+            // Part A: the grading engine counts Fake Skill Two (in skillsAssessed), but it had no link
+            const ids = await page.evaluate(async aid => {
+                const now = new Date().toISOString();
+                const s1 = await db.skills.add({ name: 'Fake Skill One', category: 'Fabrication', createdAt: now });
+                const s2 = await db.skills.add({ name: 'Fake Skill Two', category: 'Design', createdAt: now });
+                await db.activitySkills.add({ activityId: aid, skillId: s1 });
+                const sa = [
+                    { skillName: 'Fake Skill One', skillId: s1, checkpoints: [1], levels: { Proficient: 'Fake P text' } },
+                    { skillName: 'Fake Skill Two', skillId: s2, checkpoints: [], levels: { Developing: 'Fake D text' } }
+                ];
+                await db.activities.update(aid, { skillsAssessed: sa });
+                return { s1, s2, sa };
+            }, activityId);
+            await page.evaluate(id => modals.openFullEdit(id), activityId);
+            await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
+            const opened = await page.evaluate(({ s1, s2 }) => ({
+                one: document.querySelector(`.fe-skill-cb[value="${s1}"]`).checked,
+                two: document.querySelector(`.fe-skill-cb[value="${s2}"]`).checked,
+                note: (document.getElementById('fe-skills-unlinked-note') || {}).textContent || ''
+            }), ids);
+            assert(opened.one && opened.two, 'the boxes don\'t show what grading counts: ' + JSON.stringify(opened));
+            assert(/Fake Skill Two/.test(opened.note), 'no note naming the unlinked skill: ' + JSON.stringify(opened.note));
+            await page.evaluate(() => pages.activityEdit.save());
+            await page.waitForTimeout(500);
+            const a1 = await page.evaluate(async id => {
+                const a = await db.activities.get(id);
+                const links = (await db.activitySkills.where('activityId').equals(id).toArray()).filter(l => !l.deletedAt).map(l => l.skillId).sort((x, y) => x - y);
+                const engine = [...masteryEngine.activitySkillIds({ activitySkills: await db.activitySkills.toArray() }, a)].sort();
+                return { sa: a.skillsAssessed, links, engine };
+            }, activityId);
+            assert(JSON.stringify(a1.links) === JSON.stringify([ids.s1, ids.s2].sort((x, y) => x - y)), 'Save did not link Fake Skill Two: ' + JSON.stringify(a1.links));
+            assert(JSON.stringify(a1.sa) === JSON.stringify(ids.sa), 'the descriptors changed: ' + JSON.stringify(a1.sa));
+            // Part B: a contract assignment; Fake Cutting is ticked in Full Edit, then the guide is re-imported
+            const r = await page.evaluate(async classId => {
+                const now = new Date().toISOString();
+                await db.skills.add({ name: 'Fake Welding', category: 'Fabrication', createdAt: now });
+                const cut = await db.skills.add({ name: 'Fake Cutting', category: 'Fabrication', createdAt: now });
+                const imp = async g => { document.getElementById('import-contract-json').value = JSON.stringify(g); await pages.settings.importContractGuide('paste'); };
+                const guide = { contractCode: 'E9-FAKE-1010', contractBrief: { clientName: 'Fake Client', problemStatement: 'Fake problem' },
+                    skillsAssessed: [{ skillName: 'Fake Welding', checkpoints: [1], levelDescriptors: { proficient: 'Welds' } }],
+                    checkpoints: [{ number: 1, title: 'Fake CP 1' }] };
+                router.navigate('settings');
+                await imp(guide);
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-1010');
+                await db.activities.update(act.id, { classId, startDate: getTodayString(), endDate: getTodayString() });   // Full Edit needs a class and dates to save
+                modals.openFullEdit(act.id);
+                for (let i = 0; i < 80 && !(pages.activityEdit._formFor && pages.activityEdit._formFor.id === act.id); i++) await new Promise(res => setTimeout(res, 100));
+                document.querySelector(`.fe-skill-cb[value="${cut}"]`).checked = true;
+                const opened = pages.activityEdit._formFor && pages.activityEdit._formFor.id === act.id;
+                await pages.activityEdit.save();
+                await new Promise(res => setTimeout(res, 300));
+                const mid = await db.activities.get(act.id);
+                const midState = { opened, sa: mid.skillsAssessed, links: (await db.activitySkills.where('activityId').equals(act.id).toArray()).map(l => [l.skillId, !!l.deletedAt]),
+                    toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };
+                router.navigate('settings');
+                await new Promise(res => setTimeout(res, 300));
+                await imp(guide);
+                const a = await db.activities.get(act.id);
+                const links = (await db.activitySkills.where('activityId').equals(act.id).toArray()).filter(l => !l.deletedAt).map(l => l.skillId);
+                const shown = [...document.querySelectorAll('#import-contract-warnings li')].map(li => li.textContent);
+                return { cut, midState, names: (a.skillsAssessed || []).map(e => e.skillName), links, shown,
+                    welding: (a.skillsAssessed || []).find(e => e.skillName === 'Fake Welding') };
+            }, classId);
+            assert(r.links.includes(r.cut) && r.names.includes('Fake Cutting'), 'the re-import dropped the skill ticked in Full Edit: ' + JSON.stringify(r));
+            assert(r.names.includes('Fake Welding') && r.welding.levels && r.welding.levels.Proficient === 'Welds', 'the guide\'s own skill changed: ' + JSON.stringify(r.welding));
+            assert(r.shown.some(t => /Kept the skill "Fake Cutting"/.test(t)), 'the import summary does not say it kept it: ' + JSON.stringify(r.shown));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'full edit: the Grade Category list shows the course\'s Classroom categories, and "+ Create in Classroom" sends the chosen one (s1010)',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
+            stub.reply('list_classroom_courses', { status: 'success', courses: [{ id: 'FAKE-COURSE-1', name: 'Fake Course', gradeCategories: [{ id: 'FAKE-CAT-S', name: 'Fake Skills', weight: 700000 }, { id: 'FAKE-CAT-P', name: 'Fake Practice', weight: 300000 }] }] });
+            stub.reply('list_classroom_coursework', { status: 'success', coursework: [] });
+            stub.reply('list_classroom_topics', { status: 'success', topics: [] });
+            stub.reply('create_classroom_coursework', { status: 'success', courseworkId: 'FAKE-CW-NEW', title: 'Test Activity 1', maxPoints: 100 });
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const { activityId } = await seedFakeData(page);
+            await page.evaluate(id => modals.openFullEdit(id), activityId);
+            await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
+            await page.evaluate(() => pages.activityEdit.loadCourses());
+            await page.evaluate(async () => { document.getElementById('fe-classroom-course').value = 'FAKE-COURSE-1'; await pages.activityEdit.loadCoursework(); });
+            const options = await page.evaluate(() => [...document.getElementById('fe-grade-category').options].map(o => o.textContent));
+            assert(JSON.stringify(options) === JSON.stringify(['No category', 'Fake Skills', 'Fake Practice']), 'Grade Category options: ' + JSON.stringify(options));
+            await page.evaluate(async () => {
+                document.getElementById('fe-grade-category').value = 'FAKE-CAT-P';
+                pages.activityEdit.createCoursework();
+                await pages.activityEdit.save();
+            });
+            await page.waitForTimeout(500);
+            const sent = stub.callsFor('create_classroom_coursework').map(c => c.body.gradeCategory);
+            assert(JSON.stringify(sent) === JSON.stringify([{ id: 'FAKE-CAT-P', name: 'Fake Practice' }]), 'grade category sent: ' + JSON.stringify(sent));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -13088,6 +13453,2031 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    {
+        name: 's620 (i233): a hard delete (skill and standard links, a checkpoint and its completion) reaches the other device and never comes back; the list holds tables and uids only',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const made = await A.page.evaluate(async ids => {
+                const skill = await db.skills.add({ name: 'Fake S620 Skill', category: 'Fake' });
+                const std = await db.standards.add({ name: 'Fake S620 Standard', code: 'F.620' });
+                const ls = await db.activitySkills.add({ activityId: ids.activityId, skillId: skill });
+                const lt = await db.activityStandards.add({ activityId: ids.activityId, standardId: std });
+                const cp = await db.checkpoints.add({ activityId: ids.activityId, number: 99, title: 'Fake S620 CP' });
+                const cc = await db.checkpointCompletions.add({ checkpointId: cp, studentId: ids.studentIds[0], completed: true });
+                const uid = async (t, id) => (await db.table(t).get(id)).uid;
+                return { lsId: ls, ltId: lt, cpId: cp,
+                    uids: [['activitySkills', await uid('activitySkills', ls)], ['activityStandards', await uid('activityStandards', lt)],
+                        ['checkpoints', await uid('checkpoints', cp)], ['checkpointCompletions', await uid('checkpointCompletions', cc)]] };
+            }, ids);
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            assert(Object.values(await D.present(B.page, made.uids)).every(n => n === 1), 'B did not start with the four rows');
+            // A removes them (what Full Edit's untick and checkpoint removal do)
+            await A.page.evaluate(async m => {
+                await db.activitySkills.delete(m.lsId);
+                await db.activityStandards.delete(m.ltId);
+                await db.checkpointCompletions.where('checkpointId').equals(m.cpId).delete();
+                await db.checkpoints.delete(m.cpId);
+            }, made);
+            await D.settle(A.page);
+            // B uploads first: its copy still has all four. They must not come back to A.
+            await T.pull(A.page, await T.syncFile(B.page));
+            const onA = await D.present(A.page, made.uids);
+            assert(Object.values(onA).every(n => n === 0), 'deleted rows came back to A from B: ' + JSON.stringify(onA));
+            await T.pull(B.page, await T.syncFile(A.page));
+            await D.settle(B.page);
+            const onB = await D.present(B.page, made.uids);
+            assert(Object.values(onB).every(n => n === 0), 'the deletions did not reach B: ' + JSON.stringify(onB));
+            // And back again: still gone on both
+            await T.pull(A.page, await T.syncFile(B.page));
+            const again = await D.present(A.page, made.uids);
+            assert(Object.values(again).every(n => n === 0), 'deleted rows came back on the second round: ' + JSON.stringify(again));
+            const list = await D.list(B.page);
+            assert(list.length >= 4, 'deletion list on B: ' + list.length);
+            const allowed = ['table', 'uid', 'at', 'perm', 'revokedAt'];
+            assert(list.every(r => Object.keys(r.value || {}).every(k => allowed.includes(k))), 'the deletion list holds more than tables and uids: ' + JSON.stringify(list.slice(0, 2)));
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 's620 (i233): Full Edit keeps the links still ticked (same record) and removes only the unticked ones, which stay gone on the other device',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const before = await A.page.evaluate(async ids => {
+                const keep = await db.skills.add({ name: 'Fake Keep Skill', category: 'Fake' });
+                const drop = await db.skills.add({ name: 'Fake Drop Skill', category: 'Fake' });
+                const stdKeep = await db.standards.add({ name: 'Fake Keep Std', code: 'F.1' });
+                const stdDrop = await db.standards.add({ name: 'Fake Drop Std', code: 'F.2' });
+                await db.activitySkills.add({ activityId: ids.activityId, skillId: keep });
+                await db.activitySkills.add({ activityId: ids.activityId, skillId: drop });
+                await db.activityStandards.add({ activityId: ids.activityId, standardId: stdKeep });
+                await db.activityStandards.add({ activityId: ids.activityId, standardId: stdDrop });
+                const links = async () => ({
+                    skills: (await db.activitySkills.where('activityId').equals(ids.activityId).toArray()).map(l => [l.skillId, l.uid]),
+                    stds: (await db.activityStandards.where('activityId').equals(ids.activityId).toArray()).map(l => [l.standardId, l.uid])
+                });
+                return { keep, drop, stdKeep, stdDrop, links: await links() };
+            }, ids);
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // Full Edit's boxes: Keep ticked, Drop unticked; then its two link saves
+            const after = await A.page.evaluate(async ({ ids, b }) => {
+                const box = document.createElement('div');
+                box.id = 's620-fake-boxes';
+                box.innerHTML = `<input type="checkbox" class="fe-skill-cb" value="${b.keep}" checked><input type="checkbox" class="fe-skill-cb" value="${b.drop}">`
+                    + `<input type="checkbox" class="fe-standard-cb" value="${b.stdKeep}" checked><input type="checkbox" class="fe-standard-cb" value="${b.stdDrop}">`;
+                document.body.appendChild(box);
+                await pages.activityEdit._saveLinkedStandards(ids.activityId);
+                await pages.activityEdit._saveLinkedSkills(ids.activityId);
+                box.remove();
+                return {
+                    skills: (await db.activitySkills.where('activityId').equals(ids.activityId).toArray()).map(l => [l.skillId, l.uid]),
+                    stds: (await db.activityStandards.where('activityId').equals(ids.activityId).toArray()).map(l => [l.standardId, l.uid])
+                };
+            }, { ids, b: before });
+            const uidOf = (list, id) => (list.find(([x]) => String(x) === String(id)) || [])[1];
+            assert(after.skills.length === 1 && uidOf(after.skills, before.keep) === uidOf(before.links.skills, before.keep), 'the ticked skill link was not kept as the same record: ' + JSON.stringify({ before: before.links.skills, after: after.skills }));
+            assert(after.stds.length === 1 && uidOf(after.stds, before.stdKeep) === uidOf(before.links.stds, before.stdKeep), 'the ticked standard link was not kept as the same record: ' + JSON.stringify({ before: before.links.stds, after: after.stds }));
+            await D.settle(A.page);
+            await T.pull(A.page, await T.syncFile(B.page));   // B's older copy first: the unticked links must not come back
+            await T.pull(B.page, await T.syncFile(A.page));
+            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
+                const n = await X.page.evaluate(async ({ ids, b }) => ({
+                    drop: await db.activitySkills.where('skillId').equals(b.drop).count(),
+                    stdDrop: await db.activityStandards.where('standardId').equals(b.stdDrop).count(),
+                    keep: await db.activitySkills.where('skillId').equals(b.keep).count(),
+                    stdKeep: await db.activityStandards.where('standardId').equals(b.stdKeep).count()
+                }), { ids, b: before });
+                assert(n.drop === 0 && n.stdDrop === 0 && n.keep === 1 && n.stdKeep === 1, `links on ${who} after the round trip: ` + JSON.stringify(n));
+            }
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 's620 (i233): Full Edit removing a checkpoint with completions keeps it unless the removal was confirmed; once confirmed it goes with its completions (no orphans), on both devices (R5 fix 3)',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const cp2 = await A.page.evaluate(async ids => {
+                const cp2 = await db.checkpoints.add({ activityId: ids.activityId, number: 2, title: 'Fake CP 2' });
+                for (const sid of ids.studentIds.slice(0, 3)) await db.checkpointCompletions.add({ checkpointId: cp2, studentId: sid, completed: true });
+                return cp2;
+            }, ids);
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            await A.page.evaluate(async () => {
+                // Full Edit's checkpoint rows, with only checkpoint 1 left (checkpoint 2 removed)
+                const box = document.createElement('div');
+                box.id = 's620-fake-cps';
+                box.innerHTML = '<div class="fe-checkpoint-row" data-cp-id="CPID"><input class="fe-cp-title" value="Test CP 1"><textarea class="fe-cp-desc"></textarea><input class="fe-cp-date" value=""></div>';
+                document.body.appendChild(box);
+            });
+            const saveWith = (confirmed) => A.page.evaluate(async ({ ids, cp2, confirmed }) => {
+                const row = document.querySelector('#s620-fake-cps .fe-checkpoint-row');
+                row.dataset.cpId = String(ids.checkpointIds[0]);
+                // #136's ✕ question, answered OK, reports the confirmed removal here
+                if (confirmed) pages.activityEdit.noteCheckpointRemovalConfirmed(cp2);
+                await pages.activityEdit._saveCheckpoints(ids.activityId);
+            }, { ids, cp2, confirmed });
+            const count = () => A.page.evaluate(async cp2 => ({ cp: (await db.checkpoints.get(cp2)) ? 1 : 0, done: await db.checkpointCompletions.where('checkpointId').equals(cp2).count() }), cp2);
+            // Not confirmed: the checkpoint and its 3 completion records stay
+            await saveWith(false);
+            const kept = await count();
+            assert(kept.cp === 1 && kept.done === 3, 'an unconfirmed removal deleted completion records: ' + JSON.stringify(kept));
+            // Confirmed: both go
+            await saveWith(true);
+            await A.page.evaluate(() => document.getElementById('s620-fake-cps').remove());
+            await D.settle(A.page);
+            const onA = await count();
+            assert(onA.cp === 0 && onA.done === 0, 'removing the checkpoint left completions behind on A: ' + JSON.stringify(onA));
+            await T.pull(A.page, await T.syncFile(B.page));
+            await T.pull(B.page, await T.syncFile(A.page));
+            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
+                const n = await X.page.evaluate(async () => ({
+                    cps: (await db.checkpoints.toArray()).filter(c => c.title === 'Fake CP 2').length,
+                    orphans: await (async () => {
+                        const cpIds = new Set((await db.checkpoints.toArray()).map(c => String(c.id)));
+                        return (await db.checkpointCompletions.toArray()).filter(c => !cpIds.has(String(c.checkpointId))).length;
+                    })()
+                }));
+                assert(n.cps === 0 && n.orphans === 0, `checkpoint 2 or its completions on ${who}: ` + JSON.stringify(n));
+            }
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 'B07 (i233 + s1010): end to end in Full Edit: the ✕ on a saved checkpoint with completion records, Cancel then Save, keeps both on both devices; OK then Save removes the checkpoint and its records here, lists them for the other device, and the other device drops them at its pull',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const cp2 = await A.page.evaluate(async ids => {
+                const now = new Date().toISOString();
+                const cp2 = await db.checkpoints.add({ activityId: ids.activityId, number: 2, title: 'Fake CP 2', createdAt: now });
+                for (const sid of ids.studentIds.slice(0, 3)) await db.checkpointCompletions.add({ checkpointId: cp2, studentId: sid, completed: true, completedAt: now, createdAt: now });
+                return cp2;
+            }, ids);
+            const uids = await A.page.evaluate(async cp2 => ({
+                cp: (await db.checkpoints.get(cp2)).uid,
+                done: (await db.checkpointCompletions.where('checkpointId').equals(cp2).toArray()).map(c => c.uid)
+            }), cp2);
+            assert(uids.cp && uids.done.length === 3 && uids.done.every(Boolean), 'no uids after the cutover: ' + JSON.stringify(uids));
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // The harness answers confirm() yes; here each question is recorded and answered with window.__answer
+            await A.page.evaluate(() => { window.__asked = []; window.__answer = false; window.confirm = m => { window.__asked.push(String(m)); return window.__answer; }; });
+            const removeInFullEdit = async answer => {
+                await A.page.evaluate(id => modals.openFullEdit(id), ids.activityId);
+                await A.page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, ids.activityId, { timeout: 8000 });
+                await A.page.waitForTimeout(200);
+                await A.page.evaluate(a => { window.__answer = a; }, answer);
+                const clicked = await A.page.evaluate(title => {
+                    const row = [...document.querySelectorAll('.fe-checkpoint-row')].find(r => r.querySelector('.fe-cp-title').value === title);
+                    if (!row) return false;
+                    row.querySelector('div > button').click();
+                    return true;
+                }, 'Fake CP 2');
+                assert(clicked, 'no Full Edit row for Fake CP 2');
+                await A.page.waitForTimeout(200);
+                await A.page.evaluate(() => pages.activityEdit.save());
+                await A.page.waitForTimeout(500);
+            };
+            const here = X => X.page.evaluate(async uids => {
+                const cpIds = new Set((await db.checkpoints.toArray()).map(c => String(c.id)));
+                return {
+                    cp: (await db.checkpoints.toArray()).filter(c => c.uid === uids.cp).length,
+                    done: (await db.checkpointCompletions.toArray()).filter(c => uids.done.includes(c.uid)).length,
+                    orphans: (await db.checkpointCompletions.toArray()).filter(c => !cpIds.has(String(c.checkpointId))).length
+                };
+            }, uids);
+            const listed = async () => (await D.list(A.page)).filter(r => !r.value.revokedAt).map(r => r.value.table + ':' + r.value.uid);
+            // Cancel, then Save: the checkpoint and its 3 records stay, nothing is listed, and B keeps them after its pull
+            await removeInFullEdit(false);
+            await D.settle(A.page);
+            let asked = await A.page.evaluate(() => window.__asked.slice());
+            assert(asked.length === 1 && /deletes its 3 completion records on both devices/.test(asked[0]), 'the question: ' + JSON.stringify(asked));
+            let a = await here(A);
+            assert(a.cp === 1 && a.done === 3, 'Cancel then Save removed something on A: ' + JSON.stringify(a));
+            assert((await listed()).length === 0, 'Cancel listed a deletion: ' + JSON.stringify(await listed()));
+            await T.pull(B.page, await T.syncFile(A.page));
+            let b = await here(B);
+            assert(b.cp === 1 && b.done === 3, 'Cancel then Save removed something on B: ' + JSON.stringify(b));
+            // OK, then Save: both go on A, both are on A's deletion list, and B drops both at its pull
+            await removeInFullEdit(true);
+            await D.settle(A.page);
+            asked = await A.page.evaluate(() => window.__asked.slice());
+            assert(asked.length === 2, 'the second question: ' + JSON.stringify(asked));
+            a = await here(A);
+            assert(a.cp === 0 && a.done === 0 && a.orphans === 0, 'OK then Save left rows on A: ' + JSON.stringify(a));
+            const l = await listed();
+            for (const k of ['checkpoints:' + uids.cp, ...uids.done.map(u => 'checkpointCompletions:' + u)]) assert(l.includes(k), 'not on the deletion list: ' + k + ' in ' + JSON.stringify(l));
+            await T.pull(B.page, await T.syncFile(A.page));
+            b = await here(B);
+            assert(b.cp === 0 && b.done === 0 && b.orphans === 0, 'B kept the removed checkpoint or its records: ' + JSON.stringify(b));
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 's620 (i233) with #137 (B07): the library matching skips listed rows: a skill and a standard deleted and made again by name on one device arrive on the other as the new rows, not matched onto the deleted ones, even when the other device edited the deleted ones later',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            await seedFakeData(A.page);
+            await A.page.evaluate(async () => {
+                const now = new Date().toISOString();
+                await db.skills.add({ name: 'Fake Lib Skill', category: 'Fake', createdAt: now });
+                await db.standards.add({ code: 'FAKE.LIB.1', name: 'Fake lib standard', createdAt: now });
+            });
+            await T.cutover(A.page);
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // On B: delete both (unused, so allowed), then make each again with the same name or code
+            const ids = await B.page.evaluate(async () => {
+                const now = new Date().toISOString();
+                const sk = (await db.skills.toArray()).find(s => s.name === 'Fake Lib Skill');
+                const st = (await db.standards.toArray()).find(s => s.code === 'FAKE.LIB.1');
+                await db.skills.delete(sk.id);
+                await db.standards.delete(st.id);
+                await new Promise(r => setTimeout(r, 300));
+                const sk2 = await db.skills.add({ name: 'Fake Lib Skill', category: 'Fake', createdAt: now, updatedAt: now });
+                const st2 = await db.standards.add({ code: 'FAKE.LIB.1', name: 'Fake lib standard', createdAt: now, updatedAt: now });
+                await new Promise(r => setTimeout(r, 300));
+                return { oldSkill: sk.uid, oldStd: st.uid, newSkill: (await db.skills.get(sk2)).uid, newStd: (await db.standards.get(st2)).uid };
+            });
+            await D.settle(B.page);
+            assert(ids.oldSkill && ids.newSkill && ids.oldSkill !== ids.newSkill && ids.oldStd !== ids.newStd, 'setup: ' + JSON.stringify(ids));
+            // Meanwhile A edits its copies (before syncing), so the deleted rows are newer than B's new ones
+            await A.page.waitForTimeout(50);
+            await A.page.evaluate(async () => {
+                const sk = (await db.skills.toArray()).find(s => s.name === 'Fake Lib Skill');
+                const st = (await db.standards.toArray()).find(s => s.code === 'FAKE.LIB.1');
+                await db.skills.update(sk.id, { category: 'Fake Edited', updatedAt: new Date().toISOString() });
+                await db.standards.update(st.id, { name: 'Fake lib standard, edited', updatedAt: new Date().toISOString() });
+            });
+            const listed = (await D.list(B.page)).filter(r => !r.value.revokedAt).map(r => r.value.table + ':' + r.value.uid);
+            assert(listed.includes('skills:' + ids.oldSkill) && listed.includes('standards:' + ids.oldStd), 'B did not list the deletions: ' + JSON.stringify(listed));
+            await T.pull(A.page, await T.syncFile(B.page));
+            await T.pull(B.page, await T.syncFile(A.page));
+            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
+                const got = await X.page.evaluate(async () => ({
+                    skills: (await db.skills.toArray()).filter(s => s.name === 'Fake Lib Skill' && !s.deletedAt).map(s => s.uid),
+                    standards: (await db.standards.toArray()).filter(s => s.code === 'FAKE.LIB.1' && !s.deletedAt).map(s => s.uid)
+                }));
+                assert(JSON.stringify(got.skills) === JSON.stringify([ids.newSkill]), `${who}: the skill is not just the new one: ` + JSON.stringify({ got, ids }));
+                assert(JSON.stringify(got.standards) === JSON.stringify([ids.newStd]), `${who}: the standard is not just the new one: ` + JSON.stringify({ got, ids }));
+            }
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 's620 (i233) R5 fix 6 (B07 check): a deletion-list write that fails takes its Permanently Delete, Replace All or Auto-Backup restore back with it (all or nothing)',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            await T.cutover(page);
+            const failing = (fn, which) => page.evaluate(async ({ src, which }) => {
+                const real = deletionLog[which];
+                deletionLog[which] = async () => { throw new Error('B07 test: the list write fails'); };
+                try { await eval('(' + src + ')')(); } catch (e) { /* the app's own catch may also report it */ } finally { deletionLog[which] = real; }
+            }, { src: fn.toString(), which });
+            // 1. Permanently Delete of a deleted assignment: flush fails, so nothing goes
+            await page.evaluate(id => db.activities.update(id, { deletedAt: new Date().toISOString() }), ids.activityId);
+            await failing(async () => { const id = (await db.activities.toArray())[0].id; await pages.settings.permanentlyDelete('activities', id); }, 'flush');
+            const p = await page.evaluate(async aid => ({ perm: !!(await db.activities.get(aid)).permanentlyDeleted, cps: await db.checkpoints.where('activityId').equals(aid).count() }), ids.activityId);
+            assert(!p.perm && p.cps === ids.checkpointIds.length, 'Permanently Delete went ahead without its list entries: ' + JSON.stringify(p));
+            await page.evaluate(id => db.activities.update(id, { deletedAt: null }), ids.activityId);
+            // 2. Replace All from an export that still has a deleted note: revoke fails, so nothing is replaced
+            const n0 = await page.evaluate(sid => db.notes.add({ entityType: 'student', entityId: sid, content: 'Fake note in the export' }), ids.studentIds[0]);
+            const file = await T.exportFile(page);
+            await page.evaluate(n0 => db.notes.delete(n0), n0);
+            await D.settle(page);
+            await page.evaluate(sid => db.notes.add({ entityType: 'student', entityId: sid, content: 'Fake note made after the export' }), ids.studentIds[0]);
+            await page.evaluate(() => { window.__b07file = null; });
+            await page.evaluate(f => { window.__b07file = f; }, file);
+            await failing(async () => {
+                const st = window.setTimeout;
+                window.setTimeout = (fn, ms, ...a) => (ms === 1200 && /reload/.test(String(fn))) ? 0 : st(fn, ms, ...a);
+                try { pages.settings._importStaged = window.__b07file; await pages.settings.executeImport('replace'); } finally { window.setTimeout = st; }
+            }, 'revoke');
+            const r = await page.evaluate(async () => ({ inExport: (await db.notes.toArray()).filter(n => n.content === 'Fake note in the export').length, after: (await db.notes.toArray()).filter(n => n.content === 'Fake note made after the export').length }));
+            assert(r.inExport === 0 && r.after === 1, 'Replace All went ahead without its revoke: ' + JSON.stringify(r));
+            // 3. An Auto-Backup restore that brings the deleted note back: revoke fails, so nothing is restored
+            await page.evaluate(sid => db.notes.add({ entityType: 'student', entityId: sid, content: 'Fake note in the snapshot' }), ids.studentIds[0]);
+            const snap = await page.evaluate(() => autoBackup.saveSafety('Fake B07 restore point'));
+            await page.evaluate(async () => { const n = (await db.notes.toArray()).find(x => x.content === 'Fake note in the snapshot'); await db.notes.delete(n.id); });
+            await D.settle(page);
+            await page.evaluate(sid => db.notes.add({ entityType: 'student', entityId: sid, content: 'Fake note made after the snapshot' }), ids.studentIds[0]);
+            await page.evaluate(id => { window.__b07snap = id; }, snap);
+            await failing(async () => { await autoBackup.restoreData(await backupDb.backups.get(window.__b07snap)); }, 'revoke');
+            const s = await page.evaluate(async () => ({ inSnap: (await db.notes.toArray()).filter(n => n.content === 'Fake note in the snapshot').length, after: (await db.notes.toArray()).filter(n => n.content === 'Fake note made after the snapshot').length }));
+            assert(s.inSnap === 0 && s.after === 1, 'the restore went ahead without its revoke: ' + JSON.stringify(s));
+            const left = await page.evaluate(async () => (await db.settings.toArray()).filter(x => deletionLog.isKey(x.key) && deletionLog.isActive(x) && x.value.table === 'notes').length);
+            assert(left === 2, 'the two note deletions are not still listed: ' + left);
+            await context.close();
+        }
+    },
+    {
+        name: 's620 (i233) R5 v2 (B07 check): a confirmed checkpoint removal never outlives its Full Edit form: OK on the ✕, close without saving, open Full Edit again, and a save that loses the row without the question keeps the checkpoint and its records',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const { activityId, studentIds, checkpointIds } = await seedFakeData(page);
+            await page.evaluate(async ({ cp1, sid }) => { const now = new Date().toISOString(); await db.checkpointCompletions.add({ checkpointId: cp1, studentId: sid, completed: true, completedAt: now, createdAt: now }); }, { cp1: checkpointIds[0], sid: studentIds[0] });
+            await page.evaluate(() => { window.confirm = () => true; });
+            const open = async () => {
+                await page.evaluate(id => modals.openFullEdit(id), activityId);
+                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
+                await page.waitForTimeout(200);
+            };
+            await open();
+            await page.evaluate(() => document.querySelectorAll('.fe-checkpoint-row')[0].querySelector('div > button').click());
+            await page.waitForTimeout(200);
+            const confirmedThen = await page.evaluate(() => pages.activityEdit._cpRemovalConfirmed.size);
+            // Closed without saving: Full Edit opens again for the same assignment
+            await open();
+            const confirmedNow = await page.evaluate(() => pages.activityEdit._cpRemovalConfirmed.size);
+            const rows = await page.evaluate(() => document.querySelectorAll('.fe-checkpoint-row').length);
+            // The row goes without the ✕ question (as any other path might), then Save
+            await page.evaluate(() => document.querySelectorAll('.fe-checkpoint-row')[0].remove());
+            await page.evaluate(() => pages.activityEdit.save());
+            await page.waitForTimeout(500);
+            const left = await page.evaluate(async cp1 => ({ cp: (await db.checkpoints.get(cp1)) ? 1 : 0, done: await db.checkpointCompletions.where('checkpointId').equals(cp1).count() }), checkpointIds[0]);
+            assert(confirmedThen === 1, 'the OK was not recorded: ' + confirmedThen);
+            assert(confirmedNow === 0 && rows === checkpointIds.length, 'the confirmation outlived its form: ' + JSON.stringify({ confirmedNow, rows }));
+            assert(left.cp === 1 && left.done === 1, 'an old confirmation deleted the checkpoint or its record: ' + JSON.stringify(left));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's620 (i233): Permanently Delete a student removes everything that points at them on both devices, leaves no name in the tombstone, and scrubs the stored backups',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const sid = ids.studentIds[1];   // the O'Brien fixture
+            await A.page.evaluate(async ({ ids, sid }) => {
+                await db.students.update(sid, { lastName: 'Fakepermdel', email: 'fakepermdel@example.test' });
+                await db.attendance.add({ studentId: String(sid), date: '2026-12-01', period: '1', status: 'present' });
+                await db.checkpointCompletions.add({ checkpointId: ids.checkpointIds[0], studentId: sid, completed: true });
+                await db.notes.add({ entityType: 'student', entityId: sid, content: 'Fake note' });
+                await db.wildcatSchedule.add({ studentId: sid, targetDate: '2026-12-02', status: 'scheduled' });
+                await db.teamHistory.add({ teamId: ids.teamId, studentId: sid, action: 'joined', timestamp: '2026-11-01T12:00:00.000Z' });
+                const skill = await db.skills.add({ name: 'Fake PD Skill', category: 'Fake' });
+                await db.skillObservations.add({ studentId: sid, skillId: skill, activityId: ids.activityId, rating: 'Developing' });
+                await db.skillLevels.add({ studentId: sid, skillId: skill, level: 'Developing' });
+                await db.submissions.add({ activityId: ids.activityId, studentId: sid, status: 'submitted' });
+                await logAction('update', 'student', sid, 'Updated student Ada Fakepermdel');   // the app's own log line, with the name
+                await autoBackup.saveSafety('Fake snapshot with the student');
+            }, { ids, sid });
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // B's own rows for the student (made before it hears of the delete), its own log line, then its snapshot
+            await B.page.evaluate(async sid => {
+                await db.notes.add({ entityType: 'email-log', entityId: sid, content: 'Fake B email log' });
+                await db.attendance.add({ studentId: String(sid), date: '2026-12-04', period: '1', status: 'absent' });
+                await logAction('update', 'students', sid, 'Restored student Ada Fakepermdel');
+                await autoBackup.saveSafety('Fake snapshot on B');
+            }, sid);
+            const uid = await A.page.evaluate(async sid => (await db.students.get(sid)).uid, sid);
+            await A.page.evaluate(async sid => {
+                await db.students.update(sid, { deletedAt: new Date().toISOString(), status: 'deleted' });
+                window.confirm = () => true;
+                await pages.settings.permanentlyDelete('students', sid);
+            }, sid);
+            // B soft-deletes its named copy after A's permanent delete (a newer timestamp): the tombstone must still win
+            await B.page.evaluate(async sid => { await new Promise(r => setTimeout(r, 20)); await db.students.update(sid, { deletedAt: new Date().toISOString(), status: 'deleted' }); }, sid);
+            await D.settle(A.page);
+            await T.pull(B.page, await T.syncFile(A.page));
+            await D.settle(B.page);
+            await T.pull(A.page, await T.syncFile(B.page));
+            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
+                await D.scrub(X.page);
+                const r = await X.page.evaluate(async uid => {
+                    const st = (await db.students.toArray()).find(s => s.uid === uid);
+                    const id = st ? String(st.id) : null;
+                    const refs = [];
+                    for (const [t, fields] of Object.entries(identity.REFS)) {
+                        for (const [f, target] of Object.entries(fields)) {
+                            if (target !== 'students' || t === 'students') continue;
+                            const n = (await db.table(t).toArray()).filter(r => id !== null && String(r[f]) === id).length;
+                            if (n) refs.push(t + '.' + f + ':' + n);
+                        }
+                    }
+                    const notes = (await db.notes.toArray()).filter(n => id !== null && n.entityType === 'student' && String(n.entityId) === id).length;
+                    const snaps = await backupDb.backups.toArray();
+                    const logWithName = (await db.activityLog.toArray()).filter(l => /Fakepermdel/i.test(JSON.stringify(l))).length;
+                    const emailLogs = (await db.notes.toArray()).filter(n => id !== null && ['email-log', 'student'].includes(n.entityType) && String(n.entityId) === id).length;
+                    return { kept: !!st, perm: st && st.permanentlyDeleted, named: st ? ['firstName', 'lastName', 'name', 'email', 'anonId'].filter(k => st[k]) : [],
+                        refs, notes: notes + emailLogs, logWithName, backupsWithName: snaps.filter(b => /Fakepermdel/i.test(String(b.data))).length, backups: snaps.length };
+                }, uid);
+                assert(r.kept && r.perm === true, `the tombstone on ${who}: ` + JSON.stringify(r));
+                assert(r.named.length === 0, `the tombstone on ${who} still holds ` + r.named.join(', '));
+                assert(r.refs.length === 0 && r.notes === 0, `rows still point at the student on ${who}: ` + JSON.stringify(r));
+                assert(r.backups >= 1 && r.backupsWithName === 0, `a stored backup on ${who} still holds the student: ` + JSON.stringify(r));
+                assert(r.logWithName === 0, `the activity log on ${who} still names the student: ` + JSON.stringify(r));
+            }
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 's620 (i233): a skill or team deleted on one device takes the links and members the other device made with it',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const skill = await A.page.evaluate(() => db.skills.add({ name: 'Fake Lonely Skill', category: 'Fake' }));
+            const team2 = await A.page.evaluate(classId => db.teams.add({ name: 'Fake Team 2', classId, period: '1' }), ids.classId);
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // B links the skill and fills the team (same ids: B was seeded from A's file)
+            await B.page.evaluate(async ({ ids, skill, team2 }) => {
+                await db.activitySkills.add({ activityId: ids.activityId, skillId: skill });
+                await db.teamMembers.add({ teamId: team2, studentId: ids.studentIds[2] });
+            }, { ids, skill, team2 });
+            // A deletes the skill (it has no links on A) and permanently deletes the team
+            await A.page.evaluate(async ({ skill, team2 }) => {
+                window.confirm = () => true;
+                pages.skills.editingSkillId = skill;
+                await pages.skills.deleteSkill();
+                await db.teams.update(team2, { deletedAt: new Date().toISOString() });
+                await pages.settings.permanentlyDelete('teams', team2);
+            }, { skill, team2 });
+            await D.settle(A.page);
+            await T.pull(B.page, await T.syncFile(A.page));
+            await D.settle(B.page);
+            await T.pull(A.page, await T.syncFile(B.page));
+            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
+                const n = await X.page.evaluate(async ({ skill, team2 }) => ({
+                    skill: (await db.skills.toArray()).filter(s => s.name === 'Fake Lonely Skill').length,
+                    links: await db.activitySkills.where('skillId').equals(skill).count(),
+                    members: await db.teamMembers.where('teamId').equals(team2).count()
+                }), { skill, team2 });
+                assert(n.skill === 0 && n.links === 0 && n.members === 0, `after the deletes, on ${who}: ` + JSON.stringify(n));
+            }
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 's620 (i233): an inventory item with an open checkout can\'t be deleted (Inventory and Permanently Delete); once returned it can; a student holding an item can\'t be permanently deleted',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async sid => {
+                window.confirm = () => true;
+                const item = await db.inventory.add({ name: 'Fake Drill', category: 'Fake', quantity: 1 });
+                const co = await db.checkouts.add({ itemId: item, studentId: sid, checkedOutAt: new Date().toISOString() });
+                await pages.inventory.deleteItem(item);
+                const softWhileOut = !!(await db.inventory.get(item)).deletedAt;
+                await db.inventory.update(item, { deletedAt: new Date().toISOString() });   // deleted before the rule
+                await pages.settings.permanentlyDelete('inventory', item);
+                const permWhileOut = !!(await db.inventory.get(item)).permanentlyDeleted;
+                await db.inventory.update(item, { deletedAt: null });
+                await db.checkouts.update(co, { returnedAt: new Date().toISOString() });
+                await pages.inventory.deleteItem(item);
+                const softAfter = !!(await db.inventory.get(item)).deletedAt;
+                // A student who holds an item can't be permanently deleted either
+                const item2 = await db.inventory.add({ name: 'Fake Saw', category: 'Fake', quantity: 1 });
+                await db.checkouts.add({ itemId: item2, studentId: sid, checkedOutAt: new Date().toISOString() });
+                await db.students.update(sid, { deletedAt: new Date().toISOString(), status: 'deleted' });
+                await pages.settings.permanentlyDelete('students', sid);
+                const st = await db.students.get(sid);
+                const studentWhileHolding = !!(st && st.permanentlyDeleted) || !(st && st.lastName);
+                return { softWhileOut, permWhileOut, softAfter, studentWhileHolding };
+            }, ids.studentIds[0]);
+            assert(!r.studentWhileHolding, 'a student holding an item was permanently deleted: ' + JSON.stringify(r));
+            assert(!r.softWhileOut && !r.permWhileOut, 'an item with an open checkout was deleted: ' + JSON.stringify(r));
+            assert(r.softAfter, 'a returned item could not be deleted: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's620 (i233): restoring an Auto-Backup brings back on both devices what it has, and deletes nothing on the other device (D-046 B, R5 fixes 6-8)',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const n0 = await A.page.evaluate(async sid => db.notes.add({ entityType: 'student', entityId: sid, content: 'Fake note made before the snapshot' }), ids.studentIds[0]);
+            const snap = await A.page.evaluate(() => autoBackup.saveSafety('Fake restore point'));
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // After the snapshot, on A: an attendance row is made and the note is deleted; B gets both
+            await A.page.evaluate(async ({ sid, n0 }) => {
+                await db.attendance.add({ studentId: String(sid), date: '2026-12-03', period: '1', status: 'absent' });
+                await db.notes.delete(n0);
+            }, { sid: ids.studentIds[0], n0 });
+            await D.settle(A.page);
+            await T.pull(B.page, await T.syncFile(A.page));
+            const mid = await B.page.evaluate(async () => ({ att: (await db.attendance.toArray()).filter(a => a.date === '2026-12-03').length, note: (await db.notes.toArray()).filter(n => /before the snapshot/.test(n.content)).length }));
+            assert(mid.att === 1 && mid.note === 0, 'B before the restore: ' + JSON.stringify(mid));
+            // A restores the snapshot
+            await A.page.evaluate(async id => { await autoBackup.restoreData(await backupDb.backups.get(id)); }, snap);
+            await D.settle(A.page);
+            await T.pull(B.page, await T.syncFile(A.page));
+            await D.settle(B.page);
+            await T.pull(A.page, await T.syncFile(B.page));
+            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
+                const n = await X.page.evaluate(async () => ({ att: (await db.attendance.toArray()).filter(a => a.date === '2026-12-03').length, note: (await db.notes.toArray()).filter(n => /before the snapshot/.test(n.content)).length }));
+                assert(n.att === 1 && n.note === 1, `after the restore, on ${who} (the note back; the later attendance kept, as before s620): ` + JSON.stringify(n));
+            }
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 's620 (i233) R5 fix 1: the receiving device keeps a skill or class it still uses (ratings, levels, students): kept, counted, and back on both devices',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const made = await A.page.evaluate(async () => ({
+                skill: await db.skills.add({ name: 'Fake Guarded Skill', category: 'Fake' }),
+                cls: await db.classes.add({ name: 'Fake Guarded Class', color: '#336699' })
+            }));
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // A deletes both (unused on A); B, before it syncs, rates a student on the skill, gives a level, and adds a student to the class
+            await A.page.evaluate(async m => {
+                window.confirm = () => true;
+                pages.skills.editingSkillId = m.skill;
+                await pages.skills.deleteSkill();
+                state.editingClassId = m.cls;
+                await pages.settings.deleteClass();
+            }, made);
+            await B.page.evaluate(async ({ m, ids }) => {
+                await db.skillObservations.add({ studentId: ids.studentIds[0], skillId: m.skill, activityId: ids.activityId, rating: 'Developing' });
+                await db.skillLevels.add({ studentId: ids.studentIds[0], skillId: m.skill, level: 'Developing' });
+                await db.students.add({ firstName: 'Fake', lastName: 'Guarded', classId: m.cls, status: 'active' });
+            }, { m: made, ids });
+            await D.settle(A.page);
+            const onAfirst = await A.page.evaluate(async m => ({ skill: !!(await db.skills.get(m.skill)), cls: !!(await db.classes.get(m.cls)) }), made);
+            assert(!onAfirst.skill && !onAfirst.cls, 'A did not delete them: ' + JSON.stringify(onAfirst));
+            const s = await B.page.evaluate(f => identity.merge(f, { mode: 'pull' }), await T.syncFile(A.page));
+            assert(s.deletionsRefused === 2, 'refused count on B: ' + JSON.stringify(s));
+            await D.settle(B.page);
+            await T.pull(A.page, await T.syncFile(B.page));
+            await T.pull(B.page, await T.syncFile(A.page));
+            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
+                const n = await X.page.evaluate(async () => {
+                    const skill = (await db.skills.toArray()).find(x => x.name === 'Fake Guarded Skill');
+                    const cls = (await db.classes.toArray()).find(x => x.name === 'Fake Guarded Class');
+                    const st = (await db.students.toArray()).find(x => x.lastName === 'Guarded');
+                    return { skill: !!skill, cls: !!cls,
+                        ratings: skill ? (await db.skillObservations.toArray()).filter(o => String(o.skillId) === String(skill.id)).length : 0,
+                        levels: skill ? (await db.skillLevels.toArray()).filter(l => String(l.skillId) === String(skill.id)).length : 0,
+                        student: !!st && !!cls && String(st.classId) === String(cls.id) };
+                });
+                assert(n.skill && n.cls && n.ratings === 1 && n.levels === 1 && n.student, `the guarded skill and class on ${who}: ` + JSON.stringify(n));
+            }
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 's620 (i233) R5 fix 4: a restore on a device whose clock runs 10 minutes behind still brings the row back on both devices',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            await A.page.evaluate(async sid => db.notes.add({ entityType: 'student', entityId: sid, content: 'Fake clock note' }), ids.studentIds[0]);
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            const snap = await B.page.evaluate(() => autoBackup.saveSafety('Fake restore point on B'));
+            await A.page.evaluate(async () => { const n = (await db.notes.toArray()).find(x => x.content === 'Fake clock note'); await db.notes.delete(n.id); });
+            await D.settle(A.page);
+            await T.pull(B.page, await T.syncFile(A.page));
+            const mid = await B.page.evaluate(async () => (await db.notes.toArray()).filter(n => n.content === 'Fake clock note').length);
+            assert(mid === 0, 'the delete did not reach B first: ' + mid);
+            // B's clock 10 minutes behind A's, for the restore
+            await B.page.evaluate(async id => {
+                const Real = Date;
+                class Behind extends Real { constructor(...a) { if (a.length) super(...a); else super(Real.now() - 600000); } static now() { return Real.now() - 600000; } }
+                window.Date = Behind;
+                try { await autoBackup.restoreData(await backupDb.backups.get(id)); } finally { window.Date = Real; }
+            }, snap);
+            await D.settle(B.page);
+            await T.pull(A.page, await T.syncFile(B.page));
+            await T.pull(B.page, await T.syncFile(A.page));
+            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
+                const n = await X.page.evaluate(async () => (await db.notes.toArray()).filter(x => x.content === 'Fake clock note').length);
+                assert(n === 1, `the restored note on ${who}: ${n}`);
+            }
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 's620 (i233) R5 fix 5: Replace All from an export made before a delete brings the rows back on both devices',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const cp = await A.page.evaluate(async ids => {
+                const cp = await db.checkpoints.add({ activityId: ids.activityId, number: 7, title: 'Fake Replace CP' });
+                await db.checkpointCompletions.add({ checkpointId: cp, studentId: ids.studentIds[0], completed: true });
+                return cp;
+            }, ids);
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            const before = await T.exportFile(A.page);
+            await T.reseed(B.page, before);
+            await A.page.evaluate(async cp => {
+                await db.checkpointCompletions.where('checkpointId').equals(cp).delete();
+                await db.checkpoints.delete(cp);
+            }, cp);
+            await D.settle(A.page);
+            await T.pull(B.page, await T.syncFile(A.page));
+            const mid = await B.page.evaluate(async () => (await db.checkpoints.toArray()).filter(c => c.title === 'Fake Replace CP').length);
+            assert(mid === 0, 'the delete did not reach B first: ' + mid);
+            await T.reseed(A.page, before);   // Replace All on A from the earlier export
+            await D.settle(A.page);
+            await T.pull(A.page, await T.syncFile(B.page));
+            await T.pull(B.page, await T.syncFile(A.page));
+            await T.pull(A.page, await T.syncFile(B.page));
+            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
+                const n = await X.page.evaluate(async () => {
+                    const c = (await db.checkpoints.toArray()).find(x => x.title === 'Fake Replace CP');
+                    return { cp: !!c, done: c ? (await db.checkpointCompletions.toArray()).filter(x => String(x.checkpointId) === String(c.id)).length : 0 };
+                });
+                assert(n.cp && n.done === 1, `after Replace All, on ${who}: ` + JSON.stringify(n));
+            }
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 's620 (i233) R5 v2: a restore keeps the deletion list\'s own stamps, so restoring an older snapshot after a newer one deletes nothing on the other device (D-046 B)',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            await A.page.evaluate(async ids => db.checkpoints.add({ activityId: ids.activityId, number: 5, title: 'Fake Twice Restored CP' }), ids);
+            const s0 = await A.page.evaluate(() => autoBackup.saveSafety('Fake S0 (checkpoint there)'));
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // A deletes the checkpoint; B gets the deletion; A then takes snapshot S (its list holds the deletion)
+            await A.page.evaluate(async () => { const c = (await db.checkpoints.toArray()).find(x => x.title === 'Fake Twice Restored CP'); await db.checkpoints.delete(c.id); });
+            await D.settle(A.page);
+            await T.pull(B.page, await T.syncFile(A.page));
+            await A.page.evaluate(() => new Promise(r => setTimeout(r, 20)));
+            const s = await A.page.evaluate(() => autoBackup.saveSafety('Fake S (checkpoint deleted)'));
+            // A restores S0 (the checkpoint comes back on both); B adds a completion on it
+            await A.page.evaluate(async id => { await new Promise(r => setTimeout(r, 20)); await autoBackup.restoreData(await backupDb.backups.get(id)); }, s0);
+            await D.settle(A.page);
+            await T.pull(B.page, await T.syncFile(A.page));
+            const sid = ids.studentIds[0];
+            const onB = await B.page.evaluate(async sid => {
+                const c = (await db.checkpoints.toArray()).find(x => x.title === 'Fake Twice Restored CP');
+                if (!c) return false;
+                await db.checkpointCompletions.add({ checkpointId: c.id, studentId: sid, completed: true });
+                return true;
+            }, sid);
+            assert(onB, 'the first restore did not bring the checkpoint back to B');
+            // A restores S (without the checkpoint): under B, nothing is deleted on the other device
+            await A.page.evaluate(async id => { await new Promise(r => setTimeout(r, 20)); await autoBackup.restoreData(await backupDb.backups.get(id)); }, s);
+            await D.settle(A.page);
+            await D.settle(B.page);
+            await T.pull(A.page, await T.syncFile(B.page));
+            await T.pull(B.page, await T.syncFile(A.page));
+            await T.pull(A.page, await T.syncFile(B.page));
+            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
+                const n = await X.page.evaluate(async () => {
+                    const c = (await db.checkpoints.toArray()).find(x => x.title === 'Fake Twice Restored CP');
+                    return { cp: !!c, done: c ? (await db.checkpointCompletions.toArray()).filter(x => String(x.checkpointId) === String(c.id)).length : 0 };
+                });
+                assert(n.cp && n.done === 1, `after the second restore, on ${who} (the checkpoint and B's completion stay): ` + JSON.stringify(n));
+            }
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 'i460 team builder: suggest() on 12 fake students, size 4: no pair from the last 3 assignments repeats, team level means within 0.5 of the mean, 3 frequent absentees on 3 teams, the same input gives the same teams',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            const r = await page.evaluate(() => {
+                const ids = Array.from({ length: 12 }, (_, i) => 101 + i);
+                // A fake "last 3 assignments" history: teams of 3, then two rounds of pairs
+                const hist = [[[101, 102, 103], [104, 105, 106], [107, 108, 109], [110, 111, 112]],
+                    [[101, 104], [102, 107], [103, 110], [105, 108], [106, 111], [109, 112]],
+                    [[101, 107], [102, 110], [103, 104], [105, 111], [106, 109], [108, 112]]];
+                const recentPairs = [];
+                for (const a of hist) for (const t of a) for (let i = 0; i < t.length; i++) for (let j = i + 1; j < t.length; j++) recentPairs.push([t[i], t[j]]);
+                const levels = {};
+                [4, 4, 4, 3, 3, 3, 2, 2, 2, 1, 1, 1].forEach((v, i) => { levels[101 + i] = v; });
+                const absentees = [101, 106, 111];
+                const input = { studentIds: ids, levels, absentees, recentPairs };
+                const one = teamBuilder.suggest(input, { size: 4, seed: 1 });
+                const two = teamBuilder.suggest({ ...input, studentIds: ids.slice().reverse() }, { size: 4, seed: 1 });
+                const three = teamBuilder.suggest(input, { size: 4, seed: 1 });
+                const pairSet = new Set(recentPairs.map(([a, b]) => a + '|' + b));
+                let repeats = 0;
+                for (const t of one.teams) for (let i = 0; i < t.length; i++) for (let j = i + 1; j < t.length; j++) {
+                    const [a, b] = [t[i], t[j]].sort((x, y) => x - y);
+                    if (pairSet.has(a + '|' + b)) repeats++;
+                }
+                const mean = 2.5;
+                return {
+                    sizes: one.teams.map(t => t.length),
+                    everyone: one.teams.flat().sort((a, b) => a - b).join(',') === ids.join(','),
+                    repeats, listed: one.repeats.length, summary: one.summary,
+                    means: one.teams.map(t => t.reduce((s, id) => s + levels[id], 0) / t.length),
+                    meanOk: one.teams.every(t => Math.abs(t.reduce((s, id) => s + levels[id], 0) / t.length - mean) <= 0.5),
+                    absTeams: absentees.map(id => one.teams.findIndex(t => t.includes(id))),
+                    same: JSON.stringify(one.teams) === JSON.stringify(two.teams) && JSON.stringify(one.teams) === JSON.stringify(three.teams),
+                    words: one.perTeam.map(c => teamBuilder.teamCheckWords(c).join(' · '))
+                };
+            });
+            assert(JSON.stringify(r.sizes) === '[4,4,4]' && r.everyone, 'not 3 teams of 4 with every student once: ' + JSON.stringify(r));
+            assert(r.repeats === 0 && r.listed === 0 && r.summary === 'No pair repeats from the last 3 assignments', 'a pair from the last 3 assignments repeats: ' + JSON.stringify(r));
+            assert(r.meanOk, 'a team level mean is more than 0.5 from the period mean: ' + JSON.stringify(r));
+            assert(new Set(r.absTeams).size === 3 && !r.absTeams.includes(-1), 'the 3 frequent absentees are not on 3 different teams: ' + JSON.stringify(r));
+            assert(r.same, 'the same input gave different teams: ' + JSON.stringify(r));
+            assert(r.words.every(w => w === 'No repeated pairs · Absences spread · Levels mixed'), 'the checks in words are wrong: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i460 team builder: an impossible case uses the fewest repeats and lists them by student id (5 students, size 4, everyone paired before; 6 students, size 3)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            const r = await page.evaluate(() => {
+                const five = [5, 3, 1, 4, 2];
+                const all = [];
+                for (let i = 1; i <= 5; i++) for (let j = i + 1; j <= 5; j++) all.push([j, i]);
+                const a = teamBuilder.suggest({ studentIds: five, levels: {}, absentees: [], recentPairs: all }, { size: 4, seed: 1 });
+                // 6 students in 2 teams of 3: the fewest possible repeats, by trying every split
+                const six = [1, 2, 3, 4, 5, 6];
+                const pairs = [[1, 2], [1, 3], [1, 4], [2, 3], [2, 5], [3, 6], [4, 5], [4, 6], [5, 6]];
+                const set = new Set(pairs.map(([x, y]) => x + '|' + y));
+                const count = t => { let n = 0; for (let i = 0; i < t.length; i++) for (let j = i + 1; j < t.length; j++) if (set.has(Math.min(t[i], t[j]) + '|' + Math.max(t[i], t[j]))) n++; return n; };
+                let min = Infinity;
+                for (let x = 1; x < 6; x++) for (let y = x + 1; y < 6; y++) {
+                    const t1 = [six[0], six[x], six[y]], t2 = six.filter(id => !t1.includes(id));
+                    min = Math.min(min, count(t1) + count(t2));
+                }
+                const b = teamBuilder.suggest({ studentIds: six, levels: {}, absentees: [], recentPairs: pairs }, { size: 3, seed: 1 });
+                return { aTeams: a.teams, aRepeats: a.repeats, aSummary: a.summary, min, bRepeats: b.repeats, bSummary: b.summary,
+                    bCount: b.teams.reduce((s, t) => s + count(t), 0) };
+            });
+            assert(JSON.stringify(r.aTeams) === '[[1,2,3,4,5]]', 'five students at size 4 are not one team of 5: ' + JSON.stringify(r));
+            assert(JSON.stringify(r.aRepeats) === '[[1,2],[1,3],[1,4],[1,5],[2,3],[2,4],[2,5],[3,4],[3,5],[4,5]]', 'the repeats are not listed by student id: ' + JSON.stringify(r));
+            assert(r.aSummary === '10 pairs repeat from recent assignments', 'wrong summary: ' + JSON.stringify(r));
+            assert(r.min === 2 && r.bCount === 2 && r.bRepeats.length === 2 && r.bSummary === '2 pairs repeat from recent assignments', 'not the fewest repeats: ' + JSON.stringify(r));
+            assert(r.bRepeats.every(([x, y]) => x < y), 'a repeat is not listed as [lower id, higher id]: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i460 team builder: pairings come from teamHistory and teamMembers in the last 3 assignments\' windows; older history, a deleted or another class\'s assignment and a future one are ignored; joined then left mid-assignment counts',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            const r = await page.evaluate(() => {
+                const act = (id, startDate, endDate, extra) => ({ id, name: 'Fake Activity ' + id, classId: 7, startDate, endDate, ...(extra || {}) });
+                const activities = [
+                    act(1, '2026-10-01', '2026-10-10'),                       // 4th newest: outside the last 3
+                    act(2, '2026-10-20', '2026-10-30'),
+                    act(3, '2026-11-02', '2026-11-13'),
+                    act(4, '2026-11-30', '2026-12-18'),                       // running now
+                    act(5, '2026-12-14', '2026-12-20'),                       // starts after today
+                    act(6, '2026-11-16', '2026-11-25', { deletedAt: '2026-11-26T12:00:00Z' }),
+                    act(7, '2026-11-16', '2026-11-25', { classId: 8 })        // another class
+                ];
+                const h = (teamId, studentId, action, timestamp) => ({ teamId, studentId, action, timestamp, performedBy: 'manual' });
+                const teamHistory = [
+                    h(1, 1, 'joined', '2026-10-02T14:00:00Z'), h(1, 2, 'joined', '2026-10-02T14:00:00Z'),
+                    h(1, 1, 'left', '2026-10-09T14:00:00Z'), h(1, 2, 'left', '2026-10-09T14:00:00Z'),
+                    h(2, 3, 'joined', '2026-11-01T14:00:00Z'),
+                    h(2, 4, 'joined', '2026-11-05T14:00:00Z'), h(2, 4, 'left', '2026-11-06T14:00:00Z'),
+                    h(2, 3, 'left', '2026-11-20T14:00:00Z'),
+                    h(4, 7, 'joined', '2026-11-17T14:00:00Z'), h(4, 8, 'joined', '2026-11-17T14:00:00Z'),
+                    h(4, 7, 'left', '2026-11-24T14:00:00Z'), h(4, 8, 'left', '2026-11-24T14:00:00Z'),
+                    h(5, 9, 'joined', '2026-11-03T14:00:00Z'), h(5, 9, 'left', '2026-11-05T12:00:00Z'),
+                    h(5, 10, 'joined', '2026-11-05T13:00:00Z')
+                ];
+                const teamMembers = [
+                    { teamId: 3, studentId: 5, createdAt: '2026-09-01T12:00:00Z' }, { teamId: 3, studentId: 6, createdAt: '2026-09-01T12:00:00Z' },
+                    { teamId: 5, studentId: 10, createdAt: '2026-11-05T13:00:00Z' },
+                    { teamId: 6, studentId: 11, createdAt: '2026-12-09T14:00:00Z' }, { teamId: 6, studentId: 12, createdAt: '2026-12-09T14:00:00Z' }
+                ];
+                const out = teamBuilder.recentPairs({ activities, classId: 7, today: '2026-12-10', nowMs: Date.parse('2026-12-10T15:00:00Z'),
+                    teamMembers, teamHistory, rosterIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] });
+                const outside = teamBuilder.recentPairs({ activities, classId: 7, today: '2026-12-10', nowMs: Date.parse('2026-12-10T15:00:00Z'),
+                    teamMembers, teamHistory, rosterIds: [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12] });
+                return { assignments: out.assignments, pairs: out.pairs, outsidePairs: outside.pairs };
+            });
+            assert(JSON.stringify(r.assignments) === '[4,3,2]', 'the last 3 assignments are wrong: ' + JSON.stringify(r));
+            assert(JSON.stringify(r.pairs) === '[[3,4],[5,6],[11,12]]', 'the recent pairs are wrong: ' + JSON.stringify(r));
+            assert(JSON.stringify(r.outsidePairs) === '[[5,6],[11,12]]', 'a student off the roster was paired: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i460 team builder: the period roster leaves out a deleted student, a last-year enrollment and a deleted enrollment; 3 absences in the last 20 school days make a frequent absentee; levels come from the recent assignments\' skills',
+        fn: async ({ browser, base }) => {
+            // B07 (i564's rule): a New York wall-clock time (10 AM, Dec 10) whose 20-school-day window the assertions count; Tokyo is already Dec 11
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z', timezoneId: NEW_YORK });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, sids, activityId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const add = async (first, extra, enr) => {
+                    const id = await db.students.add({ firstName: first, lastName: 'Rosterson', name: first + ' Rosterson', email: first.toLowerCase() + '@example.test',
+                        classId, status: 'active', createdAt: now, updatedAt: now, ...(extra || {}) });
+                    await db.enrollments.add({ studentId: id, period: '1', schoolYear: year, createdAt: now, ...(enr || {}) });
+                    return id;
+                };
+                const gone = await add('Fake Gone', { deletedAt: now });
+                const marked = await add('Fake Marked', { status: 'deleted' });
+                const lastYear = await add('Fake Lastyear', {}, { schoolYear: '2025-2026' });
+                const endedRow = await add('Fake Endedrow', {}, { deletedAt: now });
+                const absent = (sid, date, period) => db.attendance.add({ studentId: String(sid), date, period: period || '1', status: 'absent', createdAt: now, updatedAt: now });
+                // Dec 10 back 20 school days is Nov 13 (no no-school days set)
+                for (const d of ['2026-11-13', '2026-12-01', '2026-12-09']) await absent(sids[0], d);
+                for (const d of ['2026-12-01', '2026-12-02']) await absent(sids[1], d);
+                for (const d of ['2026-11-12', '2026-12-01', '2026-12-02']) await absent(sids[2], d);     // one is 21 school days back
+                for (const d of ['2026-12-03', '2026-12-04']) await absent(sids[3], d);
+                await absent(sids[3], '2026-12-07', '2');                                               // another period
+                await db.attendance.add({ studentId: String(sids[3]), date: '2026-12-08', period: '1', status: 'present', createdAt: now });
+                const k1 = await db.skills.add({ name: 'Fake Skill Linked', category: 'Technical', createdAt: now });
+                const k2 = await db.skills.add({ name: 'Fake Skill Other', category: 'Technical', createdAt: now });
+                await db.activitySkills.add({ activityId, skillId: k1 });
+                await db.skillLevels.add({ studentId: sids[0], skillId: k1, level: 'Advanced', createdAt: now });
+                await db.skillLevels.add({ studentId: sids[0], skillId: k2, level: 'Beginning', createdAt: now });
+                await db.skillLevels.add({ studentId: sids[1], skillId: k2, level: 'Developing', createdAt: now });
+                await db.skillLevels.add({ studentId: sids[3], skillId: k1, level: 'Proficient', createdAt: now, deletedAt: now });
+                const g = await teamBuilder.gather('1');
+                return { roster: g.input.studentIds, absentees: g.input.absentees, levels: g.input.levels, classId: g.classId,
+                    left: [gone, marked, lastYear, endedRow], days: teamBuilder.lastSchoolDays('2026-12-10', 20, []) };
+            }, { classId: ids.classId, sids: ids.studentIds, activityId: ids.activityId });
+            const sids = ids.studentIds;
+            assert(JSON.stringify(r.roster) === JSON.stringify(sids.slice().sort((a, b) => a - b)), 'the roster is not the 4 live students of this year: ' + JSON.stringify(r));
+            assert(r.left.every(id => !r.roster.includes(id)), 'a deleted student, last-year or deleted enrollment is on the roster: ' + JSON.stringify(r));
+            assert(r.classId === ids.classId, 'the period\'s class is wrong: ' + JSON.stringify(r));
+            assert(r.days.length === 20 && r.days[0] === '2026-12-10' && r.days[19] === '2026-11-13', 'the last 20 school days are wrong: ' + JSON.stringify(r.days));
+            assert(JSON.stringify(r.absentees) === JSON.stringify([sids[0]]), 'the frequent absentees are wrong: ' + JSON.stringify(r));
+            assert(r.levels[sids[0]] === 4 && r.levels[sids[1]] === 2 && r.levels[sids[2]] === 3 && r.levels[sids[3]] === 3, 'the level numbers are wrong: ' + JSON.stringify(r.levels));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i460 team builder (B07, follow-up for #128/i430): the period roster leaves out an enrollment she ended; a student who moved periods is offered only in the new period; an end date still ahead keeps the student',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const add = async (first, enrs) => {
+                    const id = await db.students.add({ firstName: first, lastName: 'Enderson', name: first + ' Enderson', email: first.toLowerCase().replace(/ /g, '.') + '@example.test',
+                        classId, status: 'active', createdAt: now, updatedAt: now });
+                    for (const e of enrs) await db.enrollments.add({ studentId: id, schoolYear: year, createdAt: now, ...e });
+                    return id;
+                };
+                const ended = await add('Fake Ended', [{ period: '1', endedOn: '2026-12-09' }]);
+                const endsToday = await add('Fake Endstoday', [{ period: '1', endedOn: '2026-12-10' }]);
+                const moved = await add('Fake Moved', [{ period: '1', endedOn: '2026-12-01' }, { period: '2' }]);
+                const later = await add('Fake Later', [{ period: '1', endedOn: '2026-12-20' }]);
+                const g = await teamBuilder.gather('1');
+                const students = await db.students.toArray(), enrollments = await db.enrollments.toArray();
+                const p2 = teamBuilder.roster({ period: '2', enrollments, students, activeYear: year });
+                return { p1: g.input.studentIds.map(String), p2: p2.map(String), ended: String(ended), endsToday: String(endsToday), moved: String(moved), later: String(later) };
+            }, { classId: ids.classId });
+            assert(!r.p1.includes(r.ended) && !r.p1.includes(r.endsToday), 'an ended enrollment is offered in period 1: ' + JSON.stringify(r));
+            assert(!r.p1.includes(r.moved) && r.p2.includes(r.moved), 'the moved student is not only in the new period: ' + JSON.stringify(r));
+            assert(r.p1.includes(r.later), 'an end date still ahead dropped the student: ' + JSON.stringify(r));
+            assert(ids.studentIds.every(id => r.p1.includes(String(id))), 'a current student is missing: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i460 team builder: Save reuses the period\'s teams in name order, creates "Team n" for more, empties a spare team without deleting it, writes history as team-builder, all in one transaction',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, seedTeam }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const first = ['Iris', 'Owen', 'Zara', 'Eli', 'Nora', 'Theo', 'Lena', 'Jude'];
+                for (let i = 0; i < first.length; i++) {
+                    const id = await db.students.add({ firstName: first[i], lastName: 'Mockley', name: first[i] + ' Mockley', email: first[i].toLowerCase() + '.mockley@example.test',
+                        classId, status: 'active', createdAt: now, updatedAt: now });
+                    await db.enrollments.add({ studentId: id, period: '1', schoolYear: year, createdAt: now });
+                }
+                const q = await db.teams.add({ name: 'Fake Team Q', classId, period: '1', createdAt: now });
+                const m = await db.teams.add({ name: 'Fake Team M', classId, period: '1', createdAt: now });
+                const z = await db.teams.add({ name: 'Fake Team Z', classId, period: '1', createdAt: now });
+                const other = await db.teams.add({ name: 'Fake Team Other Period', classId, period: '2', createdAt: now });
+                const toasts = [];
+                const showToast = ui.showToast;
+                ui.showToast = (msg, type) => { toasts.push(String(msg)); return showToast.call(ui, msg, type); };
+                const out = {};
+                // The Teams page button
+                const sel = document.getElementById('period-select');
+                sel.value = '';
+                router.navigate('teams');
+                await pages.teams.render();
+                const btn = document.getElementById('suggest-teams-btn');
+                out.noPeriod = { text: btn.textContent.trim(), disabled: btn.disabled };
+                sel.value = '1';
+                await pages.teams.render();
+                out.withPeriod = { text: btn.textContent.trim(), disabled: btn.disabled };
+                // Size 4: 3 teams; the period's 4 teams are reused in name order, the 4th emptied
+                await teamBuilder.open();
+                out.context = document.getElementById('team-builder-context').textContent;
+                teamBuilder.runSuggest();
+                const planned = teamBuilder.state.teams.map(t => t.slice().sort((a, b) => a - b));
+                const histBefore = await db.teamHistory.count();
+                const seedMembersBefore = (await db.teamMembers.where('teamId').equals(seedTeam).toArray()).map(x => x.studentId).sort((a, b) => a - b);
+                await teamBuilder.save();
+                const membersOf = async id => (await db.teamMembers.where('teamId').equals(id).toArray()).map(x => x.studentId).sort((a, b) => a - b);
+                out.first = {
+                    M: JSON.stringify(await membersOf(m)) === JSON.stringify(planned[0]),
+                    Q: JSON.stringify(await membersOf(q)) === JSON.stringify(planned[1]),
+                    Z: JSON.stringify(await membersOf(z)) === JSON.stringify(planned[2]),
+                    seedTeam: await db.teams.get(seedTeam), seedMembers: await membersOf(seedTeam), seedMembersBefore,
+                    otherSame: (await membersOf(other)).length === 0 && !(await db.teams.get(other)).deletedAt,
+                    liveTeams: excludeDeleted(await db.teams.toArray()).length,
+                    newHistory: (await db.teamHistory.toArray()).slice(histBefore),
+                    toast: toasts.join(' | ')
+                };
+                // Size 2: 6 teams; two are created as "Team 5" and "Team 6"
+                await teamBuilder.open();
+                document.getElementById('team-builder-size').value = '2';
+                teamBuilder.runSuggest();
+                const planned2 = teamBuilder.state.teams.map(t => t.slice().sort((a, b) => a - b));
+                await teamBuilder.save();
+                const created = (await db.teams.toArray()).filter(t => t.name === 'Team 5' || t.name === 'Team 6');
+                out.second = {
+                    created: created.map(t => ({ name: t.name, classId: t.classId, period: t.period })),
+                    match: JSON.stringify(await Promise.all(created.map(t => membersOf(t.id)))) === JSON.stringify(planned2.slice(4)),
+                    seedNow: await membersOf(seedTeam),
+                    liveTeams: excludeDeleted(await db.teams.toArray()).length
+                };
+                // A forced error in the middle of the save leaves every table unchanged
+                const snap = async () => { const o = {}; for (const t of db.tables) if (t.name !== 'activityLog') o[t.name] = await t.toArray(); return JSON.stringify(o); };
+                const before = await snap();
+                let n = 0;
+                const fail = function () { if (++n >= 3) throw new Error('Fake failure (i460 test)'); };
+                db.teamHistory.hook('creating', fail);
+                let threw = false;
+                try { await teamBuilder.writeTeams('1', classId, [planned2[1].concat(planned2[0]), planned2[3].concat(planned2[2]), planned2[5].concat(planned2[4])]); } catch (e) { threw = true; }
+                db.teamHistory.hook('creating').unsubscribe(fail);
+                out.tx = { threw, hits: n, unchanged: before === await snap() };
+                ui.showToast = showToast;
+                return out;
+            }, { classId: ids.classId, seedTeam: ids.teamId });
+            assert(r.noPeriod.text === 'Choose a period first' && r.noPeriod.disabled, 'with no period the button is not "Choose a period first": ' + JSON.stringify(r.noPeriod));
+            assert(r.withPeriod.text === 'Suggest teams' && !r.withPeriod.disabled, 'with a period the button is not "Suggest teams": ' + JSON.stringify(r.withPeriod));
+            assert(/Period 1/.test(r.context) && /Test Engineering 1/.test(r.context) && /12 students/.test(r.context), 'the panel does not name the period, class and roster count: ' + r.context);
+            assert(r.first.M && r.first.Q && r.first.Z, 'the period\'s teams were not reused in name order: ' + JSON.stringify(r.first));
+            assert(r.first.seedTeam && !r.first.seedTeam.deletedAt && r.first.seedMembers.length === 0, 'the spare team was deleted or not emptied: ' + JSON.stringify(r.first));
+            assert(r.first.otherSame && r.first.liveTeams === 5, 'a team was deleted or another period\'s team changed: ' + JSON.stringify(r.first));
+            assert(r.first.newHistory.length > 0 && r.first.newHistory.every(h => h.performedBy === 'team-builder'), 'history rows are not performedBy team-builder: ' + JSON.stringify(r.first.newHistory));
+            const leftSeed = r.first.newHistory.filter(h => h.teamId === ids.teamId && h.action === 'left').map(h => h.studentId).sort((a, b) => a - b);
+            assert(JSON.stringify(leftSeed) === JSON.stringify(r.first.seedMembersBefore), 'the spare team\'s members have no "left" rows: ' + JSON.stringify(r.first));
+            assert(/Emptied, not deleted/.test(r.first.toast) && /Test Team A/.test(r.first.toast), 'the toast does not list the emptied team: ' + r.first.toast);
+            assert(JSON.stringify(r.second.created) === JSON.stringify([{ name: 'Team 5', classId: ids.classId, period: '1' }, { name: 'Team 6', classId: ids.classId, period: '1' }]), 'Team 5 and Team 6 were not created for the class and period: ' + JSON.stringify(r.second));
+            assert(r.second.match && r.second.seedNow.length === 2 && r.second.liveTeams === 7, 'the 6 teams were not saved as suggested: ' + JSON.stringify(r.second));
+            assert(r.tx.threw && r.tx.hits >= 3 && r.tx.unchanged, 'a failed save changed the database: ' + JSON.stringify(r.tx));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i460 team builder: the panel shows names only (no level or absence number), 44 px move controls with live checks; privacy mode hides names; the Hub payload changes only in team names',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, sids, activityId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                for (const f of ['Rosa', 'Milo', 'Ivy', 'Cole']) {
+                    const id = await db.students.add({ firstName: f, lastName: 'Stubbs', name: f + ' Stubbs', email: f.toLowerCase() + '.stubbs@example.test', classId, status: 'active', createdAt: now, updatedAt: now });
+                    await db.enrollments.add({ studentId: id, period: '1', schoolYear: year, createdAt: now });
+                }
+                // Sentinels: 17 absences in the last 20 school days, a level mean of 2.67
+                const days = teamBuilder.lastSchoolDays('2026-12-10', 20, []);
+                for (const d of days.slice(0, 17)) await db.attendance.add({ studentId: String(sids[0]), date: d, period: '1', status: 'absent', createdAt: now, updatedAt: now });
+                const k = [];
+                for (const n of ['A', 'B', 'C']) { const s = await db.skills.add({ name: 'Fake Sentinel ' + n, category: 'Technical', createdAt: now }); k.push(s); await db.activitySkills.add({ activityId, skillId: s }); }
+                await db.skillLevels.add({ studentId: sids[1], skillId: k[0], level: 'Advanced', createdAt: now });
+                await db.skillLevels.add({ studentId: sids[1], skillId: k[1], level: 'Developing', createdAt: now });
+                await db.skillLevels.add({ studentId: sids[1], skillId: k[2], level: 'Developing', createdAt: now });
+                const activity = await db.activities.get(activityId);
+                const hubBefore = await hubSync.buildPayload(activity, 'fake-token', {});
+                const teamKeysBefore = new Set((await db.teams.toArray()).flatMap(t => Object.keys(t)));
+                document.getElementById('period-select').value = '1';
+                router.navigate('teams');
+                await pages.teams.render();
+                await teamBuilder.open();
+                teamBuilder.runSuggest();
+                const panel = document.getElementById('modal-team-builder');
+                const html = panel.innerHTML, text = panel.textContent;
+                const moves = [...panel.querySelectorAll('.team-builder__move')];
+                const heights = moves.map(s => s.getBoundingClientRect().height);
+                const names = [...panel.querySelectorAll('.team-builder__name')].map(n => n.textContent.trim());
+                const checks = [...panel.querySelectorAll('.team-builder__checks')].map(n => n.textContent.trim());
+                // She moves one student: the checks re-run at once
+                const firstTeamBefore = teamBuilder.state.teams[0].slice();
+                const mover = moves[0];
+                mover.value = '1';
+                mover.dispatchEvent(new Event('change'));
+                const afterMove = { first: teamBuilder.state.teams[0].slice(), second: teamBuilder.state.teams[1].slice(),
+                    checks: [...panel.querySelectorAll('.team-builder__checks')].map(n => n.textContent.trim()) };
+                // Privacy mode (#123's flag): no names, no Save
+                // B07 setup fix 2 (B04 6.4): the base's privacyMode is a top-level const (s920), so set its real flag
+                privacyMode.set(true);
+                teamBuilder.renderPanel();
+                const privText = panel.textContent;
+                const privSaveDisabled = document.getElementById('team-builder-save').disabled;
+                privacyMode.set(false);
+                teamBuilder.renderPanel();
+                await teamBuilder.save();
+                const hubAfter = await hubSync.buildPayload(activity, 'fake-token', {});
+                const strip = p => JSON.stringify({ ...p, students: (p.students || []).map(s => ({ ...s, teamName: '' })) });
+                const rowsOf = p => p.students || (p.activities && p.activities[0] && p.activities[0].students) || [];
+                const teamKeysAfter = [...new Set((await db.teams.toArray()).flatMap(t => Object.keys(t)))].filter(x => !teamKeysBefore.has(x));
+                return {
+                    html, text, heights, names, checks, firstTeamBefore, afterMove, privText, privSaveDisabled,
+                    allNames: (await db.students.toArray()).map(s => s.firstName + ' ' + s.lastName),
+                    hubKeys: Object.keys(hubBefore).join(','), sameShape: Object.keys(hubBefore).join(',') === Object.keys(hubAfter).join(','),
+                    hubEqual: strip(hubBefore) === strip(hubAfter) || JSON.stringify(hubBefore).replace(/"teamName":"[^"]*"/g, '') === JSON.stringify(hubAfter).replace(/"teamName":"[^"]*"/g, ''),
+                    hubTeamsChanged: JSON.stringify(hubBefore) !== JSON.stringify(hubAfter),
+                    hubAfterText: JSON.stringify(hubAfter), rows: rowsOf(hubAfter).length,
+                    teamKeysAfter
+                };
+            }, { classId: ids.classId, sids: ids.studentIds, activityId: ids.activityId });
+            for (const bad of [/\b17\b/, /2\.6/, /\b(Beginning|Developing|Proficient|Advanced)\b/, /absent/i, /frequent/i, /level\s*\d/i]) {
+                assert(!bad.test(r.text) && !bad.test(r.html), `the panel shows ${bad}: ` + r.text);
+            }
+            assert(r.names.length === 8 && r.names.every(n => r.allNames.includes(n)), 'the panel does not list the 8 students by name: ' + JSON.stringify(r.names));
+            assert(r.heights.length === 8 && r.heights.every(h => h >= 44), 'a move control is under 44 px: ' + JSON.stringify(r.heights));
+            assert(r.checks.length === 2 && r.checks.every(c => /(No repeated pairs|pair repeats|pairs repeat) · Absences (not )?spread · Levels (mixed|uneven)/.test(c)), 'the checks are not in words per team: ' + JSON.stringify(r.checks));
+            assert(r.afterMove.first.length === r.firstTeamBefore.length - 1 && r.afterMove.second.length === 5 && r.afterMove.checks.length === 2, 'moving a student did not re-run the checks: ' + JSON.stringify(r.afterMove));
+            assert(r.allNames.every(n => !r.privText.includes(n)) && r.privSaveDisabled && /Privacy mode is on/.test(r.privText), 'privacy mode shows names or allows Save: ' + r.privText);
+            assert(r.sameShape && r.hubEqual, 'the Hub payload changed beyond team names: ' + r.hubKeys);
+            for (const bad of [/2\.6/, /\b(Beginning|Developing|Proficient|Advanced)\b/, /absen/i, /"level/i]) {
+                assert(!bad.test(r.hubAfterText), `the Hub payload carries ${bad}`);
+            }
+            assert(r.teamKeysAfter.every(k => ['updatedAt'].includes(k)), 'a team row gained a field: ' + JSON.stringify(r.teamKeysAfter));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i460 R9 fix: after her moves empty a team, Save writes each team under the name the panel showed; the emptied team is named in the toast; an empty new team is not created',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                for (const f of ['Iris', 'Owen', 'Zara', 'Eli', 'Nora', 'Theo', 'Lena', 'Jude']) {
+                    const id = await db.students.add({ firstName: f, lastName: 'Placer', name: f + ' Placer', email: f.toLowerCase() + '.placer@example.test', classId, status: 'active', createdAt: now, updatedAt: now });
+                    await db.enrollments.add({ studentId: id, period: '1', schoolYear: year, createdAt: now });
+                }
+                for (const n of ['Fake Team Q', 'Fake Team M', 'Fake Team Z']) await db.teams.add({ name: n, classId, period: '1', createdAt: now });
+                const toasts = [], confirms = [];
+                const showToast = ui.showToast;
+                ui.showToast = (msg, type) => { toasts.push(String(msg)); return showToast.call(ui, msg, type); };
+                window.confirm = msg => { confirms.push(String(msg)); return true; };
+                const membersByName = async () => {
+                    const out = {};
+                    const teams = excludeDeleted(await db.teams.toArray());
+                    for (const t of teams) out[t.name] = (await db.teamMembers.where('teamId').equals(t.id).toArray()).map(x => x.studentId).sort((a, b) => a - b);
+                    return out;
+                };
+                // What the panel shows: each non-empty team under its card title
+                const panelTeams = () => [...document.querySelectorAll('#team-builder-teams .team-builder__team')].map(card => ({
+                    label: card.querySelector('.card__title').textContent.trim(),
+                    ids: [...card.querySelectorAll('.team-builder__move')].map(s => Number(s.dataset.studentId)).sort((a, b) => a - b)
+                }));
+                document.getElementById('period-select').value = '1';
+                router.navigate('teams');
+                await pages.teams.render();
+                // 1. Size 4: 3 teams (Fake Team M, Q, Z); she empties the middle one by moves
+                await teamBuilder.open();
+                teamBuilder.runSuggest();
+                for (const id of teamBuilder.state.teams[1].slice()) teamBuilder.move(id, teamBuilder.state.teams[0].length <= teamBuilder.state.teams[2].length ? 0 : 2);
+                const shown1 = panelTeams();
+                await teamBuilder.save();
+                const saved1 = await membersByName();
+                const out = { shown1, saved1, toast1: toasts.slice(), confirm1: confirms.slice() };
+                // 2. Size 2: 6 teams (M, Q, Z, Test Team A, Team 5, Team 6); she empties "Team 5"
+                toasts.length = 0; confirms.length = 0;
+                await teamBuilder.open();
+                document.getElementById('team-builder-size').value = '2';
+                teamBuilder.runSuggest();
+                for (const id of teamBuilder.state.teams[4].slice()) teamBuilder.move(id, 5);
+                const shown2 = panelTeams();
+                await teamBuilder.save();
+                out.shown2 = shown2;
+                out.saved2 = await membersByName();
+                out.toast2 = toasts.slice();
+                out.confirm2 = confirms.slice();
+                ui.showToast = showToast;
+                return out;
+            }, { classId: ids.classId });
+            const check = (shown, saved, tag) => {
+                for (const t of shown) assert(JSON.stringify(saved[t.label]) === JSON.stringify(t.ids), `${tag}: "${t.label}" was saved with other members than the panel showed: ` + JSON.stringify({ shown, saved }));
+            };
+            assert(JSON.stringify(r.shown1.map(t => t.label)) === '["Fake Team M","Fake Team Z"]', 'the panel did not show M and Z after emptying Q: ' + JSON.stringify(r.shown1));
+            check(r.shown1, r.saved1, 'size 4');
+            assert(r.saved1['Fake Team Q'] && r.saved1['Fake Team Q'].length === 0, 'the emptied team was not emptied (or was deleted): ' + JSON.stringify(r.saved1));
+            assert(r.saved1['Test Team A'] && r.saved1['Test Team A'].length === 0, 'the spare team was not emptied (or was deleted): ' + JSON.stringify(r.saved1));
+            assert(r.toast1.some(t => /Emptied, not deleted/.test(t) && /Fake Team Q/.test(t) && /Test Team A/.test(t)), 'the toast does not name the emptied teams: ' + JSON.stringify(r.toast1));
+            assert(r.confirm1.length === 1 && /members of 2 teams in period 1/.test(r.confirm1[0]), 'the confirm does not count the 2 non-empty teams: ' + JSON.stringify(r.confirm1));
+            assert(!r.shown2.some(t => t.label === 'Team 5') && r.shown2.some(t => t.label === 'Team 6'), 'the panel labels after emptying Team 5 are wrong: ' + JSON.stringify(r.shown2));
+            check(r.shown2, r.saved2, 'size 2');
+            assert(!('Team 5' in r.saved2), 'an empty new team was created: ' + JSON.stringify(r.saved2));
+            assert(r.confirm2.length === 1 && /members of 5 teams in period 1/.test(r.confirm2[0]), 'the confirm does not count the 5 non-empty teams: ' + JSON.stringify(r.confirm2));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1040 (i468): a new import is named "<code>: <title>" from the optional "title" key; guides without it get exactly the old names; the code is never repeated',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            await seedFakeData(page);
+            const r = await page.evaluate(async () => {
+                router.navigate('settings');
+                const toasts = [];
+                const orig = ui.showToast;
+                ui.showToast = function (m, ...rest) { toasts.push(String(m)); return orig.call(this, m, ...rest); };
+                const imp = async g => { document.getElementById('import-contract-json').value = JSON.stringify(g); await pages.settings.importContractGuide('paste'); };
+                const cp = [{ number: 1, title: 'Fake CP 1' }];
+                const nameOf = async code => ((await db.activities.toArray()).find(a => a.contractCode === code) || {}).name;
+                await imp({ contractCode: 'E1-2627-C1', title: 'Display Stand', contractBrief: { clientName: 'Fake Client (fictional)' }, unit: 'Fake Unit', checkpoints: cp });
+                await imp({ contractCode: 'E1-2627-C2', title: '  e1-2627-c2 -   Display   Stand. ', checkpoints: cp });
+                await imp({ contractCode: 'E1-2627-C3', title: 'E1-2627-C3: Fake Bridge', checkpoints: cp });
+                await imp({ contractCode: 'E1-2627-C4', title: '   ', unit: 'Fake Unit Four', checkpoints: cp });
+                // No "title": the four cases earlier imports already had
+                await imp({ contractCode: 'E9-OLD-1', contractBrief: { clientName: 'Fake Library (fictional)' }, unit: 'Fake Unit', checkpoints: cp });
+                await imp({ contractCode: 'E9-OLD-2', contractBrief: { clientName: 'Fake Bakery' }, checkpoints: cp });
+                await imp({ contractCode: 'E9-OLD-3', unit: 'Unit 3: Fake Levers', checkpoints: cp });
+                await imp({ contractCode: 'E9-OLD-4', checkpoints: cp });
+                const names = {};
+                for (const c of ['E1-2627-C1', 'E1-2627-C2', 'E1-2627-C3', 'E1-2627-C4', 'E9-OLD-1', 'E9-OLD-2', 'E9-OLD-3', 'E9-OLD-4']) names[c] = await nameOf(c);
+                // The rule the importer had before s1040, applied to the same no-title guides
+                const old = g => g.contractCode + ': ' + (g.contractBrief?.clientName ? g.contractBrief.clientName.split('(')[0].trim() : g.unit || 'Contract');
+                const olds = [
+                    old({ contractCode: 'E9-OLD-1', contractBrief: { clientName: 'Fake Library (fictional)' }, unit: 'Fake Unit' }),
+                    old({ contractCode: 'E9-OLD-2', contractBrief: { clientName: 'Fake Bakery' } }),
+                    old({ contractCode: 'E9-OLD-3', unit: 'Unit 3: Fake Levers' }),
+                    old({ contractCode: 'E9-OLD-4' })
+                ];
+                return { names, olds, created: toasts.find(t => /E1-2627-C1/.test(t) && /created new/.test(t)) || '' };
+            });
+            const n = r.names;
+            assert(n['E1-2627-C1'] === 'E1-2627-C1: Display Stand', 'title key: ' + n['E1-2627-C1']);
+            assert(n['E1-2627-C2'] === 'E1-2627-C2: Display Stand', 'code repeated / spaces / full stop: ' + n['E1-2627-C2']);
+            assert(n['E1-2627-C3'] === 'E1-2627-C3: Fake Bridge', 'code with a colon: ' + n['E1-2627-C3']);
+            assert(n['E1-2627-C4'] === 'E1-2627-C4: Fake Unit Four', 'a blank title falls back: ' + n['E1-2627-C4']);
+            assert(JSON.stringify([n['E9-OLD-1'], n['E9-OLD-2'], n['E9-OLD-3'], n['E9-OLD-4']]) === JSON.stringify(r.olds)
+                && r.olds.join('|') === 'E9-OLD-1: Fake Library|E9-OLD-2: Fake Bakery|E9-OLD-3: Unit 3: Fake Levers|E9-OLD-4: Contract', 'no-title names changed: ' + JSON.stringify(n));
+            assert(/created new, named "E1-2627-C1: Display Stand"/.test(r.created), 'summary: ' + r.created);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1040 (i468, B07 check of D-047 A): an assignment with an odd stored title keeps it, its links and its Hub (widget) entry through a re-import with a different "title", through opening it and through a Full Edit Save',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                router.navigate('settings');
+                const imp = async g => { document.getElementById('import-contract-json').value = JSON.stringify(g); await pages.settings.importContractGuide('paste'); };
+                await imp({ contractCode: 'E1-2627-C7', checkpoints: [{ number: 1, title: 'Fake CP 1' }] });
+                const act = (await db.activities.toArray()).find(a => a.contractCode === 'E1-2627-C7');
+                const odd = 'E1-2627-C7 - Fake odd old title (v2)';
+                const links = { classroomLinks: { '1': { url: 'https://example.test/c/1', id: 'fake-cw-1' } }, formUrl: 'https://example.test/form', slidesUrl: 'https://example.test/slides', sitePageUrl: 'https://example.test/site' };
+                await db.activities.update(act.id, { name: odd, classId, startDate: '2026-12-01', endDate: '2026-12-11', ...links });
+                const snap = async () => { const a = await db.activities.get(act.id); return JSON.stringify({ name: a.name, classroomLinks: a.classroomLinks, formUrl: a.formUrl, slidesUrl: a.slidesUrl, sitePageUrl: a.sitePageUrl }); };
+                const hub = async () => JSON.stringify(await hubSync.buildPayload(await db.activities.get(act.id), 'test-token', {}));
+                const s0 = await snap(), h0 = await hub();
+                await imp({ contractCode: 'E1-2627-C7', title: 'Fake Real Title', checkpoints: [{ number: 1, title: 'Fake CP 1' }] });
+                const s1 = await snap(), h1 = await hub();
+                router.navigate('activities');
+                await new Promise(res => setTimeout(res, 300));
+                modals.openFullEdit(act.id);
+                for (let i = 0; i < 40 && !(pages.activityEdit._formFor && pages.activityEdit._formFor.id === act.id); i++) await new Promise(res => setTimeout(res, 100));
+                await new Promise(res => setTimeout(res, 200));
+                const shown = (document.getElementById('fe-name') || {}).value;
+                await pages.activityEdit.save();
+                await new Promise(res => setTimeout(res, 500));
+                const s2 = await snap(), h2 = await hub();
+                return { odd, s0, s1, s2, h0, h1, h2, shown };
+            }, ids);
+            assert(JSON.parse(r.s0).name === r.odd, 'setup: ' + r.s0);
+            assert(r.s1 === r.s0, 'the re-import changed the name or a link: ' + r.s0 + ' → ' + r.s1);
+            assert(r.h1 === r.h0, 'the re-import changed the Hub (widget) payload');
+            assert(r.shown === undefined || r.shown === r.odd, 'Full Edit shows another name: ' + r.shown);
+            assert(r.s2 === r.s0, 'opening it or a Full Edit Save changed the name or a link: ' + r.s0 + ' → ' + r.s2);
+            // The widget finds an assignment by its Hub name and title; a Full Edit Save may fill other empty fields (noted for META)
+            const idOf = h => JSON.stringify((JSON.parse(h).activities || []).map(a => [a.name, a.title]));
+            assert(idOf(r.h2) === idOf(r.h0) && JSON.parse(r.h0).activities.length === 1, 'opening it or a Full Edit Save changed the Hub (widget) name: ' + idOf(r.h0) + ' → ' + idOf(r.h2));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1040 (i468): "title" that isn\'t text is refused before anything is written; a re-import keeps the stored name, says so, and the Hub payload is unchanged',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                router.navigate('settings');
+                const toasts = [];
+                const orig = ui.showToast;
+                ui.showToast = function (m, ...rest) { toasts.push(String(m)); return orig.call(this, m, ...rest); };
+                const imp = async g => { document.getElementById('import-contract-json').value = JSON.stringify(g); await pages.settings.importContractGuide('paste'); };
+                const counts = async () => JSON.stringify(await Promise.all(['activities', 'checkpoints', 'activitySkills', 'activityStandards', 'activityLog'].map(t => db[t].count())));
+                const before = await counts();
+                await imp({ contractCode: 'E1-2627-C9', title: 42, checkpoints: [{ number: 1, title: 'Fake CP 1' }] });
+                const after = await counts();
+                const refused = toasts.concat([...document.querySelectorAll('#import-contract-warnings, #import-contract-errors')].map(e => e.textContent)).join(' | ');
+                // A re-import with a different title keeps the stored name
+                await imp({ contractCode: 'E1-2627-C8', title: 'Fake First Title', checkpoints: [{ number: 1, title: 'Fake CP 1' }] });
+                const act = (await db.activities.toArray()).find(a => a.contractCode === 'E1-2627-C8');
+                await db.activities.update(act.id, { classId, startDate: '2026-12-01', endDate: '2026-12-11' });
+                const hub1 = JSON.stringify(await hubSync.buildPayload(await db.activities.get(act.id), 'test-token', {}));
+                toasts.length = 0;
+                await imp({ contractCode: 'E1-2627-C8', title: 'Fake Second Title', checkpoints: [{ number: 1, title: 'Fake CP 1' }] });
+                const hub2 = JSON.stringify(await hubSync.buildPayload(await db.activities.get(act.id), 'test-token', {}));
+                return { before, after, refused, name: (await db.activities.get(act.id)).name, kept: toasts.find(t => /Name kept/.test(t)) || '', same: hub1 === hub2 };
+            }, ids);
+            assert(r.before === r.after, 'a refused import wrote something: ' + r.before + ' → ' + r.after);
+            assert(/"title" must be text \(it's a number\)/.test(r.refused), 'refusal text: ' + r.refused.slice(0, 300));
+            assert(r.name === 'E1-2627-C8: Fake First Title', 'renamed on re-import: ' + r.name);
+            assert(/Name kept: E1-2627-C8: Fake First Title \(this guide would name it E1-2627-C8: Fake Second Title\)\. Assignments are renamed only after the Hub keys tabs by id/.test(r.kept), 'Name kept line: ' + r.kept);
+            assert(r.same, 'the Hub payload changed on re-import');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 (i473): five wrong PINs → a 30 s wait that survives a reload and refuses even the right PIN; then the right PIN unlocks; each further wrong try doubles it; the recovery phrase has its own count and stays the way out',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-07T09:00:00-05:00' });
+            const PIN = '1357', PHRASE = 'fake phrase one';
+            await page.evaluate(async ({ PIN, PHRASE }) => {
+                localStorage.setItem('pin-hash', await pinLock.hash(PIN));
+                localStorage.setItem('pin-recovery-hash', await pinLock.hash(PHRASE));
+                pinLock.showPanel('unlock');
+            }, { PIN, PHRASE });
+            const state = () => page.evaluate(() => {
+                const t = id => (document.getElementById(id) || {}).textContent || '';
+                const shown = id => { const el = document.getElementById(id); return !!el && el.style.display !== 'none'; };
+                return {
+                    locked: document.getElementById('pin-lock-screen').style.display !== 'none',
+                    reset: shown('pin-panel-reset'),
+                    msg: [t('pin-error-msg'), t('pin-wait-note')].join(' '),
+                    rmsg: [t('pin-recovery-error'), t('pin-recovery-wait-note')].join(' '),
+                    count: localStorage.getItem('pin-fail-count'), until: Number(localStorage.getItem('pin-wait-until')) || 0,
+                    rcount: localStorage.getItem('pin-recovery-fail-count'), now: Date.now()
+                };
+            });
+            const tryPin = p => page.evaluate(async p => { document.getElementById('pin-input').value = p; await pinLock.attemptUnlock(); }, p);
+            const tryPhrase = p => page.evaluate(async p => { document.getElementById('pin-recovery-input').value = p; await pinLock.verifyRecovery(); }, p);
+            for (let i = 0; i < 5; i++) await tryPin('0000');
+            let s = await state();
+            assert(s.locked && s.count === '5' && s.until - s.now > 25000 && s.until - s.now <= 30000, 'after 5 wrong PINs: ' + JSON.stringify(s));
+            assert(/Too many tries\. Wait 30 seconds\./.test(s.msg), 'the words after 5 wrong PINs: ' + s.msg);
+            await tryPin(PIN);
+            s = await state();
+            assert(s.locked && /Too many tries/.test(s.msg), 'the right PIN was accepted during the wait: ' + JSON.stringify(s));
+            // A reload keeps the count and the wait
+            await page.reload({ waitUntil: 'load' });
+            await page.waitForFunction(() => typeof db !== 'undefined' && db.isOpen && db.isOpen());
+            await page.waitForFunction(() => { const el = document.getElementById('pin-lock-screen'); return el && el.style.display && el.style.display !== 'none'; }, null, { timeout: 15000 });
+            await page.waitForTimeout(300);
+            await tryPin(PIN);
+            s = await state();
+            assert(s.locked && s.count === '5' && /Too many tries/.test(s.msg), 'after a reload: ' + JSON.stringify(s));
+            // After the wait the right PIN unlocks and resets the count
+            await page.clock.fastForward(45000);
+            await tryPin(PIN);
+            s = await state();
+            assert(!s.locked && !s.count && !s.until, 'the right PIN after the wait: ' + JSON.stringify(s));
+            // Locked again: 5 wrong, the wait passes, a 6th wrong doubles it to 60 s
+            await page.evaluate(() => pinLock.showPanel('unlock'));
+            for (let i = 0; i < 5; i++) await tryPin('0000');
+            await page.clock.fastForward(45000);
+            await tryPin('0000');
+            s = await state();
+            assert(s.count === '6' && s.until - s.now > 55000 && s.until - s.now <= 60000 && /Wait 1 minute\./.test(s.msg), 'a 6th wrong PIN: ' + JSON.stringify(s));
+            // The recovery phrase still works during the PIN wait (the way out)
+            await page.evaluate(() => pinLock.showPanel('forgot'));
+            await tryPhrase(PHRASE);
+            s = await state();
+            assert(s.reset, 'the recovery phrase was refused during the PIN wait: ' + JSON.stringify(s));
+            // Its own count: five wrong phrases → the right one is refused until its wait passes
+            await page.evaluate(() => pinLock.showPanel('forgot'));
+            for (let i = 0; i < 5; i++) await tryPhrase('fake wrong phrase');
+            await tryPhrase(PHRASE);
+            s = await state();
+            assert(!s.reset && s.rcount === '5' && s.count === '6' && /Too many tries/.test(s.rmsg), 'recovery throttling: ' + JSON.stringify(s));
+            await page.clock.fastForward(45000);
+            await tryPhrase(PHRASE);
+            s = await state();
+            assert(s.reset && !s.rcount, 'the right phrase after its wait: ' + JSON.stringify(s));
+            // Setting a new PIN there unlocks and clears the PIN wait
+            await page.evaluate(() => {
+                document.getElementById('pin-reset-new').value = '2468';
+                document.getElementById('pin-reset-confirm').value = '2468';
+                document.getElementById('pin-reset-recovery').value = 'fake phrase two';
+                return pinLock.saveResetPin();
+            });
+            s = await state();
+            assert(!s.locked && !s.count && !s.until, 'after a new PIN: ' + JSON.stringify(s));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 (i473): hidden 61 s then visible → the unlock panel shows; hidden 10 s → still unlocked; text typed in Full Edit is still there after unlocking',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-07T09:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            await page.evaluate(async () => {
+                localStorage.setItem('pin-hash', await pinLock.hash('1357'));
+                localStorage.setItem('pin-recovery-hash', await pinLock.hash('fake phrase one'));
+                let vis = 'visible';
+                Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => vis });
+                Object.defineProperty(document, 'hidden', { configurable: true, get: () => vis === 'hidden' });
+                window.__setVis = v => { vis = v; document.dispatchEvent(new Event('visibilitychange')); };
+            });
+            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
+            await page.waitForFunction(() => !!document.getElementById('fe-description'), null, { timeout: 5000 });
+            await page.waitForTimeout(500);
+            await page.evaluate(() => { document.getElementById('fe-description').value = 'Fake typed text, not saved yet'; });
+            const locked = () => page.evaluate(() => document.getElementById('pin-lock-screen').style.display !== 'none');
+            await page.evaluate(() => window.__setVis('hidden'));
+            await page.clock.fastForward(10000);
+            await page.evaluate(() => window.__setVis('visible'));
+            assert(!(await locked()), 'a 10 s hide locked the app');
+            await page.evaluate(() => window.__setVis('hidden'));
+            await page.clock.fastForward(61000);
+            await page.evaluate(() => window.__setVis('visible'));
+            assert(await locked(), 'a 61 s hide did not lock the app');
+            await page.evaluate(async () => { document.getElementById('pin-input').value = '1357'; await pinLock.attemptUnlock(); });
+            const after = await page.evaluate(() => ({ locked: document.getElementById('pin-lock-screen').style.display !== 'none', text: (document.getElementById('fe-description') || {}).value }));
+            assert(!after.locked && after.text === 'Fake typed text, not saved yet', 'after unlocking: ' + JSON.stringify(after));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 (i473): a backup import never replaces this device\'s webhook address; one the device lacks is listed by type only, unticked, and written only when ticked',
+        fn: async ({ browser, base }) => {
+            const DEVICE = 'https://example.test/fake-device';
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: { webhook_wildcat: DEVICE } });
+            await seedFakeData(page);
+            await page.evaluate(() => {
+                const st = window.setTimeout;
+                window.setTimeout = (fn, ms, ...a) => (ms === 1200 && /reload/.test(String(fn))) ? 0 : st(fn, ms, ...a);
+            });
+            const exp = await page.evaluate(async () => JSON.parse(JSON.stringify(await pages.settings.buildExportData())));
+            const preview = f => page.evaluate(async f => {
+                const file = new File([JSON.stringify(f)], 'fake-backup.json', { type: 'application/json' });
+                await pages.settings.importData({ target: { files: [file], value: '' } });
+                const body = document.getElementById('import-preview-body');
+                const box = id => { const el = document.getElementById(id); return el ? { checked: el.checked } : null; };
+                return { html: body.innerHTML, text: body.textContent.replace(/\s+/g, ' '), wildcat: box('import-webhook-use-wildcat'), absent: box('import-webhook-use-absent') };
+            }, f);
+            const merge = tick => page.evaluate(async tick => {
+                for (const t of tick) document.getElementById('import-webhook-use-' + t).checked = true;
+                await pages.settings.executeImport('merge');
+                return { wildcat: localStorage.getItem('webhook_wildcat'), absent: localStorage.getItem('webhook_absent') };
+            }, tick);
+            const f1 = { ...exp, webhooks: { wildcat: 'https://example.test/fake', absent: 'https://example.test/fake-absent' }, webhookUrl: 'https://example.test/fake-legacy' };
+            // The device has a Wildcat address: it is kept, and not offered; the Absence one is offered unticked
+            let p = await preview(f1);
+            assert(!/example\.test/.test(p.html), 'an address appears in the preview\'s DOM');
+            assert(/The backup has an Absence webhook address; this device has none\./.test(p.text) && p.absent && p.absent.checked === false && !p.wildcat, 'preview 1: ' + JSON.stringify({ text: p.text.slice(-600), wildcat: p.wildcat, absent: p.absent }));
+            let ls = await merge([]);
+            assert(ls.wildcat === DEVICE && ls.absent === null, 'unticked import: ' + JSON.stringify(ls));
+            // Ticked: written; the device's Wildcat address still kept
+            p = await preview(f1);
+            ls = await merge(['absent']);
+            assert(ls.wildcat === DEVICE && ls.absent === 'https://example.test/fake-absent', 'ticked import: ' + JSON.stringify(ls));
+            // An old file's webhookUrl, on a device with no Wildcat address: offered by type, written only when ticked
+            await page.evaluate(() => localStorage.removeItem('webhook_wildcat'));
+            const f2 = { ...exp, webhooks: {}, webhookUrl: 'https://example.test/fake' };
+            p = await preview(f2);
+            assert(!/example\.test/.test(p.html) && /The backup has a Wildcat webhook address; this device has none\./.test(p.text) && p.wildcat && p.wildcat.checked === false, 'preview 3: ' + JSON.stringify({ text: p.text.slice(-600), wildcat: p.wildcat }));
+            ls = await merge([]);
+            assert(ls.wildcat === null, 'unticked webhookUrl was written: ' + JSON.stringify(ls));
+            p = await preview(f2);
+            ls = await merge(['wildcat']);
+            assert(ls.wildcat === 'https://example.test/fake', 'ticked webhookUrl: ' + JSON.stringify(ls));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 (i473): a sync pull refuses an unencrypted file, a cut salt and a file that isn\'t an object (and, in uid mode, one without syncFormat 2), each in words; nothing is applied; a good file still applies',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            await page.evaluate(() => { window.__toasts = []; const orig = ui.showToast.bind(ui); ui.showToast = (m, t, d) => { window.__toasts.push(String(m)); return orig(m, t, d); }; });
+            let n = 0;
+            // The other device's copy: this device's data plus one more fake student
+            const otherCopy = (extra) => page.evaluate(async ({ classId, extra }) => {
+                const f = JSON.parse(JSON.stringify(await driveSync.buildSyncFile()));
+                f.students.push({ id: 9001, ...extra, firstName: 'Fake', lastName: 'Pulled', classId, status: 'active', anonId: 'STU-TEST-91', createdAt: '2026-12-01T12:00:00.000Z', updatedAt: '2026-12-01T12:00:00.000Z' });
+                return f;
+            }, { classId: ids.classId, extra: extra || {} });
+            const pull = async (encryptedData) => {
+                n++;
+                stub.reply('load_from_drive', { status: 'success', encryptedData, deviceId: 'iPad', timestamp: `2026-12-10T15:00:${String(n).padStart(2, '0')}.000Z` });
+                return page.evaluate(async () => {
+                    window.__toasts = [];
+                    const before = {};
+                    for (const t of db.tables) if (t.name !== 'activityLog') before[t.name] = await t.count();
+                    const res = await driveSyncPull.checkOnLoad({ manual: true });
+                    const changed = [];
+                    for (const t of db.tables) if (t.name !== 'activityLog' && await t.count() !== before[t.name]) changed.push(t.name);
+                    return { res, changed, toasts: window.__toasts.join(' | ') };
+                });
+            };
+            const enc = (obj, mangle) => page.evaluate(async ({ obj, mangle }) => {
+                const pkg = JSON.parse(await secureStorage.encrypt(JSON.stringify(obj), 'test-sync-pass', { compact: true }));
+                if (mangle === 'cut-salt') pkg.salt = pkg.salt.slice(0, 8);
+                return JSON.stringify(pkg);
+            }, { obj, mangle });
+            const file = await otherCopy();
+            let r = await pull(JSON.stringify(file));
+            assert(r.res === 'failed' && r.changed.length === 0 && /isn't encrypted/.test(r.toasts) && /Nothing was changed/.test(r.toasts), 'unencrypted: ' + JSON.stringify(r));
+            r = await pull(await enc(file, 'cut-salt'));
+            assert(r.res === 'failed' && r.changed.length === 0 && /salt/.test(r.toasts) && /Nothing was changed/.test(r.toasts), 'cut salt: ' + JSON.stringify(r));
+            r = await pull(await enc([file]));
+            assert(r.res === 'failed' && r.changed.length === 0 && /doesn't hold ShopFlow data/.test(r.toasts) && /Nothing was changed/.test(r.toasts), 'not an object: ' + JSON.stringify(r));
+            r = await pull(await enc(file));
+            assert(r.res === 'applied' && r.changed.includes('students'), 'a good file did not apply: ' + JSON.stringify(r));
+            // Uid mode: a copy without syncFormat 2 is refused; the same copy with it applies
+            await p20Helpers.cutover(page);
+            await page.evaluate(() => localStorage.setItem('drive-sync-enabled', 'true'));
+            const uidFile = await otherCopy({ id: 9002, uid: 'FAKEuidFAKEuidFAKEuid7', anonId: 'STU-TEST-92' });
+            assert(uidFile.syncFormat === 2, 'setup: the uid-mode file has no syncFormat 2');
+            const noFormat = { ...uidFile };
+            delete noFormat.syncFormat;
+            r = await pull(await enc(noFormat));
+            assert(r.res === 'failed' && r.changed.length === 0 && /format 2/.test(r.toasts) && /Nothing was changed/.test(r.toasts), 'uid mode, no syncFormat: ' + JSON.stringify(r));
+            r = await pull(await enc(uidFile));
+            assert(r.res === 'applied' && r.changed.includes('students'), 'uid mode, a good file did not apply: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 (i473): absence follow-up and grading tasks, and deleting a student, team and assignment, log ids only: no sentinel name in the console or in new activityLog rows',
+        fn: async ({ browser, base }) => {
+            const { page, logs, context } = await openApp(browser, base, {});
+            const ids = await seedFakeData(page);
+            const S = 'Zqxsentinel';
+            const made = await page.evaluate(async ({ ids, S }) => {
+                const now = new Date().toISOString();
+                const today = getTodayString();
+                const year = await getActiveSchoolYear();
+                const sid = await db.students.add({ firstName: S + 'first', lastName: S + 'last', name: S + 'first ' + S + 'last', email: 'sentinel@example.test', classId: ids.classId, status: 'active', anonId: 'STU-TEST-77', createdAt: now, updatedAt: now });
+                await db.enrollments.add({ studentId: sid, period: '1', schoolYear: year, createdAt: now });
+                const teamId = await db.teams.add({ name: S + 'team', classId: ids.classId, period: '1', createdAt: now });
+                await db.teamMembers.add({ teamId, studentId: sid });
+                const aid = await db.activities.add({ name: S + 'assignment', classId: ids.classId, startDate: today, endDate: today, status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
+                await db.attendance.add({ studentId: String(sid), date: today, period: '1', status: 'absent' });
+                await db.submissions.add({ activityId: aid, studentId: sid, status: 'submitted', createdAt: now, updatedAt: now });
+                const logBefore = await db.activityLog.count();
+                return { sid, teamId, aid, logMax: (await db.activityLog.orderBy('id').last() || { id: 0 }).id, logBefore };
+            }, { ids, S });
+            logs.length = 0;
+            await page.evaluate(async ({ sid, teamId, aid }) => {
+                await autoTasks.generate();
+                await pages.students.deleteStudent(sid);
+                await pages.teams.deleteTeam(teamId);
+                await pages.activities.deleteActivity(aid);
+                await new Promise(r => setTimeout(r, 500));
+            }, made);
+            const rows = await page.evaluate(max => db.activityLog.where('id').above(max).toArray(), made.logMax);
+            const tasks = await page.evaluate(() => db.tasks.toArray());
+            assert(tasks.some(t => t.autoKey === 'absence-followup-' + made.sid) && tasks.some(t => t.autoKey === 'grading-needed-' + made.aid), 'setup: the absence and grading tasks were not made: ' + JSON.stringify(tasks.map(t => t.autoKey)));
+            const leaked = logs.filter(l => l.includes(S));
+            assert(leaked.length === 0, 'a name in the console: ' + leaked.map(l => l.replace(new RegExp(S + '\\w*', 'g'), '<sentinel>')).join(' | '));
+            assert(rows.length >= 3, 'setup: expected the three delete rows in activityLog: ' + rows.length);
+            const named = rows.filter(r => JSON.stringify(r).includes(S));
+            assert(named.length === 0, 'a name in new activityLog rows: ' + named.map(r => r.action + ' ' + r.entityType).join(', '));
+            assert(rows.some(r => r.entityType === 'student' && r.description.includes('student ' + made.sid)), 'the student row does not name the id: ' + JSON.stringify(rows.map(r => r.description.replace(new RegExp(S + '\\w*', 'g'), '<sentinel>'))));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 fix (i473, R9): in uid mode a pre-cutover copy is refused by the epoch check (the "before the identity cutover" pause), tables unchanged; Look still shows it with its Sync-epoch line',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            // The other device's copy from before the cutover (no uid epoch, no syncFormat), with one more fake student
+            const oldCopy = await page.evaluate(async classId => {
+                const f = JSON.parse(JSON.stringify(await driveSync.buildSyncFile()));
+                f.students.push({ id: 9003, firstName: 'Fake', lastName: 'PreCutover', classId, status: 'active', anonId: 'STU-TEST-93', createdAt: '2026-12-01T12:00:00.000Z', updatedAt: '2026-12-01T12:00:00.000Z' });
+                return f;
+            }, ids.classId);
+            await p20Helpers.cutover(page);
+            await page.evaluate(() => { localStorage.setItem('drive-sync-enabled', 'true'); localStorage.removeItem('drive-sync-paused'); });
+            const encrypted = await page.evaluate(async f => secureStorage.encrypt(JSON.stringify(f), 'test-sync-pass', { compact: true }), oldCopy);
+            stub.reply('load_from_drive', { status: 'success', encryptedData: encrypted, deviceId: 'iPad', timestamp: '2026-12-10T16:00:00.000Z' });
+            const r = await page.evaluate(async () => {
+                window.__toasts = [];
+                const orig = ui.showToast.bind(ui);
+                ui.showToast = (m, t, d) => { window.__toasts.push(String(m)); return orig(m, t, d); };
+                const before = {};
+                for (const t of db.tables) if (t.name !== 'activityLog') before[t.name] = await t.count();
+                const res = await driveSyncPull.checkOnLoad({ manual: true });
+                const changed = [];
+                for (const t of db.tables) if (t.name !== 'activityLog' && await t.count() !== before[t.name]) changed.push(t.name);
+                return { res, changed, paused: localStorage.getItem('drive-sync-paused') || '', toasts: window.__toasts.join(' | ') };
+            });
+            assert(r.res === 'refused' && r.changed.length === 0 && /from before the identity cutover/.test(r.paused) && /Upload only/.test(r.paused), 'uid device, pre-cutover copy: ' + JSON.stringify(r));
+            await page.evaluate(() => router.navigate('settings'));
+            await page.waitForTimeout(300);
+            const look = await page.evaluate(async () => {
+                const res = await driveSyncLook.run();
+                const ep = document.getElementById('drive-look-epoch');
+                return { res, epoch: ep ? ep.textContent.replace(/\s+/g, ' ') : null };
+            });
+            assert(look.res === 'shown' && look.epoch && /Sync-epoch:/.test(look.epoch) && /differs from this device/.test(look.epoch), 'Look on a pre-cutover copy: ' + JSON.stringify(look));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 fix (i473, R9): a right PIN also clears an old wrong-phrase count; a wait stored too far ahead is capped at 5 minutes, and the words say the same as the countdown',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-07T09:00:00-05:00' });
+            const r = await page.evaluate(async () => {
+                localStorage.setItem('pin-hash', await pinLock.hash('1357'));
+                localStorage.setItem('pin-recovery-hash', await pinLock.hash('fake phrase one'));
+                pinLock.showPanel('forgot');
+                for (let i = 0; i < 3; i++) { document.getElementById('pin-recovery-input').value = 'fake wrong phrase'; await pinLock.verifyRecovery(); }
+                const phraseCount = localStorage.getItem('pin-recovery-fail-count');
+                pinLock.showPanel('unlock');
+                document.getElementById('pin-input').value = '1357';
+                await pinLock.attemptUnlock();
+                const afterPin = localStorage.getItem('pin-recovery-fail-count');
+                // A wait stored an hour ahead (a clock put back) with a count of 5
+                localStorage.setItem('pin-fail-count', '5');
+                localStorage.setItem('pin-wait-until', String(Date.now() + 3600 * 1000));
+                pinLock.showPanel('unlock');
+                const left = Number(localStorage.getItem('pin-wait-until')) - Date.now();
+                return { phraseCount, afterPin, left, words: document.getElementById('pin-error-msg').textContent, note: document.getElementById('pin-wait-note').textContent };
+            });
+            assert(r.phraseCount === '3' && !r.afterPin, 'a right PIN left the phrase count: ' + JSON.stringify(r));
+            assert(r.left > 295000 && r.left <= 300000 && /Wait 5 minutes\./.test(r.words) && /Try again in [45]:\d\d\./.test(r.note), 'capped wait: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 part 6 (i473): an old SHA-256 PIN and phrase still unlock, then are stored as salted PBKDF2 (v2, 16-byte salt, 210,000 rounds); a wrong PIN fails before and after and changes nothing; the phrase still opens the reset before and after',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const PIN = '1357', PHRASE = 'Fake Phrase One';
+            const old = await page.evaluate(async ({ PIN, PHRASE }) => {
+                const sha = async t => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t.toLowerCase().trim())))).map(b => b.toString(16).padStart(2, '0')).join('');
+                const o = { pin: await sha(PIN), phrase: await sha(PHRASE) };
+                localStorage.setItem('pin-hash', o.pin);
+                localStorage.setItem('pin-recovery-hash', o.phrase);
+                pinLock.showPanel('unlock');
+                return o;
+            }, { PIN, PHRASE });
+            const st = () => page.evaluate(() => ({ pin: localStorage.getItem('pin-hash'), phrase: localStorage.getItem('pin-recovery-hash'),
+                locked: document.getElementById('pin-lock-screen').style.display !== 'none',
+                reset: (document.getElementById('pin-panel-reset') || {}).style ? document.getElementById('pin-panel-reset').style.display !== 'none' : false }));
+            const tryPin = p => page.evaluate(async p => { document.getElementById('pin-input').value = p; await pinLock.attemptUnlock(); }, p);
+            const tryPhrase = p => page.evaluate(async p => { pinLock.showPanel('forgot'); document.getElementById('pin-recovery-input').value = p; await pinLock.verifyRecovery(); }, p);
+            const isV2 = (stored, label) => {
+                let r = null; try { r = JSON.parse(stored); } catch (e) { /* not JSON */ }
+                assert(r && r.v === 2 && r.iterations >= 210000 && /^[0-9a-f]{64}$/.test(r.hash), label + ' is not v2: ' + stored);
+                assert(Buffer.from(r.salt, 'base64').length === 16, label + ' salt is not 16 bytes: ' + r.salt);
+                return r;
+            };
+            // A wrong PIN against the old hash: refused, nothing rewritten
+            await tryPin('0000');
+            let s = await st();
+            assert(s.locked && s.pin === old.pin && s.phrase === old.phrase, 'a wrong PIN changed something: ' + JSON.stringify(s));
+            // The right PIN: unlocks, and the old hash becomes v2
+            await tryPin(PIN);
+            s = await st();
+            assert(!s.locked, 'the right PIN did not unlock against the old hash');
+            const v2 = isV2(s.pin, 'pin-hash');
+            assert(!s.pin.includes(old.pin) && s.phrase === old.phrase, 'after the PIN: ' + JSON.stringify(s));
+            // Against v2: a wrong PIN fails, the right one unlocks, and v2 is not rewritten
+            await page.evaluate(() => pinLock.showPanel('unlock'));
+            await tryPin('2468');
+            s = await st();
+            assert(s.locked && s.pin === JSON.stringify(v2), 'a wrong PIN against v2: ' + JSON.stringify(s));
+            await page.evaluate(() => pinLock.clearFailures('pin'));
+            await tryPin(PIN);
+            s = await st();
+            assert(!s.locked && s.pin === JSON.stringify(v2), 'the right PIN against v2: ' + JSON.stringify(s));
+            // The recovery phrase: works against the old hash (any capitals and spaces, as before), becomes v2, works again
+            await page.evaluate(() => pinLock.showPanel('unlock'));
+            await tryPhrase('fake phrase two');
+            s = await st();
+            assert(!s.reset && s.phrase === old.phrase, 'a wrong phrase: ' + JSON.stringify(s));
+            await tryPhrase('  fake PHRASE one ');
+            s = await st();
+            assert(s.reset, 'the right phrase did not open the reset against the old hash');
+            const pv2 = isV2(s.phrase, 'pin-recovery-hash');
+            await tryPhrase(PHRASE);
+            s = await st();
+            assert(s.reset && s.phrase === JSON.stringify(pv2), 'the phrase against v2: ' + JSON.stringify(s));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 part 6 (i473, B07 check): the salted PIN and phrase hashes stay on the device: never in Export JSON, the sync file or the Hub payload',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async aid => {
+                const sha = async t => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t.toLowerCase().trim())))).map(b => b.toString(16).padStart(2, '0')).join('');
+                localStorage.setItem('pin-hash', await sha('1357'));
+                localStorage.setItem('pin-recovery-hash', await sha('fake phrase one'));
+                pinLock.showPanel('unlock');
+                document.getElementById('pin-input').value = '1357';
+                await pinLock.attemptUnlock();
+                pinLock.showPanel('forgot');
+                document.getElementById('pin-recovery-input').value = 'fake phrase one';
+                await pinLock.verifyRecovery();
+                const pin = JSON.parse(localStorage.getItem('pin-hash')), phrase = JSON.parse(localStorage.getItem('pin-recovery-hash'));
+                const outs = {
+                    exportJson: JSON.stringify(await pages.settings.buildExportData()),
+                    syncFile: JSON.stringify(await driveSync.buildSyncFile()),
+                    hub: JSON.stringify(await hubSync.buildPayload(await db.activities.get(aid), 'test-token', {}))
+                };
+                const needles = [pin.hash, pin.salt, phrase.hash, phrase.salt, 'pin-hash', 'pin-recovery-hash'];
+                const found = Object.entries(outs).flatMap(([k, v]) => needles.filter(n => n && v.includes(n)).map(n => k + ':' + n.slice(0, 12)));
+                return { v: [pin.v, phrase.v], found, sizes: Object.fromEntries(Object.entries(outs).map(([k, v]) => [k, v.length])) };
+            }, ids.activityId);
+            assert(r.v[0] === 2 && r.v[1] === 2, 'setup: not v2: ' + JSON.stringify(r.v));
+            assert(r.sizes.exportJson > 1000 && r.sizes.syncFile > 1000 && r.sizes.hub > 100, 'an output is empty: ' + JSON.stringify(r.sizes));
+            assert(r.found.length === 0, 'a PIN or phrase hash left the device: ' + JSON.stringify(r.found));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1070 part 6 (i473): the old "simple-" PIN form still unlocks and becomes v2; if the salted hash can\'t be made, the right PIN still unlocks and the old hash stays; set, reset and change write v2 with a new salt each time',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const r = await page.evaluate(async () => {
+                const simple = t => { const input = t.toLowerCase().trim(); let h = 0; for (let i = 0; i < input.length; i++) { h = ((h << 5) - h) + input.charCodeAt(i); h = h & h; } return 'simple-' + Math.abs(h).toString(16).padStart(8, '0'); };
+                const locked = () => document.getElementById('pin-lock-screen').style.display !== 'none';
+                const tryPin = async p => { pinLock.showPanel('unlock'); document.getElementById('pin-input').value = p; await pinLock.attemptUnlock(); return !locked(); };
+                const out = {};
+                // 1. the 'simple-' form
+                localStorage.setItem('pin-hash', simple('2468'));
+                out.simpleUnlock = await tryPin('2468');
+                out.simpleAfter = localStorage.getItem('pin-hash');
+                // 2. a failed upgrade keeps the old hash and still unlocks
+                const sha = async t => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))).map(b => b.toString(16).padStart(2, '0')).join('');
+                const oldHex = await sha('1357');
+                localStorage.setItem('pin-hash', oldHex);
+                const keep = crypto.subtle.deriveBits;
+                crypto.subtle.deriveBits = () => Promise.reject(new Error('fake: no PBKDF2 here'));
+                out.failUnlock = await tryPin('1357');
+                out.failAfter = localStorage.getItem('pin-hash') === oldHex;
+                out.failWrong = await tryPin('0000');
+                pinLock.clearFailures('pin');
+                // ... and a new PIN set where v2 can't be made is stored in the old form and unlocks next time
+                pinLock.showPanel('setup');
+                document.getElementById('pin-setup-pin').value = '9753';
+                document.getElementById('pin-setup-confirm').value = '9753';
+                document.getElementById('pin-setup-recovery').value = 'fake phrase three';
+                await pinLock.saveNewPin();
+                out.setupFallback = localStorage.getItem('pin-hash');
+                out.setupFallbackUnlock = await tryPin('9753');
+                crypto.subtle.deriveBits = keep;
+                // 3. set, reset and change write v2, each with its own salt
+                pinLock.showPanel('setup');
+                document.getElementById('pin-setup-pin').value = '1111';
+                document.getElementById('pin-setup-confirm').value = '1111';
+                document.getElementById('pin-setup-recovery').value = 'fake phrase four';
+                await pinLock.saveNewPin();
+                out.set = [localStorage.getItem('pin-hash'), localStorage.getItem('pin-recovery-hash')];
+                pinLock.showPanel('reset');
+                document.getElementById('pin-reset-new').value = '1111';
+                document.getElementById('pin-reset-confirm').value = '1111';
+                document.getElementById('pin-reset-recovery').value = 'fake phrase four';
+                await pinLock.saveResetPin();
+                out.reset = [localStorage.getItem('pin-hash'), localStorage.getItem('pin-recovery-hash')];
+                document.getElementById('settings-pin-current').value = '1111';
+                document.getElementById('settings-pin-new').value = '2222';
+                document.getElementById('settings-pin-confirm').value = '2222';
+                document.getElementById('settings-pin-recovery').value = 'fake phrase five';
+                await pinLock.changePin();
+                out.change = [localStorage.getItem('pin-hash'), localStorage.getItem('pin-recovery-hash')];
+                out.changeUnlock = await tryPin('2222');
+                out.changeOldRefused = !(await tryPin('1111'));
+                return out;
+            });
+            const v2 = (x, label) => { let o = null; try { o = JSON.parse(x); } catch (e) { /* no */ } assert(o && o.v === 2 && o.iterations >= 210000 && Buffer.from(o.salt, 'base64').length === 16, label + ': ' + x); return o; };
+            assert(r.simpleUnlock, 'the simple- form did not unlock');
+            v2(r.simpleAfter, 'simple- after unlock');
+            assert(r.failUnlock && r.failAfter && !r.failWrong, 'failed upgrade: ' + JSON.stringify({ u: r.failUnlock, kept: r.failAfter, wrong: r.failWrong }));
+            assert(/^[0-9a-f]{64}$/.test(r.setupFallback) && r.setupFallbackUnlock, 'set without PBKDF2: ' + r.setupFallback + ' ' + r.setupFallbackUnlock);
+            const salts = [...r.set, ...r.reset, ...r.change].map((x, i) => v2(x, 'write ' + i).salt);
+            assert(new Set(salts).size === salts.length, 'a salt was reused: ' + JSON.stringify(salts));
+            assert(r.changeUnlock && r.changeOldRefused, 'after Change PIN: ' + JSON.stringify({ u: r.changeUnlock, oldRefused: r.changeOldRefused }));
+            assert(real(errors).filter(e => !/fake: no PBKDF2/.test(e)).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i445: extensions: set from the Grading tab (default the next school day), reload, remove; the row says "Due <date> (extended)"; a no-school date is refused',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const x = await i445Seed(page, ids);
+            const toasts = [];
+            await page.exposeFunction('recordToast', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToast(String(m)); return orig.call(this, m, ...rest); }; });
+            const sid = ids.studentIds[0];
+            await i445Grading(page, x.a1);
+            await page.click(`#extension-${sid} button`);
+            await page.waitForFunction(sid => !!(document.getElementById(`extend-date-${sid}`) || {}).value, sid, { timeout: 5000 });
+            const def = await page.inputValue(`#extend-date-${sid}`);
+            // A no-school day (the seeded break) is refused, with the reason
+            await page.fill(`#extend-date-${sid}`, x.breakDay);
+            await page.click(`#extend-form-${sid} button`);
+            await page.waitForTimeout(300);
+            const refused = await page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid).toArray(), { a1: x.a1, sid });
+            // A school day is saved
+            await page.fill(`#extend-date-${sid}`, x.own);
+            await page.click(`#extend-form-${sid} button`);
+            await page.waitForFunction(sid => /extended/.test((document.getElementById(`extension-${sid}`) || {}).textContent || ''), sid, { timeout: 5000 });
+            const shown = await page.evaluate(sid => document.getElementById(`extension-${sid}`).textContent.replace(/\s+/g, ' ').trim(), sid);
+            const btnH = await page.evaluate(sid => Math.round(document.querySelector(`#extension-${sid} button`).getBoundingClientRect().height), sid);
+            await page.reload(); await waitForStartup(page);
+            await i445Grading(page, x.a1);
+            const kept = await page.evaluate(sid => document.getElementById(`extension-${sid}`).textContent.replace(/\s+/g, ' ').trim(), sid);
+            await page.click(`#extension-${sid} button`);   // Remove extension
+            await page.waitForFunction(sid => /Extend…/.test((document.getElementById(`extension-${sid}`) || {}).textContent || ''), sid, { timeout: 5000 });
+            const row = await page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid).first(), { a1: x.a1, sid });
+            // B07: with #160's markOnly rule, start-up gives the placeholder row what an unmarked classmate's row gets
+            const twin = await page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid).first(), { a1: x.a1, sid: ids.studentIds[1] });
+            assert(def === x.nextSchool, `default date ${def}, expected ${x.nextSchool}`);
+            assert(refused.length === 0 && toasts.some(t => /isn't a school day/.test(t) && /Fake Break/.test(t)), 'no-school refusal: ' + JSON.stringify({ refused, toasts }));
+            assert(shown.startsWith(`Due ${x.ownLabel} (extended)`) && /Remove extension/.test(shown), 'shown: ' + shown);
+            assert(btnH >= 44, 'button height: ' + btnH);
+            assert(kept.startsWith(`Due ${x.ownLabel} (extended)`), 'after reload: ' + kept);
+            assert(row && !row.dueDate && row.status === ((twin && twin.status) || 'not-started') && !row.markOnly, 'removed: ' + JSON.stringify(row) + ' (unmarked classmate: ' + JSON.stringify(twin && twin.status) + ')');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i445: the Behind card counts a student from their own due date; a classmate without one is unaffected; the overdue alert waits too',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId, s0, s1 }) => {
+                const now = new Date().toISOString();
+                const a = await db.activities.add({ name: 'Fake Ext Lab', classId, startDate: '2026-11-30', endDate: '2026-12-01', status: 'active', scoringType: 'points', defaultPoints: 10, createdAt: now, updatedAt: now });
+                await db.submissions.add({ activityId: a, studentId: s0, status: 'not-started', dueDate: '2026-12-08', extendedAt: now, markOnly: true, createdAt: now, updatedAt: now });
+                const at = async today => (await behindList.load(today)).periods.flatMap(p => p.missing).filter(m => m.activityId === a)
+                    .map(m => `${m.studentId}:${m.daysLate}:${m.dueDate}${m.extended ? ':ext' : ''}`).sort();
+                return { a, fri: await at('2026-12-04'), wed: await at('2026-12-09'), dueOwn: await at('2026-12-08') };
+            }, { classId: ids.classId, s0: ids.studentIds[0], s1: ids.studentIds[1] });
+            const s0 = ids.studentIds[0], s1 = ids.studentIds[1];
+            assert(!r.fri.some(x => x.startsWith(s0 + ':')) && r.fri.includes(`${s1}:3:2026-12-01`), 'Fri Dec 4: ' + r.fri);
+            assert(!r.dueOwn.some(x => x.startsWith(s0 + ':')), 'on their own due date: ' + r.dueOwn);
+            assert(r.wed.includes(`${s0}:1:2026-12-08:ext`) && r.wed.includes(`${s1}:6:2026-12-01`), 'Wed Dec 9: ' + r.wed);
+            // The overdue alert (autoTasks, alert type 3) for a past-due assignment with checkpoints: the classmate
+            // gets one, the student whose own date is still ahead doesn't
+            const al = await page.evaluate(async ({ classId, s0, s1 }) => {
+                const now = new Date().toISOString();
+                const today = getTodayString();
+                const past = addDaysToDateString(today, -10), ahead = addDaysToDateString(today, 10);
+                const a = await db.activities.add({ name: 'Fake Ext Overdue', classId, startDate: past, endDate: addDaysToDateString(today, -2), status: 'active', scoringType: 'points', createdAt: now, updatedAt: now });
+                await db.checkpoints.add({ activityId: a, number: 1, title: 'Fake CP', createdAt: now });
+                await db.submissions.add({ activityId: a, studentId: s0, status: 'not-started', dueDate: ahead, extendedAt: now, markOnly: true, createdAt: now, updatedAt: now });
+                await alertsEngine.refresh();
+                const keys = (await db.alerts.toArray()).map(x => x.alertKey).filter(k => /^overdue-/.test(k) && k.endsWith('-' + a));
+                return keys.sort();
+            }, { classId: ids.classId, s0, s1 });
+            assert(!al.includes(`overdue-${s0}-${al.length ? al[0].split('-').pop() : ''}`) && al.some(k => k.startsWith(`overdue-${s1}-`)), 'overdue alerts: ' + al);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i445: dueDateFor: no row, a row without its own date, a row with one, a deleted row',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const r = await page.evaluate(() => {
+                const a = { endDate: '2026-12-01' };
+                return [dueDateFor(a, null), dueDateFor(a, undefined), dueDateFor(a, { status: 'graded' }), dueDateFor(a, { dueDate: '2026-12-08' }),
+                    dueDateFor(a, { dueDate: '2026-12-08T05:00:00.000Z' }), dueDateFor(a, { dueDate: '2026-12-08', deletedAt: '2026-12-09' }), dueDateFor({}, null), dueDateFor(a, { dueDate: null })];
+            });
+            assert(JSON.stringify(r) === JSON.stringify(['2026-12-01', '2026-12-01', '2026-12-01', '2026-12-08', '2026-12-08', '2026-12-01', null, '2026-12-01']), 'dueDateFor: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i445: an extension never reaches the Hub payload, the Progressbook export or Classroom',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const x = await i445Seed(page, ids);
+            const outputs = () => page.evaluate(async ({ classId, a1 }) => {
+                const hub = JSON.stringify(await hubSync.buildPayload(await db.activities.get(a1), 'test-token', {}));
+                await progressbookExport.open(classId);
+                const L = progressbookExport._last;
+                const pb = JSON.stringify(L.rows) + JSON.stringify(L.gaps) + progressbookExport.buildCsv(L.rows, 'technical') + progressbookExport.buildCsv(L.rows, 'professional');
+                progressbookExport.close();
+                return { hub, pb };
+            }, { classId: ids.classId, a1: x.a1 });
+            const before = await outputs();
+            stub.calls = [];
+            const ok = await page.evaluate(({ a1, s0, s1, own }) => Promise.all([pages.activityDetail.setExtension(a1, s0, own), pages.activityDetail.setExtension(a1, s1, own)]), { a1: x.a1, s0: ids.studentIds[0], s1: ids.studentIds[1], own: x.own });
+            await page.evaluate(async ({ a1, s1 }) => { const r = await db.submissions.where('activityId').equals(a1).filter(s => s.studentId === s1).first(); await db.submissions.update(r.id, { status: 'graded', score: 8, markOnly: false }); }, { a1: x.a1, s1: ids.studentIds[1] });
+            const withExt = await outputs();
+            await page.evaluate(async ({ a1, s1 }) => { const r = await db.submissions.where('activityId').equals(a1).filter(s => s.studentId === s1).first(); await db.submissions.update(r.id, { dueDate: null }); }, { a1: x.a1, s1: ids.studentIds[1] });
+            const graded = await outputs();
+            assert(ok.every(Boolean), 'not saved: ' + ok);
+            assert(!/extended/.test(withExt.hub) && !withExt.hub.includes(x.own) && JSON.parse(withExt.hub).activities[0].dueDate === x.due, 'the Hub payload carries the extension: ' + JSON.parse(withExt.hub).activities[0].dueDate);
+            assert(JSON.stringify(JSON.parse(withExt.hub).activities[0].students.find(s => /^Ada/.test(s.displayName))) === JSON.stringify(JSON.parse(before.hub).activities[0].students.find(s => /^Ada/.test(s.displayName))), 'the Hub row of a student with only an extension changed');
+            assert(withExt.hub === graded.hub, 'the Hub payload differs with and without an extension on a graded row');
+            assert(withExt.pb === graded.pb, 'the Progressbook export differs with and without an extension');
+            assert(stub.calls.filter(c => /classroom/.test(c.action || '')).length === 0, 'a Classroom call: ' + stub.calls.map(c => c.action));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i445 (B07, #160\'s rule on #162\'s rows): two students with no row go through the same steps (reload, start-up auto-status, the Grading tab); one gets an extension, the other never; their Hub entries are identical',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const x = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const ni = await getActiveNonInstructionalDays();
+                let d = getTodayString(), due = null;
+                for (let i = 0, n = 0; i < 30 && !due; i++) { const [y, m, dd] = d.split('-').map(Number); d = formatDateString(new Date(y, m - 1, dd - 1)); if (isSchoolDate(d, ni) && ++n === 2) due = d; }
+                const a1 = await db.activities.add({ name: 'Fake Extended One', classId, startDate: due, endDate: due, status: 'active', scoringType: 'points', defaultPoints: 10, uid: 'b07-ext-a1', createdAt: now, updatedAt: now });
+                return { a1, ext: nextSchoolDateAfter(getTodayString(), ni) };
+            }, ids);
+            const [s0, s1] = ids.studentIds;   // same class, same team, no attendance: twins but for the extension
+            const hubPair = () => page.evaluate(async ({ aid, a, b }) => {
+                const p = await hubSync.buildPayload(await db.activities.get(aid), 'test-token', {});
+                const dn = s => { const f = (s.firstName || '').trim(), l = (s.lastName || '').trim(); return l ? f + ' ' + l.charAt(0) + '.' : f; };
+                return (await db.students.bulkGet([a, b])).map(s => { const r = p.activities[0].students.find(z => z.displayName === dn(s)); if (!r) return 'none'; const { displayName, email, teamName, ...rest } = r; return JSON.stringify(rest); });
+            }, { aid: x.a1, a: s0, b: s1 });
+            const grading = () => page.evaluate(async aid => {
+                state.selectedActivity = aid;
+                router.navigate('activity-detail');
+                await new Promise(r => setTimeout(r, 300));
+                pages.activityDetail.setTab('grading', document.querySelector('.tab-btn[onclick*="grading"]'));
+                await new Promise(r => setTimeout(r, 300));
+                const act = await db.activities.get(aid);
+                await pages.activityDetail.renderSubmissions(act, excludeDeleted(await db.students.toArray()).filter(s => s.classId === act.classId));
+            }, x.a1);
+            const rows = sid => page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid).toArray(), { a1: x.a1, sid });
+            assert((await rows(s0)).length === 0 && (await rows(s1)).length === 0, 'a row before the test');
+            const saved = await page.evaluate(({ a1, s0, ext }) => pages.activityDetail.setExtension(a1, s0, ext), { a1: x.a1, s0, ext: x.ext });
+            assert(saved === true, 'the extension was not saved for ' + x.ext);
+            const hubAfterMark = await hubPair();
+            await page.reload(); await waitForStartup(page);   // start-up writes by itself (lesson 8)
+            const hubAfterStartup = await hubPair();
+            await grading();
+            await grading();
+            const hubAfterGrading = await hubPair();
+            const r0 = await rows(s0), r1 = await rows(s1);
+            assert(hubAfterMark[0] === hubAfterMark[1], 'after the extension: ' + hubAfterMark.join(' vs '));
+            assert(hubAfterStartup[0] === hubAfterStartup[1], 'after the reload and start-up: ' + hubAfterStartup.join(' vs '));
+            assert(hubAfterGrading[0] === hubAfterGrading[1], 'after the Grading tab: ' + hubAfterGrading.join(' vs '));
+            assert(r0.length === 1 && r0[0].dueDate === x.ext && r1.length === 1 && r0[0].status === r1[0].status, 'rows: ' + JSON.stringify([r0.map(r => [r.status, r.dueDate, r.markOnly]), r1.map(r => [r.status, r.markOnly])]));
+            assert(!r0[0].markOnly, 'the start-up status write left markOnly on: ' + JSON.stringify({ status: r0[0].status, markOnly: r0[0].markOnly }));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i445 (B07, #160\'s rule on #162\'s rows): every write that sets a status (saveSubmission, feedback, Professional Practice, a rubric level, a Form response) clears markOnly, so the extended student\'s Hub entry matches an unmarked twin\'s and keeps the extension',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const [s0, s1] = ids.studentIds;
+            // One assignment per write, starting in 2099 so start-up never makes rows for it
+            const x = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const aids = [];
+                for (let i = 0; i < 6; i++) aids.push(await db.activities.add({ name: 'Fake Ext Write ' + i, classId, startDate: '2099-01-05', endDate: '2099-01-09', status: 'active', scoringType: 'rubric', rubric: { criteria: [{ name: 'Fake Criterion', levels: [{ name: 'Fake Level' }] }] }, uid: 'b07-ext-w' + i, createdAt: now, updatedAt: now }));
+                return { aids, ext: nextSchoolDateAfter('2099-01-09', await getActiveNonInstructionalDays()) };
+            }, ids);
+            const writes = [
+                ['saveSubmission not-started', (aid, sid) => pages.activityDetail.saveSubmission(aid, sid, 'not-started')],
+                ['saveSubmission in-progress', (aid, sid) => pages.activityDetail.saveSubmission(aid, sid, 'in-progress')],
+                ['saveFeedback', (aid, sid) => pages.activityDetail.saveFeedback(aid, sid, 'Fake feedback')],
+                ['saveProfessionalPractice', (aid, sid) => pages.activityDetail.saveProfessionalPractice(aid, sid, 'P')],
+                ['saveRubricScore', (aid, sid) => pages.activityDetail.saveRubricScore(aid, sid, 'Fake Criterion', 'Fake Level')],
+                ['formImport.applyResponse', async (aid, sid) => { const act = await db.activities.get(aid); const ex = await db.submissions.where('activityId').equals(aid).filter(s => s.studentId === sid).first(); return formImport.applyResponse(act, sid, { timestamp: '2026-12-10T15:00:00Z', answers: [] }, ex); }]
+            ];
+            const hubPair = aid => page.evaluate(async ({ aid, a, b }) => {
+                const p = await hubSync.buildPayload(await db.activities.get(aid), 'test-token', {});
+                const dn = s => { const f = (s.firstName || '').trim(), l = (s.lastName || '').trim(); return l ? f + ' ' + l.charAt(0) + '.' : f; };
+                return (await db.students.bulkGet([a, b])).map(s => { const r = p.activities[0].students.find(z => z.displayName === dn(s)); if (!r) return 'none'; const { displayName, email, teamName, ...rest } = r; return JSON.stringify(rest); });
+            }, { aid, a: s0, b: s1 });
+            const fails = [];
+            for (let i = 0; i < writes.length; i++) {
+                const aid = x.aids[i];
+                const ok = await page.evaluate(({ aid, s0, ext }) => pages.activityDetail.setExtension(aid, s0, ext), { aid, s0, ext: x.ext });
+                if (ok !== true) { fails.push(writes[i][0] + ': extension not saved'); continue; }
+                await page.evaluate(({ aid, s0, s1, src }) => { const f = eval('(' + src + ')'); return (async () => { await f(aid, s0); await f(aid, s1); })(); }, { aid, s0, s1, src: writes[i][1].toString() });
+                const pair = await hubPair(aid);
+                const row = await page.evaluate(({ aid, s0 }) => db.submissions.where('activityId').equals(aid).filter(s => s.studentId === s0).first(), { aid, s0 });
+                if (pair[0] !== pair[1]) fails.push(writes[i][0] + ': Hub ' + pair.join(' vs '));
+                if (!row || row.markOnly || row.dueDate !== x.ext) fails.push(writes[i][0] + ': row ' + JSON.stringify(row && { status: row.status, markOnly: row.markOnly, dueDate: row.dueDate }));
+            }
+            assert(fails.length === 0, fails.join(' | '));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'i445: an extension set on one device arrives on the other',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const a = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(a.page);
+            const x = await i445Seed(a.page, ids);
+            await a.page.evaluate(async () => { driveSync._dirty = true; await driveSync.push(); });
+            const b = await openApp(browser, base, { stub, localStorageInit: ls });
+            await b.page.evaluate(() => { Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)' }); });
+            const pull = p => p.evaluate(async () => { await driveSyncPull.checkOnLoad(); if (driveSyncPull.applyPending) await driveSyncPull.applyPending(); });
+            await pull(b.page); await b.page.waitForTimeout(300);
+            await a.page.evaluate(({ a1, sid, own }) => pages.activityDetail.setExtension(a1, sid, own), { a1: x.a1, sid: ids.studentIds[0], own: x.own });
+            await a.page.evaluate(async () => { driveSync._dirty = true; await driveSync.push(); });
+            await pull(b.page); await b.page.waitForTimeout(300);
+            const onB = await b.page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid && !s.deletedAt).toArray().then(r => r.map(s => s.dueDate)), { a1: x.a1, sid: ids.studentIds[0] });
+            assert(JSON.stringify(onB) === JSON.stringify([x.own]), 'B: ' + JSON.stringify(onB));
+            assert(real(a.errors).length === 0 && real(b.errors).length === 0, 'page errors');
+            await a.context.close(); await b.context.close();
+        }
     }
 ];
 
@@ -13476,4 +15866,35 @@ async function r3Open(page, ids, teamId, cpId) {
         await P.selectTeam(await db.teams.get(teamId));
         await P.selectCheckpoint(await db.checkpoints.get(cpId));
     }, { classId: ids.classId, activityId: ids.activityId, teamId, cpId });
+}
+
+// i445: a graded assignment due on a past school day, with a one-day "Fake Break" no-school day after the next
+// school day; returns the dates the extension tests use
+async function i445Seed(page, ids) {
+    return page.evaluate(async ({ classId }) => {
+        const now = new Date().toISOString();
+        await setClassMasteryMode(classId, 'weighted-average');   // so the Progressbook export runs
+        const year = await getActiveSchoolYear();
+        const today = getTodayString();
+        const school = (from, step) => { let d = from; for (let i = 0; i < 30; i++) { d = addDaysToDateString(d, step); if (isSchoolDate(d, [])) return d; } return null; };
+        const due = school(school(today, -1), -1);
+        const nextSchool = school(due, 1);
+        const breakDay = school(nextSchool, 1);
+        await db.settings.put({ key: 'non-instructional-days', value: [{ name: 'Fake Break', type: 'holiday', start: breakDay, end: null, schoolYear: year }] });
+        const own = school(breakDay, 1);
+        const a1 = await db.activities.add({ name: 'Fake Ext One', classId, startDate: due, endDate: due, status: 'active', scoringType: 'points', defaultPoints: 10, createdAt: now, updatedAt: now });
+        const p = own.split('-').map(Number);
+        return { a1, due, nextSchool, breakDay, own, ownLabel: new Date(p[0], p[1] - 1, p[2]).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) };
+    }, ids);
+}
+
+// i445: draws an assignment's Grading tab
+async function i445Grading(page, activityId) {
+    await page.evaluate(async aid => {
+        state.selectedActivity = aid;
+        router.navigate('activity-detail');
+        await new Promise(r => setTimeout(r, 400));
+        pages.activityDetail.setTab('grading', document.querySelector('.tab-btn[onclick*="grading"]'));
+        await new Promise(r => setTimeout(r, 400));
+    }, activityId);
 }

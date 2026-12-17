@@ -125,3 +125,8 @@ input[type="checkbox"]:not(label input):not([id]), input[type="radio"]:not(label
 .fe-material-reorder { min-width: var(--touch-min); }
 /* The dashboard's quick actions hold Take Attendance, a main in-class button: the row is 52 px */
 #dashboard-quick-actions-container .btn { min-height: var(--touch-main); }
+/* The header keeps every one of today's controls visible: the search keeps its width, the
+   app name stays on one line, and on the iPad's portrait width "where you are" gives way */
+.header__logo h1 { white-space: nowrap; }
+.header__search { min-width: 140px; }
+@media (max-width: 1023px) { .header__where, .header__logo { display: none; } }

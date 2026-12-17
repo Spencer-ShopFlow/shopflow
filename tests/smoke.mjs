@@ -16468,11 +16468,13 @@ const tests = [
             const afterThrow = await count();
             await page.evaluate(() => pages.checkpoint.saveProgress());
             const afterSave = await count();
-            const hubAfter = await hub();
+            const hubWith = await hub();
+            await page.evaluate(async ({ s1, tool }) => { const c = await db.certifications.where('studentId').equals(s1).and(x => x.toolId === tool).first(); if (c) await db.certifications.delete(c.id); }, { s1, tool });
+            const hubWithout = await hub();
             const bodies = JSON.stringify(stub.calls.map(c => c.body));
             assert(JSON.stringify(afterThrow) === JSON.stringify(before), 'a failed save wrote something: ' + JSON.stringify({ before, afterThrow }));
             assert(afterSave.cert === before.cert + 1, 'the save after the failure did not write the certification: ' + JSON.stringify(afterSave));
-            assert(hubBefore === hubAfter, 'the Hub payload changed with a certification');
+            assert(hubWith === hubWithout && hubBefore.length > 0, 'the Hub payload changed with a certification');
             assert(!/certification/i.test(bodies), 'a request carried certifications');
             assert(real(errors).filter(e => !/forced/.test(e)).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();

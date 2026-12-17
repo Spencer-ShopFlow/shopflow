@@ -14501,6 +14501,87 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    {
+        name: 's1040 (i468): a new import is named "<code>: <title>" from the optional "title" key; guides without it get exactly the old names; the code is never repeated',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            await seedFakeData(page);
+            const r = await page.evaluate(async () => {
+                router.navigate('settings');
+                const toasts = [];
+                const orig = ui.showToast;
+                ui.showToast = function (m, ...rest) { toasts.push(String(m)); return orig.call(this, m, ...rest); };
+                const imp = async g => { document.getElementById('import-contract-json').value = JSON.stringify(g); await pages.settings.importContractGuide('paste'); };
+                const cp = [{ number: 1, title: 'Fake CP 1' }];
+                const nameOf = async code => ((await db.activities.toArray()).find(a => a.contractCode === code) || {}).name;
+                await imp({ contractCode: 'E1-2627-C1', title: 'Display Stand', contractBrief: { clientName: 'Fake Client (fictional)' }, unit: 'Fake Unit', checkpoints: cp });
+                await imp({ contractCode: 'E1-2627-C2', title: '  e1-2627-c2 -   Display   Stand. ', checkpoints: cp });
+                await imp({ contractCode: 'E1-2627-C3', title: 'E1-2627-C3: Fake Bridge', checkpoints: cp });
+                await imp({ contractCode: 'E1-2627-C4', title: '   ', unit: 'Fake Unit Four', checkpoints: cp });
+                // No "title": the four cases earlier imports already had
+                await imp({ contractCode: 'E9-OLD-1', contractBrief: { clientName: 'Fake Library (fictional)' }, unit: 'Fake Unit', checkpoints: cp });
+                await imp({ contractCode: 'E9-OLD-2', contractBrief: { clientName: 'Fake Bakery' }, checkpoints: cp });
+                await imp({ contractCode: 'E9-OLD-3', unit: 'Unit 3: Fake Levers', checkpoints: cp });
+                await imp({ contractCode: 'E9-OLD-4', checkpoints: cp });
+                const names = {};
+                for (const c of ['E1-2627-C1', 'E1-2627-C2', 'E1-2627-C3', 'E1-2627-C4', 'E9-OLD-1', 'E9-OLD-2', 'E9-OLD-3', 'E9-OLD-4']) names[c] = await nameOf(c);
+                // The rule the importer had before s1040, applied to the same no-title guides
+                const old = g => g.contractCode + ': ' + (g.contractBrief?.clientName ? g.contractBrief.clientName.split('(')[0].trim() : g.unit || 'Contract');
+                const olds = [
+                    old({ contractCode: 'E9-OLD-1', contractBrief: { clientName: 'Fake Library (fictional)' }, unit: 'Fake Unit' }),
+                    old({ contractCode: 'E9-OLD-2', contractBrief: { clientName: 'Fake Bakery' } }),
+                    old({ contractCode: 'E9-OLD-3', unit: 'Unit 3: Fake Levers' }),
+                    old({ contractCode: 'E9-OLD-4' })
+                ];
+                return { names, olds, created: toasts.find(t => /E1-2627-C1/.test(t) && /created new/.test(t)) || '' };
+            });
+            const n = r.names;
+            assert(n['E1-2627-C1'] === 'E1-2627-C1: Display Stand', 'title key: ' + n['E1-2627-C1']);
+            assert(n['E1-2627-C2'] === 'E1-2627-C2: Display Stand', 'code repeated / spaces / full stop: ' + n['E1-2627-C2']);
+            assert(n['E1-2627-C3'] === 'E1-2627-C3: Fake Bridge', 'code with a colon: ' + n['E1-2627-C3']);
+            assert(n['E1-2627-C4'] === 'E1-2627-C4: Fake Unit Four', 'a blank title falls back: ' + n['E1-2627-C4']);
+            assert(JSON.stringify([n['E9-OLD-1'], n['E9-OLD-2'], n['E9-OLD-3'], n['E9-OLD-4']]) === JSON.stringify(r.olds)
+                && r.olds.join('|') === 'E9-OLD-1: Fake Library|E9-OLD-2: Fake Bakery|E9-OLD-3: Unit 3: Fake Levers|E9-OLD-4: Contract', 'no-title names changed: ' + JSON.stringify(n));
+            assert(/created new, named "E1-2627-C1: Display Stand"/.test(r.created), 'summary: ' + r.created);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 's1040 (i468): "title" that isn\'t text is refused before anything is written; a re-import keeps the stored name, says so, and the Hub payload is unchanged',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                router.navigate('settings');
+                const toasts = [];
+                const orig = ui.showToast;
+                ui.showToast = function (m, ...rest) { toasts.push(String(m)); return orig.call(this, m, ...rest); };
+                const imp = async g => { document.getElementById('import-contract-json').value = JSON.stringify(g); await pages.settings.importContractGuide('paste'); };
+                const counts = async () => JSON.stringify(await Promise.all(['activities', 'checkpoints', 'activitySkills', 'activityStandards', 'activityLog'].map(t => db[t].count())));
+                const before = await counts();
+                await imp({ contractCode: 'E1-2627-C9', title: 42, checkpoints: [{ number: 1, title: 'Fake CP 1' }] });
+                const after = await counts();
+                const refused = toasts.concat([...document.querySelectorAll('#import-contract-warnings, #import-contract-errors')].map(e => e.textContent)).join(' | ');
+                // A re-import with a different title keeps the stored name
+                await imp({ contractCode: 'E1-2627-C8', title: 'Fake First Title', checkpoints: [{ number: 1, title: 'Fake CP 1' }] });
+                const act = (await db.activities.toArray()).find(a => a.contractCode === 'E1-2627-C8');
+                await db.activities.update(act.id, { classId, startDate: '2026-12-01', endDate: '2026-12-11' });
+                const hub1 = JSON.stringify(await hubSync.buildPayload(await db.activities.get(act.id), 'test-token', {}));
+                toasts.length = 0;
+                await imp({ contractCode: 'E1-2627-C8', title: 'Fake Second Title', checkpoints: [{ number: 1, title: 'Fake CP 1' }] });
+                const hub2 = JSON.stringify(await hubSync.buildPayload(await db.activities.get(act.id), 'test-token', {}));
+                return { before, after, refused, name: (await db.activities.get(act.id)).name, kept: toasts.find(t => /Name kept/.test(t)) || '', same: hub1 === hub2 };
+            }, ids);
+            assert(r.before === r.after, 'a refused import wrote something: ' + r.before + ' → ' + r.after);
+            assert(/"title" must be text \(it's a number\)/.test(r.refused), 'refusal text: ' + r.refused.slice(0, 300));
+            assert(r.name === 'E1-2627-C8: Fake First Title', 'renamed on re-import: ' + r.name);
+            assert(/Name kept: E1-2627-C8: Fake First Title \(this guide would name it E1-2627-C8: Fake Second Title\)\. Assignments are renamed only after the Hub keys tabs by id/.test(r.kept), 'Name kept line: ' + r.kept);
+            assert(r.same, 'the Hub payload changed on re-import');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

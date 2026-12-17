@@ -3536,6 +3536,22 @@ pages.settings = {
 
     // i175: everything in a guide the importer reads as text or as a list, checked before any write.
     // Returns plain-English problems naming the checkpoint (or list) and field; [] if the guide is fine.
+    // s1040 (i468): the name a NEW imported assignment gets: "<contractCode>: <title>". <title> is the guide's
+    // optional "title" key (trimmed, inner spaces collapsed, a trailing full stop dropped, and the code not
+    // repeated when the title starts with it); without one, exactly the name earlier imports gave
+    // (the client name up to its first "(", else "unit", else "Contract"). One place, so a copy can reuse it.
+    importedActivityName: function(guide) {
+        const code = guide.contractCode;
+        if (typeof guide.title === 'string') {
+            const esc = String(code).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const title = guide.title.replace(/\s+/g, ' ').trim()
+                .replace(new RegExp('^' + esc + '\\s*(?::|-|–)?\\s*', 'i'), '')
+                .replace(/\.+$/, '').trim();
+            if (title) return code + ': ' + title;
+        }
+        return code + ': ' + (guide.contractBrief?.clientName ? guide.contractBrief.clientName.split('(')[0].trim() : guide.unit || 'Contract');
+    },
+
     contractGuideProblems: function(guide) {
         const problems = [];
         const kind = v => v === null ? 'empty' : Array.isArray(v) ? 'a list' : typeof v === 'object' ? 'an object' : typeof v === 'string' ? 'text' : `a ${typeof v}`;
@@ -3549,6 +3565,8 @@ pages.settings = {
             v.forEach((item, i) => { if (!isText(item)) problems.push(`${where}"${key}" item ${i + 1} must be text (it's ${kind(item)}).`); });
         };
         if (!isText(guide.contractCode) || !guide.contractCode.trim()) problems.push(`"contractCode" must be text (it's ${kind(guide.contractCode)}).`);
+        // s1040: the activity's real title (optional)
+        if (present(guide, 'title') && !isText(guide.title)) problems.push(`"title" must be text (it's ${kind(guide.title)}).`);
         // i388: the guide's own version label, e.g. "v7" (a plain number is read as text)
         if (present(guide, 'guideVersion') && !isText(guide.guideVersion) && typeof guide.guideVersion !== 'number') problems.push(`"guideVersion" must be text, like "v7" (it's ${kind(guide.guideVersion)}).`);
         if (present(guide, 'contractBrief')) {
@@ -4029,8 +4047,9 @@ pages.settings = {
             }
 
             // ── Step 5: Build activity data object ──
+            const builtName = pages.settings.importedActivityName(guide);
             const activityData = {
-                name: guide.contractCode + ': ' + (guide.contractBrief?.clientName ? guide.contractBrief.clientName.split('(')[0].trim() : guide.unit || 'Contract'),
+                name: builtName,   // s1040: one title format (importedActivityName)
                 description: guide.contractBrief?.problemStatement || '',
                 status: 'active',
                 activityType: guide.activityType || 'Contract',
@@ -4285,7 +4304,7 @@ pages.settings = {
             // Build summary
             const parts = [
                 `Imported Contract ${guide.contractCode}`,
-                existingMatch ? '(updated existing)' : '(created new)',
+                existingMatch ? '(updated existing)' : `(created new, named "${builtName}")`,
                 `${checkpointCount} checkpoints`,
                 `${resolvedSkillIds.length} skills linked`,
                 `${resolvedCertsRequired.length + resolvedCertsAvailable.length} certifications`,
@@ -4305,6 +4324,10 @@ pages.settings = {
             if (planFill.noStart) parts.push('target dates not filled: set the start date, then import again to fill them from the day plan');
             if (cpChangeNote) parts.push(cpChangeNote);
             if (removedLinesNote) parts.push(removedLinesNote);
+            // s1040: a re-import never renames (the name is the Hub tab name); say when the guide would name it otherwise
+            if (existingMatch && existingMatch.name && existingMatch.name !== builtName) {
+                parts.push(`Name kept: ${existingMatch.name} (this guide would name it ${builtName}). Assignments are renamed only after the Hub keys tabs by id`);
+            }
             // s700: skill names that weren't linked, in the summary and the activity log, not only the warnings
             if (droppedSkills.size) {
                 const names = [...droppedSkills].map(n => `"${n}"`);

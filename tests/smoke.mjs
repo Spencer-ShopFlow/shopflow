@@ -14361,11 +14361,12 @@ const tests = [
                 const afterMove = { first: teamBuilder.state.teams[0].slice(), second: teamBuilder.state.teams[1].slice(),
                     checks: [...panel.querySelectorAll('.team-builder__checks')].map(n => n.textContent.trim()) };
                 // Privacy mode (#123's flag): no names, no Save
-                window.privacyMode = { isOn: () => true };
+                // B07 setup fix 2 (B04 6.4): the base's privacyMode is a top-level const (s920), so set its real flag
+                privacyMode.set(true);
                 teamBuilder.renderPanel();
                 const privText = panel.textContent;
                 const privSaveDisabled = document.getElementById('team-builder-save').disabled;
-                delete window.privacyMode;
+                privacyMode.set(false);
                 teamBuilder.renderPanel();
                 await teamBuilder.save();
                 const hubAfter = await hubSync.buildPayload(activity, 'fake-token', {});

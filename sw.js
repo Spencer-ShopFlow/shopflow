@@ -13,7 +13,6 @@ importScripts('./js/core/build.js', './js/core/storage.js');
 
 const EXTERNAL_SCRIPTS = [
     'https://unpkg.com/dexie@4.0.8/dist/dexie.js',
-    'https://unpkg.com/@phosphor-icons/web@2.1.1/src/index.js',
 ];
 
 const LOCAL_FILES = [

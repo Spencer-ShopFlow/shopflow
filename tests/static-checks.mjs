@@ -348,6 +348,37 @@ for (const [file, src] of Object.entries(sources)) {
     if (process.env.CONTRAST_TABLE) for (const [fg, bg, min] of PAIRS) console.log(`${fg} on ${bg}: ${ratio(fg, bg).toFixed(2)}:1 (needs ${min}:1)`);
 }
 
+// ---- 10. Beta B05 fixes round 2 (fix 1): no stylesheet, font or icon font from outside the app ----
+// In index.html, css/, js/, sw.js and the manifests: no <link rel="stylesheet"> or preconnect / dns-prefetch /
+// preload to another host, no @import or @font-face url() to another host, and no URL of a font host, a font
+// file, a stylesheet or an icon-font package (a script such as Phosphor's injects its own font). The CSP's
+// style-src and font-src name no outside host. Outside script libraries are not this check's business.
+{
+    const files = ['index.html', 'sw.js', 'manifest.json', 'manifest-beta.json', ...jsFiles,
+        ...fs.readdirSync(path.join(ROOT, 'css')).filter(f => f.endsWith('.css')).map(f => path.join('css', f))].filter(f => fs.existsSync(path.join(ROOT, f)));
+    const lineOf = (text, i) => text.slice(0, i).split('\n').length;
+    const EXTERNAL = /^(https?:)?\/\//i;
+    const FONTISH = /fonts\.(googleapis|gstatic)\.com|use\.typekit\.net|@phosphor-icons|phosphor-icons|font-?awesome|material-(icons|symbols)|bootstrap-icons|ionicons|remixicon|\.(woff2?|ttf|otf|eot|css)([?#]|$)/i;
+    for (const f of files) {
+        const text = read(f);
+        for (const m of text.matchAll(/<link\b[^>]*>/gi)) {
+            const tag = m[0];
+            const href = (tag.match(/\bhref\s*=\s*["']([^"']*)["']/i) || [])[1] || '';
+            const rel = ((tag.match(/\brel\s*=\s*["']([^"']*)["']/i) || [])[1] || '').toLowerCase();
+            if (EXTERNAL.test(href) && /stylesheet|preconnect|dns-prefetch|preload|prefetch/.test(rel)) problems.push(`${f}:${lineOf(text, m.index)} links ${rel} ${href} from outside the app`);
+        }
+        for (const m of text.matchAll(/@import\s+(?:url\(\s*)?["']?([^"')\s;]+)/gi)) if (EXTERNAL.test(m[1])) problems.push(`${f}:${lineOf(text, m.index)} imports the stylesheet ${m[1]} from outside the app`);
+        for (const m of text.matchAll(/@font-face\s*\{([^}]*)\}/gi)) for (const u of m[1].matchAll(/url\(\s*["']?([^"')]+)/gi)) if (EXTERNAL.test(u[1])) problems.push(`${f}:${lineOf(text, m.index)} @font-face loads ${u[1]} from outside the app`);
+        for (const m of text.matchAll(/(?:https?:)?\/\/[a-z0-9.-]+\.[a-z]{2,}[^\s'"`)<>;]*/gi)) if (FONTISH.test(m[0])) problems.push(`${f}:${lineOf(text, m.index)} names ${m[0]}: a font, stylesheet or icon font from outside the app`);
+    }
+    const csp = (read('index.html').match(/http-equiv="Content-Security-Policy"\s+content="([^"]*)"/i) || [])[1] || '';
+    for (const dir of ['style-src', 'font-src']) {
+        const v = (csp.split(';').map(x => x.trim()).find(x => x.startsWith(dir + ' ')) || '').slice(dir.length).trim();
+        const hosts = v.split(/\s+/).filter(x => /^(https?:)?\/\/|^[a-z0-9-]+\.[a-z0-9.-]+$/i.test(x));
+        if (hosts.length) problems.push(`index.html Content-Security-Policy ${dir} allows ${hosts.join(' ')}; the app loads no stylesheet or font from outside`);
+    }
+}
+
 const unique = [...new Set(problems)];
 if (unique.length) { console.log(unique.map(p => 'FAIL  ' + p).join('\n')); console.log(`\n${unique.length} problem(s)`); process.exit(1); }
-console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete; storage only through js/core/storage.js; colours only from css/tokens.css; no emoji; one font family (DM Sans); token contrast');
+console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete; storage only through js/core/storage.js; colours only from css/tokens.css; no emoji; one font family (DM Sans); token contrast; no stylesheet, font or icon font from outside');

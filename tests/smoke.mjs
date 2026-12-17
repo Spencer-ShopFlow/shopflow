@@ -13549,6 +13549,50 @@ const tests = [
         }
     },
     {
+        name: 'beta B05 (i580) course shade match (fixes round 2, fix 3): whole words only, from the class name (a class has no course field); classes made through the class form keep their stored colour after a save and a reload and are shown in the matched shade',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                // The rule, name by name
+                const table = [
+                    ['Engineering 1', 'e1'], ['E12 Robotics', 'accent'], ['Intro to Design', 'accent'], ['Engineering III', 'e3'], ['Pre-Engineering', 'pe'],
+                    ['Engineering I', 'e1'], ['Engineering II', 'e2'], ['Engineering 2', 'e2'], ['Engineering 3', 'e3'], ['Engineering 0', 'pe'], ['Pre Engineering', 'pe'],
+                    ['E1', 'e1'], ['E2 Robotics', 'e2'], ['Period 3 E3', 'e3'], ['Bioengineering 2', 'accent'], ['Reengineering 1', 'accent'], ['Pre-English', 'accent'],
+                    ['Engineering in Society', 'accent'], ['Intro to Engineering', 'accent'], ['Engineering Ideas', 'accent'], ['Art', 'accent'], ['', 'accent']
+                ];
+                const got = await page.evaluate(t => t.map(([n]) => courseShade({ name: n })), table);
+                const want = table.map(([, k]) => k === 'accent' ? 'var(--accent)' : 'var(--course-' + k + ')');
+                const wrong = table.filter((t, i) => got[i] !== want[i]).map((t, i) => t[0] + ' -> ' + got[table.indexOf(t)] + ' (want ' + want[table.indexOf(t)] + ')');
+                assert(!wrong.length, 'course match: ' + wrong.join('; '));
+                // Through the class form: the colour each class was saved with stays stored; the screen shows the shade
+                const made = [['Engineering 1', '#3b82f6', 'rgb(34, 211, 238)'], ['E12 Robotics', '#ec4899', 'rgb(34, 211, 238)'], ['Intro to Design', '#10b981', 'rgb(34, 211, 238)'],
+                    ['Engineering III', '#f59e0b', 'rgb(122, 162, 247)'], ['Pre-Engineering', '#8b5cf6', 'rgb(165, 243, 252)'], ['Bioengineering 2', '#ef4444', 'rgb(34, 211, 238)']];
+                await page.evaluate(() => router.navigate('settings'));
+                await page.waitForTimeout(500);
+                for (const [name, color] of made) {
+                    await page.evaluate(() => pages.settings.showAddClassModal());
+                    await page.waitForTimeout(200);
+                    await page.evaluate(([n, c]) => { document.getElementById('class-name').value = n; document.getElementById('class-color').value = c; }, [name, color]);
+                    await page.evaluate(() => pages.settings.saveClass());
+                    await page.waitForTimeout(300);
+                }
+                await page.reload({ waitUntil: 'load' });
+                await waitForStartup(page);
+                const stored = await page.evaluate(async () => Object.fromEntries((await db.classes.toArray()).map(c => [c.name, c.color])));
+                for (const [name, color] of made) assert(stored[name] === color, 'the stored colour of ' + name + ' changed: ' + stored[name] + ' (saved ' + color + ')');
+                await page.evaluate(() => router.navigate('settings'));
+                await page.waitForTimeout(800);
+                const shown = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#page-settings [data-course-shade]')]
+                    .map(sw => [sw.parentElement.textContent, getComputedStyle(sw).backgroundColor])));
+                for (const [name, , rgb] of made) {
+                    const rows = Object.keys(shown).filter(t => t.includes(name));
+                    assert(rows.length === 1 && shown[rows[0]] === rgb, name + ' is shown in ' + JSON.stringify(rows.map(r => shown[r])) + ', want ' + rgb);
+                }
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
         name: 'beta B05 (i580) privacy mode (map row #35): names are hidden as before, and no frame is drawn over the page',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T14:00:00-05:00' });
@@ -13584,11 +13628,16 @@ const tests = [
         }
     },
     {
-        name: 'beta B05 (i580) offline font: with the network off after the first load, the text renders in DM Sans (computed font-family and a loaded FontFace), and no font is fetched from outside the app',
+        name: 'beta B05 (i580) offline font: with the network off after the first load, the text renders in DM Sans (computed font-family and a loaded FontFace), DM Sans is the only face the app declares (icon fonts included), the menu and PIN icons are the app\'s own line icons, and no font, stylesheet or icon font is fetched from outside the app',
         fn: async ({ browser, base }) => {
             const { context } = await b01Context(browser);
             const outside = [];
-            context.on('request', r => { if (/fonts\.(googleapis|gstatic)\.com/.test(r.url())) outside.push(r.url()); });
+            // B05 fixes round 2 (fix 1): any font, stylesheet or icon-font script from outside the app counts
+            context.on('request', r => {
+                const u = r.url();
+                if (!/^https?:/.test(u) || new URL(u).origin === new URL(base).origin) return;
+                if (['font', 'stylesheet'].includes(r.resourceType()) || /fonts\.(googleapis|gstatic)\.com|phosphor|font-?awesome|material-(icons|symbols)|\.(woff2?|ttf|otf|eot|css)(\?|$)/i.test(u)) outside.push(u);
+            });
             try {
                 const page = await context.newPage();
                 await b01Open(page, base + 'index.html');
@@ -13614,15 +13663,25 @@ const tests = [
                         family: getComputedStyle(document.body).fontFamily,
                         loaded: [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/["']/g, '')),
                         check: document.fonts.check('600 15px "DM Sans"') && document.fonts.check('800 34px "DM Sans"'),
-                        // Phosphor is today's icon font (unpkg), not a text face; it is in the B05 report for META
-                        families: [...new Set([...document.fonts].map(f => f.family.replace(/["']/g, '')))].filter(f => !/^Phosphor/.test(f))
+                        families: [...new Set([...document.fonts].map(f => f.family.replace(/["']/g, '')))],
+                        // every face any stylesheet declares (an icon font injected by a script included)
+                        declared: [...new Set([...document.styleSheets].flatMap(sh => { try { return [...sh.cssRules]; } catch { return ['(unreadable sheet ' + sh.href + ')']; } })
+                            .map(r => typeof r === 'string' ? r : (r.constructor.name === 'CSSFontFaceRule' ? r.style.getPropertyValue('font-family').replace(/["']/g, '').trim() : null)).filter(Boolean))],
+                        iconFontElements: document.querySelectorAll('i.ph, [class^="ph-"], [class*=" ph-"]').length,
+                        icons: ['#sidebar-toggle', '#settings-btn', '#sidebar', '#pin-panel-unlock'].map(sel => {
+                            const el = document.querySelector(sel);
+                            return { sel, svg: el ? el.querySelectorAll('[data-icon] > svg.icon').length : -1, empty: el ? [...el.querySelectorAll('[data-icon]')].filter(i => !i.querySelector('svg')).length : -1 };
+                        })
                     };
                 });
                 assert(out.online === false, 'the page is not offline');
                 assert(/^"?DM Sans"?/.test(out.family), 'body font: ' + out.family);
                 assert(out.loaded.includes('DM Sans') && out.check, 'DM Sans did not load offline: ' + JSON.stringify(out));
                 assert(JSON.stringify(out.families) === JSON.stringify(['DM Sans']), 'a second font family is declared: ' + JSON.stringify(out.families));
-                assert(!outside.length, 'fonts fetched from outside: ' + outside.join(', '));
+                assert(JSON.stringify(out.declared) === JSON.stringify(['DM Sans']), 'a stylesheet declares another face: ' + JSON.stringify(out.declared));
+                assert(out.iconFontElements === 0, out.iconFontElements + ' icon-font elements (class ph) are still in the page');
+                assert(out.icons.every(i => i.svg >= 1 && i.empty === 0), 'the menu, profile, sidebar or PIN icons are not drawn as line icons offline: ' + JSON.stringify(out.icons));
+                assert(!outside.length, 'fonts, stylesheets or icon fonts fetched from outside: ' + outside.join(', '));
             } finally { await context.close(); }
         }
     },

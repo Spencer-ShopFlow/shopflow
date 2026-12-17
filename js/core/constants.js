@@ -21,16 +21,26 @@ const LEVEL_FILL = { Beginning: 'var(--level-b)', Developing: 'var(--level-d)', 
 const LEVEL_TEXT = { Beginning: 'var(--ink)', Developing: 'var(--ink)', Proficient: 'var(--accent-ink)', Advanced: 'var(--accent-ink)' };
 
 // Beta B05 (row #240): courses are shades of the accent. A class shows its course's shade, worked out
-// at display time from the class name; the colour stored with the class is never changed (the copy-in
-// stays comparable with the live app). Pre-Engineering (or Engineering 0 / E0) course-pe, Engineering 1
-// (E1) course-e1, Engineering 2 (E2) course-e2, Engineering 3 (E3) course-e3; no match: the accent.
-// Marks only (bars, dots, borders), never behind text.
+// at display time from the class name (a class record has no course field: name, color, periods,
+// status, createdAt, uid); the colour stored with the class is never changed (the copy-in stays
+// comparable with the live app). Marks only (bars, dots, borders), never behind text.
+// The match (B05 fixes round 2) is on whole words: the name is lower-cased and split into words at
+// every character that is not a letter or digit ("Pre-Engineering" is "pre", "engineering").
+//   course-pe: "pre" then "engineering" or "eng"; the word "preengineering" or "preeng";
+//              "engineering" then "0" or "zero"; the word "e0"
+//   course-e3: "engineering" then "3", "iii" or "three"; the word "e3"
+//   course-e2: "engineering" then "2", "ii" or "two";   the word "e2"
+//   course-e1: "engineering" then "1", "i" or "one";    the word "e1"
+// tried in that order (the first that matches wins); no match: the accent. So "Bioengineering 2",
+// "E12 Robotics" and "Engineering in Society" match nothing.
 function courseShade(cls) {
-    const name = String((cls && cls.name) || '').toLowerCase();
-    if (/pre[-\s]?eng|engineering\s*(0|zero)\b|\be0\b/.test(name)) return 'var(--course-pe)';
-    if (/engineering\s*(3|iii)\b|\be3\b/.test(name)) return 'var(--course-e3)';
-    if (/engineering\s*(2|ii)\b|\be2\b/.test(name)) return 'var(--course-e2)';
-    if (/engineering\s*(1|i)\b|\be1\b/.test(name)) return 'var(--course-e1)';
+    const words = String((cls && cls.name) || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const after = (first, nexts) => words.some((w, i) => first.includes(w) && nexts.includes(words[i + 1]));
+    const has = list => words.some(w => list.includes(w));
+    if (after(['pre'], ['engineering', 'eng']) || has(['preengineering', 'preeng', 'e0']) || after(['engineering'], ['0', 'zero'])) return 'var(--course-pe)';
+    if (after(['engineering'], ['3', 'iii', 'three']) || has(['e3'])) return 'var(--course-e3)';
+    if (after(['engineering'], ['2', 'ii', 'two']) || has(['e2'])) return 'var(--course-e2)';
+    if (after(['engineering'], ['1', 'i', 'one']) || has(['e1'])) return 'var(--course-e1)';
     return 'var(--accent)';
 }
 

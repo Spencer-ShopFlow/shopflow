@@ -1153,3 +1153,6 @@
 }
 [data-icon] { display: inline-flex; vertical-align: -0.18em; margin-right: 0.4em; }
 [data-icon] > .icon { margin-right: 0; vertical-align: 0; }
+/* Beta B05 fixes round 2: icons that replaced the Phosphor icon font sit alone (a button, the PIN panels, a search box)
+   or in a row that has its own gap (the sidebar), so they add no gap of their own */
+[data-icon].icon-slot { margin-right: 0; }

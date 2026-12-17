@@ -14314,7 +14314,8 @@ const tests = [
     {
         name: 'i460 team builder: the period roster leaves out a deleted student, a last-year enrollment and a deleted enrollment; 3 absences in the last 20 school days make a frequent absentee; levels come from the recent assignments\' skills',
         fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            // B07 (i564's rule): a New York wall-clock time (10 AM, Dec 10) whose 20-school-day window the assertions count; Tokyo is already Dec 11
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z', timezoneId: NEW_YORK });
             const ids = await seedFakeData(page);
             const r = await page.evaluate(async ({ classId, sids, activityId }) => {
                 const now = new Date().toISOString();

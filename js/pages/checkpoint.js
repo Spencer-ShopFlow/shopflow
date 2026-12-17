@@ -596,13 +596,12 @@ pages.checkpoint = {
                 // ── Certification demo toggles ──
                 if (certTools.length > 0) {
                     certTools.forEach(tool => {
+                        // i566: a toggle only for a member who lacks this certification; off until she switches it on
                         const existingCert = (preloaded.certifications || []).find(
-                            c => c.studentId === student.id && c.toolId === tool.id
+                            c => c.studentId === student.id && c.toolId === tool.id && !c.deletedAt
                         );
-                        const isChecked = existingCert ? true : false;
-                        if (isChecked) {
-                            this._pendingCertDemos[`${student.id}-${tool.id}`] = true;
-                        }
+                        if (existingCert) return;
+                        const isChecked = false;
                         mainHtml += `
                             <div class="checkpoint__cert-row">
                                 <label>
@@ -1431,11 +1430,6 @@ pages.checkpoint = {
             const allCerts = await db.certifications.toArray();
             const certifications = allCerts.filter(c => studentIds.includes(c.studentId));
 
-            // Tools (for cert demo names)
-            let tools = [];
-            if (typeof db.tools !== 'undefined') {
-                try { tools = await db.tools.toArray(); } catch(e) { /* tools table may not exist */ }
-            }
 
             // R3: for the rating preview line. Read-only; a failure here only hides the preview.
             let engine = null;
@@ -1459,6 +1453,9 @@ pages.checkpoint = {
             const niDays = await getActiveNonInstructionalDays();
             // R3-5: certificationDemos and certifications hold inventory ids; names for the warning come from there
             const inventory = excludeDeleted(await db.inventory.toArray()).map(i => ({ id: i.id, name: i.name }));
+            // i566: the certification-demo toggles name their tool from inventory too (certificationDemos and
+            // certifications.toolId hold inventory ids; there is no db.tools table, so certTools was always empty)
+            const tools = inventory;
 
             // A slower load for an activity she has since left must not replace the current one's
             if (this.selectedActivity && this.selectedActivity.id !== activityId) return;

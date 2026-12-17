@@ -128,7 +128,9 @@ const endClassKeepers = {
     },
 
     // ---- Loading (reads only) ----
-    load: async function(period) {
+    // pickable: the ids in End Class's own Wildcat pick list (render passes them), so K1 only names
+    // students that list holds and ticking a group always ticks every name it shows (B29 fix 2)
+    load: async function(period, pickable) {
         const today = getTodayString();
         const niDays = await getActiveNonInstructionalDays();
         const mapRow = await db.settings.get('period-year-map');
@@ -154,7 +156,8 @@ const endClassKeepers = {
             studentMap: live, teams: excludeDeleted(await db.teams.toArray()), submissions: await db.submissions.toArray(), todayStr: today,
             skipStudents: new Set()   // K1f: a student absent today stays in their group, labelled
         });
-        const out = { today, groups: this.groups({ behind, roster, checkpoints, absentIds }), winsDay: this.isWinsDay(today, niDays), wins: [] };
+        const pickRoster = pickable ? new Map([...roster].filter(([id]) => pickable.has(String(id)))) : roster;
+        const out = { today, groups: this.groups({ behind, roster: pickRoster, checkpoints, absentIds }), winsDay: this.isWinsDay(today, niDays), wins: [] };
         if (out.winsDay && Number.isFinite(classId)) {
             const mode = await getClassMasteryMode(classId);
             if (isSkillsGradedMode(mode)) {
@@ -199,7 +202,9 @@ const endClassKeepers = {
         const loadId = this._loadId = (this._loadId || 0) + 1;
         this.clear();
         if (!period || period === 'wildcat' || this.privacyOn()) return;   // K0: not drawn at all
-        const d = await this.load(period);
+        // K1 draws only from the students End Class's Wildcat pick list holds (one student set, no new write)
+        const pickable = new Set([...document.querySelectorAll('.wildcat-student-checkbox')].map(c => String(c.value)));
+        const d = await this.load(period, pickable);
         if (loadId !== this._loadId) return;
         const list = document.getElementById('end-class-wildcat-list');
         if (list && list.parentElement) list.parentElement.insertBefore(this.groupsElement(d.groups), list);

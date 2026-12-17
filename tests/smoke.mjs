@@ -9465,10 +9465,11 @@ const tests = [
             assert(JSON.stringify(r.rows) === JSON.stringify(want), 'skill rows:\n' + r.rows.join('\n'));
             assert(r.italic === 0, 'a skill name was not escaped');
             assert(JSON.stringify(r.labels) === JSON.stringify(['Engineering Skills', 'Professional Practice']), 'labels ' + r.labels);
-            assert(r.tech === pb.technical && r.prof === pb.professional, `marks ${r.tech}/${r.prof} vs export ${pb.technical}/${pb.professional}`);
-            assert(Number(r.tech) === Math.round(pb.eT * 100) / 100 && Number(r.prof) === Math.round(pb.eP * 100) / 100, 'marks differ from the engine');
-            // Technical: 50, 50, 100 (85 then up 0.65 -> 94.75), 79.75 -> mean 68.625 -> 68.63; Professional: 85, 70 -> 77.5
-            assert(r.tech === '68.63' && r.prof === '77.5', 'expected 68.63 / 77.5, got ' + r.tech + ' / ' + r.prof);
+            // B08 (R5 gap 5): the report shows the export's mark as a whole number, the same as the Skills tab
+            assert(r.tech === String(Math.round(Number(pb.technical))) && r.prof === String(Math.round(Number(pb.professional))), `marks ${r.tech}/${r.prof} vs export ${pb.technical}/${pb.professional}`);
+            assert(Number(r.tech) === Math.round(pb.eT) && Number(r.prof) === Math.round(pb.eP), 'marks differ from the engine');
+            // Technical: 50, 50, 100 (85 then up 0.65 -> 94.75), 79.75 -> mean 68.625 -> 69; Professional: 85, 70 -> 77.5 -> 78
+            assert(r.tech === '69' && r.prof === '78', 'expected 69 / 78, got ' + r.tech + ' / ' + r.prof);
             assert(r.next.length === 3, 'next steps: ' + r.next.length);
             // i410 amendment (META, Dec 8): the seed's contract levelDescriptors are teacher-only and never print;
             // these fake names aren't Draft 3 skills, so each next step is the fixed sentence

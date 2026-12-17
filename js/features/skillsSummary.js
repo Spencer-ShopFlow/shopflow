@@ -22,6 +22,13 @@ const skillsSummary = {
         return cat && cat.grade != null ? Math.round(cat.grade) : null;
     },
 
+    // B08 (R5 gap 5, META Dec 15): the one rounding rule for a category mark wherever it is shown: the
+    // Skills tab, the summary and the printed progress report all show the same whole number.
+    // (The Progressbook CSV export keeps its own two-decimal mark; it is not a screen.)
+    shownMark: function(grade) {
+        return grade == null ? '' : String(Math.round(grade));
+    },
+
     // From the history only: the latest score above the one before it is rising, below is slipping,
     // equal is steady; one rating is new; none is null
     trendOf: function(steps) {

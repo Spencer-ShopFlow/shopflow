@@ -6,7 +6,8 @@
 //  - Each rated skill: its current level (the grading engine's level for that skill, from the same
 //    replay of the ratings the marks use) and the trend, oldest rating first, with dates.
 //  - The two category marks: masteryEngine.recomputeAll(classId), the call the Progressbook export
-//    makes, and that export's own mark() rounding, so the printout and the CSVs can't disagree.
+//    makes, shown as a whole number (skillsSummary.shownMark: B08, R5 gap 5), the same as the Skills tab
+//    and the summary. The Progressbook CSV keeps two decimals (68.63 prints as 69).
 //  - i410: under each rated skill, "Now (Level): ..." and "Next (Level): ..." with the program-wide
 //    descriptions of the approved Skills List Draft 3 (js/data/skillLevelAnchors.js), matched by the
 //    skill's stored name, capitals ignored. At Advanced, no Next line. A skill whose name isn't in the
@@ -81,7 +82,8 @@ const progressReport = {
         skills.sort(byName);
 
         const st = d.result && d.result.students.find(x => S(x.studentId) === sid);
-        const mark = cat => (st && st[cat].grade != null ? progressbookExport.mark(st[cat].grade) : '');
+        // B08 (R5 gap 5): the same whole number as the Skills tab and the summary (skillsSummary.shownMark)
+        const mark = cat => (st && st[cat].grade != null ? skillsSummary.shownMark(st[cat].grade) : '');
         const marks = {
             graded: !!d.result,
             technical: { label: progressbookExport.CATEGORIES.technical.label, mark: mark('technical') },

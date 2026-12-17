@@ -2554,6 +2554,7 @@ pages.settings = {
             const summary = `${n(chosen.length, 'assignment')}: ${n(due, 'due date')}, ${n(cps, 'checkpoint target')}, ${n(starts, 'start date')} moved forward ${n(r.plan.removed, 'school day')}`;
             driveSync.markDirty();
             await logAction('update', 'activities', null, 'Snow-day shift: ' + summary);
+            behindList.pushMissingPlan('assignment-save');   // i570: the shift moved due dates; quiet; Approve never waits for it
             r.summary = summary;
             r.classroom = chosen.filter(x => x.endDate && x.links.length);
             r.hub = chosen.filter(x => x.onHub);   // only assignments students already see on the Hub

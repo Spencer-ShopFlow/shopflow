@@ -14633,7 +14633,7 @@ const tests = [
                 const on = await page.evaluate(() => ({ groups: !!document.getElementById('end-class-wildcat-groups'), wins: !!document.getElementById('end-class-wins-card') }));
                 assert(on.groups && on.wins, 'K0: off, both render ' + JSON.stringify(on));
                 // K0 / K2e: privacy mode on
-                await page.evaluate(() => { localStorage.setItem('dashboard-privacy-mode', 'on'); });
+                await page.evaluate(() => { appStorage.local.setItem('dashboard-privacy-mode', 'on'); });
                 await b29OpenEndClass(page);
                 const priv = await page.evaluate(() => {
                     const body = document.body.innerText;
@@ -14649,7 +14649,7 @@ const tests = [
                 assert(!priv.groups && !priv.wins, 'K0/K2e: a K1 or K2 root is in the page in privacy mode ' + JSON.stringify(priv));
                 assert(!priv.k.length, 'K0: K1/K2 words on screen in privacy mode ' + JSON.stringify(priv.k));
                 assert(!priv.extra.length, 'K0: a name shows more often than the End Class lists show it: ' + JSON.stringify(priv.extra));
-                await page.evaluate(() => { localStorage.removeItem('dashboard-privacy-mode'); });
+                await page.evaluate(() => { appStorage.local.removeItem('dashboard-privacy-mode'); });
                 await b29OpenEndClass(page);
                 const off = await page.evaluate(() => ({ groups: !!document.getElementById('end-class-wildcat-groups'), wins: !!document.getElementById('end-class-wins-card') }));
                 assert(off.groups && off.wins, 'K0: off again, both render ' + JSON.stringify(off));
@@ -14681,10 +14681,10 @@ const tests = [
                 for (const n of f.names) assert(!b.body.includes(n), 'K3a: the name ' + n + ' is on screen with the board');
                 assert(!b.endClassShown, 'K3a: End Class is still drawn under the board');
                 // Privacy mode: the same board
-                await page.evaluate(() => localStorage.setItem('dashboard-privacy-mode', 'on'));
+                await page.evaluate(() => appStorage.local.setItem('dashboard-privacy-mode', 'on'));
                 const bp = await board();
                 assert(bp.lines === b.lines, 'K3: privacy mode changes the board: ' + bp.lines);
-                await page.evaluate(() => localStorage.removeItem('dashboard-privacy-mode'));
+                await page.evaluate(() => appStorage.local.removeItem('dashboard-privacy-mode'));
                 // K3c: one student's Returned (1 tool) lowers the count by one
                 await page.evaluate(async sid => { await modals.returnStudentTools(sid, '1'); }, f.oneToolStudent);
                 b = await board();

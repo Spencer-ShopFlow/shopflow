@@ -186,7 +186,7 @@ const endClassKeepers = {
     },
 
     flexName: function() {
-        return (typeof state !== 'undefined' && state.flexPeriodName) || 'Wildcat';
+        return state.flexPeriodName;   // the setting (row #286), never the word itself
     },
 
     clear: function() {

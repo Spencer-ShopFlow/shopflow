@@ -450,16 +450,17 @@ const tests = [
         }
     },
     {
-        name: 'phone width: the menu button opens the sidebar and the overlay closes it (0-06)',
+        // Beta B10 (i586): the sidebar and its overlay gave way to the menu sheet (C3); the same check on it
+        name: 'phone width: the menu button opens the menu and a tap on the dimmed page closes it (0-06)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
             await page.setViewportSize({ width: 390, height: 800 });
             await page.waitForTimeout(200);
-            assert(await page.isVisible('#sidebar-toggle'), 'menu button is not visible on a phone-width screen');
-            await page.click('#sidebar-toggle');
-            assert(await page.evaluate(() => document.getElementById('sidebar').classList.contains('sidebar--open')), 'sidebar did not open');
-            await page.evaluate(() => document.getElementById('sidebar-overlay').click());
-            assert(!(await page.evaluate(() => document.getElementById('sidebar').classList.contains('sidebar--open'))), 'overlay did not close the sidebar');
+            assert(await page.isVisible('#header-menu-btn'), 'menu button is not visible on a phone-width screen');
+            await page.click('#header-menu-btn');
+            assert(await page.evaluate(() => !document.getElementById('app-menu').hidden), 'the menu did not open');
+            await page.evaluate(() => document.getElementById('app-menu').click());
+            assert(await page.evaluate(() => document.getElementById('app-menu').hidden), 'a tap on the dimmed page did not close the menu');
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -495,26 +496,27 @@ const tests = [
         }
     },
     {
-        name: 'i416 (b049): at phone width the menu button sits outside the hidden sidebar, is at least 44 px, and a menu link opens its page',
+        // Beta B10 (i586): the same check on the menu sheet (C3) that replaced the sidebar
+        name: 'i416 (b049): at phone width the menu button sits outside the hidden menu, is at least 44 px, and a menu entry opens its page',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
             await page.setViewportSize({ width: 390, height: 800 });
             await page.waitForTimeout(200);
             const r = await page.evaluate(() => {
-                const t = document.getElementById('sidebar-toggle'), sb = document.getElementById('sidebar');
+                const t = document.getElementById('header-menu-btn'), sb = document.getElementById('app-menu');
                 const box = t.getBoundingClientRect();
-                return { inside: sb.contains(t), sidebarHidden: getComputedStyle(sb).display === 'none', w: box.width, h: box.height };
+                return { inside: sb.contains(t), menuHidden: sb.hidden && !sb.getClientRects().length, w: box.width, h: box.height };
             });
-            assert(!r.inside, 'the menu button is inside the sidebar');
-            assert(r.sidebarHidden, 'the sidebar should start hidden at phone width');
+            assert(!r.inside, 'the menu button is inside the menu');
+            assert(r.menuHidden, 'the menu should start hidden at phone width');
             assert(r.w >= 44 && r.h >= 44, 'menu button smaller than 44 px: ' + r.w + 'x' + r.h);
-            await page.click('#sidebar-toggle');
+            await page.click('#header-menu-btn');
             await page.waitForTimeout(150);
-            assert(await page.isVisible('#sidebar a[data-page="students"]'), 'menu links are not visible after opening');
-            await page.click('#sidebar a[data-page="students"]');
+            assert(await page.isVisible('#app-menu [data-page="students"]'), 'menu entries are not visible after opening');
+            await page.click('#app-menu [data-page="students"]');
             await page.waitForTimeout(300);
-            assert(await page.isVisible('#page-students'), 'the Students link did not open the Students page');
-            assert(!(await page.evaluate(() => document.getElementById('sidebar').classList.contains('sidebar--open'))), 'the menu stayed open after choosing a page');
+            assert(await page.isVisible('#page-students'), 'the Students entry did not open the Students page');
+            assert(await page.evaluate(() => document.getElementById('app-menu').hidden), 'the menu stayed open after choosing a page');
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -9013,7 +9015,9 @@ const tests = [
             await page.click('#modal-behind-period .modal__footer .btn--primary');
             v = await snap();
             assert(!v.open && v.pop === '', 'Dismiss did not close and clear the pop-up');
-            // The card: counts until its own Show names
+            // The card: counts until its own Show names (Beta B10: the Behind list is on C2, "All classes", during a class)
+            await page.click('#home-all-classes');
+            await page.waitForTimeout(300);
             await page.click('#behind-names-btn');
             v = await snap();
             assert(/Liam O'Brien: Fake Bridge Lab/.test(v.card) && /Test Team A/.test(v.card), 'card names: ' + v.card);
@@ -10567,7 +10571,7 @@ const tests = [
                     rows: [...box.querySelectorAll('.alert-board-row')].map(r => ({ t: r.querySelector('.alert-row__title').textContent, g: r.dataset.group, v: vis(r) })),
                     heads: [...box.querySelectorAll('.alert-group-header')].map(h => ({ t: h.textContent.trim(), v: vis(h) })),
                     more: [...box.querySelectorAll('button')].filter(b => /^Show \d+ more$/.test(b.textContent.trim())).map(b => ({ t: b.textContent.trim(), h: b.getBoundingClientRect().height })),
-                    badge: (() => { const b = document.querySelector('.sidebar__nav a[data-page="dashboard"] .nav-badge'); return b ? { t: b.textContent, hidden: b.hidden } : null; })()
+                    badge: (() => { const b = document.getElementById('nav-dashboard-badge'); return b ? { t: b.textContent, hidden: b.hidden } : null; })()
                 };
             });
             let v = await read();
@@ -10582,6 +10586,8 @@ const tests = [
             // Same order from the shared comparator, for any other list (R2's "Needs you today", K2)
             const shared = await page.evaluate(async () => alertOrder.sort(alertOrder.collect(await db.alerts.toArray(), await db.tasks.toArray())).map(i => i.title));
             assert(JSON.stringify(shared) === JSON.stringify(want), 'alertOrder.sort: ' + JSON.stringify(shared));
+            // Beta B10: the alert list sits in the closed "From the old dashboard" card (B11 moves it); she opens the card first
+            await page.evaluate(() => { document.getElementById('old-dashboard-card').open = true; });
             await page.click('#dashboard-alerts-accordion button.alert-board__more');
             v = await read();
             assert(v.rows.every(r => r.v) && v.heads.every(h => h.v) && v.more.length === 0, 'Show more should open every row: ' + JSON.stringify(v));
@@ -10668,9 +10674,10 @@ const tests = [
                 const pageEl = document.getElementById('page-dashboard');
                 const banner = document.getElementById('privacy-banner');
                 const btn = document.getElementById('privacy-toggle');
-                // Attribute values too (title, alt, placeholder, value, aria-*, data-*), under the dashboard, the header and the sidebar
+                // Attribute values too (title, alt, placeholder, value, aria-*, data-*), under the dashboard, the header and the menu
+                // (Beta B10: the menu sheet replaced the sidebar, and the Wildcat roster moved into its own sheet)
                 const attrs = [];
-                for (const root of [pageEl, document.querySelector('header.header'), document.getElementById('sidebar')]) {
+                for (const root of [pageEl, document.querySelector('header.header'), document.getElementById('app-menu'), document.getElementById('modal-wildcat')]) {
                     if (!root) continue;
                     for (const el of [root, ...root.querySelectorAll('*')]) {
                         for (const a of el.attributes) {
@@ -10681,7 +10688,7 @@ const tests = [
                 }
                 return {
                     attrs: attrs.join(' | '),
-                    text: pageEl.textContent + ' ' + document.getElementById('modal-behind-period').textContent,
+                    text: pageEl.textContent + ' ' + document.getElementById('modal-behind-period').textContent + ' ' + document.getElementById('modal-wildcat').textContent,
                     banner: banner ? { shown: !banner.hidden && banner.offsetParent !== null, text: banner.textContent.trim() } : null,
                     pressed: btn ? btn.getAttribute('aria-pressed') : null,
                     btnText: btn ? btn.textContent.trim() : null,
@@ -10707,7 +10714,8 @@ const tests = [
             assert(!leak, 'a name or email on the dashboard in privacy mode: "' + (leak && leak[0]) + '" in ' + v.text.replace(/\s+/g, ' ').slice(0, 1500));
             const attrLeak = v.attrs.match(names);
             assert(!attrLeak, 'a name or email in an attribute in privacy mode: "' + (attrLeak && attrLeak[0]) + '" in ' + v.attrs.slice(0, 1500));
-            assert(/1 student absent/.test(v.text) && /\b[12] drop-ins? today/.test(v.text) && /Needs you: \d+/.test(v.text) && /Missing work: \d+/.test(v.text) && /Absence follow-ups: 1/.test(v.text), 'counts: ' + v.text.replace(/\s+/g, ' ').slice(0, 1500));
+            // Beta B10: the task list left home (row #46), so its "Absence follow-ups: 1" is now the alert list's "Absence follow-up: 1"
+            assert(/1 student absent/.test(v.text) && /\b[12] drop-ins? today/.test(v.text) && /Needs you: \d+/.test(v.text) && /Missing work: \d+/.test(v.text) && /Absence follow-ups?: 1/.test(v.text), 'counts: ' + v.text.replace(/\s+/g, ' ').slice(0, 1500));
             assert(!v.showNames, 'the Behind card offers Show names in privacy mode');
             await page.evaluate(() => pages.dashboard.toggleBehindNames());
             assert(!names.test((await snap()).text), 'Show names worked in privacy mode');
@@ -10918,6 +10926,8 @@ const tests = [
             assert(!/Archfake|Delfake/.test(v.k4students), 'K4b: an archived or soft-deleted student in the Mirror list: ' + v.k4students);
             assert(/2 skills/.test(v.k4skills) && /Design: Fake Sketching/.test(v.k4skills) && /Fabrication: Fake Painting/.test(v.k4skills) && !/Welding|Unused/.test(v.k4skills), 'K4c: ' + v.k4skills);
             // K2b: Checked in on #1: #4 moves up; the row is dashSnooze:<uid>, until = the 3rd school day after today
+            // (Beta B10: "For you" sits in the closed "From the old dashboard" card until B11; she opens the card first)
+            await page.evaluate(() => { document.getElementById('old-dashboard-card').open = true; });
             await page.click(`#dashboard-for-you [data-student="${S[3]}"] button.for-you__btn`);
             await page.waitForTimeout(300);
             v = await read();
@@ -11101,7 +11111,9 @@ const tests = [
         }
     },
     {
-        name: 'R2 shell: sidebar wordmark; header with the day, the date as h1 and the sync line; the Now card with the period ruler; three columns; one red button; no emoji on the dashboard, sidebar or header; new controls 44 px',
+        // Beta B10 (i586): C1 replaced R2's shell: the menu sheet (C3) instead of the sidebar and its wordmark, the period
+        // row instead of the ruler, one column instead of three, and her four quick actions on the Now card
+        name: 'R2 shell (as B10 left it): no sidebar, the menu closed; header with the day, the date as h1 and the sync line; the Now card with the period row; one column; one primary button; no emoji on home, the menu or the header; new controls 44 px',
         fn: async ({ browser, base }) => {
             const ls = { 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-10T13:00:00.000Z', 'last-drive-sync-received': '2026-12-10T14:41:00.000Z' };
             const { context, page, errors } = await openApp(browser, base, { localStorageInit: ls });
@@ -11123,35 +11135,32 @@ const tests = [
                 const card = q('#dashboard-now-card');
                 const reds = [...document.querySelectorAll('#page-dashboard .btn--primary')].filter(vis);
                 const emoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B50}\u{23F0}-\u{23FF}]/u;
-                const scan = ['#page-dashboard', '#sidebar', 'header.header'].map(s => { const el = q(s); const m = el ? el.textContent.match(emoji) : null; return m ? s + ': ' + m[0] : null; }).filter(Boolean);
-                const cols = getComputedStyle(q('.dashboard__row-split')).gridTemplateColumns.split(' ').length;
-                const controls = [...card.querySelectorAll('button')].concat([q('#global-search')]).filter(vis).map(b => Math.round(b.getBoundingClientRect().height));
+                const scan = ['#page-dashboard', '#app-menu', 'header.header'].map(s => { const el = q(s); const m = el ? el.textContent.match(emoji) : null; return m ? s + ': ' + m[0] : null; }).filter(Boolean);
+                const cols = getComputedStyle(q('.app-container')).gridTemplateColumns;
+                const controls = [...card.querySelectorAll('button')].concat([q('#header-menu-btn'), q('#header-search-btn')]).filter(vis).map(b => Math.round(b.getBoundingClientRect().height));
                 return {
-                    brand: (q('.sidebar__wordmark') || {}).textContent + ' | ' + (q('.sidebar__subline') || {}).textContent,
-                    sidebarBg: getComputedStyle(q('#sidebar')).backgroundColor,
-                    sidebarW: Math.round(q('#sidebar').getBoundingClientRect().width),
+                    sidebar: !!q('#sidebar') || !!q('.sidebar__wordmark'), menuClosed: q('#app-menu').hidden,
                     day: q('#dashboard-day').textContent, h1: q('#dashboard-date').tagName + ':' + q('#dashboard-date').textContent,
                     sync: q('#dashboard-sync-line').textContent.trim(), syncCls: q('#dashboard-sync-line').className,
                     label: card.querySelector('.now-card__label').textContent, hero: card.querySelector('.now-card__hero').textContent,
                     line: (card.querySelector('.now-card__line') || {}).textContent || '',
-                    buttons: [...card.querySelectorAll('.now-card__actions button')].map(b => b.className.replace('btn ', '') + ':' + b.textContent),
-                    ruler: [...card.querySelectorAll('.ruler__seg')].map(x => x.dataset.period + ':' + x.dataset.state),
+                    buttons: [...card.querySelectorAll('.now-card__actions button')].map(b => b.className.replace('btn ', '').replace(' now-card__action', '') + ':' + b.textContent),
+                    chips: [...document.querySelectorAll('#home-period-row .period-chip')].map(x => x.textContent),
                     reds: reds.map(b => b.textContent.trim()), scan, cols, controls,
-                    needs: q('.dashboard__action-panel .dashboard__section-title').textContent,
                     notify: q('#btn-send-roster-emails').className
                 };
             });
-            assert(v.brand === 'ShopFlow | Room 118 · 2026–27' && v.sidebarBg === 'rgb(24, 27, 32)' && v.sidebarW === 200, 'sidebar: ' + JSON.stringify([v.brand, v.sidebarBg, v.sidebarW]));
+            assert(!v.sidebar && v.menuClosed, 'sidebar or open menu: ' + JSON.stringify([v.sidebar, v.menuClosed]));
             const today = await page.evaluate(() => new Date());
             assert(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/.test(v.day) && /^H1:[A-Z][a-z]+ \d{1,2}, \d{4}$/.test(v.h1), 'header: ' + JSON.stringify([v.day, v.h1, today]));
             assert(/^Synced \d{1,2}:\d{2} [AP]M from iPad$/.test(v.sync) && /sync-line--ok/.test(v.syncCls), 'sync line: ' + JSON.stringify([v.sync, v.syncCls]));
             assert(v.label === 'Now · Period 1' && v.hero === 'Test Engineering 1' && /^E9-FAKE-1 · Test Activity 1( · Day 1 of 1)?$/.test(v.line), 'Now card: ' + JSON.stringify([v.label, v.hero, v.line]));
-            assert(JSON.stringify(v.buttons) === JSON.stringify(['btn--primary:Take attendance', 'btn--secondary:Checkpoints', 'btn--secondary:End class']), 'Now buttons: ' + JSON.stringify(v.buttons));
-            assert(JSON.stringify(v.ruler) === JSON.stringify(['1:now', '2:ahead', 'wildcat:done']), 'ruler: ' + JSON.stringify(v.ruler));
-            assert(JSON.stringify(v.reds) === JSON.stringify(['Take attendance']), 'one red button: ' + JSON.stringify(v.reds));
+            assert(JSON.stringify(v.buttons) === JSON.stringify(['btn--primary:Take attendance', 'btn--secondary:Checkpoints', 'btn--secondary:End class', 'btn--secondary:Inventory']), 'Now buttons: ' + JSON.stringify(v.buttons));
+            assert(v.chips.includes('P1 · now') && v.chips.includes('P2') && v.chips.length === 3, 'period row: ' + JSON.stringify(v.chips));
+            assert(JSON.stringify(v.reds) === JSON.stringify(['Take attendance']), 'one primary button: ' + JSON.stringify(v.reds));
             assert(v.scan.length === 0, 'emoji: ' + JSON.stringify(v.scan));
-            assert(v.cols === 3 && v.needs === 'Needs you today', 'three columns: ' + JSON.stringify([v.cols, v.needs]));
-            assert(v.controls.length >= 4 && v.controls.every(h => h >= 44), 'controls under 44 px: ' + JSON.stringify(v.controls));
+            assert(v.cols.split(' ').length === 1, 'one column under the header (no sidebar column): ' + v.cols);
+            assert(v.controls.length >= 6 && v.controls.every(h => h >= 44), 'controls under 44 px: ' + JSON.stringify(v.controls));
             assert(/btn--dark/.test(v.notify), 'Notify teachers should be .btn--dark: ' + v.notify);
             // A failed sync: the line turns to caution and offers a retry
             const failed = await page.evaluate(() => { localStorage.setItem('drive-sync-paused', 'fake pause'); pages.dashboard.renderSyncLine(); const el = document.getElementById('dashboard-sync-line'); const t = [el.textContent.trim(), el.className, el.disabled]; localStorage.removeItem('drive-sync-paused'); return t; });
@@ -11178,7 +11187,8 @@ const tests = [
         }
     },
     {
-        name: 'R2 shell (3.3): every new text colour pair (sidebar, header, sync line ok and failed, Now card, ruler) is a row of the Blueprint 3.2 contrast table; no request leaves the origin and no console error through render, a sync-line retry and the privacy toggle',
+        // Beta B10 (i586): the sidebar and the ruler gave way to the menu sheet and the period row; their pairs are measured instead
+        name: 'R2 shell (3.3): every new text colour pair (menu, header, sync line ok and failed, Now card, period row) is a row of the Blueprint 3.2 contrast table; no request leaves the origin and no console error through render, a sync-line retry and the privacy toggle',
         fn: async ({ browser, base }) => {
             const ls = { 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-10T13:00:00.000Z', 'last-drive-sync-received': '2026-12-10T14:41:00.000Z' };
             const { context, page, errors } = await openApp(browser, base, { localStorageInit: ls });
@@ -11210,10 +11220,12 @@ const tests = [
                 const bgOf = el => { for (let e = el; e; e = e.parentElement) { const b = hex(getComputedStyle(e).backgroundColor); if (b !== 'transparent') return b; } return 'ffffff'; };
                 const out = {};
                 const add = (label, sel) => { const el = document.querySelector(sel); if (el && el.offsetParent !== null) out[label] = hex(getComputedStyle(el).color) + '/' + bgOf(el); else out[label] = 'missing'; };
-                add('sidebar link', '.sidebar__nav-item:not(.sidebar__nav-item--active) a');
-                add('sidebar active link', '.sidebar__nav-item--active a');
-                add('wordmark', '.sidebar__wordmark');
-                add('subline', '.sidebar__subline');
+                const menu = document.getElementById('app-menu');
+                menu.hidden = false;
+                add('menu entry', '#app-menu [data-page="students"]');
+                add('menu label', '#app-menu .menu-sheet__label');
+                add('menu meta', '#menu-now-label');
+                menu.hidden = true;
                 add('header day', '#dashboard-day');
                 add('header date', '#dashboard-date');
                 add('sync line', '#dashboard-sync-line');
@@ -11222,8 +11234,8 @@ const tests = [
                 add('now line', '.now-card__line');
                 add('now primary', '.now-card__actions .btn--primary');
                 add('now secondary', '.now-card__actions .btn--secondary');
-                add('ruler label', '.ruler__seg--ahead .ruler__label');
-                add('ruler now label', '.ruler__seg--now .ruler__label');
+                add('period chip', '.period-chip:not(.period-chip--shown)');
+                add('period chip shown', '.period-chip--shown');
                 return out;
             });
             const ok = await pairs();
@@ -11859,6 +11871,8 @@ const tests = [
             let v = await read();
             quietShape(v, 'Saturday');
             assert(v.summaryH >= 44, 'the held section header is under 44 px: ' + v.summaryH);
+            // Beta B10: the alert list sits in the closed "From the old dashboard" card (B11 moves it); she opens the card first
+            await page.evaluate(() => { document.getElementById('old-dashboard-card').open = true; });
             await page.click('#dashboard-alerts-accordion details.alert-board__held > summary');
             assert(await page.evaluate(() => document.querySelector('#dashboard-alerts-accordion details.alert-board__held').open), 'she can open the held section');
             // She marks Mon 14 to Tue 15 Dec as grading days in Settings (Calendar tab)
@@ -13668,7 +13682,8 @@ const tests = [
                         declared: [...new Set([...document.styleSheets].flatMap(sh => { try { return [...sh.cssRules]; } catch { return ['(unreadable sheet ' + sh.href + ')']; } })
                             .map(r => typeof r === 'string' ? r : (r.constructor.name === 'CSSFontFaceRule' ? r.style.getPropertyValue('font-family').replace(/["']/g, '').trim() : null)).filter(Boolean))],
                         iconFontElements: document.querySelectorAll('i.ph, [class^="ph-"], [class*=" ph-"]').length,
-                        icons: ['#sidebar-toggle', '#settings-btn', '#sidebar', '#pin-panel-unlock'].map(sel => {
+                        // Beta B10: the sidebar and its toggle gave way to the header's menu button, the search button and the menu sheet
+                        icons: ['#header-menu-btn', '#settings-btn', '#header-search-btn', '#app-menu', '#pin-panel-unlock'].map(sel => {
                             const el = document.querySelector(sel);
                             return { sel, svg: el ? el.querySelectorAll('[data-icon] > svg.icon').length : -1, empty: el ? [...el.querySelectorAll('[data-icon]')].filter(i => !i.querySelector('svg')).length : -1 };
                         })
@@ -13680,7 +13695,7 @@ const tests = [
                 assert(JSON.stringify(out.families) === JSON.stringify(['DM Sans']), 'a second font family is declared: ' + JSON.stringify(out.families));
                 assert(JSON.stringify(out.declared) === JSON.stringify(['DM Sans']), 'a stylesheet declares another face: ' + JSON.stringify(out.declared));
                 assert(out.iconFontElements === 0, out.iconFontElements + ' icon-font elements (class ph) are still in the page');
-                assert(out.icons.every(i => i.svg >= 1 && i.empty === 0), 'the menu, profile, sidebar or PIN icons are not drawn as line icons offline: ' + JSON.stringify(out.icons));
+                assert(out.icons.every(i => i.svg >= 1 && i.empty === 0), 'the menu, profile, search, menu sheet or PIN icons are not drawn as line icons offline: ' + JSON.stringify(out.icons));
                 assert(!outside.length, 'fonts, stylesheets or icon fonts fetched from outside: ' + outside.join(', '));
             } finally { await context.close(); }
         }
@@ -13818,7 +13833,7 @@ const tests = [
         }
     },
     {
-        name: 'beta B06 (i581) header on every page: the menu button (44 px, outlined), where you are (label, ink-3), the beta pill; today\'s header controls (rows #6-#10: school year, period picker, search, Settings) still work',
+        name: 'beta B06 (i581) header on every page: the menu button (44 px, outlined), where you are (label, ink-3), the beta pill; today\'s header controls (rows #6-#10: school year, period picker, search, Settings) still work (Beta B10: in their new places)',
         fn: async ({ browser, base }) => {
             const betaBase = base.replace('/shopflow/', '/shopflow-beta/');
             const { page, errors, context } = await openApp(browser, betaBase);
@@ -13835,27 +13850,35 @@ const tests = [
                             menu: !!(m && m.getClientRects().length && r.width >= 44 && r.height >= 44 && getComputedStyle(m).borderTopStyle !== 'none'),
                             where: w && w.getClientRects().length ? w.textContent.trim() : null, whereColour: w ? getComputedStyle(w).color : null,
                             pill: !!document.getElementById('beta-pill') && !document.getElementById('beta-pill').hidden,
-                            year: !!document.getElementById('header-school-year'), period: !!document.getElementById('period-select'), search: !!document.getElementById('global-search'), gear: !!document.getElementById('settings-btn')
+                            // Beta B10: the school year sits on home's head, the period picker is home's period row (the hidden
+                            // #period-select stays as the pages' filter), and search is the header's search button into the menu
+                            year: !!document.getElementById('header-school-year'), period: !!document.getElementById('period-select'), search: !!(document.getElementById('header-search-btn') && document.getElementById('header-search-btn').getClientRects().length), gear: !!document.getElementById('settings-btn')
                         };
                     });
                     if (!h.menu || !h.where || h.whereColour !== 'rgb(163, 168, 176)' || !h.pill || !h.year || !h.period || !h.search || !h.gear) bad.push(p + ' ' + JSON.stringify(h));
                 }
                 assert(!bad.length, 'header: ' + bad.join(' | '));
-                // #6 school year opens Settings; #9 search finds a fake student; #10 the gear opens Settings; #7 the period picker filters
+                // #6 (B10: the date line) opens Settings; #9 search finds a fake student; #10 the gear opens Settings; #7 the period row filters
                 await b06Go(page, 'dashboard', ids);
-                await page.click('#header-school-year');
-                assert(await page.evaluate(() => document.getElementById('page-settings').getClientRects().length > 0), 'the school year did not open Settings');
+                await page.click('#dashboard-date');
+                assert(await page.evaluate(() => document.getElementById('page-settings').getClientRects().length > 0), 'the date line did not open Settings');
                 await b06Go(page, 'dashboard', ids);
                 await page.click('#settings-btn');
                 assert(await page.evaluate(() => document.getElementById('page-settings').getClientRects().length > 0), 'the gear did not open Settings');
+                await page.click('#header-search-btn');
                 await page.fill('#global-search', 'Ada');
                 await page.waitForTimeout(600);
                 assert(/Ada/.test(await page.textContent('#search-results')), 'search found nothing');
-                await page.selectOption('#period-select', '1');
-                assert(await page.evaluate(() => document.getElementById('period-select').value) === '1', 'period picker');
+                await page.keyboard.press('Escape');
+                await b06Go(page, 'dashboard', ids);
+                await page.evaluate(() => homeView.chooseAll());
+                await page.waitForTimeout(300);
+                await page.click('#home-classes .home-class-row[data-period="1"]');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => document.getElementById('period-select').value) === '1', 'period row');
                 // The menu button opens the menu
                 await page.click('#header-menu-btn');
-                assert(await page.evaluate(() => document.getElementById('sidebar').getClientRects().length > 0), 'the menu did not open');
+                assert(await page.evaluate(() => document.getElementById('app-menu').getClientRects().length > 0), 'the menu did not open');
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
@@ -13981,8 +14004,8 @@ const tests = [
                     return { h: b.getBoundingClientRect().height, bg: getComputedStyle(b).backgroundColor, pct: pct ? pct.textContent.trim() : null };
                 }));
                 assert(bars.length >= 2 && bars.every(b => b.h === 8 && b.bg === 'rgb(46, 51, 59)' && /^\d+%$/.test(b.pct || '')), 'progress bars on the dashboard (#47, #48): ' + JSON.stringify(bars));
-                // Cards: space-5 padding, section heading (18 px, 800); dashboard sections the same
-                const cards = await page.evaluate(() => [...document.querySelectorAll('#page-dashboard .dashboard__section')].filter(c => c.getClientRects().length && !c.style.padding).map(c => ({ p: getComputedStyle(c).paddingTop, r: getComputedStyle(c).borderTopLeftRadius, bg: getComputedStyle(c).backgroundColor, sh: getComputedStyle(c).boxShadow, h: (() => { const h = c.querySelector('.dashboard__section-title'); return h ? getComputedStyle(h).fontSize + '/' + getComputedStyle(h).fontWeight : null; })() })));
+                // Cards: space-5 padding, section heading (18 px, 800); dashboard sections the same (Beta B10: home's cards are .home-card)
+                const cards = await page.evaluate(() => [...document.querySelectorAll('#page-dashboard .dashboard__section, #page-dashboard .home-card')].filter(c => c.getClientRects().length && !c.style.padding).map(c => ({ p: getComputedStyle(c).paddingTop, r: getComputedStyle(c).borderTopLeftRadius, bg: getComputedStyle(c).backgroundColor, sh: getComputedStyle(c).boxShadow, h: (() => { const h = c.querySelector('.dashboard__section-title, .card__title'); return h ? getComputedStyle(h).fontSize + '/' + getComputedStyle(h).fontWeight : null; })() })));
                 assert(cards.length >= 3 && cards.every(c => c.p === '22px' && c.r === '22px' && c.bg === 'rgb(28, 31, 36)' && c.sh === 'none' && (c.h === null || c.h === '18px/800')), 'dashboard cards: ' + JSON.stringify(cards));
                 // Assignment overview (#120): four stat tiles
                 await b06Go(page, 'activity-detail', ids);
@@ -14079,7 +14102,8 @@ const tests = [
                     return { id: m.id, save: !!save, bar: !!(f && f.classList.contains('save-bar') && f.querySelector('.save-bar__status')) };
                 }));
                 const missing = sheets.filter(s => s.save && !s.bar).map(s => s.id);
-                assert(sheets.filter(s => s.save).length === 11 && !missing.length, 'sheets with Save but no save bar: ' + missing.join(', ') + ' (with Save: ' + sheets.filter(s => s.save).length + ')');
+                // Beta B10: 12 with Quick note (#modal-quick-note), the one new sheet with Save
+                assert(sheets.filter(s => s.save).length === 12 && sheets.some(s => s.id === 'modal-quick-note' && s.bar) && !missing.length, 'sheets with Save but no save bar: ' + missing.join(', ') + ' (with Save: ' + sheets.filter(s => s.save).length + ')');
                 await b06Go(page, 'students', ids);
                 await page.click('button[onclick="modals.showAddStudent()"]');
                 await page.waitForTimeout(300);
@@ -14134,7 +14158,7 @@ const tests = [
                     const w = document.getElementById('header-where'), logo = document.querySelector('.header__logo');
                     const ws = getComputedStyle(w);
                     const shown = id => { const e = document.getElementById(id); return !!(e && e.getClientRects().length && e.getBoundingClientRect().right <= innerWidth); };
-                    return { where: w.getClientRects().length > 0 && w.getBoundingClientRect().width > 0, text: w.textContent, ellipsis: ws.textOverflow, overflow: ws.overflow, logo: !!(logo && logo.getClientRects().length), all: ['header-menu-btn', 'header-school-year', 'period-select', 'global-search', 'header-sync-pill', 'settings-btn', 'beta-pill'].filter(id => !shown(id)) };
+                    return { where: w.getClientRects().length > 0 && w.getBoundingClientRect().width > 0, text: w.textContent, ellipsis: ws.textOverflow, overflow: ws.overflow, logo: !!(logo && logo.getClientRects().length), all: ['header-menu-btn', 'header-search-btn', 'header-sync-pill', 'settings-btn', 'beta-pill'].filter(id => !shown(id)) };   // Beta B10: the year, period picker and search box left the header (home's head, period row, menu)
                 });
                 assert(h.where && h.text === 'Assignments · Full Edit' && h.ellipsis === 'ellipsis' && h.overflow === 'hidden' && !h.logo && !h.all.length, 'header at 820 x 1180: ' + JSON.stringify(h));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
@@ -14175,13 +14199,13 @@ const tests = [
         }
     },
     {
-        name: 'beta B06 (i581) every sheet from its real trigger, at the three sizes: each of the 27 sheets in index.html (but #291\'s) and the 4 built in js/ (step packet, contract report, progress report, the iPad backup share) is a sheet, keeps focus inside, has at most one primary, has no tap target under 44 px (Save & next team, Complete End of Class at 52), and closes by its ×, by its own Cancel or Close, and by Escape',
+        name: 'beta B06 (i581) every sheet from its real trigger, at the three sizes: each of the 29 sheets in index.html (but #291\'s; B10 added 2) and the 4 built in js/ (step packet, contract report, progress report, the iPad backup share) is a sheet, keeps focus inside, has at most one primary, has no tap target under 44 px (Save & next team, Complete End of Class at 52), and closes by its ×, by its own Cancel or Close, and by Escape',
         fn: async ({ browser, base }) => {
             const report = [];
             for (const size of ['pc', 'ipad-landscape', 'ipad-portrait']) {
                 const r = await b06Sheets(browser, base, size);
                 report.push(...r.bad.map(b => size + ' ' + b));
-                assert(r.count === 31, `${size}: sheets opened ${r.count} (expected 31: 27 in index.html and 4 built in js/): ` + r.ids.join(', ') + ' | problems: ' + r.bad.join(' | '));
+                assert(r.count === 33, `${size}: sheets opened ${r.count} (expected 33: 29 in index.html and 4 built in js/): ` + r.ids.join(', ') + ' | problems: ' + r.bad.join(' | '));
             }
             assert(!report.length, `${report.length} sheet problem(s): ` + report.slice(0, 20).join(' | '));
         }
@@ -14457,7 +14481,7 @@ const tests = [
                     assert(/^Now · Period 1$/.test(s.nowLabel) && s.hero === 'Test Engineering 1', `${zone} Now card: ` + JSON.stringify(s));
                     // The bell: 8:55 is period 2, which has no class here: planning, so C2
                     await page.clock.runFor(35 * 60 * 1000);
-                    await page.waitForFunction(() => document.getElementById('page-dashboard').dataset.home === 'c2', null, { timeout: 5000 });
+                    await page.waitForFunction(() => document.getElementById('page-dashboard').dataset.home === 'c2' && document.getElementById('page-dashboard').dataset.homePeriod === '2', null, { timeout: 5000 });
                     await page.evaluate(() => ui.hideModal('modal-behind-period'));
                     s = await b10Screen(page);
                     assert(s.screen === 'c2' && /^Planning · Period 2$/.test(s.eyebrow), `${zone} 8:55 (planning): ` + JSON.stringify(s));
@@ -14722,7 +14746,14 @@ const tests = [
                 await page.waitForTimeout(700);
                 const groups = () => page.evaluate(() => [...document.querySelectorAll('#search-results .search-group')].filter(g => !g.hidden).map(g => g.dataset.group));
                 const all = await groups();
-                assert(all.includes('students') && all.includes('teams'), 'search groups: ' + all.join());
+                assert(all.includes('students') && all.includes('teams') && all.includes('assignments'), 'search groups: ' + all.join());
+                // An inventory item and a task too
+                await page.fill('#global-search', 'Fake');
+                await page.waitForTimeout(700);
+                const fake = await groups();
+                assert(fake.includes('inventory') && fake.includes('tasks'), 'search groups for an item and a task: ' + fake.join());
+                await page.fill('#global-search', 'Test');
+                await page.waitForTimeout(700);
                 await page.click('#menu-search-chips .search-chip[data-kind="teams"]');
                 assert(JSON.stringify(await groups()) === JSON.stringify(['teams']), 'the Teams chip did not narrow: ' + (await groups()).join());
                 await page.click('#menu-search-chips .search-chip[data-kind="all"]');
@@ -15487,6 +15518,9 @@ const B06_SHEETS = [
     { id: 'modal-end-class', row: '#194-#203', page: 'dashboard', tap: 'button[onclick="modals.showEndClass()"]', call: 'endclass' },
     { id: 'modal-behind-period', row: '#44', page: 'dashboard', call: 'behind' },
     { id: 'modal-confirm', row: '#24', page: 'dashboard', call: 'confirm' },
+    // Beta B10 (i586): home's two new sheets, from their buttons on C2 and C1
+    { id: 'modal-wildcat', row: '#50', page: 'dashboard', tap: '#home-wildcat-open' },
+    { id: 'modal-quick-note', row: 'i466', page: 'dashboard', tap: '#home-quick-note' },
     { id: 'step-packet-screen', row: '#121', kind: 'js', page: 'activity-detail', tap: '#activity-print-step-packet', panel: '.print-toolbar', close: '#step-packet-close' },
     { id: 'contract-report-screen', row: '#137', kind: 'js', page: 'grading', tap: '#contract-report-print-all', panel: '.progress-report__toolbar', close: '#contract-report-close' },
     { id: 'progress-report-screen', row: '#80', kind: 'js', page: 'student-detail', tap: '#student-print-progress', panel: '.progress-report__toolbar', close: '#progress-report-close' },

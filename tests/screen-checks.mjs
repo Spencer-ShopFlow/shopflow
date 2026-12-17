@@ -1,5 +1,5 @@
 // ============================================
-// Screen checks for the look jobs (Beta B05, i580; B06 reuses it). Sample data only.
+// Screen checks for the look jobs (Beta B05, i580; B06 and B10 reuse it). Sample data only.
 // Opens every page (and every Settings tab) of the beta (settings on) at the iPad's two sizes
 // (1180x820, 820x1180) and the PC's (1920x1080), and for each one:
 //   - saves a screenshot (when an output folder is given),
@@ -27,9 +27,32 @@ for (const [label, width, height] of SIZES) {
     const { page, context, errors, logs } = await openApp(browser, site.betaBase);
     await page.setViewportSize({ width, height });
     const ids = await seedFakeData(page);
-    const views = [...PAGES.map(p => ({ p })), ...['schedule', 'calendar', 'periods', 'email', 'data', 'pin', 'deleted', 'about', 'preferences'].map(t => ({ p: 'settings', tab: t }))];
+    // Beta B10 (i586): a little more sample data for home (an event today, where period 1 left off, two
+    // Wildcat drop-ins), and home's own views: C1 and C2, the menu (C3), the Wildcat sheet and Quick note,
+    // each with Privacy mode off and on
+    await page.evaluate(async ids => {
+        const now = new Date().toISOString(), today = getTodayString();
+        await db.events.add({ title: 'Fake Assembly', date: today, type: 'event', createdAt: now });
+        await db.settings.put({ key: 'end-class-left-off', value: { 1: { note: 'Fake note: stopped at step 4', date: today } }, updatedAt: now });
+        for (const sid of ids.studentIds.slice(2)) await db.wildcatSchedule.add({ studentId: sid, targetDate: today, status: 'pending', createdAt: now });
+    }, ids);
+    const HOME = ['home-c1', 'home-c2', 'menu', 'wildcat-sheet', 'quick-note'];
+    const views = [...PAGES.map(p => ({ p })), ...['schedule', 'calendar', 'periods', 'email', 'data', 'pin', 'deleted', 'about', 'preferences'].map(t => ({ p: 'settings', tab: t })),
+        ...[false, true].flatMap(priv => HOME.map(h => ({ p: 'dashboard', home: h, priv })))];
     for (const v of views) {
-        await page.evaluate(({ v, ids }) => {
+        await page.evaluate(async ({ v, ids }) => {
+            if (v.home) {
+                ['modal-wildcat', 'modal-quick-note'].forEach(id => ui.hideModal(id));
+                menuSheet.close();
+                if (privacyMode.isOn() !== v.priv) privacyMode.set(v.priv);
+                router.navigate('dashboard');
+                await pages.dashboard.render();
+                if (v.home === 'home-c2') await homeView.chooseAll(); else await homeView.choosePeriod('1');
+                if (v.home === 'menu') await menuSheet.open();
+                if (v.home === 'wildcat-sheet') homeView.showWildcat();
+                if (v.home === 'quick-note') await homeView.showQuickNote();
+                return;
+            }
             if (v.p === 'activity-detail') return pages.activityDetail.open(ids.activityId);
             router.navigate(v.p, v.p === 'student-detail' ? ids.studentIds[0] : v.p === 'team-detail' ? ids.teamId : undefined);
             if (v.tab) pages.settings.setTab(v.tab, [...document.querySelectorAll('#page-settings .tab-btn')].find(b => (b.getAttribute('onclick') || '').includes(`'${v.tab}'`)));
@@ -72,10 +95,11 @@ for (const [label, width, height] of SIZES) {
             const se = document.scrollingElement;
             return { small, mainSmall, low, sideways: se.scrollWidth > se.clientWidth };
         });
-        const row = { size: label, view: v.p + (v.tab ? '/' + v.tab : ''), small: r.small.length, mainSmall: r.mainSmall, contrast: r.low.length, lowSample: r.low.slice(0, 4), sideways: r.sideways };
+        const name = v.home ? `${v.home}${v.priv ? '-privacy' : ''}` : v.p + (v.tab ? '/' + v.tab : '');
+        const row = { size: label, view: name, small: r.small.length, mainSmall: r.mainSmall, contrast: r.low.length, lowSample: r.low.slice(0, 4), sideways: r.sideways };
         rows.push(row); console.log(JSON.stringify(row));
         totals.small += r.small.length; totals.mainSmall += r.mainSmall.length; totals.contrast += r.low.length; totals.sideways += r.sideways ? 1 : 0; totals.views++;
-        if (shots) await page.screenshot({ path: path.join(shots, `${label}_${v.p}${v.tab ? '-' + v.tab : ''}.png`), fullPage: false });
+        if (shots) await page.screenshot({ path: path.join(shots, `${label}_${v.home ? name : v.p + (v.tab ? '-' + v.tab : '')}.png`), fullPage: false });
     }
     const consoleErrors = logs.filter(l => /^error: /.test(l) && !/Failed to load resource|ERR_|favicon/.test(l));
     totals.errors += errors.length + consoleErrors.length;

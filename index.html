@@ -120,6 +120,7 @@
     <script src="js/ui/icons.js"></script>
     <script src="js/ui/blocks.js"></script>
     <script src="js/ui/sendWords.js"></script>
+    <script src="js/ui/menu.js"></script>
     <script src="js/core/constants.js"></script>
     <script src="js/core/utils.js"></script>
     <script src="js/core/state.js"></script>
@@ -155,6 +156,7 @@
 
     <!-- Pages -->
     <script src="js/pages/dashboard.js"></script>
+    <script src="js/pages/home.js"></script>
     <script src="js/pages/students.js"></script>
     <script src="js/pages/attendance.js"></script>
     <script src="js/pages/teams.js"></script>
@@ -178,6 +180,7 @@
     <link rel="stylesheet" href="css/responsive.css">
     <link rel="stylesheet" href="css/utilities.css">
     <link rel="stylesheet" href="css/blocks.css">
+    <link rel="stylesheet" href="css/home.css">
 </head>
 
 <body>
@@ -266,7 +269,7 @@
         <!-- ======================================== -->
         <header class="header">
             <!-- Beta B06 (i581): the menu button and where you are (js/ui/blocks.js) -->
-            <button type="button" class="header__menu-btn" id="header-menu-btn" aria-label="Menu" aria-controls="sidebar" aria-expanded="false"><span data-icon="menu"></span></button>
+            <button type="button" class="header__menu-btn" id="header-menu-btn" aria-label="Menu" aria-controls="app-menu" aria-expanded="false"><span data-icon="menu"></span></button>
             <!-- App Name/Logo -->
             <div class="header__logo">
                 <h1>ShopFlow for Teachers</h1>
@@ -275,32 +278,27 @@
             <span id="beta-pill" class="badge badge--info beta-pill" role="status" hidden></span>
             <span id="header-where" class="header__where" aria-live="polite"></span>
             
-            <!-- Active School Year -->
-            <div id="header-school-year" style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); white-space: nowrap; cursor: pointer;" onclick="router.navigate('settings')" title="Click to change school year in Settings"></div>
-            
-            <!-- Period Selector -->
-            <div class="header__period-selector">
-              <select id="period-select" class="form-select" onchange="router.handlePeriodChange()">
-                  <option value="">All Periods</option>
-                  <option value="1">Period 1</option>
-                  <option value="2">Period 2</option>
-                  <option value="3">Period 3</option>
-                  <option value="4">Period 4</option>
-                  <option value="5">Period 5</option>
-                  <option value="6">Period 6</option>
-                  <option value="7">Period 7</option>
-                  <option value="8">Period 8</option>
-                  <option value="wildcat" data-flex-label>Wildcat</option>
-              </select>
-          </div>
-            
-            <!-- Global Search -->
-            <div class="header__search" style="position: relative;">
-                <i data-icon="search" class="icon-slot" style="position: absolute; left: var(--space-sm); top: 50%; transform: translateY(-50%); color: var(--color-text-tertiary); font-size: var(--type-section-size);"></i>
-                <input type="text" id="global-search" placeholder="Search students, activities..." style="padding-left: var(--space-xl);">
-                <div id="search-results" class="hidden card" style="position: absolute; top: 100%; left: 0; width: 100%; margin-top: var(--space-xs); z-index: 100;"></div>
-            </div>
-            
+            <!-- Beta B10 (i586): the school-year chip (row #6) and the period picker (row #7) gave way to home's
+                 period row, "All classes" and "Back to now"; the date line on home opens Settings > Calendar.
+                 The period picker stays as the pages' period filter (Students, Teams, Assignments read it),
+                 set by home's period row; it is not shown. -->
+            <select id="period-select" class="form-select" hidden aria-hidden="true" tabindex="-1">
+                <option value="">All Periods</option>
+                <option value="1">Period 1</option>
+                <option value="2">Period 2</option>
+                <option value="3">Period 3</option>
+                <option value="4">Period 4</option>
+                <option value="5">Period 5</option>
+                <option value="6">Period 6</option>
+                <option value="7">Period 7</option>
+                <option value="8">Period 8</option>
+                <option value="wildcat" data-flex-label>Wildcat</option>
+            </select>
+
+            <!-- Beta B10 (i586): "Back to now" (README Header) and the search button (row #8: opens the menu's search) -->
+            <button type="button" id="header-back-to-now" class="btn btn--secondary header__now-btn" data-manual="false">Back to now</button>
+            <button type="button" id="header-search-btn" class="btn--icon header__search-btn" aria-label="Search" aria-controls="app-menu"><i data-icon="search" class="icon-slot"></i></button>
+
             <!-- Beta B06 (i581, D2): the dashboard sync line's state, read-only (js/ui/blocks.js) -->
             <span id="header-sync-pill" class="sync-pill" role="status" data-kind="off" aria-label=""></span>
 
@@ -316,84 +314,65 @@
         <!-- ======================================== -->
         <!-- SIDEBAR NAVIGATION                       -->
         <!-- ======================================== -->
-        <div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
-        <!-- The menu button sits outside the sidebar: on phones the sidebar is hidden until opened -->
-        <button class="sidebar__toggle" id="sidebar-toggle" aria-label="Open menu">
-            <i data-icon="menu" class="icon-slot" style="font-size: var(--type-big-number-size);"></i>
-        </button>
-        <aside class="sidebar" id="sidebar">
-            <!-- R2: the wordmark and subline (Blueprint 3.5) -->
-            <div class="sidebar__brand">
-                <span class="sidebar__wordmark">ShopFlow</span>
-                <span class="sidebar__subline">Room 118 · 2026–27</span>
+        <!-- Beta B10 (i586): the menu (board C3), a sheet in place of the sidebar (js/ui/menu.js) -->
+        <div id="app-menu" class="menu-sheet" role="dialog" aria-modal="true" aria-labelledby="menu-title" hidden>
+            <div class="menu-sheet__panel">
+                <div class="menu-sheet__head">
+                    <h2 class="menu-sheet__title" id="menu-title">ShopFlow</h2>
+                    <button type="button" class="modal__close menu-sheet__close" id="menu-close" aria-label="Close menu">&times;</button>
+                </div>
+                <div class="header__search menu-sheet__search">
+                    <label class="menu-sheet__label" for="global-search">Search</label>
+                    <input type="search" id="global-search" class="form-input" placeholder="Students, teams, assignments, items, tasks" autocomplete="off">
+                    <div id="menu-search-chips" class="filter-switch menu-sheet__chips" role="group" aria-label="Narrow the results">
+                        <button type="button" class="search-chip" data-kind="all" aria-pressed="true">All</button>
+                        <button type="button" class="search-chip" data-kind="students" aria-pressed="false">Students</button>
+                        <button type="button" class="search-chip" data-kind="teams" aria-pressed="false">Teams</button>
+                        <button type="button" class="search-chip" data-kind="assignments" aria-pressed="false">Assignments</button>
+                        <button type="button" class="search-chip" data-kind="inventory" aria-pressed="false">Inventory</button>
+                        <button type="button" class="search-chip" data-kind="tasks" aria-pressed="false">Tasks</button>
+                    </div>
+                    <div id="search-results" class="hidden menu-sheet__results"></div>
+                </div>
+                <nav class="menu-sheet__nav" aria-label="Menu">
+                    <div class="menu-sheet__group">
+                        <button type="button" class="menu-sheet__item" id="menu-now"><span class="menu-sheet__item-text">Now</span><span class="menu-sheet__item-meta" id="menu-now-label"></span><span class="nav-badge" id="nav-dashboard-badge" hidden></span></button>
+                        <button type="button" class="menu-sheet__item" id="menu-all-classes"><span class="menu-sheet__item-text">All classes today</span></button>
+                    </div>
+                    <p class="menu-sheet__label">Courses</p>
+                    <div class="menu-sheet__group" id="menu-courses"></div>
+                    <p class="menu-sheet__label">Shop-wide</p>
+                    <div class="menu-sheet__group">
+                        <button type="button" class="menu-sheet__item" data-page="students"><i data-icon="users" class="icon-slot"></i><span class="menu-sheet__item-text">Students</span></button>
+                        <button type="button" class="menu-sheet__item" data-page="inventory"><i data-icon="toolbox" class="icon-slot"></i><span class="menu-sheet__item-text">Inventory</span></button>
+                        <button type="button" class="menu-sheet__item" data-page="calendar"><i data-icon="calendar" class="icon-slot"></i><span class="menu-sheet__item-text">Calendar</span></button>
+                        <button type="button" class="menu-sheet__item" data-page="tasks"><i data-icon="check-square" class="icon-slot"></i><span class="menu-sheet__item-text">Tasks</span></button>
+                        <button type="button" class="menu-sheet__item" data-page="settings"><i data-icon="gear" class="icon-slot"></i><span class="menu-sheet__item-text">Settings</span></button>
+                    </div>
+                    <!-- Interim entries (her condition: nothing unreachable): B15 removes Teams, Assignments and Progress (C4),
+                         B16/B23 remove Skills, each when its new home exists -->
+                    <p class="menu-sheet__label">More</p>
+                    <div class="menu-sheet__group menu-sheet__group--quiet" id="menu-more">
+                        <button type="button" class="menu-sheet__item" data-page="teams" data-interim="B15"><i data-icon="team" class="icon-slot"></i><span class="menu-sheet__item-text">Teams</span></button>
+                        <button type="button" class="menu-sheet__item" data-page="activities" data-interim="B15"><i data-icon="clipboard" class="icon-slot"></i><span class="menu-sheet__item-text">Assignments</span></button>
+                        <button type="button" class="menu-sheet__item" data-page="progress" data-interim="B15"><i data-icon="chart-up" class="icon-slot"></i><span class="menu-sheet__item-text">Progress</span></button>
+                        <button type="button" class="menu-sheet__item" data-page="skills" data-interim="B16"><i data-icon="certificate" class="icon-slot"></i><span class="menu-sheet__item-text">Skills</span></button>
+                    </div>
+                    <p class="menu-sheet__label"><label for="schedule-selector">Schedule today</label></p>
+                    <div class="menu-sheet__group">
+                        <select id="schedule-selector" class="form-select menu-sheet__schedule">
+                            <option value="normal">Normal</option>
+                            <option value="2-hour-delay">2-Hour Delay</option>
+                            <option value="3-hour-delay">3-Hour Delay</option>
+                            <option value="early-dismissal">Early Dismissal</option>
+                        </select>
+                    </div>
+                    <div class="menu-sheet__group">
+                        <button type="button" id="menu-privacy-toggle" class="menu-sheet__item" aria-pressed="false">Privacy mode: off</button>
+                    </div>
+                </nav>
             </div>
-
-            <!-- Navigation Menu -->
-            <nav class="sidebar__nav">
-                <ul>
-                    <li class="sidebar__nav-item sidebar__nav-item--active">
-                        <a href="#dashboard" data-page="dashboard">
-                            <i data-icon="home" class="icon-slot" style="font-size: var(--type-section-size);"></i>
-                            <span>Dashboard</span>
-                        </a>
-                    </li>
-                    <li class="sidebar__nav-item">
-                        <a href="#students" data-page="students">
-                            <i data-icon="users" class="icon-slot" style="font-size: var(--type-section-size);"></i>
-                            <span>Students</span>
-                        </a>
-                    </li>
-                    <li class="sidebar__nav-item">
-                        <a href="#teams" data-page="teams">
-                            <i data-icon="team" class="icon-slot" style="font-size: var(--type-section-size);"></i>
-                            <span>Teams</span>
-                        </a>
-                    </li>
-                    <li class="sidebar__nav-item">
-                        <a href="#activities" data-page="activities">
-                            <i data-icon="clipboard" class="icon-slot" style="font-size: var(--type-section-size);"></i>
-                            <span>Assignments</span>
-                        </a>
-                    </li>
-                    <li class="sidebar__nav-item">
-                        <a href="#inventory" data-page="inventory">
-                            <i data-icon="toolbox" class="icon-slot" style="font-size: var(--type-section-size);"></i>
-                            <span>Inventory</span>
-                        </a>
-                    </li>
-                    <li class="sidebar__nav-item">
-                        <a href="#calendar" data-page="calendar">
-                            <i data-icon="calendar" class="icon-slot" style="font-size: var(--type-section-size);"></i>
-                            <span>Calendar</span>
-                        </a>
-                    </li>
-                    <li class="sidebar__nav-item">
-                        <a href="#tasks" data-page="tasks">
-                            <i data-icon="check-square" class="icon-slot" style="font-size: var(--type-section-size);"></i>
-                            <span>Tasks</span>
-                        </a>
-                    </li>
-                    <li class="sidebar__nav-item">
-                        <a href="#progress" data-page="progress">
-                            <i data-icon="chart-up" class="icon-slot" style="font-size: var(--type-section-size);"></i>
-                            <span>Progress</span>
-                        </a>
-                    </li>
-                    <li class="sidebar__nav-item">
-                        <a href="#skills" data-page="skills">
-                            <i data-icon="certificate" class="icon-slot" style="font-size: var(--type-section-size);"></i>
-                            <span>Skills</span>
-                        </a>
-                    </li>
-                    <li class="sidebar__nav-item">
-                        <a href="#settings" data-page="settings">
-                            <i data-icon="gear" class="icon-slot" style="font-size: var(--type-section-size);"></i>
-                            <span>Settings</span>
-                        </a>
-                    </li>
-                </ul>
-            </nav>
-        </aside>
+        </div>
         
         
         <!-- Offline indicator -->
@@ -409,37 +388,29 @@
             <!-- ==================================== -->
             <!-- PAGE: DASHBOARD                      -->
             <!-- ==================================== -->
-             <section id="page-dashboard" class="page dashboard">
-                <header class="page-header">
+             <section id="page-dashboard" class="page dashboard home" data-home="">
+                <!-- Beta B10 (i586): Home follows the bell schedule (js/pages/home.js). During a class period it is C1
+                     (#home-c1) for that period; at any other time C2 (#home-c2), all classes. -->
+                <header class="page-header home-head">
                     <div class="dash-head">
+                        <p class="dash-head__day home-head__eyebrow" id="home-eyebrow" hidden></p>
                         <p class="dash-head__day" id="dashboard-day"></p>
-                        <h1 class="page-title dash-head__date" id="dashboard-date">Loading date...</h1>
+                        <!-- Row #6: the date opens Settings > Calendar, as the school-year chip did -->
+                        <h1 class="page-title dash-head__date home-head__date" id="dashboard-date" role="button" tabindex="0" aria-label="Today's date: open the school calendar in Settings">Loading date...</h1>
+                        <p class="home-head__line"><span id="home-c2-line"></span> <span class="home-head__year" id="header-school-year"></span></p>
                         <!-- R2: the sync line, from the last upload and download times; tap to retry after a failure -->
-                        <button type="button" id="dashboard-sync-line" class="sync-line" onclick="pages.dashboard.syncLineRetry()"></button>
+                        <button type="button" id="dashboard-sync-line" class="sync-line"></button>
                     </div>
-                    <div style="display: flex; gap: var(--space-sm); align-items: center;">
-                        <span style="font-weight: 500;">Schedule:</span>
-                        <select id="schedule-selector" class="form-select" style="width: auto;" onchange="pages.dashboard.changeSchedule()">
-                            <option value="normal">Normal</option>
-                            <option value="2-hour-delay">2-Hour Delay</option>
-                            <option value="3-hour-delay">3-Hour Delay</option>
-                            <option value="early-dismissal">Early Dismissal</option>
-                        </select>
-                        <span id="current-period-indicator" class="badge badge--primary" style="font-size: var(--font-size-body);">
-                            </span>
+                    <div class="page-header__actions">
+                        <button type="button" id="home-all-classes" class="btn btn--secondary" hidden>All classes</button>
                         <!-- s920: privacy mode (counts only), this device only -->
-                        <button type="button" id="privacy-toggle" class="btn btn--secondary privacy-toggle" aria-pressed="false" onclick="pages.dashboard.togglePrivacy()">Privacy mode: off</button>
+                        <button type="button" id="privacy-toggle" class="btn btn--secondary privacy-toggle" aria-pressed="false">Privacy mode: off</button>
                     </div>
                 </header>
                 <div id="privacy-banner" class="privacy-banner" role="status" hidden>PRIVACY MODE ON: counts only, no student names</div>
 
-                <!-- i419 (b102): a failed automatic backup, shown until the next one works (pages.dashboard.renderBackupFailure) -->
-                <p id="dashboard-backup-failure" role="alert" style="display: none; margin: 0 0 var(--space-md); padding: var(--space-sm) var(--space-md); border: 1px solid var(--color-error); border-radius: var(--radius-md); font-weight: 600; color: var(--color-error);"></p>
-                
-                <!-- Quick Actions -->
-                <div class="dashboard__quick-actions" id="dashboard-quick-actions-container">
-                    <!-- Populated dynamically by pages.dashboard.renderQuickActions() -->
-                </div>
+                <!-- i419 (b102): a failed automatic backup, shown until the next one works (row #36; B24 gives it J2's status line) -->
+                <p id="dashboard-backup-failure" class="home-warning" role="alert" style="display: none;"></p>
 
                 <!-- Pull to Refresh Indicator -->
                 <div id="dashboard-pull-indicator" class="pull-indicator" style="display: none;">
@@ -447,74 +418,102 @@
                     <span class="pull-indicator__text">Pull to refresh</span>
                 </div>
 
-                <!-- Dashboard Grid -->
-                <div class="dashboard__grid">
-                    <!-- R2: the Now card and the period ruler -->
-                    <section id="dashboard-now-card" class="dashboard__section dashboard__row-full now-card" aria-label="Now"></section>
+                <!-- Decisions v2 answer 2: one line of today's calendar events; nothing when there are none -->
+                <div id="home-today-strip" class="today-strip" hidden></div>
 
-                    <!-- ROW 0: Getting Started (only visible during setup) -->
-                    <section id="dashboard-setup-card" class="dashboard__section dashboard__row-full" style="display: none;">
-                        <div class="setup-card">
-                            <div class="setup-card__header">
-                                <h3 class="setup-card__title">Getting started</h3>
-                                <button id="setup-card-dismiss" class="btn btn--secondary" style="font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm); display: none;" onclick="pages.dashboard.dismissSetupCard()">Dismiss</button>
-                            </div>
-                            <p class="setup-card__subtitle">Complete these steps to get your classroom up and running:</p>
-                            <div id="setup-checklist" class="setup-card__checklist"></div>
-                        </div>
-                    </section>
-                    
-                    <!-- i335: who is behind, per class period (counts first; names after "Show names") -->
-                    <section id="dashboard-behind-card" class="dashboard__section dashboard__row-full">
-                        <h3 class="dashboard__section-title" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-sm);">
-                            <span>Behind</span>
-                            <button id="behind-names-btn" type="button" class="btn btn--secondary" style="font-size: var(--type-label-size); padding: 4px 12px;" onclick="pages.dashboard.toggleBehindNames()">Show names</button>
-                        </h3>
-                        <div id="dashboard-behind-list">
-                            <p style="color: var(--color-text-tertiary); font-style: italic;">Loading...</p>
-                        </div>
-                    </section>
-
-                    <!-- ROW 1: Active Assignments (full width) -->
-
-                    <!-- R2: three columns -->
-                    <div class="dashboard__row-split">
-                        
-                        <!-- LEFT: Needs you today (s910's ranked list, then tasks) -->
-                        <section class="dashboard__section dashboard__action-panel">
-                            <h3 class="dashboard__section-title">Needs you today</h3>
-                            <div id="dashboard-alerts-accordion"></div>
-                            <div id="dashboard-tasks-list">
-                                <p style="color: var(--color-text-tertiary); font-style: italic;">All caught up!</p>
-                            </div>
+                <!-- ============ C1: home during a class ============ -->
+                <section id="home-c1" class="home-c1" aria-label="This period" hidden>
+                    <section id="dashboard-now-card" class="now-card" aria-label="Now"></section>
+                    <div class="home-period">
+                        <div id="home-period-row" class="period-row" role="group" aria-label="Today's periods"></div>
+                        <p id="home-period-hint" class="home-card__note">Tap another period to look at its class. "Back to now" brings you here.</p>
+                    </div>
+                    <div class="home-grid">
+                        <section id="home-due" class="card home-card">
+                            <h3 class="card__title">Checkpoints due today</h3>
+                            <div class="home-card__body"></div>
                         </section>
-                        <!-- MIDDLE: Active assignments -->
-                        <section class="dashboard__section dashboard__assignments-col">
-                            <h3 class="dashboard__section-title">Active assignments</h3>
+                        <section id="home-skills" class="card home-card">
+                            <div class="home-card__head">
+                                <div><h3 class="card__title">Skills to assess today</h3><p class="card__label">From today's checkpoints</p></div>
+                                <button type="button" id="home-start-rating" class="btn btn--secondary" hidden>Start rating</button>
+                            </div>
+                            <div class="home-card__body"></div>
+                        </section>
+                        <section id="home-teams" class="card home-card">
+                            <h3 class="card__title">Teams to check on</h3>
+                            <p class="card__label">A visit or a nudge</p>
+                            <div class="home-card__body"></div>
+                        </section>
+                        <section id="home-checkins" class="card home-card">
+                            <div class="home-card__head">
+                                <div><h3 class="card__title">Students to check in with</h3><p class="card__label">Tap for their page</p></div>
+                                <button type="button" id="home-quick-note" class="btn btn--secondary">Quick note</button>
+                            </div>
+                            <div class="home-card__body"></div>
+                        </section>
+                    </div>
+                    <div class="home-tiles">
+                        <div id="home-tile-attendance" class="card stat-tile"><span class="stat-tile__label">Attendance</span><span class="stat-tile__number"></span><span class="stat-tile__note"></span></div>
+                        <div id="home-tile-tools" class="card stat-tile"><span class="stat-tile__label">Tools out</span><span class="stat-tile__number"></span><span class="stat-tile__note"></span></div>
+                        <div id="home-tile-behind" class="card stat-tile"><span class="stat-tile__label">Behind</span><span class="stat-tile__number"></span><span class="stat-tile__note"></span></div>
+                    </div>
+                </section>
+
+                <!-- ============ C2: home with no class running (all classes) ============ -->
+                <section id="home-c2" class="home-c2" aria-label="All classes" hidden>
+                    <div class="home-grid">
+                        <section id="home-classes" class="card home-card">
+                            <h3 class="card__title">Today's classes</h3>
+                            <div class="home-card__body"></div>
+                        </section>
+                        <section id="home-assignments" class="card home-card">
+                            <h3 class="card__title">Active assignments</h3>
                             <div id="dashboard-active-assignments">
-                                <p style="color: var(--color-text-tertiary); font-style: italic;">Loading...</p>
+                                <p class="home-card__empty">Loading...</p>
                             </div>
                         </section>
-
-                        <!-- RIGHT: Info panels stacked -->
-                        <div class="dashboard__info-stack">
-                        <!-- R2: Attendance, stacked in the right column -->
-                        <section class="dashboard__section dashboard__attendance-card">
+                        <!-- M-8: the Morning list card, drawn only when its adapter returns items (none today) -->
+                        <div id="home-morning-slot"></div>
+                        <section id="home-follow-ups" class="card home-card">
+                            <h3 class="card__title">Follow-ups</h3>
+                            <p class="card__label">Good for a planning period</p>
+                            <div class="home-card__body home-follow">
+                                <button type="button" id="home-follow-checkins" class="follow-up"><span class="follow-up__count">0</span><span class="follow-up__text">Students to check in with</span></button>
+                                <button type="button" id="home-follow-teams" class="follow-up"><span class="follow-up__count">0</span><span class="follow-up__text">Teams to nudge</span></button>
+                                <button type="button" id="home-follow-ratings" class="follow-up"><span class="follow-up__count">0</span><span class="follow-up__text">Ratings not entered yet</span></button>
+                            </div>
+                            <div class="home-card__foot"><button type="button" id="home-check-forms" class="btn btn--secondary">Check all forms</button></div>
+                        </section>
+                        <!-- i335: who is behind, per class period (counts first; names after "Show names") -->
+                        <section id="dashboard-behind-card" class="card home-card">
+                            <div class="home-card__head">
+                                <h3 class="card__title">Behind</h3>
+                                <button id="behind-names-btn" type="button" class="btn btn--secondary">Show names</button>
+                            </div>
+                            <div id="dashboard-behind-list" class="home-card__list">
+                                <p class="home-card__empty">Loading...</p>
+                            </div>
+                        </section>
+                    </div>
+                    <div class="home-tiles">
+                        <!-- Row #48: today's attendance (Absent today, with the present share of the periods taken) -->
+                        <section id="home-tile-absent" class="card dashboard__attendance-card">
                             <div class="attendance-band">
+                                <div class="attendance-band__stat stat-tile">
+                                    <span class="attendance-band__label stat-tile__label">Absent today</span>
+                                    <span class="attendance-band__number attendance-band__number--absent stat-tile__number" id="stats-absent">0</span>
+                                    <span class="stat-tile__note">students today</span>
+                                </div>
+                                <div class="attendance-band__divider"></div>
                                 <div class="attendance-band__stat stat-tile">
                                     <span class="attendance-band__label stat-tile__label">Present</span>
                                     <span class="attendance-band__number attendance-band__number--present stat-tile__number" id="stats-present">0%</span>
                                     <span class="stat-tile__note">of today's taken periods</span>
                                 </div>
                                 <div class="attendance-band__divider"></div>
-                                <div class="attendance-band__stat stat-tile">
-                                    <span class="attendance-band__label stat-tile__label">Absent</span>
-                                    <span class="attendance-band__number attendance-band__number--absent stat-tile__number" id="stats-absent">0</span>
-                                    <span class="stat-tile__note">students today</span>
-                                </div>
-                                <div class="attendance-band__divider"></div>
                                 <div id="dashboard-absent-list" class="attendance-band__names">
-                                    <span style="color: var(--color-text-tertiary); font-style: italic;">All students present!</span>
+                                    <span class="home-card__empty">All students present!</span>
                                 </div>
                             </div>
                             <div class="progress" style="margin-top: var(--space-sm);">
@@ -524,41 +523,38 @@
                                 <span class="progress__pct" id="stats-progress-pct">0%</span>
                             </div>
                         </section>
-
-                            
-                            <section class="dashboard__section">
-                                <h3 class="dashboard__section-title">Today's Events</h3>
-                                <div id="dashboard-events-list">
-                                    <p style="color: var(--color-text-tertiary); font-style: italic; padding: var(--space-sm);">No events scheduled for today.</p>
-                                </div>
-                            </section>
-
-                            <section class="dashboard__section">
-                                <h3 class="dashboard__section-title" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-sm);">
-                                    <span data-flex-label>Wildcat</span> Roster
-                                    <button id="btn-send-roster-emails" class="btn btn--dark" onclick="pages.dashboard.sendRosterNotifications()" style="font-size: var(--type-label-size); padding: 4px 12px; display: none;">
-                                        Notify teachers
-                                    </button>
-                                </h3>
-                                <div id="dashboard-wildcat-noshows">
-                                    <div id="wildcat-noshows-list"></div>
-                                </div>
-                            </section>
-
-                            <section class="dashboard__section">
-                                <h3 class="dashboard__section-title">Station Issues</h3>
-                                <div id="station-issues-list"></div>
-                            </section>
-
-                            <section class="dashboard__section" id="dashboard-wildcat-tasks">
-                                <h3 class="dashboard__section-title"><span data-flex-label>Wildcat</span> Emails</h3>
-                                <div id="wildcat-tasks-list"></div>
-                            </section>
-
+                        <!-- Row #50: the Wildcat list opens a sheet (#modal-wildcat) -->
+                        <div id="home-tile-wildcat" class="card stat-tile">
+                            <span class="stat-tile__label"><span data-flex-label>Wildcat</span> drop-ins</span>
+                            <span class="stat-tile__number"></span>
+                            <span class="stat-tile__note"></span>
+                            <button type="button" id="home-wildcat-open" class="btn btn--secondary">See the list</button>
                         </div>
                     </div>
-                    <!-- R2 keepers K1-K4: "For you", drawn only when privacy mode is off (K0) -->
-                    <div id="dashboard-for-you-slot" class="dashboard__row-full"></div>
+
+                    <!-- B10-1: pieces whose new home a later job builds stay here, folded, until that job removes them:
+                         #old-dashboard-alerts (row #45, B11), #old-dashboard-for-you (rows #53-#58, B11),
+                         #old-dashboard-stations (row #51, B21), #dashboard-wildcat-tasks (row #52, B22). B25 checks the card is gone. -->
+                    <details id="old-dashboard-card" class="card old-dashboard">
+                        <summary class="old-dashboard__summary">From the old dashboard</summary>
+                        <section id="old-dashboard-alerts" class="old-dashboard__piece">
+                            <h3 class="card__title">Needs you today</h3>
+                            <div id="dashboard-alerts-accordion"></div>
+                        </section>
+                        <div id="old-dashboard-for-you" class="old-dashboard__piece">
+                            <!-- R2 keepers K1-K4: "For you", drawn only when privacy mode is off (K0) -->
+                            <div id="dashboard-for-you-slot"></div>
+                        </div>
+                        <section id="old-dashboard-stations" class="old-dashboard__piece">
+                            <h3 class="card__title">Station issues</h3>
+                            <div id="station-issues-list"></div>
+                        </section>
+                        <section id="dashboard-wildcat-tasks" class="old-dashboard__piece">
+                            <h3 class="card__title"><span data-flex-label>Wildcat</span> emails</h3>
+                            <div id="wildcat-tasks-list"></div>
+                        </section>
+                    </details>
+                </section>
             </section>
             
             
@@ -1772,6 +1768,17 @@
                 </div>
 
                 <div id="settings-tab-email" class="settings-content hidden">
+                    <!-- Beta B10 (i586, Decisions v2 answer 3): the Behind pop-up (row #44) can be turned off; on by default.
+                         B23 moves this switch to the new Settings > Automations. -->
+                    <div class="card" id="behind-popup-setting" style="margin-bottom: var(--space-lg);">
+                        <div class="card__body">
+                            <label class="setting-switch" for="behind-popup-toggle">
+                                <input type="checkbox" id="behind-popup-toggle" checked>
+                                <span><strong>Behind pop-up at the start of a period</strong>
+                                <span class="setting-switch__note">Once per class period a day, counts first: who is behind in the class that is starting.</span></span>
+                            </label>
+                        </div>
+                    </div>
                     <div class="card">
                         <div class="card__header">
                             <h3>Email Automations</h3>
@@ -2922,6 +2929,50 @@
     
     <!-- End Class Modal -->
     <!-- i335: at the start of a class period, that period's behind list (counts first) -->
+    <!-- Beta B10 (i586): the Wildcat list (row 50; also the home of rows 96 and 201 once B12 and B14 move them) -->
+    <div id="modal-wildcat" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="wildcat-sheet-title">
+        <div class="modal" style="max-width: 560px;">
+            <div class="modal__header">
+                <h3 id="wildcat-sheet-title"><span data-flex-label>Wildcat</span> today</h3>
+                <button type="button" class="modal__close" id="wildcat-sheet-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <div id="dashboard-wildcat-noshows">
+                    <div id="wildcat-noshows-list"></div>
+                </div>
+            </div>
+            <div class="modal__footer">
+                <button type="button" id="wildcat-sheet-done" class="btn btn--secondary">Close</button>
+                <button type="button" id="btn-send-roster-emails" class="btn btn--dark" style="display: none;">Notify teachers</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Beta B10 (i586, i466): Quick note, into the same notes store as the student and team Notes tabs -->
+    <div id="modal-quick-note" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="quick-note-title">
+        <div class="modal" style="max-width: 520px;">
+            <div class="modal__header">
+                <h3 id="quick-note-title">Quick note</h3>
+                <button type="button" class="modal__close" id="quick-note-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <div class="form-group">
+                    <label class="form-label" for="quick-note-who">Who</label>
+                    <select id="quick-note-who" class="form-select"></select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="quick-note-text">Note</label>
+                    <textarea id="quick-note-text" class="form-textarea" rows="4"></textarea>
+                </div>
+            </div>
+            <div class="modal__footer save-bar">
+                <span class="save-bar__status" aria-live="polite"></span>
+                <button type="button" id="quick-note-cancel" class="btn btn--secondary">Cancel</button>
+                <button type="button" id="quick-note-save" class="btn btn--primary">Save</button>
+            </div>
+        </div>
+    </div>
+
     <div id="modal-behind-period" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="behind-popup-title">
         <div class="modal" style="max-width: 560px;">
             <div class="modal__header">

@@ -1,0 +1,788 @@
+// ============================================
+// Beta B10 (item i586): Home follows the bell schedule (boards C1 and C2).
+// During a class period (a period of today's bell schedule that has a class), home is C1 for that
+// period; at any other time it is C2 (all classes). A period chip or "All classes" is a manual
+// choice that holds until "Back to now" (or the day ends). The data comes from today's tables and
+// helpers; the one new stored value is "Where we left off" (settings key end-class-left-off, below).
+// No inline handlers: every control here is wired with addEventListener.
+// ============================================
+const homeView = {
+    // "Where we left off" (i450; B10 shows it, B14's End class writes it). One value per class period,
+    // in db.settings under this key, so it rides the same sync, backup, export and copy-in as the other
+    // settings (End class's own steps setting lives there too):
+    //   { key: 'end-class-left-off', value: { '<period>': { note: '<text>', date: 'YYYY-MM-DD' } }, updatedAt }
+    // It is teacher-only: no Hub or widget payload reads settings.
+    LEFT_OFF_KEY: 'end-class-left-off',
+
+    // Now card buttons (rows #37, #288): her quick-action choice and order. The default with nothing saved
+    // (META, Decisions v2 answer 8). Check Submissions lives on C2 as "Check all forms" (row #39).
+    DEFAULT_ACTIONS: ['take-attendance', 'mark-checkpoints', 'end-class', 'check-inventory'],
+    ACTION_LABELS: { 'take-attendance': 'Take attendance', 'mark-checkpoints': 'Checkpoints', 'end-class': 'End class', 'check-inventory': 'Inventory', 'add-task': 'Add task' },
+    ACTIONS: {
+        'take-attendance': () => router.navigate('attendance'),
+        'mark-checkpoints': () => state.updateCurrentPage('checkpoint'),
+        'end-class': () => modals.showEndClass(),
+        'check-inventory': () => router.navigate('inventory'),
+        'add-task': () => modals.showAddTask()
+    },
+
+    _manual: null,      // null, { kind: 'period', period, date } or { kind: 'all', date }
+    _live: null,        // the period the bell says is now ('3', 'wildcat') or null
+    _renderToken: 0,
+
+    // ---- which screen ----
+    today: function() { return getTodayString(); },
+
+    manualChoice: function() {
+        if (this._manual && this._manual.date !== this.today()) this._manual = null;   // the day ended
+        return this._manual;
+    },
+
+    setLive: function(period) {
+        this._live = period ? String(period) : null;
+    },
+
+    choosePeriod: function(period) {
+        this._manual = { kind: 'period', period: String(period), date: this.today() };
+        // The pages' period filter follows (row #7: the header picker gave way to this row)
+        const sel = document.getElementById('period-select');
+        if (sel) {
+            if (![...sel.options].some(o => o.value === String(period))) { const o = document.createElement('option'); o.value = String(period); o.textContent = `Period ${period}`; sel.appendChild(o); }
+            sel.value = String(period);
+            router.handlePeriodChange();
+        }
+        return this.render();
+    },
+
+    chooseAll: function() {
+        this._manual = { kind: 'all', date: this.today() };
+        return this.render();
+    },
+
+    backToNow: async function() {
+        this._manual = null;
+        const onHome = !document.getElementById('page-dashboard').classList.contains('hidden');
+        if (!onHome) { router.navigate('dashboard'); return; }
+        await pages.dashboard.updateCurrentPeriod();
+    },
+
+    // Which screen and period to show: { screen: 'c1' | 'c2', period }
+    pick: async function() {
+        const m = this.manualChoice();
+        if (m && m.kind === 'all') return { screen: 'c2', period: this._live, manual: true };
+        if (m && m.kind === 'period') return { screen: 'c1', period: m.period, manual: true };
+        const p = this._live;
+        if (p && p !== 'wildcat' && await this.classFor(p)) return { screen: 'c1', period: p, manual: false };
+        return { screen: 'c2', period: p, manual: false };
+    },
+
+    // ---- data helpers (reads only) ----
+    classFor: async function(period) {
+        if (period == null || period === 'wildcat') return null;
+        const map = await db.settings.get('period-year-map');
+        const id = map && map.value ? map.value[String(period)] : null;
+        if (id != null && id !== '') {
+            const cls = await db.classes.get(Number(id));
+            if (cls && !cls.deletedAt) return cls;
+        }
+        const classes = (await db.classes.toArray()).filter(c => !c.deletedAt && c.status !== 'archived');
+        return classes.find(c => (c.periods || []).map(String).includes(String(period))) || null;
+    },
+
+    bellTimes: async function() {
+        const sel = document.getElementById('schedule-selector');
+        const name = sel ? sel.value : 'normal';
+        const bell = await db.settings.get('bell-schedules');
+        const times = (bell && bell.value && bell.value[name]) || {};
+        return Object.entries(times).filter(([p, t]) => p !== 'activePeriods' && t && t.start && t.end)
+            .sort((a, b) => String(a[1].start).localeCompare(String(b[1].start)));
+    },
+
+    // Today's periods for the period row and today's classes: the bell schedule's, or with no bell schedule
+    // set up yet, the periods that have a class (no times)
+    dayPeriods: async function() {
+        const times = await this.bellTimes();
+        if (times.length) return times;
+        const map = await db.settings.get('period-year-map');
+        const ps = new Set(Object.entries((map && map.value) || {}).filter(([, id]) => id != null && id !== '').map(([p]) => String(p)));
+        (await db.classes.toArray()).filter(c => !c.deletedAt && c.status !== 'archived').forEach(c => (c.periods || []).forEach(p => ps.add(String(p))));
+        return [...ps].sort((a, b) => Number(a) - Number(b)).map(p => [p, { start: '', end: '' }]);
+    },
+
+    activeAssignment: async function(cls) {
+        if (!cls) return null;
+        const today = this.today();
+        return excludeDeleted(await db.activities.toArray())
+            .filter(a => String(a.classId) === String(cls.id) && a.startDate && a.endDate && a.startDate <= today && today <= a.endDate && a.status !== 'archived')
+            .sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)))[0] || null;
+    },
+
+    leftOff: async function(period) {
+        const row = await db.settings.get(this.LEFT_OFF_KEY);
+        const v = row && row.value ? row.value[String(period)] : null;
+        return v && v.note ? v : null;
+    },
+
+    // The period's students: enrolled this school year, enrollment not ended, not deleted
+    periodStudents: async function(period) {
+        const today = this.today();
+        const year = await getActiveSchoolYear();
+        const live = new Map(excludeDeleted(await db.students.toArray()).filter(s => (s.status || 'active') === 'active').map(s => [String(s.id), s]));
+        const ids = new Set((await db.enrollments.toArray())
+            .filter(e => String(e.period) === String(period) && (!e.schoolYear || e.schoolYear === year) && !enrollmentEnded(e, today))
+            .map(e => String(e.studentId)).filter(id => live.has(id)));
+        return [...ids].map(id => live.get(id)).sort(sortByStudentName);
+    },
+
+    periodTeams: async function(cls, period) {
+        if (!cls) return [];
+        return excludeDeleted(await db.teams.toArray())
+            .filter(t => String(t.classId) === String(cls.id) && (t.period == null || t.period === '' || String(t.period) === String(period)))
+            .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    },
+
+    // One team's checkpoint facts, from the same rules as the checkpoint page's context card (R3)
+    teamFacts: async function(activity, teams) {
+        const checkpoints = (await db.checkpoints.where('activityId').equals(activity.id).toArray()).filter(c => !c.deletedAt);
+        const cpIds = new Set(checkpoints.map(c => c.id));
+        const completions = (await db.checkpointCompletions.toArray()).filter(c => cpIds.has(c.checkpointId) && !c.deletedAt);
+        const members = await db.teamMembers.toArray();
+        const memberIds = new Map(teams.map(t => [t.id, members.filter(m => m.teamId === t.id && !m.deletedAt).map(m => Number(m.studentId))]));
+        const idKeys = [...new Set([].concat(...[...memberIds.values()]).flatMap(id => [id, String(id)]))];
+        const data = {
+            checkpoints, completions,
+            skillObservations: excludeDeleted(await db.skillObservations.where('activityId').equals(activity.id).toArray()),
+            attendance: idKeys.length ? (await db.attendance.where('studentId').anyOf(idKeys).toArray()).filter(a => !a.deletedAt) : [],
+            notes: [], niDays: await getActiveNonInstructionalDays(), certifications: [], inventory: [], tools: []
+        };
+        const ctx = { _preloadedData: data, _addDays: pages.checkpoint._addDays };
+        const facts = new Map();
+        teams.forEach(t => facts.set(t.id, { ids: memberIds.get(t.id), st: pages.checkpoint._statusFor.call(ctx, t.id, memberIds.get(t.id)) }));
+        return { checkpoints, completions, facts, niDays: data.niDays };
+    },
+
+    // ---- render ----
+    render: async function() {
+        const token = ++this._renderToken;
+        const c1 = document.getElementById('home-c1');
+        const c2 = document.getElementById('home-c2');
+        if (!c1 || !c2) return;
+        const pick = await this.pick();
+        if (token !== this._renderToken) return;
+        const page = document.getElementById('page-dashboard');
+        page.dataset.home = pick.screen;
+        page.dataset.homePeriod = pick.period || '';
+        c1.hidden = pick.screen !== 'c1';
+        c2.hidden = pick.screen !== 'c2';
+        this.renderHead(pick);
+        await this.renderPeriodRow(pick);
+        if (pick.screen === 'c1') await this.renderC1(pick.period, token);
+        else await this.renderC2(pick, token);
+        this.renderToday();
+        if (typeof menuSheet !== 'undefined') menuSheet.renderNow();
+    },
+
+    renderHead: function(pick) {
+        const eyebrow = document.getElementById('home-eyebrow');
+        const all = document.getElementById('home-all-classes');
+        const label = p => (p === 'wildcat' ? (state.flexPeriodName || 'Wildcat') : `Period ${p}`);
+        if (eyebrow) {
+            if (pick.screen === 'c1') eyebrow.textContent = '';
+            else eyebrow.textContent = pick.period ? `Planning · ${label(pick.period)}` : 'Planning';
+            eyebrow.hidden = pick.screen === 'c1';
+        }
+        if (all) all.hidden = pick.screen !== 'c1';
+        if (pick.screen === 'c1') {
+            const line = document.getElementById('home-c2-line');
+            const sel = document.getElementById('schedule-selector');
+            if (line) line.textContent = `${sel && sel.selectedOptions[0] ? sel.selectedOptions[0].textContent.trim() : 'Normal'} schedule`;
+        }
+        const back = document.getElementById('header-back-to-now');
+        if (back) back.dataset.manual = this._manual ? 'true' : 'false';
+    },
+
+    renderPeriodRow: async function(pick) {
+        const row = document.getElementById('home-period-row');
+        if (!row) return;
+        const times = await this.dayPeriods();
+        const flex = state.flexPeriodName || 'Wildcat';
+        const chips = [];
+        for (const [p] of times) {
+            const cls = await this.classFor(p);
+            const isNow = String(p) === String(this._live);
+            const shown = pick.screen === 'c1' && String(p) === String(pick.period);
+            chips.push({ p: String(p), cls, isNow, shown, text: (p === 'wildcat' ? flex : `P${p}`) + (isNow ? ' · now' : '') });
+        }
+        row.textContent = '';
+        chips.forEach(c => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'period-chip' + (c.shown ? ' period-chip--shown' : '') + (c.isNow ? ' period-chip--now' : '');
+            b.dataset.period = c.p;
+            b.textContent = c.text;
+            b.setAttribute('aria-pressed', c.shown ? 'true' : 'false');
+            if (c.cls) b.style.setProperty('--chip-shade', courseShade(c.cls));
+            else b.classList.add('period-chip--empty');
+            if (c.p === 'wildcat' || !c.cls) b.addEventListener('click', () => this.chooseAll());
+            else b.addEventListener('click', () => this.choosePeriod(c.p));
+            row.appendChild(b);
+        });
+        const hint = document.getElementById('home-period-hint');
+        if (hint) hint.hidden = pick.screen !== 'c1' || !chips.length;
+    },
+
+    // Rows #49: "Today" strip, one line of today's calendar events; nothing when there are none
+    renderToday: async function() {
+        const strip = document.getElementById('home-today-strip');
+        if (!strip) return;
+        const today = this.today();
+        const events = excludeDeleted(await db.events.toArray()).filter(e => e.date === today);
+        strip.textContent = '';
+        strip.hidden = !events.length;
+        if (!events.length) return;
+        const label = document.createElement('span');
+        label.className = 'today-strip__label';
+        label.textContent = 'Today';
+        strip.appendChild(label);
+        events.forEach(ev => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'today-strip__event';
+            b.dataset.eventId = ev.id;
+            b.textContent = ev.title || 'Event';
+            b.addEventListener('click', () => modals.showEditEvent(ev.id));
+            strip.appendChild(b);
+        });
+    },
+
+    // ---- C1 ----
+    renderC1: async function(period, token) {
+        const cls = await this.classFor(period);
+        const act = await this.activeAssignment(cls);
+        if (token !== this._renderToken) return;
+        await this.renderNowCard(period, cls, act);
+        await this.renderLeftOff(period);
+        const teams = await this.periodTeams(cls, period);
+        const facts = act ? await this.teamFacts(act, teams) : null;
+        const behind = await behindList.load(this.today()).catch(() => null);
+        const entry = behind ? behind.periods.find(p => p.period === String(period)) : null;
+        if (token !== this._renderToken) return;
+        this.renderDue(cls, act, teams, facts);
+        await this.renderSkills(cls, act, period, facts);
+        this.renderTeamsToCheck(cls, act, teams, facts, entry);
+        await this.renderCheckIns(period);
+        await this.renderC1Tiles(period, entry);
+    },
+
+    quickActions: async function() {
+        const setting = await db.settings.get('dashboard-quick-actions');
+        let ids;
+        if (setting && Array.isArray(setting.value)) {
+            const saved = setting.value.filter(a => QUICK_ACTION_REGISTRY.find(r => r.id === a.id));
+            QUICK_ACTION_REGISTRY.forEach(r => { if (!saved.find(a => a.id === r.id)) saved.push({ id: r.id, enabled: true }); });
+            ids = saved.filter(a => a.enabled).map(a => a.id);
+        } else {
+            ids = this.DEFAULT_ACTIONS.slice();
+        }
+        return ids.filter(id => this.ACTIONS[id]);
+    },
+
+    renderNowCard: async function(period, cls, act) {
+        const card = document.getElementById('dashboard-now-card');
+        if (!card) return;
+        const pos = act ? getSchoolDayPosition(this.today(), act.startDate, act.endDate, await getActiveNonInstructionalDays()) : null;
+        const isLive = String(period) === String(this._live);
+        card.textContent = '';
+        const eyebrow = document.createElement('p');
+        eyebrow.className = 'now-card__label';
+        eyebrow.textContent = `${isLive ? 'Now' : 'Looking at'} · Period ${period}`;
+        const hero = document.createElement('h2');
+        hero.className = 'now-card__hero';
+        hero.textContent = cls ? cls.name : `Period ${period}`;
+        card.append(eyebrow, hero);
+        if (act) {
+            const line = document.createElement('p');
+            line.className = 'now-card__line';
+            line.textContent = [act.contractCode, act.name, pos ? `Day ${pos.currentDay} of ${pos.totalDays}` : ''].filter(Boolean).join(' · ');
+            card.appendChild(line);
+        }
+        const left = document.createElement('p');
+        left.className = 'now-card__left-off';
+        left.id = 'home-left-off';
+        left.hidden = true;
+        card.appendChild(left);
+        const actions = document.createElement('div');
+        actions.className = 'now-card__actions';
+        (await this.quickActions()).forEach((id, i) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = `btn ${i === 0 ? 'btn--primary' : 'btn--secondary'} now-card__action`;
+            b.dataset.action = id;
+            b.textContent = this.ACTION_LABELS[id] || id;
+            b.addEventListener('click', () => this.ACTIONS[id]());
+            actions.appendChild(b);
+        });
+        card.appendChild(actions);
+    },
+
+    renderLeftOff: async function(period) {
+        const el = document.getElementById('home-left-off');
+        if (!el) return;
+        const v = await this.leftOff(period);
+        el.hidden = !v;
+        if (!v) { el.textContent = ''; return; }
+        const [y, m, d] = String(v.date || '').split('-').map(Number);
+        const when = y ? new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '';
+        el.textContent = `Last time${when ? ` (${when})` : ''}: ${v.note}`;
+    },
+
+    section: function(id) {
+        const el = document.getElementById(id);
+        if (!el) return null;
+        const body = el.querySelector('.home-card__body');
+        if (body) body.textContent = '';
+        return body;
+    },
+
+    empty: function(body, text) {
+        const p = document.createElement('p');
+        p.className = 'home-card__empty';
+        p.textContent = text;
+        body.appendChild(p);
+    },
+
+    // Checkpoints due today, for the active assignment: one row each, a square per team (filled = checked off)
+    renderDue: function(cls, act, teams, facts) {
+        const body = this.section('home-due');
+        if (!body) return;
+        const today = this.today();
+        const due = facts ? facts.checkpoints.filter(c => String(c.suggestedDate || '').slice(0, 10) === today).sort((a, b) => a.number - b.number) : [];
+        if (!due.length) { this.empty(body, act ? 'No checkpoint is due today.' : 'No active assignment.'); return; }
+        due.forEach(cp => {
+            const done = teams.filter(t => { const f = facts.facts.get(t.id); return f.ids.length && f.ids.every(sid => facts.completions.some(c => c.checkpointId === cp.id && Number(c.studentId) === sid && c.completed)); });
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'home-row home-due__row';
+            row.dataset.checkpointId = cp.id;
+            const title = document.createElement('span');
+            title.className = 'home-row__title';
+            title.textContent = `CP${cp.number} · ${cp.title || ''}`;
+            const count = document.createElement('span');
+            count.className = 'home-row__meta';
+            count.textContent = `${done.length} of ${teams.length} team${teams.length === 1 ? '' : 's'}`;
+            const squares = document.createElement('span');
+            squares.className = 'team-squares';
+            teams.forEach((t, i) => {
+                const sq = document.createElement('span');
+                sq.className = 'team-square' + (done.includes(t) ? ' team-square--done' : '');
+                sq.textContent = `T${i + 1}`;
+                sq.title = t.name;
+                squares.appendChild(sq);
+            });
+            row.append(title, count, squares);
+            row.addEventListener('click', () => pages.checkpoint.openAt(cls.id, act.id, null, cp.id));
+            body.appendChild(row);
+        });
+        const key = document.createElement('p');
+        key.className = 'home-card__note';
+        key.textContent = 'Filled = team checked off';
+        body.appendChild(key);
+    },
+
+    // Skills to assess today: the skills today's checkpoints rate, and how many of the period's students have no rating yet
+    renderSkills: async function(cls, act, period, facts) {
+        const body = this.section('home-skills');
+        const start = document.getElementById('home-start-rating');
+        if (!body) return;
+        const today = this.today();
+        const due = facts ? facts.checkpoints.filter(c => String(c.suggestedDate || '').slice(0, 10) === today) : [];
+        const skillIds = [...new Set([].concat(...due.map(c => c.skillsAssessable || [])))];
+        if (start) start.hidden = !skillIds.length;
+        if (!skillIds.length) { this.empty(body, 'No skill is rated at today\'s checkpoints.'); return; }
+        const skills = (await getVisibleSkills()).filter(s => skillIds.includes(s.id));
+        const students = await this.periodStudents(period);
+        const obs = excludeDeleted(await db.skillObservations.where('activityId').equals(act.id).toArray());
+        skills.forEach(s => {
+            const notRated = students.filter(st => !obs.some(o => Number(o.studentId) === st.id && Number(o.skillId) === s.id)).length;
+            const row = document.createElement('div');
+            row.className = 'home-row';
+            row.dataset.skillId = s.id;
+            const name = document.createElement('span');
+            name.className = 'home-row__title';
+            name.textContent = s.name;
+            const meta = document.createElement('span');
+            meta.className = 'home-row__meta';
+            meta.textContent = `${notRated} not rated yet`;
+            row.append(name, meta);
+            body.appendChild(row);
+        });
+        if (start) start.onclick = null;
+        if (start && !start.dataset.wired) {
+            start.dataset.wired = 'true';
+            start.addEventListener('click', () => { const t = this._startAt; if (t) pages.checkpoint.openAt(t.classId, t.activityId, null, t.checkpointId); });
+        }
+        this._startAt = { classId: cls.id, activityId: act.id, checkpointId: due[0] ? due[0].id : null };
+    },
+
+    // Teams to check on: one reason each (behind the plan, back from an absence, no checkpoint for a while, needs observation)
+    renderTeamsToCheck: function(cls, act, teams, facts, entry) {
+        const body = this.section('home-teams');
+        if (!body) return;
+        const today = this.today();
+        const rows = [];
+        teams.forEach((t, i) => {
+            const late = entry ? entry.teams.find(x => String(x.teamId) === String(t.id)) : null;
+            const f = facts ? facts.facts.get(t.id) : null;
+            const st = f ? f.st : null;
+            let reason = null;
+            if (late) reason = late.daysLate === 1 ? 'One day behind the plan' : `${late.daysLate} school days behind the plan`;
+            else if (st && st.back.length) reason = st.back.length === 1 ? 'A member back from an absence' : `${st.back.length} members back from an absence`;
+            else if (facts && st && !st.allDone && st.m) {
+                const last = facts.completions.filter(c => f.ids.includes(Number(c.studentId)) && c.completed).map(c => c.completedAt || '').filter(Boolean).sort().pop();
+                if (last) {
+                    let n = 0;
+                    for (let d = formatDateString(new Date(last)); d < today && n < 60;) { d = pages.checkpoint._addDays(d, 1); if (d <= today && isSchoolDate(d, facts.niDays)) n++; }
+                    if (n >= 3) reason = `No checkpoint in ${n} class days`;
+                }
+                if (!reason && st.needObs.length) reason = 'Needs observation';
+            }
+            if (reason) rows.push({ t, i, reason });
+        });
+        if (!rows.length) { this.empty(body, act ? 'Every team is on track.' : 'No active assignment.'); return; }
+        rows.forEach(({ t, i, reason }) => {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'home-row';
+            row.dataset.teamId = t.id;
+            const chip = document.createElement('span');
+            chip.className = 'team-square';
+            chip.textContent = `T${i + 1}`;
+            const name = document.createElement('span');
+            name.className = 'home-row__title';
+            name.textContent = t.name;
+            const why = document.createElement('span');
+            why.className = 'home-row__meta';
+            why.textContent = reason;
+            row.append(chip, name, why);
+            row.addEventListener('click', () => pages.checkpoint.openAt(cls.id, act.id, t.id, null));
+            body.appendChild(row);
+        });
+    },
+
+    // Students to check in with (C1): today's K2 list (row #54) for this period, one line per student.
+    // B11 swaps this one function for the one-line-per-student alert grouping.
+    checkInSource: async function(period) {
+        const d = await dashKeepers.load();
+        const p = d.top.find(x => String(x.period) === String(period));
+        const seen = new Set();
+        const items = alertOrder.collect(excludeDeleted(await db.alerts.toArray()), excludeDeleted(await db.tasks.toArray()))
+            .filter(it => it.linkedEntityType === 'student');
+        return (p ? p.top : []).filter(r => !seen.has(r.studentId) && seen.add(r.studentId)).map(r => ({
+            student: d.live.get(String(r.studentId)),
+            things: items.filter(it => String(it.linkedEntityId) === String(r.studentId)).length || 1
+        })).filter(r => r.student);
+    },
+
+    renderCheckIns: async function(period) {
+        const body = this.section('home-checkins');
+        if (!body) return;
+        let rows = [];
+        try { rows = await this.checkInSource(period); } catch (e) { console.error('Check-in list:', e); }
+        const priv = privacyMode.isOn();
+        if (!rows.length) { this.empty(body, 'Nobody needs a check-in.'); return; }
+        if (priv) { this.empty(body, `${privacyMode.plural(rows.length, 'student', 'students')} to check in with`); return; }
+        rows.forEach(r => {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'home-row';
+            row.dataset.studentId = r.student.id;
+            const ini = document.createElement('span');
+            ini.className = 'home-initial';
+            ini.textContent = (displayName(r.student) || '?').trim().charAt(0).toUpperCase();
+            const name = document.createElement('span');
+            name.className = 'home-row__title';
+            name.textContent = displayName(r.student);
+            const meta = document.createElement('span');
+            meta.className = 'home-row__meta';
+            meta.textContent = `${r.things} thing${r.things === 1 ? '' : 's'}`;
+            row.append(ini, name, meta);
+            row.addEventListener('click', () => router.navigate('student-detail', r.student.id));
+            body.appendChild(row);
+        });
+    },
+
+    tile: function(id, number, note) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.querySelector('.stat-tile__number').textContent = number;
+        el.querySelector('.stat-tile__note').textContent = note;
+    },
+
+    renderC1Tiles: async function(period, entry) {
+        const today = this.today();
+        const students = await this.periodStudents(period);
+        const ids = new Set(students.map(s => String(s.id)));
+        const marks = (await db.attendance.where('[date+period]').equals([today, String(period)]).toArray())
+            .filter(r => !r.deletedAt && r.status !== 'unmarked' && ids.has(String(r.studentId)));
+        if (!marks.length) this.tile('home-tile-attendance', 'Not yet', `${students.length} on the roster`);
+        else {
+            const absent = new Set(marks.filter(r => r.status === 'absent').map(r => String(r.studentId))).size;
+            this.tile('home-tile-attendance', `${students.length - absent}`, `present, ${absent} absent`);
+        }
+        const out = excludeDeleted(await db.checkouts.toArray()).filter(c => !c.returnedAt);
+        this.tile('home-tile-tools', String(out.length), 'back by End class');
+        const late = entry ? entry.counts.teams : 0;
+        const missing = entry ? entry.counts.students : 0;
+        this.tile('home-tile-behind', String(late + missing), [late ? `${late} team${late === 1 ? '' : 's'} late` : '', missing ? `${missing} missing work` : ''].filter(Boolean).join(', ') || 'nobody');
+    },
+
+    // ---- C2 ----
+    renderC2: async function(pick, token) {
+        const head = document.getElementById('home-c2-line');
+        const times = await this.bellTimes();
+        const now = new Date();
+        const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const sel = document.getElementById('schedule-selector');
+        const schedName = sel && sel.selectedOptions[0] ? sel.selectedOptions[0].textContent.trim() : 'Normal';
+        // Next up: the next period today that has a class (a free period is not "next up")
+        let next = null, nextCls = null;
+        for (const [p, t] of times) {
+            if (p === 'wildcat' || !(t.start > hm)) continue;
+            const c = await this.classFor(p);
+            if (c) { next = [p, t]; nextCls = c; break; }
+        }
+        if (token !== this._renderToken) return;
+        if (head) {
+            const running = this._live && (await this.classFor(this._live));
+            head.textContent = `${schedName} schedule${running ? '' : ' · no class right now'}${next ? ` · Next up Period ${next[0]}${nextCls ? ' · ' + nextCls.name : ''}` : ''}`;
+        }
+        await this.renderTodaysClasses(await this.dayPeriods(), hm);
+        this.renderMorningList();
+        await this.renderFollowUps();
+        await this.renderWildcatTile();
+    },
+
+    renderTodaysClasses: async function(times, hm) {
+        const body = this.section('home-classes');
+        if (!body) return;
+        const today = this.today();
+        const att = (await db.attendance.where('date').equals(today).toArray()).filter(r => !r.deletedAt);
+        const nextIdx = times.findIndex(([, t]) => t.start && t.start > hm);
+        const priv = privacyMode.isOn();
+        let any = false;
+        for (let i = 0; i < times.length; i++) {
+            const [p, t] = times[i];
+            const isNow = String(p) === String(this._live);
+            const done = !isNow && !!t.end && hm > t.end;
+            if (p === 'wildcat') {
+                const n = (await this.wildcatToday()).length;
+                const row = document.createElement('div');
+                row.className = 'home-row home-class-row';
+                row.dataset.period = 'wildcat';
+                row.innerHTML = `<span class="home-row__title"></span><span class="home-row__meta"></span>`;
+                row.querySelector('.home-row__title').textContent = state.flexPeriodName || 'Wildcat';
+                row.querySelector('.home-row__meta').textContent = `${n} drop-in${n === 1 ? '' : 's'} signed up`;
+                body.appendChild(row);
+                any = true;
+                continue;
+            }
+            const cls = await this.classFor(p);
+            if (!cls) continue;
+            any = true;
+            const act = await this.activeAssignment(cls);
+            const pos = act ? getSchoolDayPosition(today, act.startDate, act.endDate, await getActiveNonInstructionalDays()) : null;
+            const absent = new Set(att.filter(r => String(r.period) === String(p) && r.status === 'absent').map(r => String(r.studentId))).size;
+            const chip = isNow ? 'Now' : done ? `Done · ${absent} absent` : !t.start ? 'Today' : (i === nextIdx ? 'Next' : 'Later');
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'home-row home-class-row';
+            row.dataset.period = p;
+            const bar = document.createElement('span');
+            bar.className = 'shade-bar';
+            bar.style.background = courseShade(cls);
+            const per = document.createElement('span');
+            per.className = 'home-row__period';
+            per.textContent = `P${p}`;
+            const title = document.createElement('span');
+            title.className = 'home-row__title';
+            title.textContent = cls.name + (act ? ` · ${act.name}${pos ? ` · Day ${pos.currentDay} of ${pos.totalDays}` : ''}` : '');
+            const st = document.createElement('span');
+            st.className = 'badge home-state' + (isNow ? ' home-state--now' : '');
+            st.textContent = chip;
+            row.append(bar, per, title, st);
+            row.addEventListener('click', () => this.choosePeriod(p));
+            body.appendChild(row);
+        }
+        if (!any) this.empty(body, priv ? 'No classes today.' : 'No class periods set up yet. Add classes in Settings, then link them to periods.');
+    },
+
+    // M-8: the Morning list card waits on the Executive project. Built as drawn, fed by one adapter that
+    // returns nothing today, so the card stays out of the page. No request is made for it.
+    morningList: {
+        items: function() { return []; }
+    },
+
+    renderMorningList: function() {
+        const slot = document.getElementById('home-morning-slot');
+        if (!slot) return;
+        const items = this.morningList.items() || [];
+        slot.textContent = '';
+        if (!items.length) return;
+        const card = document.createElement('section');
+        card.className = 'card home-card';
+        card.id = 'home-morning';
+        const h = document.createElement('h3');
+        h.className = 'card__title';
+        h.textContent = 'Top 3';
+        const sub = document.createElement('p');
+        sub.className = 'card__label';
+        sub.textContent = "From this morning's list";
+        card.append(h, sub);
+        items.slice(0, 3).forEach(it => { const p = document.createElement('p'); p.className = 'home-row'; p.textContent = String(it.text || it); card.appendChild(p); });
+        slot.appendChild(card);
+    },
+
+    // C2 Follow-ups (Decisions v2, row #39): three counts and "Check all forms"
+    renderFollowUps: async function() {
+        let checkIns = 0, ratings = 0, teams = 0;
+        try {
+            const d = await dashKeepers.load();
+            checkIns = new Set([].concat(...d.top.map(p => p.top.map(r => r.studentId)))).size;
+            ratings = d.mirrorStudents.length;
+        } catch (e) { console.error('Follow-ups:', e); }
+        try {
+            const b = await behindList.load(this.today());
+            teams = new Set([].concat(...b.periods.map(p => p.teams.map(t => String(t.teamId))))).size;
+        } catch (e) { console.error('Follow-ups:', e); }
+        const set = (id, n) => { const el = document.getElementById(id); if (el) el.querySelector('.follow-up__count').textContent = String(n); };
+        set('home-follow-checkins', checkIns);
+        set('home-follow-teams', teams);
+        set('home-follow-ratings', ratings);
+    },
+
+    openOldCard: function(anchorId) {
+        const card = document.getElementById('old-dashboard-card');
+        if (card) card.open = true;
+        const el = document.getElementById(anchorId);
+        if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' });
+    },
+
+    // ---- Wildcat (row #50): today's roster, the no-shows and Notify teachers, in one sheet ----
+    wildcatToday: async function() {
+        const today = this.today();
+        return excludeDeleted(await db.wildcatSchedule.toArray()).filter(w => w.targetDate === today && w.status !== 'cancelled');
+    },
+
+    renderWildcatTile: async function() {
+        const n = (await this.wildcatToday()).length;
+        this.tile('home-tile-wildcat', String(n), `signed up today`);
+    },
+
+    showWildcat: function() {
+        pages.dashboard.loadWildcatRoster();
+        ui.showModal('modal-wildcat');
+    },
+
+    hideWildcat: function() {
+        ui.hideModal('modal-wildcat');
+    },
+
+    // ---- Quick note (i466): a note for one student of this period, or a team, into the Notes store ----
+    showQuickNote: async function() {
+        const pick = await this.pick();
+        const period = pick.period;
+        const sel = document.getElementById('quick-note-who');
+        const text = document.getElementById('quick-note-text');
+        const cls = await this.classFor(period);
+        const students = await this.periodStudents(period);
+        const teams = await this.periodTeams(cls, period);
+        const priv = privacyMode.isOn();
+        sel.textContent = '';
+        const add = (value, label) => { const o = document.createElement('option'); o.value = value; o.textContent = label; sel.appendChild(o); };
+        add('', priv ? 'Choose a student id or team' : 'Choose a student or team');
+        students.forEach(s => add(`student:${s.id}`, priv ? (s.anonId || `Student ${s.id}`) : displayName(s)));
+        teams.forEach(t => add(`team:${t.id}`, `Team: ${t.name}`));
+        text.value = '';
+        this._quickNoteOpen = true;
+        ui.showModal('modal-quick-note');
+    },
+
+    quickNoteDirty: function() {
+        const text = document.getElementById('quick-note-text');
+        return !!(text && text.value.trim());
+    },
+
+    hideQuickNote: function(force) {
+        if (!force && this.quickNoteDirty() && !confirm('Close without saving?')) return false;
+        ui.hideModal('modal-quick-note');
+        this._quickNoteOpen = false;
+        return true;
+    },
+
+    saveQuickNote: async function() {
+        const who = document.getElementById('quick-note-who').value;
+        const text = document.getElementById('quick-note-text').value.trim();
+        if (!who) { ui.showToast('Choose a student or a team first.', 'error'); return; }
+        if (!text) { ui.showToast('Type a note first.', 'error'); return; }
+        const [type, id] = who.split(':');
+        const now = new Date().toISOString();
+        await db.notes.add({ entityType: type, entityId: Number(id), content: text, createdAt: now, updatedAt: now });
+        if (typeof driveSync !== 'undefined') driveSync.markDirty();
+        this.hideQuickNote(true);
+        ui.showToast('Note saved.', 'success');
+    },
+
+    // Row #6: the date line opens Settings > Calendar, as the school-year chip did
+    openCalendarSettings: function() {
+        router.navigate('settings');
+        const tab = [...document.querySelectorAll('#page-settings .tabs .tab-btn')].find(b => b.textContent.trim() === 'Calendar');
+        if (tab) pages.settings.setTab('calendar', tab);
+    },
+
+    // Decisions v2 answer 3: the Behind pop-up's on/off switch (db.settings 'behind-popup-enabled'; on unless false)
+    loadBehindSwitch: async function() {
+        const sw = document.getElementById('behind-popup-toggle');
+        if (!sw) return;
+        const row = await db.settings.get('behind-popup-enabled');
+        sw.checked = !(row && row.value === false);
+    },
+
+    saveBehindSwitch: async function(on) {
+        await db.settings.put({ key: 'behind-popup-enabled', value: !!on, updatedAt: new Date().toISOString() });
+        if (typeof driveSync !== 'undefined') driveSync.markDirty();
+        ui.showToast(on ? 'The Behind pop-up is on.' : 'The Behind pop-up is off.', 'success');
+    },
+
+    // ---- wiring (once) ----
+    init: function() {
+        const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
+        on('home-all-classes', () => this.chooseAll());
+        on('header-back-to-now', () => this.backToNow());
+        const date = document.getElementById('dashboard-date');
+        if (date) {
+            date.addEventListener('click', () => this.openCalendarSettings());
+            date.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.openCalendarSettings(); } });
+        }
+        const sw = document.getElementById('behind-popup-toggle');
+        if (sw) sw.addEventListener('change', () => this.saveBehindSwitch(sw.checked));
+        on('home-check-forms', e => pages.dashboard.checkAllFormSubmissions(e.currentTarget));
+        on('home-follow-checkins', () => this.openOldCard('dashboard-for-you-slot'));
+        on('home-follow-ratings', () => this.openOldCard('dashboard-for-you-slot'));
+        on('home-follow-teams', () => { const el = document.getElementById('dashboard-behind-card'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); });
+        on('home-wildcat-open', () => this.showWildcat());
+        on('wildcat-sheet-close', () => this.hideWildcat());
+        on('wildcat-sheet-done', () => this.hideWildcat());
+        on('btn-send-roster-emails', () => pages.dashboard.sendRosterNotifications());
+        on('home-quick-note', () => this.showQuickNote());
+        on('quick-note-cancel', () => this.hideQuickNote());
+        on('quick-note-close', () => this.hideQuickNote());
+        on('quick-note-save', () => this.saveQuickNote());
+        on('privacy-toggle', () => pages.dashboard.togglePrivacy());
+        on('dashboard-sync-line', () => pages.dashboard.syncLineRetry());
+        on('behind-names-btn', () => pages.dashboard.toggleBehindNames());
+        const sched = document.getElementById('schedule-selector');
+        if (sched) sched.addEventListener('change', () => pages.dashboard.changeSchedule());
+        const modal = document.getElementById('modal-quick-note');
+        if (modal) modal.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); this.hideQuickNote(); } }, true);
+    }
+};

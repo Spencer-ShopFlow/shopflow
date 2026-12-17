@@ -12722,7 +12722,7 @@ const tests = [
     },
     // ── R3 (s940, i390): the checkpoint screen in Workshop Blueprint. Fake roster only. ──
     {
-        name: 'R3a (i390): checkpoint screen layout: breadcrumb, team h1, ruler, two cards, segmented pacing, Complete / Not yet toggle, 48 x 44 ratings, one red button, no emoji',
+        name: 'R3a (i390): checkpoint screen layout: breadcrumb, team h1, ruler, two cards, segmented pacing, Complete / Not yet toggle, 52 x 52 ratings (the rating-button token), one red button, no emoji',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
             await page.setViewportSize({ width: 1180, height: 820 });
@@ -12772,7 +12772,9 @@ const tests = [
             assert(r.milestone === 'Milestone: Fake frame tacked' && r.lookFor === 'What to look for' && /Fake Skill R3 One/.test(r.skillsHere), 'left card: ' + JSON.stringify(r));
             assert(r.segs.join() === 'done,now,ahead' && /· now$/.test(r.rulerLabels[1]) && /^1\. Fake Layout/.test(r.rulerLabels[0]), 'ruler: ' + r.segs + ' ' + r.rulerLabels);
             assert(r.doneText === 'Complete' && r.doneOn && r.notDoneText === 'Not yet' && r.doneBg === 'rgb(15, 42, 48)', 'toggle: ' + JSON.stringify(r));
-            assert(r.rate && r.rate.w === 52 && r.rate.h === 52, 'rating button size: ' + JSON.stringify(r.rate));   // B06: the guide's rating-button, 52 px (was 48 x 44)
+            // B06 (D3): at least the guide's rating-button size, read from tokens.css (52 px; this test said 48 x 44 before B06)
+            const rateTok = parseFloat((fs.readFileSync(path.join(ROOT, 'css', 'tokens.css'), 'utf8').match(/--rating-button:\s*([\d.]+)px/) || [])[1]);
+            assert(rateTok >= 52 && r.rate && r.rate.w >= rateTok && r.rate.h >= rateTok, 'rating button size: ' + JSON.stringify(r.rate) + ' against the token ' + rateTok);
             assert(r.pacing === 'false,false,true', 'segmented pacing aria-pressed: ' + r.pacing);
             assert(r.primaries.length === 1 && r.primaries[0] === 'Save & next team', 'red buttons: ' + JSON.stringify(r.primaries));
             assert(/btn--secondary/.test(r.secondary), 'Mark whole team complete is secondary: ' + r.secondary);
@@ -13841,6 +13843,507 @@ const tests = [
             } finally { await context.close(); }
         }
     },
+    // ── Beta B06 (i581), round 2 (ShopFlow_Task_Beta_B06_Fixes_v1.md): the blocks still missing, every sheet
+    // from its real trigger, the save bar, the header's sync pill, and "Sending is off" in place of "Sent" ──
+    {
+        name: 'beta B06 (i581) filter switches (rows #65-#67, #107, #177, #206, #222): Students, Assignments, Checkpoints, Inventory and Tasks are pill tracks in surface-1, the chosen option an accent pill with accent-ink text; a tap chooses another and still filters',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'));
+            try {
+                const ids = await seedFakeData(page);
+                await page.evaluate(async () => { const t = new Date().toISOString(); await db.inventory.add({ name: 'Fake Saw', category: 'tools', quantity: 2, createdAt: t }); await db.inventory.add({ name: 'Fake Glue', category: 'materials', quantity: 5, createdAt: t }); await db.tasks.add({ description: 'Fake task', status: 'pending', dueDate: getTodayString(), createdAt: t }); });
+                const read = sel => page.evaluate(sel => {
+                    const opts = [...document.querySelectorAll(sel)].filter(b => b.getClientRects().length);
+                    const track = opts.length ? opts[0].closest('.filter-switch') : null;
+                    const ts = track ? getComputedStyle(track) : null;
+                    return {
+                        n: opts.length, track: !!track, trackBg: ts && ts.backgroundColor, trackRadius: ts && parseFloat(ts.borderTopLeftRadius),
+                        chosen: opts.filter(b => getComputedStyle(b).backgroundColor === 'rgb(34, 211, 238)').map(b => ({ t: b.textContent.trim(), c: getComputedStyle(b).color, r: parseFloat(getComputedStyle(b).borderTopLeftRadius), h: b.getBoundingClientRect().height }))
+                    };
+                }, sel);
+                const bad = [];
+                const check = async (label, sel, tap, expect) => {
+                    let r = await read(sel);
+                    if (!r.n || !r.track || r.trackBg !== 'rgb(28, 31, 36)' || r.trackRadius < 20 || r.chosen.length !== 1 || r.chosen[0].c !== 'rgb(6, 42, 49)' || r.chosen[0].r < 20 || r.chosen[0].h < 44) bad.push(label + ' ' + JSON.stringify(r));
+                    if (tap) {
+                        await page.click(tap);
+                        await page.waitForTimeout(400);
+                        r = await read(sel);
+                        if (r.chosen.length !== 1 || r.chosen[0].t !== expect) bad.push(label + ' after a tap: ' + JSON.stringify(r.chosen));
+                    }
+                };
+                await b06Go(page, 'students', ids);
+                await check('Students (#65-#67)', '.student-filter-btn', '.student-filter-btn[data-filter="all"]', 'All');
+                assert(await page.evaluate(() => pages.students.currentFilter) === 'all', 'Students: the filter did not change');
+                await b06Go(page, 'activities', ids);
+                await check('Assignments (#107)', '.activity-filter-btn', '.activity-filter-btn[data-filter="past"]', 'Past');
+                assert(await page.evaluate(() => pages.activities.currentFilter) === 'past', 'Assignments: the filter did not change');
+                await b06Go(page, 'checkpoint', ids);
+                await page.evaluate(async classId => { const c = await db.classes.get(classId); await pages.checkpoint.selectClass(c); }, ids.classId);
+                await page.waitForTimeout(400);
+                await check('Checkpoints (#177)', '.checkpoint-activity-filter', '.checkpoint-activity-filter[data-filter="all"]', 'All');
+                assert(await page.evaluate(() => pages.checkpoint.activityFilter) === 'all', 'Checkpoints: the filter did not change');
+                await b06Go(page, 'inventory', ids);
+                await check('Inventory (#206)', '.inventory-filter-btn', '.inventory-filter-btn[data-filter="tools"]', 'Tools');
+                const inv = await page.evaluate(() => document.getElementById('inventory-grid') ? document.getElementById('inventory-grid').textContent : document.getElementById('page-inventory').textContent);
+                assert(/Fake Saw/.test(inv) && !/Fake Glue/.test(inv), 'Inventory: Tools still lists materials');
+                await b06Go(page, 'tasks', ids);
+                await check('Tasks (#222)', '.tasks-filters button', '.tasks-filters button[data-filter="completed"]', 'Completed');
+                assert(await page.evaluate(() => pages.tasks.currentFilter) === 'completed', 'Tasks: the filter did not change');
+                assert(!bad.length, 'filter switches: ' + bad.join(' | '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B06 (i581) stat tiles, cards, progress and chips (rows #47-#48, #120, #123): the attendance band and the assignment overview as stat tiles (label, big-number, note); cards with space-5 padding and a section heading; progress bars 8 px with the percent beside; the label-only chip in surface-2 / ink-2 and the status pairs',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'));
+            try {
+                const ids = await seedFakeData(page);
+                await page.evaluate(async ({ sid, cp }) => { await db.checkpointCompletions.add({ checkpointId: cp, studentId: sid, completed: true, completedAt: new Date().toISOString() }); }, { sid: ids.studentIds[0], cp: ids.checkpointIds[0] });
+                const tiles = () => page.evaluate(() => [...document.querySelectorAll('.stat-tile')].filter(t => t.getClientRects().length).map(t => {
+                    const l = t.querySelector('.stat-tile__label'), n = t.querySelector('.stat-tile__number'), o = t.querySelector('.stat-tile__note');
+                    const ns = n && getComputedStyle(n), ls = l && getComputedStyle(l);
+                    return { label: l && l.textContent.trim(), number: n && n.textContent.trim(), note: o ? o.textContent.trim() : null, size: ns && ns.fontSize, weight: ns && ns.fontWeight, labelSize: ls && ls.fontSize, labelColour: ls && ls.color };
+                }));
+                const okTile = t => t.label && t.number && t.note !== null && t.size === '32px' && t.weight === '800' && t.labelSize === '13px' && t.labelColour === 'rgb(163, 168, 176)';
+                await b06Go(page, 'dashboard', ids);
+                await page.waitForTimeout(500);
+                const dash = await tiles();
+                assert(dash.length >= 2 && dash.every(okTile) && dash.some(t => /%$/.test(t.number)), 'dashboard attendance tiles (#48): ' + JSON.stringify(dash));
+                assert(await page.evaluate(() => !!document.getElementById('stats-present') && !!document.getElementById('stats-absent') && !!document.getElementById('dashboard-absent-list')), 'the attendance band lost a part');
+                // Progress (#48, #47): 8 px track in line-strong, the percent beside it
+                const bars = await page.evaluate(() => [...document.querySelectorAll('#page-dashboard .progress-bar')].filter(b => b.getClientRects().length).map(b => {
+                    const row = b.closest('.progress'); const pct = row && row.querySelector('.progress__pct');
+                    return { h: b.getBoundingClientRect().height, bg: getComputedStyle(b).backgroundColor, pct: pct ? pct.textContent.trim() : null };
+                }));
+                assert(bars.length >= 2 && bars.every(b => b.h === 8 && b.bg === 'rgb(46, 51, 59)' && /^\d+%$/.test(b.pct || '')), 'progress bars on the dashboard (#47, #48): ' + JSON.stringify(bars));
+                // Cards: space-5 padding, section heading (18 px, 800); dashboard sections the same
+                const cards = await page.evaluate(() => [...document.querySelectorAll('#page-dashboard .dashboard__section')].filter(c => c.getClientRects().length && !c.style.padding).map(c => ({ p: getComputedStyle(c).paddingTop, r: getComputedStyle(c).borderTopLeftRadius, bg: getComputedStyle(c).backgroundColor, sh: getComputedStyle(c).boxShadow, h: (() => { const h = c.querySelector('.dashboard__section-title'); return h ? getComputedStyle(h).fontSize + '/' + getComputedStyle(h).fontWeight : null; })() })));
+                assert(cards.length >= 3 && cards.every(c => c.p === '22px' && c.r === '22px' && c.bg === 'rgb(28, 31, 36)' && c.sh === 'none' && (c.h === null || c.h === '18px/800')), 'dashboard cards: ' + JSON.stringify(cards));
+                // Assignment overview (#120): four stat tiles
+                await b06Go(page, 'activity-detail', ids);
+                await page.waitForTimeout(600);
+                const ov = await page.evaluate(() => [...document.querySelectorAll('#activity-detail-stats .stat-tile')].length);
+                const ovt = (await tiles()).filter(t => /track|graded|expected/i.test(t.label || ''));
+                assert(ov === 4 && ovt.length === 4 && ovt.every(okTile), 'assignment overview tiles (#120): ' + JSON.stringify(ovt));
+                // Cards on a list page: space-5 padding, a section heading, footer rows divided by line
+                await b06Go(page, 'students', ids);
+                const sc = await page.evaluate(() => [...document.querySelectorAll('#students-grid .card')].filter(c => c.getClientRects().length).map(c => ({ p: getComputedStyle(c).paddingTop, r: getComputedStyle(c).borderTopLeftRadius, foot: c.querySelector('.card__footer') ? getComputedStyle(c.querySelector('.card__footer')).borderTopColor : null })));
+                assert(sc.length >= 1 && sc.every(c => c.p === '22px' && c.r === '22px' && c.foot === 'rgb(38, 42, 49)'), 'student cards: ' + JSON.stringify(sc));
+                // Team page progress (#123's team chart lives on Team Progress; the team page bar): 8 px with its percent
+                await b06Go(page, 'team-detail', ids);
+                await page.waitForTimeout(600);
+                const tb = await page.evaluate(() => [...document.querySelectorAll('#page-team-detail .progress-bar')].filter(b => b.getClientRects().length).map(b => ({ h: b.getBoundingClientRect().height, pct: (b.closest('.progress') || { querySelector: () => null }).querySelector('.progress__pct') ? b.closest('.progress').querySelector('.progress__pct').textContent.trim() : null })));
+                assert(tb.every(b => b.h === 8 && /^\d+%$/.test(b.pct || '')), 'team page progress: ' + JSON.stringify(tb));
+                // Chips: a label-only chip is surface-2 / ink-2; the status pairs keep their pair
+                const chips = await page.evaluate(() => {
+                    const host = document.createElement('div');
+                    host.innerHTML = '<span class="badge">Fake label</span><span class="badge badge--success">ok</span><span class="badge badge--warning">c</span><span class="badge badge--error">w</span><span class="badge badge--info">a</span>';
+                    document.getElementById('page-team-detail').appendChild(host);
+                    const out = [...host.children].map(c => getComputedStyle(c).backgroundColor + '/' + getComputedStyle(c).color + '/' + getComputedStyle(c).borderTopLeftRadius);
+                    host.remove();
+                    return out;
+                });
+                assert(chips[0] === 'rgb(35, 39, 46)/rgb(201, 205, 211)/999px', 'label-only chip: ' + chips[0]);
+                assert(chips[1] === 'rgb(30, 51, 36)/rgb(134, 239, 172)/999px' && chips[2] === 'rgb(58, 48, 22)/rgb(252, 213, 138)/999px' && chips[3] === 'rgb(58, 36, 24)/rgb(253, 186, 140)/999px' && chips[4] === 'rgb(23, 65, 74)/rgb(165, 243, 252)/999px', 'status chips: ' + chips.join(' | '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B06 (i581) page title row at the three sizes: the page title on the left, the page\'s buttons on the right; no tab shows a count today, so no tab carries a count chip',
+        fn: async ({ browser, base }) => {
+            const out = await b06Walk(browser, base, () => {
+                const vis = el => el.getClientRects().length && !el.closest('.hidden, [hidden]');
+                const page = [...document.querySelectorAll('.page')].find(p => !p.classList.contains('hidden'));
+                const rows = page ? [...page.querySelectorAll(':scope > .page-header, :scope > .page-content > .page-header')].filter(vis) : [];
+                const bad = [];
+                for (const h of rows) {
+                    const title = h.querySelector('.page-title');
+                    if (!title) continue;
+                    const tb = title.getBoundingClientRect(), hb = h.getBoundingClientRect();
+                    const head = title.closest('.page-header > *');
+                    const btns = [...h.querySelectorAll('button, select')].filter(vis).filter(b => !head || !head.contains(b));
+                    if (!btns.length) continue;
+                    const right = Math.max(...btns.map(b => b.getBoundingClientRect().right));
+                    const leftMost = Math.min(...btns.map(b => b.getBoundingClientRect().left));
+                    if (tb.left > leftMost && tb.top >= Math.min(...btns.map(b => b.getBoundingClientRect().top))) bad.push('title not left of the buttons');
+                    if (hb.right - right > 2) bad.push(`buttons not on the right (${Math.round(hb.right - right)} px short)`);
+                    if (tb.left - hb.left > 2) bad.push('title not on the left');
+                }
+                const tabsWithCount = [...document.querySelectorAll('.tab-btn')].filter(t => /\(\d+\)|\d+\s*$/.test(t.textContent.trim())).map(t => t.textContent.trim());
+                return { bad, rows: rows.length, tabsWithCount };
+            });
+            const bad = out.filter(o => o.r.bad.length).map(o => `${o.size} ${o.view}: ${o.r.bad.join(', ')}`);
+            assert(out.reduce((n, o) => n + o.r.rows, 0) > 20, 'title rows found: ' + out.reduce((n, o) => n + o.r.rows, 0));
+            assert(!bad.length, 'title rows: ' + bad.join(' | '));
+            const counts = out.filter(o => o.r.tabsWithCount.length);
+            assert(!counts.length, 'a tab shows a count (it needs the count chip): ' + JSON.stringify(counts.map(o => o.r.tabsWithCount)));
+        }
+    },
+    {
+        name: 'beta B06 (i581) save bar (rows #28, #142): Full Edit and every edit sheet with Save end in the save bar; "n changes not saved yet" in caution once something changes (nothing before), then Cancel, then Save; Save still saves and clears it',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'));
+            try {
+                const ids = await seedFakeData(page);
+                const bar = sel => page.evaluate(sel => {
+                    const b = document.querySelector(sel);
+                    if (!b) return null;
+                    const st = b.querySelector('.save-bar__status');
+                    const btns = [...b.querySelectorAll('button')].filter(x => x.getClientRects().length).map(x => x.textContent.trim().replace(/\s+/g, ' '));
+                    return { status: st ? st.textContent.trim() : null, colour: st ? getComputedStyle(st).color : null, btns, bg: getComputedStyle(b).backgroundColor };
+                }, sel);
+                // Full Edit (#142): the bottom row is the save bar
+                await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
+                await page.waitForFunction(() => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit', null, { timeout: 10000 });
+                let b = await bar('#page-activity-edit .save-bar');
+                assert(b && b.status === '' && b.btns.join('|') === 'Cancel|Save Assignment', 'Full Edit save bar, clean: ' + JSON.stringify(b));
+                await page.fill('#fe-name', 'Test Activity 1 changed');
+                await page.fill('#fe-description', 'Fake description');
+                b = await bar('#page-activity-edit .save-bar');
+                assert(b.status === '2 changes not saved yet' && b.colour === 'rgb(252, 213, 138)', 'Full Edit save bar after two edits: ' + JSON.stringify(b));
+                await page.evaluate(() => pages.activityEdit.save());
+                await page.waitForTimeout(800);
+                assert((await page.evaluate(id => db.activities.get(id), ids.activityId)).name === 'Test Activity 1 changed', 'Full Edit Save did not save');
+                b = await bar('#page-activity-edit .save-bar');
+                assert(!b || b.status === '', 'the save bar still counts after Save: ' + JSON.stringify(b));
+                // Every sheet with a Save button has the save bar; the student form shows one change, then Save clears it
+                const sheets = await page.evaluate(() => [...document.querySelectorAll('.modal-backdrop[id]')].filter(m => m.id !== 'modal-activity').map(m => {
+                    const f = m.querySelector('.modal__footer');
+                    const save = f && [...f.querySelectorAll('button')].find(x => /^\s*(Save|Add Task)\b/.test(x.textContent));
+                    return { id: m.id, save: !!save, bar: !!(f && f.classList.contains('save-bar') && f.querySelector('.save-bar__status')) };
+                }));
+                const missing = sheets.filter(s => s.save && !s.bar).map(s => s.id);
+                assert(sheets.filter(s => s.save).length >= 12 && !missing.length, 'sheets with Save but no save bar: ' + missing.join(', ') + ' (with Save: ' + sheets.filter(s => s.save).length + ')');
+                await b06Go(page, 'students', ids);
+                await page.click('button[onclick="modals.showAddStudent()"]');
+                await page.waitForTimeout(300);
+                b = await bar('#modal-student .save-bar');
+                assert(b && b.status === '' && /Cancel\|Save Student$/.test(b.btns.join('|')), 'student sheet save bar, clean: ' + JSON.stringify(b));
+                await page.fill('#student-first-name', 'Fake');
+                await page.fill('#student-first-name', 'Fakey');
+                b = await bar('#modal-student .save-bar');
+                assert(b.status === '1 change not saved yet', 'one field typed twice is one change: ' + JSON.stringify(b));
+                await page.click('#modal-student .modal__footer button:has-text("Cancel")');
+                await page.click('button[onclick="modals.showAddStudent()"]');
+                await page.waitForTimeout(300);
+                b = await bar('#modal-student .save-bar');
+                assert(b.status === '', 'a reopened sheet starts clean: ' + JSON.stringify(b));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B06 (i581) header: a read-only sync pill shows the dashboard sync line\'s state on every page (sync-dot when synced; no tap behaviour), and at 820 x 1180 where-you-are still shows, with an ellipsis, while only the app name gives way (C1)',
+        fn: async ({ browser, base }) => {
+            const betaBase = base.replace('/shopflow/', '/shopflow-beta/');
+            const { page, errors, context } = await openApp(browser, betaBase, { localStorageInit: { 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-17T14:05:00.000Z' } });
+            try {
+                const ids = await seedFakeData(page);
+                const pill = () => page.evaluate(() => {
+                    const p = document.getElementById('header-sync-pill');
+                    if (!p || !p.getClientRects().length) return null;
+                    const dot = p.querySelector('.sync-pill__dot');
+                    return { text: p.textContent.trim(), label: p.getAttribute('aria-label') || '', kind: p.dataset.kind, tag: p.tagName, onclick: !!p.getAttribute('onclick'), radius: getComputedStyle(p).borderTopLeftRadius, dot: dot ? getComputedStyle(dot).backgroundColor : null, line: pages.dashboard.syncLineState().text };
+                });
+                const bad = [];
+                for (const p of B06_PAGES) {
+                    await b06Go(page, p, ids);
+                    const s = await pill();
+                    if (!s || s.kind !== 'ok' || s.label !== s.line || !/^Synced/.test(s.text) || s.dot !== 'rgb(74, 222, 128)' || s.tag === 'BUTTON' || s.onclick || s.radius !== '999px') bad.push(p + ' ' + JSON.stringify(s));
+                }
+                assert(!bad.length, 'sync pill: ' + bad.join(' | '));
+                // Another state: sync off on this device; the pill follows the line, with no dot
+                await page.evaluate(() => { appStorage.local.setItem('drive-sync-enabled', 'false'); pages.dashboard.renderSyncLine(); });
+                await b06Go(page, 'students', ids);
+                const off = await pill();
+                assert(off && off.kind === 'off' && off.label === 'Sync is off on this device' && off.dot === null, 'sync off: ' + JSON.stringify(off));
+                // Tapping it does nothing (no navigation, no sync call)
+                const calls = (await page.evaluate(() => location.hash)) ;
+                await page.click('#header-sync-pill');
+                assert(await page.evaluate(() => document.getElementById('page-students').getClientRects().length > 0) && (await page.evaluate(() => location.hash)) === calls, 'tapping the pill did something');
+                // C1: the iPad's portrait width keeps where-you-are (ellipsis) and every control; only the app name goes
+                await page.setViewportSize({ width: 820, height: 1180 });
+                await b06Go(page, 'activity-edit', ids);
+                const h = await page.evaluate(() => {
+                    const w = document.getElementById('header-where'), logo = document.querySelector('.header__logo');
+                    const ws = getComputedStyle(w);
+                    const shown = id => { const e = document.getElementById(id); return !!(e && e.getClientRects().length && e.getBoundingClientRect().right <= innerWidth); };
+                    return { where: w.getClientRects().length > 0 && w.getBoundingClientRect().width > 0, text: w.textContent, ellipsis: ws.textOverflow, overflow: ws.overflow, logo: !!(logo && logo.getClientRects().length), all: ['header-menu-btn', 'header-school-year', 'period-select', 'global-search', 'header-sync-pill', 'settings-btn', 'beta-pill'].filter(id => !shown(id)) };
+                });
+                assert(h.where && h.text === 'Assignments · Full Edit' && h.ellipsis === 'ellipsis' && h.overflow === 'hidden' && !h.logo && !h.all.length, 'header at 820 x 1180: ' + JSON.stringify(h));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B06 (i581) banners, toasts and confirms (rows #22-#26): the webhook banner in caution with a 44 px ×, which still closes it; the toasts and their Undo or action button; the confirm sheet keeps its safe choice secondary',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'));
+            try {
+                await seedFakeData(page);
+                const r = await page.evaluate(async () => {
+                    webhookBanner.report('save_to_drive');
+                    const b = document.getElementById('webhook-banner');
+                    const x = b && b.querySelector('.webhook-banner__close');
+                    const xs = x && x.getBoundingClientRect();
+                    const out = { bg: b && getComputedStyle(b).backgroundColor, edge: b && getComputedStyle(b).borderBottomColor, colour: b && getComputedStyle(b.querySelector('.webhook-banner__text')).color, x: xs && [Math.round(xs.width), Math.round(xs.height)] };
+                    x.click();
+                    out.closed = !document.getElementById('webhook-banner');
+                    ui.showUndoToast('Fake deleted', () => {});
+                    ui.showActionToast('Fake offer', 'Fake action', () => {});
+                    ui.showToast('Fake info', 'info');
+                    const ts = [...document.querySelectorAll('#toast-container .toast')];
+                    out.toasts = ts.map(t => getComputedStyle(t).backgroundColor + '/' + getComputedStyle(t).borderTopLeftRadius + '/' + getComputedStyle(t).boxShadow);
+                    out.toastBtns = ts.flatMap(t => [...t.querySelectorAll('button')]).map(bt => { const r = bt.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; });
+                    const conf = document.querySelector('#modal-confirm .modal__footer');
+                    out.confirm = [...conf.querySelectorAll('button')].map(bt => bt.className);
+                    return out;
+                });
+                assert(r.bg === 'rgb(58, 48, 22)' && r.edge === 'rgb(252, 213, 138)' && r.colour === 'rgb(242, 243, 245)', 'webhook banner look (#26): ' + JSON.stringify(r));
+                assert(r.x && r.x[0] >= 44 && r.x[1] >= 44 && r.closed, 'webhook banner ×: ' + JSON.stringify(r));
+                assert(r.toasts.length === 3 && r.toasts.every(t => t === 'rgb(24, 27, 32)/14px/none'), 'toasts (#23): ' + JSON.stringify(r.toasts));
+                assert(r.toastBtns.length === 2 && r.toastBtns.every(([w, h]) => w >= 44 && h >= 44), 'toast buttons under 44 px: ' + JSON.stringify(r.toastBtns));
+                assert(/btn--secondary/.test(r.confirm[0]) && !/btn--primary/.test(r.confirm[0]), 'the confirm sheet\'s safe choice (#24): ' + JSON.stringify(r.confirm));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B06 (i581) every sheet from its real trigger, at the three sizes: each of the 27 sheets in index.html (but #291\'s) and the 4 built in js/ (step packet, contract report, progress report, the iPad backup share) is a sheet, keeps focus inside, has at most one primary, has no tap target under 44 px (Save & next team, Complete End of Class at 52), and closes by its ×, by its own Cancel or Close, and by Escape',
+        fn: async ({ browser, base }) => {
+            const report = [];
+            for (const size of ['pc', 'ipad-landscape', 'ipad-portrait']) {
+                const r = await b06Sheets(browser, base, size);
+                report.push(...r.bad.map(b => size + ' ' + b));
+                assert(r.count === 31, `${size}: sheets opened ${r.count} (expected 31: 27 in index.html and 4 built in js/): ` + r.ids.join(', ') + ' | problems: ' + r.bad.join(' | '));
+            }
+            assert(!report.length, `${report.length} sheet problem(s): ` + report.slice(0, 20).join(' | '));
+        }
+    },
+    // "Sending is off" in place of "Sent" (B02's review, fix 17): keyed on B01's build setting, so the beta says
+    // what did not happen; today's address keeps its exact text (the old suite covers each one)
+    {
+        name: 'beta B06 (i581) sending off, absence notices (End Class): "Sending is off: n absence notice(s) not sent", never "Sent" or a check mark',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { localStorageInit: B06_HOOK });
+            try {
+                const ids = await seedFakeData(page);
+                const t = await b06Toasts(page, async ({ s }) => {
+                    await db.settings.put({ key: 'end-class-steps', value: { hubSync: false } });
+                    document.getElementById('end-class-period').value = '1';
+                    document.getElementById('end-class-hub-activities').innerHTML = '';
+                    const host = document.getElementById('modal-end-class').querySelector('.modal__body');
+                    host.insertAdjacentHTML('beforeend', [0, 1].map(i => `<input type="checkbox" class="absent-email-checkbox" data-period="1" data-student-id="${s[i]}" data-student-name="Fake ${i}" data-student-email="fake${i}@example.test" data-missed="Fake CP" checked>`).join(''));
+                    await modals.completeEndClass();
+                }, { s: ids.studentIds });
+                assert(t.includes('info: Sending is off: 2 absence notices not sent'), 'absence toast: ' + t.join(' | '));
+                assert(!t.some(x => /\bSent\b|✓/.test(x)), 'a toast still says Sent: ' + t.join(' | '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B06 (i581) sending off, feedback (one student and Send All): "Sending is off: feedback ... not sent"; the button says "Not sent", never "Sent" or a check mark',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            stub.reply('send_feedback', { status: 'success', sent: 2, errors: [] });
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { stub, localStorageInit: B06_HOOK });
+            try {
+                const ids = await seedFakeData(page);
+                const t = await b06Toasts(page, async ({ aid, s }) => {
+                    await db.activities.update(aid, { scoringType: 'points', defaultPoints: 50 });
+                    for (const sid of s.slice(0, 2)) await db.submissions.add({ activityId: aid, studentId: sid, status: 'graded', score: 40, feedback: 'Fake feedback.', submittedAt: new Date().toISOString() });
+                    const btn = document.createElement('button'); btn.id = 'b06-fake-feedback-btn'; document.body.appendChild(btn);
+                    guards._lastButton = btn; guards._lastButtonAt = Date.now(); guards._userClick = true;
+                    await pages.activityDetail.sendStudentFeedback(aid, s[0]);
+                    guards._userClick = false;
+                    await db.notes.clear();
+                    await pages.activityDetail.open(aid);
+                    await new Promise(r => setTimeout(r, 500));
+                    await pages.activityDetail.sendAllFeedback();
+                }, { aid: ids.activityId, s: ids.studentIds });
+                assert(t.some(x => /^info: Sending is off: feedback to Ada Tester not sent$/.test(x)), 'one student: ' + t.join(' | '));
+                assert(t.some(x => /^info: Sending is off: feedback to 2 student\(s\) not sent/.test(x)), 'Send All: ' + t.join(' | '));
+                assert(!t.some(x => /\bSent\b|✓/.test(x)), 'a toast still says Sent: ' + t.join(' | '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B06 (i581) sending off, Wildcat Notify Teachers: "Sending is off: Wildcat emails not sent", and the button says "Not sent"',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            stub.reply('send_roster_notifications', { status: 'success', sent: 1, teacherSent: 1, studentSent: 2, rejected: 0, noEmail: 0, failed: 0 });
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { stub, localStorageInit: B06_HOOK });
+            try {
+                const { studentIds: s } = await seedFakeData(page);
+                const t = await b06Toasts(page, async ({ s }) => {
+                    const now = new Date().toISOString();
+                    for (const [i, id] of [s[1], s[2]].entries()) {
+                        await db.students.update(id, { email: 'fake' + i + '@school.test', wildcatTeacherEmail: 'fake.teacher@school.test', wildcatTeacher: 'Fake Teacher' });
+                        await db.attendance.add({ studentId: String(id), date: getTodayString(), period: 'wildcat', status: 'absent', createdAt: now });
+                    }
+                    router.navigate('dashboard');
+                    await new Promise(r => setTimeout(r, 400));
+                    await pages.dashboard.loadWildcatRoster();
+                    await pages.dashboard.sendRosterNotifications();
+                    for (let i = 0; i < 50 && !window.__toasts.length; i++) await new Promise(r => setTimeout(r, 100));
+                    window.__btn = (document.getElementById('btn-send-roster-emails') || {}).textContent;
+                }, { s });
+                assert(t.includes('info: Sending is off: Wildcat emails not sent (1 teacher email, 2 student emails would have gone).'), 'Wildcat toast: ' + t.join(' | '));
+                assert(!t.some(x => /\bSent\b|✓/.test(x)), 'a toast still says Sent: ' + t.join(' | '));
+                const btn = await page.evaluate(() => window.__btn);
+                assert(btn === undefined || !/\bSent\b/.test(btn), 'the button says ' + btn);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B06 (i581) sending off, Push to Classroom: "Sending is off: Classroom not updated", never "Pushed" or a check mark',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            stub.reply('push_to_classroom', { status: 'success', pushed: 1, total: 1, errors: [] });
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { stub, localStorageInit: B06_HOOK });
+            try {
+                const ids = await seedFakeData(page);
+                const t = await b06Toasts(page, async ({ aid, s }) => {
+                    await db.activities.update(aid, { scoringType: 'points', defaultPoints: 50, classroomLinks: { COURSE1: 'CW1' } });
+                    await db.submissions.add({ activityId: aid, studentId: s[0], status: 'graded', score: 40 });
+                    state.selectedActivity = aid;
+                    const btn = document.getElementById('push-classroom-btn') || Object.assign(document.createElement('button'), { id: 'push-classroom-btn' });
+                    if (!btn.isConnected) document.body.appendChild(btn);
+                    await pages.activityDetail.pushToClassroom();
+                }, { aid: ids.activityId, s: ids.studentIds });
+                assert(t.includes('info: Sending is off: Classroom not updated (1 score not pushed)'), 'push toast: ' + t.join(' | '));
+                assert(!t.some(x => /\bSent\b|✓|Pushed/.test(x)), 'a toast still says it went: ' + t.join(' | '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B06 (i581) sending off, Classroom updates (Full Edit, the quick form, the snow-day ripple, a skill rename, the rubric) and creates: "Sending is off: Classroom not updated" / "not created in Classroom", never "Updated", "Created" or a check mark',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            stub.reply('update_classroom_coursework', { status: 'success', courseworkId: 'FAKE-CW', title: 'Test Activity 1', maxPoints: 100 });
+            stub.reply('create_classroom_coursework', { status: 'success', courseworkId: 'NEW-CW', title: 'Test Activity 1', maxPoints: 100 });
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { stub, localStorageInit: B06_HOOK, clockTime: '2026-12-14T08:00:00-05:00' });
+            try {
+                const ids = await seedFakeData(page);
+                await page.evaluate(aid => db.activities.update(aid, { classroomLinks: { 'FAKE-COURSE': 'FAKE-CW' } }), ids.activityId);
+                // Full Edit's Update
+                let t = await b06Toasts(page, async ({ aid }) => {
+                    await modals.openFullEdit(aid);
+                    for (let i = 0; i < 100 && !(pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit'); i++) await new Promise(r => setTimeout(r, 100));
+                    document.getElementById('fe-classroom-course').innerHTML = '<option value="FAKE-COURSE" selected>Fake course</option>';
+                    document.getElementById('fe-classroom-cw').innerHTML = '<option value="FAKE-CW" selected>Fake cw</option>';
+                    await pages.activityEdit.updateCoursework();
+                }, { aid: ids.activityId });
+                assert(t.includes('info: Sending is off: Classroom not updated'), 'Full Edit update: ' + t.join(' | '));
+                // The quick form's Update and its create on Save
+                const t2 = await b06Toasts(page, async ({ aid }) => {
+                    await modals.showEditActivity(aid);
+                    await new Promise(r => setTimeout(r, 600));
+                    document.getElementById('activity-classroom-course').innerHTML = '<option value="FAKE-COURSE" selected>Fake</option>';
+                    document.getElementById('activity-classroom-coursework').innerHTML = '<option value="FAKE-CW" selected>Fake</option>';
+                    await modals.updateClassroomCoursework();
+                    state._classroomPendingCreate = { 'FAKE-COURSE-2': { maxPoints: 100 } };
+                    await modals.saveActivity();
+                    await new Promise(r => setTimeout(r, 600));
+                }, { aid: ids.activityId });
+                assert(t2.includes('info: Sending is off: Classroom not updated'), 'quick form update: ' + t2.join(' | '));
+                assert(t2.includes('info: Sending is off: not created in Classroom'), 'quick form create: ' + t2.join(' | '));
+                // The snow-day ripple's Classroom step
+                const t3 = await b06Toasts(page, async ({ classId }) => {
+                    const now = new Date().toISOString();
+                    const year = await getActiveSchoolYear();
+                    await db.activities.add({ name: 'Fake Linked', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active', classroomLinks: { 'FAKE-COURSE-1': 'FAKE-CW-1' }, createdAt: now, updatedAt: now });
+                    const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                    await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                    await pages.settings.offerRipple(newDay, []);
+                    await pages.settings.previewRipple();
+                    await pages.settings.applyRipple();
+                    await pages.settings.sendRippleToClassroom();
+                    window.__toasts.push('body: ' + document.getElementById('ripple-body').textContent.replace(/\s+/g, ' '));
+                }, { classId: ids.classId });
+                assert(t3.some(x => /^body: .*Sending is off: Classroom not updated/.test(x)) && !t3.some(x => /Updated in Classroom/.test(x)), 'ripple Classroom step: ' + t3.join(' | ').slice(0, 600));
+                // A skill rename's one-tap title update
+                const t4 = await b06Toasts(page, async () => {
+                    const id = await db.skills.add({ name: 'Fake Old Skill', category: 'Design', classroomLinks: { 'FAKE-COURSE-1': 'FAKE-SKILL-CW' }, createdAt: new Date().toISOString() });
+                    await pages.skills.updateClassroomTitle(id, 'Fake Older Skill');
+                });
+                assert(t4.some(x => /^info: Sending is off: Classroom title not updated/.test(x)), 'skill rename: ' + t4.join(' | '));
+                t = t.concat(t2, t3, t4);
+                assert(!t.some(x => /\bSent\b|✓|Updated in Classroom|Created "|title updated/.test(x)), 'a message still says it went: ' + t.join(' | ').slice(0, 800));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B06 (i581) sending off, Student Hub (the card, Full Edit, End Class, the ripple): "Sending is off: the Student Hub not updated", never "Synced" or a check mark',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            stub.reply('sync_to_hub_sheet', { status: 'success' });
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { stub, localStorageInit: B06_HOOK, clockTime: '2026-12-14T08:00:00-05:00' });
+            try {
+                const ids = await seedFakeData(page);
+                const t = await b06Toasts(page, async ({ aid, classId }) => {
+                    router.navigate('activities');
+                    await new Promise(r => setTimeout(r, 400));
+                    await hubSync.syncFromCard(aid, document.getElementById('hub-sync-btn-' + aid));
+                    window.__toasts.push('line: ' + (document.getElementById('hub-sync-line-' + aid) || {}).textContent);
+                    await modals.openFullEdit(aid);
+                    for (let i = 0; i < 100 && !(pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit'); i++) await new Promise(r => setTimeout(r, 100));
+                    await pages.activityEdit.syncToHub();
+                    document.getElementById('end-class-hub-activities').innerHTML = '<input type="checkbox" class="hub-sync-checkbox" value="' + aid + '" checked>';
+                    document.getElementById('end-class-period').value = '1';
+                    await modals.completeEndClass();
+                    const now = new Date().toISOString();
+                    const year = await getActiveSchoolYear();
+                    await db.activities.add({ name: 'Fake On Hub', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active', lastHubSync: '2026-12-01T12:00:00.000Z', createdAt: now, updatedAt: now });
+                    const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                    await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                    await pages.settings.offerRipple(newDay, []);
+                    await pages.settings.previewRipple();
+                    await pages.settings.applyRipple();
+                    await pages.settings.sendRippleToHub();
+                    window.__toasts.push('body: ' + document.getElementById('ripple-body').textContent.replace(/\s+/g, ' '));
+                }, { aid: ids.activityId, classId: ids.classId });
+                assert(t.filter(x => x === 'info: Sending is off: the Student Hub not updated').length === 2, 'card and Full Edit: ' + t.join(' | ').slice(0, 600));
+                assert(t.includes('line: Hub: not synced (sending is off)'), 'the card line: ' + t.join(' | ').slice(0, 600));
+                assert(t.includes('info: Sending is off: the Student Hub not updated (1 assignment)'), 'End Class: ' + t.join(' | ').slice(0, 600));
+                assert(t.some(x => /^body: .*Sending is off: the Student Hub not updated/.test(x)), 'ripple: ' + t.join(' | ').slice(0, 800));
+                assert(!t.some(x => /\bSent\b|✓|Synced to|synced\./.test(x)), 'a message still says it went: ' + t.join(' | ').slice(0, 800));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B06 (i581) sending off, Drive upload: Sync Now\'s line and toast say "Upload stopped: sending is off" and Upload only\'s result the same, never "Uploaded" or a check mark on the upload',
+        fn: async ({ browser, base }) => {
+            const ls = { ...B06_HOOK, 'drive-sync-password': 'fake-sync-pass-123', 'drive-sync-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { localStorageInit: ls });
+            try {
+                await seedFakeData(page);
+                const t = await b06Toasts(page, async () => {
+                    await driveSyncNow();
+                    window.__toasts.push('line: ' + appStorage.local.getItem('last-sync-now-result'));
+                    appStorage.local.setItem('drive-sync-enabled', 'false');
+                    window.confirm = () => true;
+                    await driveSyncUploadOnly();
+                    window.__toasts.push('upload only: ' + appStorage.local.getItem('last-upload-only-result'));
+                });
+                assert(t.some(x => /^line: Last Sync Now \(.*\): .* · Upload stopped: sending is off$/.test(x)), 'Sync Now line: ' + t.join(' | '));
+                assert(t.some(x => /^(info|error|success): .* · Upload stopped: sending is off$/.test(x)), 'Sync Now toast: ' + t.join(' | '));
+                assert(t.some(x => /^upload only: Upload only \(.*\): Upload stopped: sending is off$/.test(x)), 'Upload only: ' + t.join(' | '));
+                assert(!t.some(x => /Uploaded|✓ (iPad|PC) copy replaced/.test(x)), 'a message still says it uploaded: ' + t.join(' | '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
 ];
 
 
@@ -14356,4 +14859,170 @@ async function b06Walk(browser, base, probe, sizes = ['ipad-landscape', 'ipad-po
         } finally { await context.close(); }
     }
     return out;
+}
+
+// ---- Beta B06 (i581), round 2 helpers ----
+const B06_HOOK = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+// Runs fn in the page with every toast recorded as "type: text" (window.__toasts); returns them
+async function b06Toasts(page, fn, arg) {
+    await page.evaluate(() => {
+        window.__toasts = [];
+        if (!ui.showToast.__b06) {
+            const orig = ui.showToast.bind(ui);
+            ui.showToast = (m, type = 'info', ...r) => { window.__toasts.push(type + ': ' + String(m)); return orig(m, type, ...r); };
+            ui.showToast.__b06 = true;
+        }
+    });
+    await page.evaluate(`(${fn.toString()})(${JSON.stringify(arg || {})})`);
+    await page.waitForTimeout(300);
+    return page.evaluate(() => window.__toasts.slice());
+}
+// Every sheet, opened from its real trigger: the button (or file field) she taps, or, where the app opens it
+// by itself or from another step, the function that step calls. kind: 'modal' (a .modal-backdrop) or 'js'
+// (built in js/: its element, the panel that is the sheet, its own Close or Cancel button).
+const B06_SHEETS = [
+    { id: 'modal-student', row: '#72', page: 'students', tap: 'button[onclick="modals.showAddStudent()"]' },
+    { id: 'modal-teachers', row: '#76', noOwn: true, page: 'students', pre: 'button[onclick="modals.showAddStudent()"]', tap: 'button[onclick="modals.showTeacherManager()"]', afterHide: 'modal-student' },
+    { id: 'modal-team', row: '#99', page: 'teams', tap: 'button[onclick="modals.showAddTeam()"]' },
+    { id: 'modal-quick-edit', row: '#116', page: 'activity-detail', tap: 'button[onclick="modals.showQuickEdit(state.selectedActivity)"]' },
+    { id: 'modal-inventory', row: '#205', page: 'inventory', tap: 'button[onclick="modals.showAddInventoryItem()"]' },
+    { id: 'modal-checkout', row: '#212', page: 'inventory', tap: 'button[onclick^="pages.inventory.showCheckoutModal"]' },
+    { id: 'modal-shopping-list', row: '#207', page: 'inventory', tap: '#inventory-shopping-list-btn' },
+    { id: 'modal-add-task', row: '#221', page: 'tasks', tap: '#add-task-btn' },
+    { id: 'modal-event', row: '#218', page: 'calendar', tap: 'button[onclick="modals.showAddEvent()"]' },
+    { id: 'modal-progressbook', row: '#63', page: 'students', tap: 'button[onclick="pages.students.openProgressbookNumbers()"]' },
+    { id: 'modal-export-options', row: '#25', noOwn: true, page: 'students', tap: 'button[onclick^="exportManager.prompt((ferpa) => pages.students.exportToCSV"]' },
+    { id: 'modal-roster-import', row: '#61', page: 'students', file: ['#csv-file-input', 'roster'] },
+    { id: 'modal-class', row: '#240', page: 'settings', tab: 'classes', tap: 'button[onclick="pages.settings.showAddClassModal()"]' },
+    { id: 'modal-non-instructional-day', row: '#249', page: 'settings', tab: 'calendar', tap: 'button[onclick="pages.settings.showAddNonInstructionalDay()"]' },
+    { id: 'modal-snow-day-ripple', row: '#250', page: 'settings', tab: 'calendar', call: 'ripple' },
+    { id: 'modal-ferpa-agreement', row: '#255', page: 'settings', tab: 'email', tap: '#automations-enabled-toggle' },
+    { id: 'modal-ratings-export', row: '#273', noOwn: true, page: 'settings', tab: 'data', tap: '#ratings-export-btn' },
+    { id: 'modal-equipment-update', row: '#276', page: 'settings', tab: 'data', file: ['#update-equipment-file', 'equipment'] },
+    { id: 'modal-import-preview', row: '#270', page: 'settings', tab: 'data', file: ['#import-file-input', 'json'] },
+    { id: 'modal-progressbook-export', row: '#243', noOwn: true, page: 'settings', tab: 'classes', skills: true, tap: 'button[onclick^="progressbookExport.open("]', call: 'progressbook' },
+    { id: 'modal-skill', row: '#230', page: 'skills', tap: 'button[onclick="pages.skills.showAddSkillModal()"]' },
+    { id: 'modal-bulk-skill', row: '#234', page: 'skills', tap: 'button[onclick="pages.skills.showBulkUpdateModal()"]' },
+    { id: 'modal-certify', row: '#235', page: 'skills', tap: 'button[onclick="pages.skills.showCertifyModal()"]' },
+    { id: 'modal-standard', row: '#236', page: 'skills', tap: 'button[onclick="pages.skills.showAddStandardModal()"]' },
+    { id: 'modal-end-class', row: '#194-#203', page: 'dashboard', tap: 'button[onclick="modals.showEndClass()"]', call: 'endclass' },
+    { id: 'modal-behind-period', row: '#44', page: 'dashboard', call: 'behind' },
+    { id: 'modal-confirm', row: '#24', page: 'dashboard', call: 'confirm' },
+    { id: 'step-packet-screen', row: '#121', kind: 'js', page: 'activity-detail', tap: '#activity-print-step-packet', panel: '.print-toolbar', close: '#step-packet-close' },
+    { id: 'contract-report-screen', row: '#137', kind: 'js', page: 'grading', tap: '#contract-report-print-all', panel: '.progress-report__toolbar', close: '#contract-report-close' },
+    { id: 'progress-report-screen', row: '#80', kind: 'js', page: 'student-detail', tap: '#student-print-progress', panel: '.progress-report__toolbar', close: '#progress-report-close' },
+    { id: 'backup-share-sheet', row: '#269', kind: 'js', page: 'settings', tab: 'data', tap: 'button[onclick="pages.settings.exportData()"]', ipad: true, panel: '.share-sheet__panel', close: '.share-sheet__cancel' }
+];
+// The files the file fields take (invented data only)
+function b06File(kind) {
+    const file = path.join(os.tmpdir(), `shopflow-test-${process.pid}-b06-${kind}.${kind === 'json' ? 'json' : 'csv'}`);
+    if (kind === 'roster') fs.writeFileSync(file, 'First Name,Last Name,Anonymous ID,Class,Period,Email,Wildcat Teacher,Wildcat Teacher Email\r\nFake,Newone,,Test Engineering 1,1,newone@example.test,,\r\n');
+    if (kind === 'equipment') fs.writeFileSync(file, 'item,category,shopflow_category,consumable,quantity,unit,location,source,reorder_at,notes\r\nFake Saw,,tools,no,3,,,,,\r\n');
+    if (kind === 'json') return new URL('./fixtures/fake-roster.json', import.meta.url).pathname;
+    return file;
+}
+async function b06Sheets(browser, base, size) {
+    const SIZE = { 'ipad-landscape': [1180, 820], 'ipad-portrait': [820, 1180], pc: [1920, 1080] };
+    const betaBase = base.replace('/shopflow/', '/shopflow-beta/');
+    // Wednesday 16 Dec 2026 before period 1: a school day, and a lab that ended Monday leaves the class behind
+    const { page, errors, context } = await openApp(browser, betaBase, { clockTime: '2026-12-16T07:50:00-05:00', timezoneId: NEW_YORK });
+    const bad = [], ids = [];
+    try {
+        await page.setViewportSize({ width: SIZE[size][0], height: SIZE[size][1] });
+        const seed = await seedFakeData(page);
+        await page.evaluate(async ({ aid, cp, cid }) => {
+            const t = new Date().toISOString();
+            await db.inventory.add({ name: 'Fake Saw', category: 'tools', quantity: 2, createdAt: t });
+            await db.activities.update(aid, { startDate: '2026-12-07', endDate: '2026-12-18', instructionSteps: [{ title: 'Fake step', body: 'Fake body' }], contractBrief: { deliverables: ['Fake drawing'] } });
+            await db.checkpoints.update(cp, { suggestedDate: '2026-12-09' });
+            await db.activities.add({ name: 'Fake Bridge Lab', classId: cid, startDate: '2026-12-07', endDate: '2026-12-14', status: 'active', scoringType: 'points', defaultPoints: 20, createdAt: t, updatedAt: t });
+            window.print = () => {};
+        }, { aid: seed.activityId, cp: seed.checkpointIds[0], cid: seed.classId });
+        const closed = async s => page.evaluate(s => s.kind === 'js' ? !document.getElementById(s.id) : document.getElementById(s.id).classList.contains('hidden'), s);
+        const open = async s => {
+            await page.evaluate(() => { document.querySelectorAll('.modal-backdrop:not(.hidden)').forEach(m => ui.hideModal(m.id)); });
+            if (s.page === 'grading') await i411OpenGrading(page, seed.activityId);
+            else await b06Go(page, s.page, seed, s.tab);
+            if (s.ipad) await page.evaluate(() => Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X)', configurable: true }));
+            if (s.pre) { await page.evaluate(sel => document.querySelector(sel).click(), s.pre); await page.waitForTimeout(250); }
+            await page.evaluate(async ({ on, cid }) => { await setClassMasteryMode(cid, on ? MASTERY_MODES[0] : 'off'); if (on) await pages.settings.render(); }, { on: !!s.skills, cid: seed.classId });
+            const has = s.tap ? await page.evaluate(sel => !!document.querySelector(sel), s.tap) : false;
+            if (has) await page.evaluate(sel => document.querySelector(sel).click(), s.tap);
+            else if (s.file) await page.setInputFiles(s.file[0], b06File(s.file[1]));
+            else if (s.call === 'ripple') await page.evaluate(async () => { const day = { name: 'Fake snow day', type: 'no-school', start: '2026-12-17', end: null, schoolYear: await getActiveSchoolYear() }; await db.settings.put({ key: 'non-instructional-days', value: [day] }); await pages.settings.offerRipple(day, []); });
+            else if (s.call === 'progressbook') await page.evaluate(async cid => progressbookExport.open(cid), seed.classId);
+            else if (s.call === 'endclass') await page.evaluate(() => modals.showEndClass());
+            else if (s.call === 'behind') await page.evaluate(async () => { appStorage.local.removeItem(behindList.POPUP_KEY); pages.dashboard._behindPopupBusy = false; await pages.dashboard.maybeShowBehindPopup('1'); });
+            else if (s.call === 'confirm') await page.evaluate(() => ui.showModal('modal-confirm'));   // nothing in the code opens it (the app asks with the browser's confirm)
+            else throw new Error(s.id + ': its trigger is missing: ' + s.tap);
+            await page.waitForTimeout(450);
+            return has ? 'tap' : s.file ? 'file' : s.call;
+        };
+        for (const s of B06_SHEETS) {
+            let how;
+            try { how = await open(s); } catch (e) { bad.push(`${s.id}: did not open: ${e.message.split('\n')[0]}`); continue; }
+            if (await closed(s)) { bad.push(`${s.id}: not open after its trigger (${how})`); continue; }
+            ids.push(s.id + ' ' + s.row + ' (' + how + ')');
+            const look = await page.evaluate(s => {
+                const host = document.getElementById(s.id);
+                const sheet = s.kind === 'js' ? host.querySelector(s.panel) : host.querySelector('.modal');
+                const cs = sheet ? getComputedStyle(sheet) : null;
+                const vis = el => { if (!el.getClientRects().length) return false; const c = getComputedStyle(el); return c.visibility !== 'hidden' && c.display !== 'none' && parseFloat(c.opacity) > 0 && !el.closest('.hidden, [hidden]'); };
+                const inSentence = el => el.tagName === 'A' && el.parentElement && [...el.parentElement.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+                const small = [], main = [];
+                for (const el of host.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=tab], summary, [onclick]')) {
+                    if (!vis(el)) continue;
+                    let b = el.getBoundingClientRect();
+                    if (!b.width || !b.height) continue;
+                    if (el.matches('input[type=checkbox], input[type=radio]')) { const l = el.closest('label') || (el.id && host.querySelector(`label[for="${el.id}"]`)); if (l) b = l.getBoundingClientRect(); }
+                    if (el.matches('[onclick]') && !el.matches('button, a, input, select, textarea, summary, [role]') && el.querySelector('button, a, input, select')) continue;
+                    if (el.matches('.modal-backdrop')) continue;
+                    const name = (el.textContent || el.value || el.getAttribute('aria-label') || el.id || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 30);
+                    if ((b.width < 44 || b.height < 44) && !inSentence(el)) small.push(`${name} ${Math.round(b.width)}x${Math.round(b.height)}`);
+                    if (/^(Save & next team|.*Complete End of Class)$/i.test(name) && (b.width < 52 || b.height < 52)) main.push(`${name} ${Math.round(b.width)}x${Math.round(b.height)}`);
+                }
+                const primaries = [...host.querySelectorAll('button, a.btn')].filter(vis).filter(el => !el.closest('.filter-switch')).filter(el => getComputedStyle(el).backgroundColor === 'rgb(34, 211, 238)').map(el => el.textContent.trim().slice(0, 20));
+                return { bg: cs && cs.backgroundColor, radius: cs && cs.borderTopLeftRadius, edge: cs && cs.borderTopColor, dim: getComputedStyle(host).backgroundColor, small, main, primaries };
+            }, s);
+            await page.keyboard.press('Tab'); await page.keyboard.press('Tab');
+            const focusIn = await page.evaluate(id => document.getElementById(id).contains(document.activeElement), s.id);
+            const probs = [];
+            if (look.bg !== 'rgb(24, 27, 32)' || look.radius !== '26px') probs.push(`look ${look.bg} ${look.radius}`);
+            if (!b06Dim(look.dim)) probs.push('page not dimmed ' + look.dim);
+            if (look.small.length) probs.push('under 44 px: ' + look.small.slice(0, 5).join(', ') + (look.small.length > 5 ? ` (+${look.small.length - 5})` : ''));
+            if (look.main.length) probs.push('under 52 px: ' + look.main.join(', '));
+            if (look.primaries.length > 1) probs.push('primaries: ' + look.primaries.join(', '));
+            if (!focusIn) probs.push('focus left the sheet');
+            // Escape closes it
+            await page.keyboard.press('Escape');
+            await page.waitForTimeout(250);
+            if (!(await closed(s))) { probs.push('Escape did not close it'); await page.evaluate(s => { if (s.kind === 'js') { const e = document.getElementById(s.id); if (e) e.remove(); } else ui.hideModal(s.id); }, s); }
+            if (size === 'pc') {
+                // × (where it has one) and its own Cancel / Close button close it too
+                for (const by of ['x', 'own']) {
+                    await open(s);
+                    const r = await page.evaluate(({ s, by }) => {
+                        const host = document.getElementById(s.id);
+                        let b;
+                        if (by === 'x') b = host.querySelector('.modal__close');
+                        else if (s.close) b = host.querySelector(s.close);
+                        else b = [...host.querySelectorAll('.modal__footer button, .modal__footer a.btn, [data-action=cancel]')].find(x => x.getClientRects().length && /^\s*(Cancel|Close|Dismiss|Skip|Not now|Done)\b/i.test(x.textContent));
+                        if (!b) return by === 'x' ? 'none' : 'missing';
+                        b.click();
+                        return 'clicked';
+                    }, { s, by });
+                    await page.waitForTimeout(250);
+                    if (r === 'missing' && !s.noOwn) probs.push('no Cancel or Close button');
+                    if (r !== 'missing' && s.noOwn && by === 'own') probs.push('has a Cancel or Close now: take noOwn off');
+                    if (r === 'clicked' && !(await closed(s))) probs.push((by === 'x' ? '×' : 'Cancel/Close') + ' did not close it');
+                    await page.evaluate(s => { if (s.kind === 'js') { const e = document.getElementById(s.id); if (e) e.remove(); document.body.classList.remove('print-sheet-open', 'progress-report-open', 'contract-report-open'); } else ui.hideModal(s.id); }, s);
+                }
+            }
+            if (s.afterHide) await page.evaluate(id => ui.hideModal(id), s.afterHide);
+            if (probs.length) bad.push(`${s.id} ${s.row}: ${probs.join('; ')}`);
+        }
+        const errs = real(errors);
+        if (errs.length) bad.push('page errors: ' + errs.join(' | '));
+    } finally { await context.close(); }
+    return { count: ids.length, ids, bad };
 }

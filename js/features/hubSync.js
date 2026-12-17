@@ -273,11 +273,11 @@ const hubSync = {
             if (result.status !== 'success') throw new Error(result.message || 'Sync failed');
             const now = new Date().toISOString();
             await db.activities.update(activityId, { lastHubSync: now });
-            ui.showToast('Synced to Student Hub', 'success');
+            sendWords.toast('Synced to Student Hub', 'success', 'the Student Hub not updated');
             logAction('hub-sync', 'activity', activityId, 'Synced to Student Hub');
             if (typeof driveSync !== 'undefined') driveSync.markDirty();
             const line = document.getElementById('hub-sync-line-' + activityId);
-            if (line) line.textContent = 'Hub: synced ' + new Date(now).toLocaleString();
+            if (line) line.textContent = sendWords.text('Hub: synced ' + new Date(now).toLocaleString(), 'Hub: not synced (sending is off)');
             // i388: the card's guide tag loses "not synced yet"
             showGuideImportTag(document.getElementById('guide-version-tag-' + activityId), await db.activities.get(activityId));
         } catch (err) {

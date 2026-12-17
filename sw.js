@@ -39,6 +39,7 @@ const LOCAL_FILES = [
     './fonts/dm-sans-latin-500-800.woff2',
     './js/ui/icons.js',
     './js/ui/blocks.js',
+    './js/ui/sendWords.js',
     './js/core/constants.js',
     './js/core/utils.js',
     './js/core/state.js',

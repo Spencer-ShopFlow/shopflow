@@ -1016,12 +1016,20 @@ pages.settings = {
 
             if (isIOS) {
                 // iPad: show overlay with a button that triggers navigator.share on tap (fresh user gesture)
+                // B06: a sheet (css/blocks.css .share-sheet): the action primary, Cancel the safe choice
                 const overlay = document.createElement('div');
-                overlay.style.cssText = 'position:fixed;inset:0;background:color-mix(in srgb, var(--surface-0) 50%, transparent);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:10000;';
+                overlay.id = 'backup-share-sheet';
+                overlay.className = 'share-sheet';
+                overlay.setAttribute('role', 'dialog');
+                overlay.setAttribute('aria-modal', 'true');
+                overlay.setAttribute('aria-label', 'Save the backup file');
+                const panel = document.createElement('div');
+                panel.className = 'share-sheet__panel';
 
                 const shareBtn = document.createElement('button');
+                shareBtn.type = 'button';
+                shareBtn.className = 'btn btn--primary';
                 shareBtn.textContent = 'Tap to Save Backup File';
-                shareBtn.style.cssText = 'padding:16px 32px;background:var(--accent);color:var(--accent-ink);border:none;border-radius:var(--radius-md);font-size:var(--type-body-size);font-weight:600;cursor:pointer;max-width:320px;';
                 shareBtn.onclick = async () => {
                     try {
                         const file = new File([blob], filename, { type: 'application/json' });
@@ -1039,13 +1047,16 @@ pages.settings = {
                 };
 
                 const closeBtn = document.createElement('button');
+                closeBtn.type = 'button';
+                closeBtn.className = 'btn btn--secondary share-sheet__cancel';
                 closeBtn.textContent = 'Cancel';
-                closeBtn.style.cssText = 'margin-top:12px;padding:10px 24px;background: var(--surface-1);color:var(--ink);border:1px solid var(--line-strong);border-radius:var(--radius-md);font-size:var(--type-body-size);cursor:pointer;';
                 closeBtn.onclick = () => overlay.remove();
 
-                overlay.appendChild(shareBtn);
-                overlay.appendChild(closeBtn);
+                panel.appendChild(shareBtn);
+                panel.appendChild(closeBtn);
+                overlay.appendChild(panel);
                 document.body.appendChild(overlay);
+                shareBtn.focus();
             } else {
                 // PC: programmatic download link
                 const url = URL.createObjectURL(blob);
@@ -2537,7 +2548,9 @@ pages.settings = {
         const list = failed.length
             ? `<p style="font-weight: 600; margin: var(--space-sm) 0 var(--space-xs);">These didn't update in Classroom (ShopFlow's dates stay shifted; change them in Classroom, or press ↑ Update in Full Edit):</p>
                <ul id="ripple-classroom-failed" style="margin: 0; padding-left: 1.2em;">${failed.map(f => `<li>${escapeHtml(f.name)}: ${escapeHtml(f.why)}</li>`).join('')}</ul>` : '';
-        r.classroomResult = `<p style="margin: var(--space-sm) 0 0;">Updated in Classroom: <strong>${ok}</strong>${failed.length ? ` · didn't update: <strong>${failed.length}</strong>` : ''}.</p>${list}`;
+        r.classroomResult = sendWords.off()   // B06 (fix 17): the beta says what did not happen
+            ? `<p style="margin: var(--space-sm) 0 0;">Sending is off: Classroom not updated (<strong>${ok}</strong> ${ok === 1 ? 'assignment' : 'assignments'})${failed.length ? ` · didn't update: <strong>${failed.length}</strong>` : ''}.</p>${list}`
+            : `<p style="margin: var(--space-sm) 0 0;">Updated in Classroom: <strong>${ok}</strong>${failed.length ? ` · didn't update: <strong>${failed.length}</strong>` : ''}.</p>${list}`;
         this._rippleAfter();
         ui.showToast(failed.length ? `Classroom: ${ok} updated, ${failed.length} didn't update.` : `Classroom: ${ok} due date${ok === 1 ? '' : 's'} updated.`, failed.length ? 'warning' : 'success', 8000);
     },
@@ -2581,9 +2594,12 @@ pages.settings = {
         const list = failed.length
             ? `<p style="font-weight: 600; margin: var(--space-sm) 0 var(--space-xs);">These didn't sync to the Hub (ShopFlow's dates stay shifted; press ${icon('upload')}Sync to Hub on each one later):</p>
                <ul id="ripple-hub-failed" style="margin: 0; padding-left: 1.2em;">${failed.map(f => `<li>${escapeHtml(f.name)}: ${escapeHtml(f.why)}</li>`).join('')}</ul>` : '';
-        r.hubResult = `<p style="margin: var(--space-sm) 0 0;">Synced to the Hub: <strong>${ok}</strong>${failed.length ? ` · didn't sync: <strong>${failed.length}</strong>` : ''}.</p>${list}`;
+        r.hubResult = sendWords.off()   // B06 (fix 17)
+            ? `<p style="margin: var(--space-sm) 0 0;">Sending is off: the Student Hub not updated (<strong>${ok}</strong> ${ok === 1 ? 'assignment' : 'assignments'})${failed.length ? ` · didn't sync: <strong>${failed.length}</strong>` : ''}.</p>${list}`
+            : `<p style="margin: var(--space-sm) 0 0;">Synced to the Hub: <strong>${ok}</strong>${failed.length ? ` · didn't sync: <strong>${failed.length}</strong>` : ''}.</p>${list}`;
         this._rippleAfter();
-        ui.showToast(failed.length ? `Hub: ${ok} synced, ${failed.length} didn't sync.` : `Hub: ${ok} assignment${ok === 1 ? '' : 's'} synced.`, failed.length ? 'warning' : 'success', 8000);
+        if (sendWords.off()) ui.showToast(`Sending is off: the Student Hub not updated (${sendWords.count(ok, 'assignment', 'assignments')})${failed.length ? `, ${failed.length} didn't sync` : ''}.`, 'info', 8000);
+        else ui.showToast(failed.length ? `Hub: ${ok} synced, ${failed.length} didn't sync.` : `Hub: ${ok} assignment${ok === 1 ? '' : 's'} synced.`, failed.length ? 'warning' : 'success', 8000);
     },
 
     // Skip, Cancel, Not now and Close: closes the window and writes nothing

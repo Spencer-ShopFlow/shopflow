@@ -268,7 +268,7 @@ pages.skills = {
                 const payload = { action: 'update_classroom_coursework', courseId, courseWorkId, title };
                 if (cw.maxPoints) payload.maxPoints = cw.maxPoints;
                 const result = await call(payload);
-                if (result.status === 'success') ui.showToast(`✓ Classroom title updated: "${result.title || title}"`, 'success');
+                if (result.status === 'success') sendWords.toast(`✓ Classroom title updated: "${result.title || title}"`, 'success', `Classroom title not updated ("${result.title || title}")`);
                 else byHand(`The update didn't work (${result.message || 'unknown error'}).`);
             } catch (err) {
                 byHand(`The update didn't work (${err.message}).`);

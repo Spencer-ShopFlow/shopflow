@@ -340,7 +340,7 @@ const autoBackup = {
 
             const s = await this.restoreData(backup);
             const syncOn = appStorage.local.getItem('drive-sync-enabled') === 'true';
-            ui.showToast(`Restored to: ${backup.label} (${s.records} records${s.keptAsDeleted ? `; ${s.keptAsDeleted} made later kept as deleted` : ''})${syncOn ? (s.uploaded ? ' · uploaded' : ' · upload failed: press Sync Now') : ''}. Reloading...`, 'success', 4000);
+            ui.showToast(`Restored to: ${backup.label} (${s.records} records${s.keptAsDeleted ? `; ${s.keptAsDeleted} made later kept as deleted` : ''})${syncOn ? (sendWords.off() ? ' · upload stopped: sending is off' : s.uploaded ? ' · uploaded' : ' · upload failed: press Sync Now') : ''}. Reloading...`, 'success', 4000);
             setTimeout(() => window.location.reload(), 1500);
         } catch (err) {
             console.error('Restore failed:', err);
@@ -1088,13 +1088,14 @@ async function driveSyncNow() {
     }
     driveSync._dirty = true;
     const pushOk = await driveSync.push({ manual: true });
-    const pushMsg = pushOk ? '✓ Uploaded' : '✗ Upload failed';
+    // B06 (fix 17): with sending off the beta says the upload did not happen, never "Uploaded"
+    const pushMsg = sendWords.off() ? 'Upload stopped: sending is off' : (pushOk ? '✓ Uploaded' : '✗ Upload failed');
 
-    const allOk = pushOk && pullOk;
+    const allOk = sendWords.off() ? pullOk : (pushOk && pullOk);
     const when = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     appStorage.local.setItem('last-sync-now-result', `Last Sync Now (${when}): ${pullMsg} · ${pushMsg}`);
     driveSync.updateSyncStatusUI();
-    ui.showToast(pullMsg + ' · ' + pushMsg, allOk ? 'success' : 'error', 8000);
+    ui.showToast(pullMsg + ' · ' + pushMsg, allOk ? (sendWords.off() ? 'info' : 'success') : 'error', 8000);
 }
 
 const driveSyncPull = {
@@ -1247,7 +1248,8 @@ async function driveSyncUploadOnly(options) {
         }
         if (result && result.status === 'success') {
             appStorage.local.setItem('last-drive-sync-push', new Date().toISOString());
-            show(`Upload only (${stamp()}): ✓ ${device} copy replaced${undo ? ' (cutover undone)' : ''} · sync-epoch: ${epoch || 'none'}`);
+            show(sendWords.off() ? `Upload only (${stamp()}): Upload stopped: sending is off`
+                : `Upload only (${stamp()}): ✓ ${device} copy replaced${undo ? ' (cutover undone)' : ''} · sync-epoch: ${epoch || 'none'}`);
             return 'uploaded';
         }
         // 2-04: a lost reply (after webhookFetch's retry) comes back as replyLost; it isn't a refusal

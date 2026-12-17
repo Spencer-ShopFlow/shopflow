@@ -47,6 +47,9 @@ pages.activities = {
                 });
             }
             
+            // B06: the filter switch shows the chosen option even when nothing matches it
+            this.markFilterButtons();
+
             if (activities.length === 0) {
                 grid.innerHTML = '<p style="grid-column: 1/-1; text-align: center; color: var(--color-text-tertiary); padding: var(--space-2xl);">No assignments found. Click "+ Create Assignment" to get started.</p>';
                 return;
@@ -70,25 +73,27 @@ pages.activities = {
                 grid.appendChild(card);
             });
             
-            // Update segmented toggle states
-            document.querySelectorAll('.activity-filter-btn').forEach(btn => {
-                if (btn.dataset.filter === this.currentFilter) {
-                    btn.classList.add('active');
-                    btn.style.background = 'var(--accent-soft)';
-                    btn.style.color = 'var(--accent-text)';
-                } else {
-                    btn.classList.remove('active');
-                    btn.style.background = 'var(--color-background)';
-                    btn.style.color = 'var(--color-text)';
-                }
-            });
-            
         } catch (error) {
             console.error('Error loading activities:', error);
             grid.innerHTML = '<p style="color: var(--color-error);">Failed to load assignments.</p>';
         }
     },
     
+    // Update segmented toggle states (the filter switch)
+    markFilterButtons: function() {
+        document.querySelectorAll('.activity-filter-btn').forEach(btn => {
+            if (btn.dataset.filter === this.currentFilter) {
+                btn.classList.add('active');
+                btn.style.background = 'var(--accent-soft)';
+                btn.style.color = 'var(--accent-text)';
+            } else {
+                btn.classList.remove('active');
+                btn.style.background = 'var(--color-background)';
+                btn.style.color = 'var(--color-text)';
+            }
+        });
+    },
+
     createActivityCard: function(activity) {
         const card = document.createElement('div');
         card.className = 'card';
@@ -2176,10 +2181,10 @@ pages.activityEdit = {
                         f.updatedAt = (await db.activities.get(activityId)).updatedAt;
                     }
                 });
-                if (statusEl) statusEl.textContent = 'Last synced: ' + new Date(now).toLocaleString();
+                if (statusEl) statusEl.textContent = sendWords.text('Last synced: ' + new Date(now).toLocaleString(), 'Not synced (sending is off)');
                 // i388: "not synced yet" goes (only if this form still shows the synced assignment)
                 if (this._formFor && this._formFor.id === activityId) showGuideImportTag(document.getElementById('fe-guide-version-tag'), await db.activities.get(activityId));
-                ui.showToast('Synced to Student Hub', 'success');
+                sendWords.toast('Synced to Student Hub', 'success', 'the Student Hub not updated');
                 pages.activityEdit.updateWidgetUrls();
                 logAction('hub-sync', 'activity', activityId, 'Synced to Student Hub');
                 if (typeof driveSync !== 'undefined') driveSync.markDirty();
@@ -2659,7 +2664,7 @@ pages.activityEdit = {
             if (result.status === 'success') {
                 // P29f's webhook also says how many links the description lists (older webhooks don't)
                 const linkNote = result.linksInDescription > 0 ? ' · ' + result.linksInDescription + ' link' + (result.linksInDescription === 1 ? '' : 's') + ' listed in the description' : '';
-                ui.showToast('✓ Updated in Classroom: ' + result.title + ' (' + result.maxPoints + ' pts)' + linkNote, 'success');
+                sendWords.toast('✓ Updated in Classroom: ' + result.title + ' (' + result.maxPoints + ' pts)' + linkNote, 'success', 'Classroom not updated');
                 if (result.linksError) ui.showToast('Links not added to the description: ' + result.linksError, 'warning');
             } else {
                 ui.showToast('Update failed: ' + (result.message || 'Unknown error'), 'error');
@@ -2717,7 +2722,7 @@ pages.activityEdit = {
 
                 if (result.status === 'success') {
                     links[courseId] = result.courseworkId;
-                    ui.showToast('✓ Created "' + result.title + '" in Classroom' + hubSync.leftNote(capped.left), 'success');
+                    sendWords.toast('✓ Created "' + result.title + '" in Classroom' + hubSync.leftNote(capped.left), 'success', 'not created in Classroom');
                 } else {
                     ui.showToast('Classroom create failed: ' + (result.message || 'Unknown error'), 'error');
                     // Reset UI so teacher can retry on next save
@@ -2858,7 +2863,7 @@ pages.activityEdit = {
               const result = await resp.json();
 
               if (result.status === 'success') {
-                  ui.showToast('Rubric synced to Classroom', 'success');
+                  sendWords.toast('Rubric synced to Classroom', 'success', 'the rubric not sent to Classroom');
               } else {
                   console.warn('Rubric push failed:', result.message);
                   if (result.message && result.message.includes('UserIneligibleToModifyRubrics')) {

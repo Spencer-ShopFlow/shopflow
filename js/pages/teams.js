@@ -259,8 +259,11 @@ pages.teamDetail = {
                             </span>
                         </div>
                         
-                        <div style="width: 100%; height: 12px; background: var(--color-border); border-radius: var(--radius-sm); overflow: hidden; margin-bottom: 20px;">
-                            <div style="width: ${escapeHtml(percent)}%; height: 100%; background: var(--color-primary); transition: width 0.5s ease;"></div>
+                        <div class="progress" style="margin-bottom: 20px;">
+                            <div class="progress-bar">
+                                <div class="progress-bar__fill" style="width: ${escapeHtml(percent)}%; transition: width 0.5s ease;"></div>
+                            </div>
+                            <span class="progress__pct">${escapeHtml(percent)}%</span>
                         </div>
 
                         <div class="checkpoint-list" style="background: var(--color-background-secondary); padding: 15px; border-radius: var(--radius-sm);">

@@ -14549,6 +14549,47 @@ const tests = [
         }
     },
     {
+        name: 's1040 (i468, B07 check of D-047 A): an assignment with an odd stored title keeps it, its links and its Hub (widget) entry through a re-import with a different "title", through opening it and through a Full Edit Save',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const r = await page.evaluate(async ({ classId }) => {
+                router.navigate('settings');
+                const imp = async g => { document.getElementById('import-contract-json').value = JSON.stringify(g); await pages.settings.importContractGuide('paste'); };
+                await imp({ contractCode: 'E1-2627-C7', checkpoints: [{ number: 1, title: 'Fake CP 1' }] });
+                const act = (await db.activities.toArray()).find(a => a.contractCode === 'E1-2627-C7');
+                const odd = 'E1-2627-C7 - Fake odd old title (v2)';
+                const links = { classroomLinks: { '1': { url: 'https://example.test/c/1', id: 'fake-cw-1' } }, formUrl: 'https://example.test/form', slidesUrl: 'https://example.test/slides', sitePageUrl: 'https://example.test/site' };
+                await db.activities.update(act.id, { name: odd, classId, startDate: '2026-12-01', endDate: '2026-12-11', ...links });
+                const snap = async () => { const a = await db.activities.get(act.id); return JSON.stringify({ name: a.name, classroomLinks: a.classroomLinks, formUrl: a.formUrl, slidesUrl: a.slidesUrl, sitePageUrl: a.sitePageUrl }); };
+                const hub = async () => JSON.stringify(await hubSync.buildPayload(await db.activities.get(act.id), 'test-token', {}));
+                const s0 = await snap(), h0 = await hub();
+                await imp({ contractCode: 'E1-2627-C7', title: 'Fake Real Title', checkpoints: [{ number: 1, title: 'Fake CP 1' }] });
+                const s1 = await snap(), h1 = await hub();
+                router.navigate('activities');
+                await new Promise(res => setTimeout(res, 300));
+                modals.openFullEdit(act.id);
+                for (let i = 0; i < 40 && !(pages.activityEdit._formFor && pages.activityEdit._formFor.id === act.id); i++) await new Promise(res => setTimeout(res, 100));
+                await new Promise(res => setTimeout(res, 200));
+                const shown = (document.getElementById('fe-name') || {}).value;
+                await pages.activityEdit.save();
+                await new Promise(res => setTimeout(res, 500));
+                const s2 = await snap(), h2 = await hub();
+                return { odd, s0, s1, s2, h0, h1, h2, shown };
+            }, ids);
+            assert(JSON.parse(r.s0).name === r.odd, 'setup: ' + r.s0);
+            assert(r.s1 === r.s0, 'the re-import changed the name or a link: ' + r.s0 + ' → ' + r.s1);
+            assert(r.h1 === r.h0, 'the re-import changed the Hub (widget) payload');
+            assert(r.shown === undefined || r.shown === r.odd, 'Full Edit shows another name: ' + r.shown);
+            assert(r.s2 === r.s0, 'opening it or a Full Edit Save changed the name or a link: ' + r.s0 + ' → ' + r.s2);
+            // The widget finds an assignment by its Hub name and title; a Full Edit Save may fill other empty fields (noted for META)
+            const idOf = h => JSON.stringify((JSON.parse(h).activities || []).map(a => [a.name, a.title]));
+            assert(idOf(r.h2) === idOf(r.h0) && JSON.parse(r.h0).activities.length === 1, 'opening it or a Full Edit Save changed the Hub (widget) name: ' + idOf(r.h0) + ' → ' + idOf(r.h2));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
         name: 's1040 (i468): "title" that isn\'t text is refused before anything is written; a re-import keeps the stored name, says so, and the Hub payload is unchanged',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);

@@ -217,6 +217,8 @@ const homeView = {
             eyebrow.hidden = pick.screen === 'c1';
         }
         if (all) all.hidden = pick.screen !== 'c1';
+        const nextUp = document.getElementById('home-next-up');
+        if (nextUp && pick.screen === 'c1') nextUp.hidden = true;   // C2 only (renderC2 shows it when a class is next)
         if (pick.screen === 'c1') {
             const line = document.getElementById('home-c2-line');
             const sel = document.getElementById('schedule-selector');

@@ -404,6 +404,11 @@
                         <button type="button" id="dashboard-sync-line" class="sync-line" hidden></button>
                     </div>
                     <div class="page-header__actions">
+                        <!-- Fix 8: the board's "Next up" link card (the next class today; opens its C1), on C2 only, beside the head as the board draws it -->
+                        <button type="button" id="home-next-up" class="card home-next" hidden>
+                            <span class="home-next__shade" aria-hidden="true"></span>
+                            <span class="home-next__text"><span class="home-next__label">Next up</span><span class="home-next__title"></span><span class="home-next__meta"></span></span>
+                        </button>
                         <button type="button" id="home-all-classes" class="btn btn--secondary" hidden>All classes</button>
                         <!-- s920: privacy mode (counts only), this device only -->
                         <button type="button" id="privacy-toggle" class="btn btn--secondary privacy-toggle" aria-pressed="false">Privacy mode: off</button>
@@ -464,11 +469,6 @@
 
                 <!-- ============ C2: home with no class running (all classes) ============ -->
                 <section id="home-c2" class="home-c2" aria-label="All classes" hidden>
-                    <!-- Fix 8: the board's "Next up" link card (the next class today; opens its C1) -->
-                    <button type="button" id="home-next-up" class="card home-next" hidden>
-                        <span class="home-next__shade" aria-hidden="true"></span>
-                        <span class="home-next__text"><span class="home-next__label">Next up</span><span class="home-next__title"></span><span class="home-next__meta"></span></span>
-                    </button>
                     <!-- Fix 5: two columns as the board: left Today's classes, Active assignments; right the Morning list
                          (only with items), Follow-ups, Behind, then the tiles. A hidden card takes no space. -->
                     <div class="home-c2-cols">

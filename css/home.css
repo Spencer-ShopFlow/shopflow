@@ -372,8 +372,8 @@ button.home-row { cursor: pointer; }
 /* C2's "Next up" link card */
 .home-next {
     display: flex; align-items: center; gap: var(--space-3);
-    width: 100%; min-height: var(--touch-min);
-    margin: 0 0 var(--space-4);
+    min-height: var(--touch-min); max-width: 100%;
+    margin: 0; padding: var(--space-3) var(--space-4);
     text-align: left; cursor: pointer; font: inherit; color: var(--ink);
     border: 1px solid var(--line);
 }
@@ -390,7 +390,7 @@ button.home-row { cursor: pointer; }
 
 /* Fix 5: C2 in two columns as the board; a hidden card (the Morning list) takes no space */
 .home-c2-cols { display: grid; grid-template-columns: 1fr; gap: var(--space-4); align-items: start; margin-bottom: var(--space-4); }
-@media (min-width: 1000px) { .home-c2-cols { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 1000px) { .home-c2-cols { grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); } }
 .home-c2-col { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 .home-c2-col > .card, .home-c2-col > .home-tiles { margin: 0; }
 #home-morning-slot:empty { display: none; }

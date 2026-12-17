@@ -14897,7 +14897,8 @@ async function b29BoardSeed(page) {
 // Opens End Class for period 1 as the dashboard's button does (the app's current period)
 async function b29OpenEndClass(page, period = '1') {
     await page.evaluate(async p => { modals.hideEndClassModal(); state.currentPeriod = p; await modals.showEndClass(); }, period);
-    await page.waitForTimeout(150);
+    // the dialog's opening animation (a scale) ends before anything is measured
+    await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null))));
 }
 async function b29Groups(page) {
     return page.evaluate(() => {

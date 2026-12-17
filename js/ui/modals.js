@@ -1870,6 +1870,7 @@ const modals = {
         document.getElementById('end-class-teams-list').innerHTML = '';
         document.getElementById('end-class-absent-list').innerHTML = '';
         document.getElementById('end-class-wildcat-list').innerHTML = '';
+        endClassKeepers.clear();   // B29 (R4): the Suggested groups and the win card go with the lists
     },
 
     loadEndClassTeams: async function() {
@@ -1918,6 +1919,8 @@ const modals = {
                 teamsContainer.innerHTML = '';
                 periodTeams.forEach(team => {
                     const div = document.createElement('div');
+                    div.className = 'end-class-station';   // B29 (R4 K3): the cleanup board counts these rows
+                    div.dataset.teamId = team.id;
                     div.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs);';
                     div.innerHTML = `
                         <span>${escapeHtml(team.name)}</span>
@@ -1950,6 +1953,8 @@ const modals = {
         await this.loadBorrowedTools();
         await this.loadEndClassAbsences();
         await this.loadEndClassHubActivities(period);
+        // B29 (R4 K1, K2): the Suggested groups in the Wildcat step and, on the wins day, This week's win
+        await endClassKeepers.render(period);
         } catch (error) {
             console.error('Error loading end class data:', error);
             ui.showToast('Failed to load period data', 'error');

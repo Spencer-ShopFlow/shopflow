@@ -152,6 +152,7 @@
     <script src="js/features/ratingsExport.js"></script>
     <script src="js/features/behindList.js"></script>
     <script src="js/features/dashKeepers.js"></script>
+    <script src="js/features/endClassKeepers.js"></script>
 
     <!-- Pages -->
     <script src="js/pages/dashboard.js"></script>
@@ -2944,7 +2945,7 @@
             </div>
             <div class="modal__body">
                 <!-- Period Selection -->
-                <div class="form-group" style="margin-bottom: var(--space-lg);">
+                <div class="form-group" id="end-class-period-row" style="margin-bottom: var(--space-lg);">
                     <label class="form-label" for="end-class-period">Current Period:</label>
                     <select id="end-class-period" class="form-select" data-no-dirty onchange="modals.loadEndClassTeams()">
                         <option value="">Select Period...</option>
@@ -2958,6 +2959,10 @@
                         <option value="8">Period 8</option>
                         <option value="wildcat" data-flex-label>Wildcat</option>
                     </select>
+                </div>
+                <!-- B29 (R4 K3): the cleanup board, counts only, opened by this button and nothing else -->
+                <div class="end-class-board-row" id="end-class-board-row">
+                    <button type="button" id="end-class-cleanup-btn" class="btn btn--secondary">Show cleanup board</button>
                 </div>
                 
                 <!-- Step 1: Team Station Checkout -->
@@ -3015,6 +3020,7 @@
                     <div class="card__body">
                         <p style="margin-bottom: var(--space-base); color: var(--color-text-secondary);">Select students who need to attend the next <span data-flex-label>Wildcat</span> period.</p>
                         <div id="end-class-wildcat-list"></div>
+                        <p id="end-class-wildcat-count" class="wildcat-count" aria-live="polite">0 students picked</p>
                         <button class="btn btn--secondary" onclick="modals.saveWildcatAttendees()" style="margin-top: var(--space-base);">Save <span data-flex-label>Wildcat</span> List</button>
                     </div>
                 </div>
@@ -3034,6 +3040,15 @@
                 <button class="btn btn--secondary" onclick="modals.hideEndClassModal()">Close</button>
                 <button class="btn btn--primary" onclick="modals.completeEndClass()">✓ Complete End of Class</button>
             </div>
+        </div>
+    </div>
+
+    <!-- B29 (R4 K3): the cleanup board, full screen for the projector: counts only, no names -->
+    <div id="cleanup-board" class="cleanup-board hidden" role="dialog" aria-modal="true" aria-labelledby="cleanup-board-title">
+        <div class="cleanup-board__panel">
+            <h2 id="cleanup-board-title" class="cleanup-board__title">Cleanup</h2>
+            <div id="cleanup-board-lines" class="cleanup-board__lines" aria-live="polite"></div>
+            <button type="button" id="cleanup-board-close" class="btn btn--secondary">Close</button>
         </div>
     </div>
 

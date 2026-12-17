@@ -1722,3 +1722,11 @@
 .extension__form { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .extension__form[hidden] { display: none; }
 .extension__date { min-height: 44px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+
+/* i434 (B09): recap and look-ahead lists, folded (Mark Checkpoints and her assignment page) */
+#page-checkpoint .cp-recap .cp-recap__list { margin-top: var(--space-sm); margin-bottom: 0; }
+.cp-recap__list summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+#page-checkpoint .cp-recap__list summary { padding: 0 12px; color: var(--bp-ink); }
+.cp-recap--detail .cp-recap__list summary { font-size: var(--font-size-body-small); color: var(--color-text-secondary); }
+.cp-recap__items { margin: 0; padding: var(--space-xs) var(--space-base) var(--space-sm) calc(var(--space-base) + 12px); font-size: var(--font-size-body-small); }
+.cp-recap__items li { margin: 2px 0; }

@@ -405,6 +405,9 @@ pages.checkpoint = {
             lookForEl.style.display = 'none';
         }
 
+        // ── i434 (B09): recap lists, under "What to look for", folded every time (teacher-only) ──
+        this.renderRecap(checkpoint, lookForEl);
+
         // ── Questions ──
         const questionsDiv = document.getElementById('checkpoint-questions');
         if (checkpoint.questions && (Array.isArray(checkpoint.questions) ? checkpoint.questions.length > 0 : checkpoint.questions.trim())) {
@@ -676,6 +679,36 @@ pages.checkpoint = {
     },
 
     // R3: Save, then the next team (same checkpoint). The last team stays on screen.
+    // i434 (B09): "Since the last checkpoint" and "Before the next checkpoint" as two folded lists, built
+    // from text nodes only (a line is never read as HTML). A checkpoint with neither list adds nothing.
+    RECAP_LISTS: [['sinceLastCheckpoint', 'Since the last checkpoint'], ['beforeNextCheckpoint', 'Before the next checkpoint']],
+    renderRecap: function(checkpoint, afterEl) {
+        const old = document.getElementById('checkpoint-recap');
+        if (old) old.remove();
+        const lists = this.RECAP_LISTS.filter(([field]) => Array.isArray(checkpoint[field]) && checkpoint[field].length);
+        if (!lists.length || !afterEl) return;
+        const box = document.createElement('div');
+        box.id = 'checkpoint-recap';
+        box.className = 'cp-recap';
+        for (const [field, heading] of lists) {
+            const det = document.createElement('details');
+            det.className = 'checkpoint__lookfor cp-recap__list';
+            const sum = document.createElement('summary');
+            sum.textContent = heading;
+            det.appendChild(sum);
+            const ul = document.createElement('ul');
+            ul.className = 'cp-recap__items';
+            for (const line of checkpoint[field]) {
+                const li = document.createElement('li');
+                li.textContent = String(line);
+                ul.appendChild(li);
+            }
+            det.appendChild(ul);
+            box.appendChild(det);
+        }
+        afterEl.after(box);
+    },
+
     saveAndNext: async function() {
         const saved = await this.saveProgress();
         if (!saved) return false;

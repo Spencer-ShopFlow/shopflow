@@ -3576,6 +3576,55 @@ pages.settings = {
         return levels;
     },
 
+    // i434 (B09): a checkpoint's recap lists, sinceLastCheckpoint and beforeNextCheckpoint (teacher-only).
+    // Each is a list of plain-text lines: at most 6 lines of at most 160 characters. Never refused: a 7th
+    // and later line is dropped, a long line is cut, a plain string becomes one line, empty lines and lines
+    // that aren't text are dropped, and any other value is dropped; each case adds one warning line.
+    // Returns the cleaned list, or null when there is nothing to store (absent, null or empty).
+    RECAP_FIELDS: { sinceLastCheckpoint: 'Since the last checkpoint', beforeNextCheckpoint: 'Before the next checkpoint' },
+    RECAP_MAX_LINES: 6,
+    RECAP_MAX_CHARS: 160,
+    contractRecapLines: function(value, cpLabel, field, warnings) {
+        if (value === undefined || value === null) return null;
+        const name = `${cpLabel}: '${this.RECAP_FIELDS[field]}'`;
+        const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+        let lines;
+        if (typeof value === 'string') {
+            warnings.push(`${name} was one piece of text, not a list; it was kept as one line.`);
+            lines = [value];
+        } else if (Array.isArray(value)) {
+            lines = value;
+        } else {
+            const kind = typeof value === 'number' ? 'a number' : typeof value === 'boolean' ? 'true or false' : 'an object';
+            warnings.push(`${name} wasn't a list of lines (it's ${kind}), so it wasn't imported.`);
+            return null;
+        }
+        let kept = [];
+        let empty = 0, notText = 0;
+        for (const line of lines) {
+            if (typeof line !== 'string') { notText++; continue; }
+            const text = line.trim();
+            if (!text) { empty++; continue; }
+            kept.push(text);
+        }
+        if (empty) warnings.push(`${name} had ${plural(empty, 'empty line', 'empty lines')}; ${empty === 1 ? 'it was' : 'they were'} left out.`);
+        if (notText) warnings.push(`${name} had ${plural(notText, "line that wasn't text", "lines that weren't text")}; ${notText === 1 ? 'it was' : 'they were'} left out.`);
+        if (kept.length > this.RECAP_MAX_LINES) {
+            warnings.push(`${name} had ${kept.length} lines; the first ${this.RECAP_MAX_LINES} were kept.`);
+            kept = kept.slice(0, this.RECAP_MAX_LINES);
+        }
+        // Cut by characters (Array.from keeps an emoji or accented letter whole), only on the lines kept
+        let cut = 0;
+        const out = kept.map(text => {
+            const chars = Array.from(text);
+            if (chars.length <= this.RECAP_MAX_CHARS) return text;
+            cut++;
+            return chars.slice(0, this.RECAP_MAX_CHARS).join('');
+        });
+        if (cut) warnings.push(`${name} had ${plural(cut, 'line', 'lines')} over ${this.RECAP_MAX_CHARS} characters; ${cut === 1 ? 'it was' : 'they were'} cut to ${this.RECAP_MAX_CHARS}.`);
+        return out.length ? out : null;
+    },
+
     // i174: the assignment field → the guide key it comes from. On an update, a field whose key is
     // absent from the guide keeps its stored value; a present key (even empty) is written.
     // (name, status and instructionSteps have their own rules in importContractGuide.)
@@ -4296,9 +4345,20 @@ pages.settings = {
                             updatedAt: timestamp,
                         };
 
+                        // i434 (B09): the recap lists ride the checkpoint record (teacher-only; not indexed). A
+                        // checkpoint without them gets no new key; on an update, a guide without them clears them.
+                        const recap = {};
+                        for (const field of Object.keys(pages.settings.RECAP_FIELDS)) {
+                            recap[field] = pages.settings.contractRecapLines(cp[field], `Checkpoint ${cp.number || i + 1}`, field, warnings);
+                            if (recap[field]) cpData[field] = recap[field];
+                        }
+
                         let newCpId;
                         const stored = storedFor(i);
                         if (stored) {
+                            for (const field of Object.keys(pages.settings.RECAP_FIELDS)) {
+                                if (!recap[field] && field in stored) cpData[field] = undefined;   // Dexie's update removes the key
+                            }
                             newCpId = stored.id;
                             delete cpData.createdAt;   // keep the original creation timestamp
                             // #35's update rule for target dates: a guide that leaves suggestedDate out keeps the

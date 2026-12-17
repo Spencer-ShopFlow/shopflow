@@ -13484,6 +13484,81 @@ const tests = [
         }
     },
     {
+        name: 'B07 (i233 + s1010): end to end in Full Edit: the ✕ on a saved checkpoint with completion records, Cancel then Save, keeps both on both devices; OK then Save removes the checkpoint and its records here, lists them for the other device, and the other device drops them at its pull',
+        fn: async ({ browser, base }) => {
+            const T = p20Helpers, D = s620Helpers;
+            const A = await openApp(browser, base);
+            const ids = await seedFakeData(A.page);
+            await T.cutover(A.page);
+            const cp2 = await A.page.evaluate(async ids => {
+                const now = new Date().toISOString();
+                const cp2 = await db.checkpoints.add({ activityId: ids.activityId, number: 2, title: 'Fake CP 2', createdAt: now });
+                for (const sid of ids.studentIds.slice(0, 3)) await db.checkpointCompletions.add({ checkpointId: cp2, studentId: sid, completed: true, completedAt: now, createdAt: now });
+                return cp2;
+            }, ids);
+            const uids = await A.page.evaluate(async cp2 => ({
+                cp: (await db.checkpoints.get(cp2)).uid,
+                done: (await db.checkpointCompletions.where('checkpointId').equals(cp2).toArray()).map(c => c.uid)
+            }), cp2);
+            assert(uids.cp && uids.done.length === 3 && uids.done.every(Boolean), 'no uids after the cutover: ' + JSON.stringify(uids));
+            const B = await openApp(browser, base);
+            await T.asIPad(B.page);
+            await T.reseed(B.page, await T.exportFile(A.page));
+            // The harness answers confirm() yes; here each question is recorded and answered with window.__answer
+            await A.page.evaluate(() => { window.__asked = []; window.__answer = false; window.confirm = m => { window.__asked.push(String(m)); return window.__answer; }; });
+            const removeInFullEdit = async answer => {
+                await A.page.evaluate(id => modals.openFullEdit(id), ids.activityId);
+                await A.page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, ids.activityId, { timeout: 8000 });
+                await A.page.waitForTimeout(200);
+                await A.page.evaluate(a => { window.__answer = a; }, answer);
+                const clicked = await A.page.evaluate(title => {
+                    const row = [...document.querySelectorAll('.fe-checkpoint-row')].find(r => r.querySelector('.fe-cp-title').value === title);
+                    if (!row) return false;
+                    row.querySelector('div > button').click();
+                    return true;
+                }, 'Fake CP 2');
+                assert(clicked, 'no Full Edit row for Fake CP 2');
+                await A.page.waitForTimeout(200);
+                await A.page.evaluate(() => pages.activityEdit.save());
+                await A.page.waitForTimeout(500);
+            };
+            const here = X => X.page.evaluate(async uids => {
+                const cpIds = new Set((await db.checkpoints.toArray()).map(c => String(c.id)));
+                return {
+                    cp: (await db.checkpoints.toArray()).filter(c => c.uid === uids.cp).length,
+                    done: (await db.checkpointCompletions.toArray()).filter(c => uids.done.includes(c.uid)).length,
+                    orphans: (await db.checkpointCompletions.toArray()).filter(c => !cpIds.has(String(c.checkpointId))).length
+                };
+            }, uids);
+            const listed = async () => (await D.list(A.page)).filter(r => !r.value.revokedAt).map(r => r.value.table + ':' + r.value.uid);
+            // Cancel, then Save: the checkpoint and its 3 records stay, nothing is listed, and B keeps them after its pull
+            await removeInFullEdit(false);
+            await D.settle(A.page);
+            let asked = await A.page.evaluate(() => window.__asked.slice());
+            assert(asked.length === 1 && /deletes its 3 completion records on both devices/.test(asked[0]), 'the question: ' + JSON.stringify(asked));
+            let a = await here(A);
+            assert(a.cp === 1 && a.done === 3, 'Cancel then Save removed something on A: ' + JSON.stringify(a));
+            assert((await listed()).length === 0, 'Cancel listed a deletion: ' + JSON.stringify(await listed()));
+            await T.pull(B.page, await T.syncFile(A.page));
+            let b = await here(B);
+            assert(b.cp === 1 && b.done === 3, 'Cancel then Save removed something on B: ' + JSON.stringify(b));
+            // OK, then Save: both go on A, both are on A's deletion list, and B drops both at its pull
+            await removeInFullEdit(true);
+            await D.settle(A.page);
+            asked = await A.page.evaluate(() => window.__asked.slice());
+            assert(asked.length === 2, 'the second question: ' + JSON.stringify(asked));
+            a = await here(A);
+            assert(a.cp === 0 && a.done === 0 && a.orphans === 0, 'OK then Save left rows on A: ' + JSON.stringify(a));
+            const l = await listed();
+            for (const k of ['checkpoints:' + uids.cp, ...uids.done.map(u => 'checkpointCompletions:' + u)]) assert(l.includes(k), 'not on the deletion list: ' + k + ' in ' + JSON.stringify(l));
+            await T.pull(B.page, await T.syncFile(A.page));
+            b = await here(B);
+            assert(b.cp === 0 && b.done === 0 && b.orphans === 0, 'B kept the removed checkpoint or its records: ' + JSON.stringify(b));
+            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
         name: 's620 (i233): Permanently Delete a student removes everything that points at them on both devices, leaves no name in the tombstone, and scrubs the stored backups',
         fn: async ({ browser, base }) => {
             const T = p20Helpers, D = s620Helpers;

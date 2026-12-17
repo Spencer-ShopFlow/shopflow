@@ -15106,12 +15106,14 @@ const tests = [
             await page.click(`#extension-${sid} button`);   // Remove extension
             await page.waitForFunction(sid => /Extend…/.test((document.getElementById(`extension-${sid}`) || {}).textContent || ''), sid, { timeout: 5000 });
             const row = await page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid).first(), { a1: x.a1, sid });
+            // B07: with #160's markOnly rule, start-up gives the placeholder row what an unmarked classmate's row gets
+            const twin = await page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid).first(), { a1: x.a1, sid: ids.studentIds[1] });
             assert(def === x.nextSchool, `default date ${def}, expected ${x.nextSchool}`);
             assert(refused.length === 0 && toasts.some(t => /isn't a school day/.test(t) && /Fake Break/.test(t)), 'no-school refusal: ' + JSON.stringify({ refused, toasts }));
             assert(shown.startsWith(`Due ${x.ownLabel} (extended)`) && /Remove extension/.test(shown), 'shown: ' + shown);
             assert(btnH >= 44, 'button height: ' + btnH);
             assert(kept.startsWith(`Due ${x.ownLabel} (extended)`), 'after reload: ' + kept);
-            assert(row && !row.dueDate && row.status === 'not-started', 'removed: ' + JSON.stringify(row));
+            assert(row && !row.dueDate && row.status === ((twin && twin.status) || 'not-started') && !row.markOnly, 'removed: ' + JSON.stringify(row) + ' (unmarked classmate: ' + JSON.stringify(twin && twin.status) + ')');
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }

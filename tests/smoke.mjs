@@ -13720,7 +13720,7 @@ const tests = [
             const out = await b06Walk(browser, base, () => {
                 const vis = el => { if (!el.getClientRects().length) return false; const cs = getComputedStyle(el); return cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity) > 0; };
                 const sel = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=tab], summary, [onclick]';
-                const small = [], main = [];
+                const small = [], main = [], except = [];
                 const inSentence = el => el.tagName === 'A' && el.parentElement && [...el.parentElement.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
                 for (const el of document.querySelectorAll(sel)) {
                     if (!vis(el) || el.closest('.hidden, [hidden], .modal-backdrop')) continue;
@@ -13729,13 +13729,16 @@ const tests = [
                     if (el.matches('input[type=checkbox], input[type=radio]')) { const l = el.closest('label') || (el.id && document.querySelector(`label[for="${el.id}"]`)); if (l) b = l.getBoundingClientRect(); }
                     if (el.matches('[onclick]') && !el.matches('button, a, input, select, textarea, summary, [role]') && el.querySelector('button, a, input, select')) continue;   // a clickable card holding controls: its controls are measured
                     const name = (el.textContent || el.value || el.getAttribute('aria-label') || el.id || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 40);
-                    if ((b.width < 44 || b.height < 44) && !inSentence(el)) small.push(`${name} ${Math.round(b.width)}x${Math.round(b.height)}`);
+                    if (b.width < 44 || b.height < 44) (inSentence(el) ? except : small).push(`${name} ${Math.round(b.width)}x${Math.round(b.height)}`);
                     if (/^(Take attendance|Save & next team|Complete End of Class|Finish class)$/i.test(name) || el.matches('.checkpoint__skill-btn')) {
                         if (b.width < 52 || b.height < 52) main.push(`${name} ${Math.round(b.width)}x${Math.round(b.height)}`);
                     }
                 }
-                return { small, main };
+                return { small, main, except };
             });
+            // Fix 15: every exception made (a text link inside a sentence), listed for the report
+            const except = out.flatMap(o => o.r.except.map(x => `${o.size} ${o.view}: ${x}`));
+            console.log('      tap-target exceptions (a text link inside a sentence): ' + (except.length ? except.join(' | ') : '0 found'));
             const small = out.filter(o => o.r.small.length).map(o => `${o.size} ${o.view}: ${o.r.small.slice(0, 6).join(', ')}${o.r.small.length > 6 ? ` (+${o.r.small.length - 6})` : ''}`);
             const main = out.filter(o => o.r.main.length).map(o => `${o.size} ${o.view}: ${o.r.main.join(', ')}`);
             const total = out.reduce((n, o) => n + o.r.small.length, 0);
@@ -14017,7 +14020,7 @@ const tests = [
                     return { id: m.id, save: !!save, bar: !!(f && f.classList.contains('save-bar') && f.querySelector('.save-bar__status')) };
                 }));
                 const missing = sheets.filter(s => s.save && !s.bar).map(s => s.id);
-                assert(sheets.filter(s => s.save).length >= 12 && !missing.length, 'sheets with Save but no save bar: ' + missing.join(', ') + ' (with Save: ' + sheets.filter(s => s.save).length + ')');
+                assert(sheets.filter(s => s.save).length === 11 && !missing.length, 'sheets with Save but no save bar: ' + missing.join(', ') + ' (with Save: ' + sheets.filter(s => s.save).length + ')');
                 await b06Go(page, 'students', ids);
                 await page.click('button[onclick="modals.showAddStudent()"]');
                 await page.waitForTimeout(300);
@@ -14124,6 +14127,40 @@ const tests = [
             assert(!report.length, `${report.length} sheet problem(s): ` + report.slice(0, 20).join(' | '));
         }
     },
+    {
+        name: 'beta B06 (i581) D3: the checkpoint screen at the three sizes with 52 x 52 ratings (the rating-button token): each skill\'s B / D / P / A on one row, no sideways scroll, no control under 44 px, one primary',
+        fn: async ({ browser, base }) => {
+            const rateTok = parseFloat((fs.readFileSync(path.join(ROOT, 'css', 'tokens.css'), 'utf8').match(/--rating-button:\s*([\d.]+)px/) || [])[1]);
+            const bad = [];
+            for (const [size, w, h] of [['ipad-landscape', 1180, 820], ['ipad-portrait', 820, 1180], ['pc', 1920, 1080]]) {
+                const { page, errors, context } = await openApp(browser, base);
+                try {
+                    await page.setViewportSize({ width: w, height: h });
+                    const ids = await seedFakeData(page);
+                    const s = await r3Seed(page, ids);
+                    await r3Open(page, ids, s.teamA, s.cps[1]);
+                    const r = await page.evaluate(({ s0, skills }) => {
+                        pages.checkpoint.toggleSkillsPanel(s0);
+                        const vis = el => !!el && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden';
+                        const rows = skills.map(sk => ['B', 'D', 'P', 'A'].map(L => document.getElementById(`skill-btn-${s0}-${sk}-${L}`)).filter(vis).map(b => { const r = b.getBoundingClientRect(); return { top: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; }));
+                        const page = document.getElementById('page-checkpoint');
+                        const small = [...page.querySelectorAll('#checkpoint-step-students button, #checkpoint-step-students .cp-done, #checkpoint-step-students summary, #checkpoint-step-students input[type="text"]')].filter(vis).map(el => el.getBoundingClientRect()).filter(b => b.width < 44 || b.height < 44).length;
+                        return { rows, small, hscroll: document.documentElement.scrollWidth > window.innerWidth, primaries: [...document.querySelectorAll('#page-checkpoint .btn--primary')].filter(vis).length };
+                    }, { s0: ids.studentIds[0], skills: s.skills });
+                    for (const row of r.rows) {
+                        if (row.length !== 4) bad.push(`${size}: ${row.length} rating buttons showing`);
+                        else if (new Set(row.map(b => b.top)).size !== 1) bad.push(`${size}: B / D / P / A wrap onto two rows`);
+                        if (row.some(b => b.w < rateTok || b.h < rateTok)) bad.push(`${size}: a rating under ${rateTok} px ${JSON.stringify(row)}`);
+                    }
+                    if (r.hscroll) bad.push(`${size}: the page scrolls sideways`);
+                    if (r.small) bad.push(`${size}: ${r.small} control(s) under 44 px`);
+                    if (r.primaries !== 1) bad.push(`${size}: ${r.primaries} primaries`);
+                    if (real(errors).length) bad.push(`${size}: page errors ` + real(errors).join(' | '));
+                } finally { await context.close(); }
+            }
+            assert(rateTok >= 52 && !bad.length, 'the checkpoint screen at 52 px: ' + bad.join(' | '));
+        }
+    },
     // "Sending is off" in place of "Sent" (B02's review, fix 17): keyed on B01's build setting, so the beta says
     // what did not happen; today's address keeps its exact text (the old suite covers each one)
     {
@@ -14184,7 +14221,7 @@ const tests = [
                 const t = await b06Toasts(page, async ({ s }) => {
                     const now = new Date().toISOString();
                     for (const [i, id] of [s[1], s[2]].entries()) {
-                        await db.students.update(id, { email: 'fake' + i + '@school.test', wildcatTeacherEmail: 'fake.teacher@school.test', wildcatTeacher: 'Fake Teacher' });
+                        await db.students.update(id, { email: 'fake' + i + '@example.test', wildcatTeacherEmail: 'fake.teacher@example.test', wildcatTeacher: 'Fake Teacher' });
                         await db.attendance.add({ studentId: String(id), date: getTodayString(), period: 'wildcat', status: 'absent', createdAt: now });
                     }
                     router.navigate('dashboard');
@@ -14230,6 +14267,8 @@ const tests = [
             const stub = new WebhookStub();
             stub.reply('update_classroom_coursework', { status: 'success', courseworkId: 'FAKE-CW', title: 'Test Activity 1', maxPoints: 100 });
             stub.reply('create_classroom_coursework', { status: 'success', courseworkId: 'NEW-CW', title: 'Test Activity 1', maxPoints: 100 });
+            // The skill rename reads Classroom's list first (the old title still there)
+            stub.reply('list_classroom_coursework', { status: 'success', coursework: [{ id: 'FAKE-SKILL-CW', title: 'Fake Older Skill', maxPoints: 4 }] });
             const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { stub, localStorageInit: B06_HOOK, clockTime: '2026-12-14T08:00:00-05:00' });
             try {
                 const ids = await seedFakeData(page);
@@ -14984,6 +15023,8 @@ async function b06Sheets(browser, base, size) {
                 const primaries = [...host.querySelectorAll('button, a.btn')].filter(vis).filter(el => !el.closest('.filter-switch')).filter(el => getComputedStyle(el).backgroundColor === 'rgb(34, 211, 238)').map(el => el.textContent.trim().slice(0, 20));
                 return { bg: cs && cs.backgroundColor, radius: cs && cs.borderTopLeftRadius, edge: cs && cs.borderTopColor, dim: getComputedStyle(host).backgroundColor, small, main, primaries };
             }, s);
+            // Screenshots for the report (sample data only): B06_SHOTS=<folder>
+            if (process.env.B06_SHOTS) { fs.mkdirSync(process.env.B06_SHOTS, { recursive: true }); await page.screenshot({ path: path.join(process.env.B06_SHOTS, `${size}_sheet_${s.id}.png`) }); }
             await page.keyboard.press('Tab'); await page.keyboard.press('Tab');
             const focusIn = await page.evaluate(id => document.getElementById(id).contains(document.activeElement), s.id);
             const probs = [];

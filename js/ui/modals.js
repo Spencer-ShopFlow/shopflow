@@ -831,6 +831,7 @@ const modals = {
         await db.activities.update(activityId, updates);
         logAction('update', 'activity', activityId, 'Quick edit: assignment ' + activityId);
         if (typeof driveSync !== 'undefined') driveSync.markDirty();
+        behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
 
         modals.hideQuickEdit();
         ui.showToast('Assignment updated', 'success');
@@ -1529,6 +1530,7 @@ const modals = {
                 throw saveErr;
             }
             ui.showToast(editing ? 'Assignment updated successfully' : 'Assignment created successfully', 'success');
+            behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
 
             this.hideActivityModal();
             pages.activities.render();
@@ -2319,6 +2321,8 @@ const modals = {
                 }
             }
         }
+        // i435: the missing-work plan for the webhook; quiet, and End Class never waits for it
+        behindList.pushMissingPlan('end-class');
         ui.showToast('End of class checklist complete!', 'success');
         this.hideEndClassModal();
         

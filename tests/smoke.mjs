@@ -9057,6 +9057,7 @@ const tests = [
             // Where each action's data goes. A new action fails here until it is mapped and on the consent screen.
             const DEST = {
                 check_form_submissions: 'webhook',
+                queue_missing_plan: 'webhook',   // i435: assignment ids, due dates, Classroom/Form ids, excused emails; stored by her script
                 save_to_drive: 'drive', load_from_drive: 'drive',
                 list_classroom_courses: 'classroom', list_classroom_coursework: 'classroom', list_classroom_topics: 'classroom',
                 list_classroom_students: 'classroom', create_classroom_topic: 'classroom', create_classroom_coursework: 'classroom',
@@ -15856,6 +15857,366 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+  {
+        name: 'i435: Excused per student: mark, reload, unmark; the Behind card drops that student for that assignment only; Hub payload, engine and Progressbook export unchanged',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            const outputs = () => page.evaluate(async ({ classId, a1 }) => {
+                const hub = JSON.stringify(await hubSync.buildPayload(await db.activities.get(a1), 'test-token', {}));
+                const engine = JSON.stringify(await masteryEngine.recomputeAll(classId, '2026-12-10'));
+                await progressbookExport.open(classId);
+                const L = progressbookExport._last;
+                const pb = JSON.stringify(L.rows) + JSON.stringify(L.gaps) + progressbookExport.buildCsv(L.rows, 'technical') + progressbookExport.buildCsv(L.rows, 'professional');
+                progressbookExport.close();
+                return { hub, engine, pb };
+            }, { classId: ids.classId, a1: x.a1 });
+            const behind = () => page.evaluate(async () => {
+                const r = await behindList.load();
+                return r.periods.flatMap(p => p.missing.map(m => `${m.studentId}|${m.activityId}`)).sort();
+            });
+            // The Grading tab sets statuses by itself when drawn (existing behaviour); draw it twice first so
+            // "before" already holds that, and the comparisons see only the Excused mark
+            await i435Grading(page, x.a1);
+            await i435Grading(page, x.a1);
+            const before = await outputs();
+            const behindBefore = await behind();
+            // Mark through the Grading tab's control
+            await i435Grading(page, x.a1);
+            await page.waitForFunction(sid => !!document.getElementById(`excused-${sid}`), ids.studentIds[0], { timeout: 8000 });
+            const h = await page.evaluate(sid => Math.round(document.getElementById(`excused-${sid}`).closest('label').getBoundingClientRect().height), ids.studentIds[0]);
+            await page.click(`#excused-${ids.studentIds[0]}`);
+            await page.waitForTimeout(300);
+            const row = await page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid).toArray(), { a1: x.a1, sid: ids.studentIds[0] });
+            const after = await outputs();
+            const behindAfter = await behind();
+            // Reload: the box is still ticked
+            await page.reload(); await waitForStartup(page);
+            await i435Grading(page, x.a1);
+            await page.waitForFunction(sid => !!document.getElementById(`excused-${sid}`), ids.studentIds[0], { timeout: 8000 });
+            const ticked = await page.evaluate(sid => document.getElementById(`excused-${sid}`).checked, ids.studentIds[0]);
+            const outReloaded = await outputs();   // start-up after a reload writes by itself (lesson 8): compare from here
+            await page.click(`#excused-${ids.studentIds[0]}`);
+            await page.waitForTimeout(300);
+            const behindUnmarked = await behind();
+            const outUnmarked = await outputs();
+            const s0 = ids.studentIds[0];
+            assert(h >= 44, 'Excused control height: ' + h);
+            assert(row.length === 1 && row[0].excused === true && row[0].excusedAt && row[0].status === 'not-started', 'the row: ' + JSON.stringify(row));
+            assert(behindBefore.includes(`${s0}|${x.a1}`) && behindBefore.includes(`${s0}|${x.a2}`), 'before: ' + behindBefore);
+            assert(!behindAfter.includes(`${s0}|${x.a1}`) && behindAfter.includes(`${s0}|${x.a2}`) && behindAfter.length === behindBefore.length - 1, 'after: ' + behindAfter);
+            assert(ticked, 'the mark did not survive a reload');
+            assert(JSON.stringify(behindUnmarked) === JSON.stringify(behindBefore), 'unmarked: ' + behindUnmarked);
+            for (const k of ['hub', 'engine', 'pb']) {
+                assert(after[k] === before[k], `${k} changed after marking Excused`);
+                assert(outUnmarked[k] === outReloaded[k], `${k} changed after unmarking: ` + (() => { const a = outReloaded[k], b = outUnmarked[k]; let i = 0; while (i < a.length && a[i] === b[i]) i++; return a.slice(Math.max(0, i - 80), i + 80) + ' ||| ' + b.slice(Math.max(0, i - 80), i + 80); })());
+            }
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i435: an Excused mark syncs to the other device; the newer change wins',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const a = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(a.page);
+            const x = await i435Seed(a.page, ids);
+            await a.page.evaluate(async () => { driveSync._dirty = true; await driveSync.push(); });
+            const b = await openApp(browser, base, { stub, localStorageInit: ls });
+            await b.page.evaluate(() => { Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)' }); });
+            const pull = p => p.evaluate(async () => { await driveSyncPull.checkOnLoad(); if (driveSyncPull.applyPending) await driveSyncPull.applyPending(); });
+            const excused = p => p.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid && !s.deletedAt).toArray().then(r => r.map(s => !!s.excused)), { a1: x.a1, sid: ids.studentIds[0] });
+            await pull(b.page); await b.page.waitForTimeout(300);
+            // A (the PC) marks Excused and syncs; B (the iPad) pulls it
+            await a.page.evaluate(({ a1, sid }) => pages.activityDetail.setExcused(a1, sid, true), { a1: x.a1, sid: ids.studentIds[0] });
+            await a.page.evaluate(async () => { driveSync._dirty = true; await driveSync.push(); });
+            await pull(b.page); await b.page.waitForTimeout(300);
+            const onB = await excused(b.page);
+            // B unmarks later and syncs; A pulls: the newer change wins
+            await b.page.waitForTimeout(20);
+            await b.page.evaluate(({ a1, sid }) => pages.activityDetail.setExcused(a1, sid, false), { a1: x.a1, sid: ids.studentIds[0] });
+            await b.page.evaluate(async () => { driveSync._dirty = true; await driveSync.push(); });
+            await a.page.evaluate(() => { Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Windows NT 10.0)' }); });
+            await pull(a.page); await a.page.waitForTimeout(300);
+            const onA = await excused(a.page);
+            assert(JSON.stringify(onB) === '[true]', 'B after A marked: ' + JSON.stringify(onB));
+            assert(JSON.stringify(onA) === '[false]', 'A after B unmarked: ' + JSON.stringify(onA));
+            assert(real(a.errors).length === 0 && real(b.errors).length === 0, 'page errors');
+            await a.context.close(); await b.context.close();
+        }
+    },
+  {
+        name: 'i435: the missing-work plan builder: which assignments count, Classroom and Form ids, excused emails, and no names, attendance or grades anywhere',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const r = await page.evaluate(() => {
+                const d = {
+                    classes: [{ id: 1, uid: 'cls-1', name: 'Fake Class' }, { id: 2, uid: 'cls-2', name: 'Fake Archived Class', status: 'archived' }],
+                    students: [{ id: 11, firstName: 'Fake', lastName: 'One', email: 'One@Example.test' }, { id: 12, firstName: 'Fake', lastName: 'Two', email: 'two@example.test' }],
+                    activities: [
+                        { id: 1, uid: 'a-in', classId: 1, name: 'Fake In', scoringType: 'points', endDate: '2026-12-01', status: 'active', classroomLinks: { C1: 'W1', C2: 'PENDING_CREATE' } },
+                        { id: 2, uid: 'a-off', classId: 1, name: 'Fake Off', scoringType: 'points', endDate: '2026-12-01', status: 'active', classroomLinks: { C1: 'W2' }, behindListMode: 'off' },
+                        { id: 3, uid: 'a-arch', classId: 1, name: 'Fake Archived', scoringType: 'points', endDate: '2026-12-01', status: 'archived', classroomLinks: { C1: 'W3' } },
+                        { id: 4, uid: 'a-form', classId: 1, name: 'Fake Form Only', scoringType: 'complete-incomplete', endDate: '2026-12-02', status: 'active', formSpreadsheetId: 'FAKE-SHEET', formUrl: 'https://docs.google.com/forms/d/e/FAKE/viewform', behindListMode: 'always' },
+                        { id: 5, uid: 'a-none', classId: 1, name: 'Fake Points No Link', scoringType: 'points', endDate: '2026-12-01', status: 'active' },
+                        { id: 6, uid: 'a-del', classId: 1, name: 'Fake Deleted', scoringType: 'points', endDate: '2026-12-01', status: 'active', classroomLinks: { C1: 'W6' }, deletedAt: '2026-12-02' }
+                    ],
+                    submissions: [
+                        { activityId: 1, studentId: 11, status: 'not-started', excused: true, score: 7 },
+                        { activityId: 1, studentId: 12, status: 'graded', score: 9 },
+                        { activityId: 4, studentId: 12, status: 'not-started', excused: true },
+                        { activityId: 4, studentId: 11, status: 'not-started', excused: true, deletedAt: '2026-12-03' }
+                    ],
+                    attendance: [{ studentId: 11, date: '2026-12-01', status: 'absent' }]
+                };
+                const plan = behindList.buildMissingPlan(d, '2026-12-12T22:00:00.000Z');
+                const keys = [];
+                const walk = (o, path) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { keys.push(k); walk(v, path + '.' + k); } };
+                walk(plan, '');
+                return { plan, keys: [...new Set(keys)], text: JSON.stringify(plan) };
+            });
+            const c = r.plan.classes;
+            assert(c.length === 1 && c[0].classUid === 'cls-1' && c[0].pushedAt === '2026-12-12T22:00:00.000Z', 'classes: ' + JSON.stringify(c.map(x => x.classUid)));
+            const byUid = Object.fromEntries(c[0].assignments.map(a => [a.uid, a]));
+            assert(Object.keys(byUid).sort().join() === 'a-form,a-in', 'assignments: ' + Object.keys(byUid));
+            assert(JSON.stringify(byUid['a-in'].classroom) === '[{"courseId":"C1","courseWorkId":"W1"}]' && byUid['a-in'].form === null && byUid['a-in'].dueDate === '2026-12-01' && byUid['a-in'].mode === 'auto', 'a-in: ' + JSON.stringify(byUid['a-in']));
+            assert(JSON.stringify(byUid['a-in'].excusedEmails) === '["one@example.test"]', 'a-in excused: ' + byUid['a-in'].excusedEmails);
+            assert(byUid['a-form'].classroom.length === 0 && byUid['a-form'].form.formSpreadsheetId === 'FAKE-SHEET' && byUid['a-form'].formCourse === null && byUid['a-form'].mode === 'always', 'a-form: ' + JSON.stringify(byUid['a-form']));
+            assert(JSON.stringify(byUid['a-form'].excusedEmails) === '["two@example.test"]', 'a-form excused (a deleted row is not): ' + byUid['a-form'].excusedEmails);
+            const banned = r.keys.filter(k => /^(name|firstName|lastName|displayName|attendance|status|score|scores|grade|graded|rubricScores|absent)$/i.test(k));
+            assert(banned.length === 0, 'banned fields: ' + banned);
+            assert(!/Fake One|Fake Two|"One"|"Two"|absent/.test(r.text), 'a name or attendance in the plan');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i435: End Class and an assignment save each push one queue_missing_plan; an unknown-action or lost reply shows no toast or banner, and End Class still finishes',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            const toasts = [];
+            await page.exposeFunction('recordToast', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToast(String(m)); return orig.call(this, m, ...rest); }; });
+            const plans = () => stub.callsFor('queue_missing_plan');
+            const banner = () => page.evaluate(() => { const el = document.getElementById('webhook-banner'); return el ? el.textContent.trim() : ''; });
+            const waitPlans = async n => { for (let i = 0; i < 60 && plans().length < n; i++) await page.waitForTimeout(100); };
+            // 1. End Class, today's webhook: "unknown action"
+            stub.reply('queue_missing_plan', { status: 'error', message: 'Invalid action' });
+            const ended = await page.evaluate(async () => {
+                await db.settings.put({ key: 'end-class-steps', value: { hubSync: false, absentNotifications: false } });
+                document.getElementById('end-class-period').value = '1';
+                await modals.completeEndClass();
+                return true;
+            });
+            await waitPlans(1);
+            await page.waitForTimeout(300);
+            const p1 = plans();
+            assert(ended && p1.length === 1, 'End Class plans: ' + p1.length);
+            const body = p1[0].body;
+            assert(body.action === 'queue_missing_plan' && body.token === 'test-token' && /^\d{4}-\d{2}-\d{2}T/.test(body.pushedAt) && Array.isArray(body.classes), 'shape: ' + JSON.stringify(Object.keys(body)));
+            const a = body.classes.flatMap(c => c.assignments).find(z => z.uid === x.uid1);
+            assert(a && a.classroom.length === 1 && a.dueDate === x.due, 'assignment in the plan: ' + JSON.stringify(a));
+            assert(!/Ada|Tester|O'Brien|Liam/.test(JSON.stringify(body)), 'a name in the plan');
+            // 2. An assignment save, with the reply lost twice (it is safe to retry)
+            const lost = { raw: '<!DOCTYPE html><html><body>Sorry, unable to open the file at this time.</body></html>' };
+            delete stub.replies.queue_missing_plan;
+            stub.sequence('queue_missing_plan', [lost, lost]);
+            await page.evaluate(id => modals.openFullEdit(id), x.a1);
+            await page.waitForFunction(() => document.getElementById('fe-name') && document.getElementById('fe-name').value === 'Fake Missing One', null, { timeout: 8000 });
+            await page.waitForTimeout(300);
+            await page.evaluate(() => pages.activityEdit.save());
+            await waitPlans(3);
+            await page.waitForTimeout(2500);
+            const p2 = plans().length;
+            const quietToasts = toasts.filter(t => /plan|missing|Google|reply/i.test(t));
+            const log = await page.evaluate(() => db.activityLog ? db.activityLog.toArray().then(r => r.map(x => x.description || x.details || '').filter(t => /Missing-work plan/.test(t))) : []);
+            assert(p2 === 3, 'plans after the save (1 + 2 tries): ' + p2);
+            assert(quietToasts.length === 0, 'toasts: ' + JSON.stringify(quietToasts));
+            assert(await banner() === '', 'banner: ' + await banner());
+            assert(log.length === 2 && /not stored/.test(log[0] + log[1]) && /lost/.test(log[0] + log[1]) && !/Ada|Liam/.test(log.join()), 'log lines: ' + JSON.stringify(log));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i435 fix 2 (META, Dec 13): two students with no row go through the same steps (reload, start-up auto-status, the Grading tab); one is marked Excused, the other never; their Hub entries are identical',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            const [s0, s1] = ids.studentIds;   // same class, same team, no attendance: twins but for the mark
+            const rows = sid => page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid).toArray(), { a1: x.a1, sid });
+            assert((await rows(s0)).length === 0 && (await rows(s1)).length === 0, 'a row before the test');
+            await page.evaluate(({ a1, s0 }) => pages.activityDetail.setExcused(a1, s0, true), { a1: x.a1, s0 });
+            const hubAfterMark = await i435HubPair(page, x.a1, s0, s1);
+            await page.reload(); await waitForStartup(page);   // start-up writes by itself (lesson 8)
+            const hubAfterStartup = await i435HubPair(page, x.a1, s0, s1);
+            await i435Grading(page, x.a1);
+            await i435Grading(page, x.a1);
+            const hubAfterGrading = await i435HubPair(page, x.a1, s0, s1);
+            const r0 = await rows(s0), r1 = await rows(s1);
+            assert(hubAfterMark[0] === hubAfterMark[1], 'after the mark: ' + hubAfterMark.join(' vs '));
+            assert(hubAfterStartup[0] === hubAfterStartup[1], 'after the reload and start-up: ' + hubAfterStartup.join(' vs '));
+            assert(hubAfterGrading[0] === hubAfterGrading[1], 'after the Grading tab: ' + hubAfterGrading.join(' vs '));
+            assert(r0.length === 1 && r0[0].excused === true && r1.length === 1 && r0[0].status === r1[0].status, 'rows: ' + JSON.stringify([r0.map(r => [r.status, r.excused, r.markOnly]), r1.map(r => [r.status, r.markOnly])]));
+            assert(!r0[0].markOnly, 'the start-up status write left markOnly on: ' + JSON.stringify(r0[0]));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i435 fix 1 (META, Dec 13): every write that sets a status (saveSubmission, feedback, Professional Practice, a rubric level, a Form response) clears markOnly, so the Excused student\'s Hub entry matches an unmarked twin\'s',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const [s0, s1] = ids.studentIds;
+            // One assignment per write, starting next year so start-up never makes rows for it
+            const aids = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const out = [];
+                for (let i = 0; i < 6; i++) out.push(await db.activities.add({ name: 'Fake Write ' + i, classId, startDate: '2099-01-05', endDate: '2099-01-09', status: 'active', scoringType: 'rubric', rubric: { criteria: [{ name: 'Fake Criterion', levels: [{ name: 'Fake Level' }] }] }, uid: 'i435-w' + i, createdAt: now, updatedAt: now }));
+                return out;
+            }, ids);
+            const writes = [
+                ['saveSubmission not-started', (aid, sid) => pages.activityDetail.saveSubmission(aid, sid, 'not-started')],
+                ['saveSubmission in-progress', (aid, sid) => pages.activityDetail.saveSubmission(aid, sid, 'in-progress')],
+                ['saveFeedback', (aid, sid) => pages.activityDetail.saveFeedback(aid, sid, 'Fake feedback')],
+                ['saveProfessionalPractice', (aid, sid) => pages.activityDetail.saveProfessionalPractice(aid, sid, 'P')],
+                ['saveRubricScore', (aid, sid) => pages.activityDetail.saveRubricScore(aid, sid, 'Fake Criterion', 'Fake Level')],
+                ['formImport.applyResponse', async (aid, sid) => { const act = await db.activities.get(aid); const ex = await db.submissions.where('activityId').equals(aid).filter(s => s.studentId === sid).first(); return formImport.applyResponse(act, sid, { timestamp: '2026-12-10T15:00:00Z', answers: [] }, ex); }]
+            ];
+            const fails = [];
+            for (let i = 0; i < writes.length; i++) {
+                const aid = aids[i];
+                await page.evaluate(({ aid, s0 }) => pages.activityDetail.setExcused(aid, s0, true), { aid, s0 });
+                await page.evaluate(({ aid, s0, s1, src }) => { const f = eval('(' + src + ')'); return (async () => { await f(aid, s0); await f(aid, s1); })(); }, { aid, s0, s1, src: writes[i][1].toString() });
+                const pair = await i435HubPair(page, aid, s0, s1);
+                const row = await page.evaluate(({ aid, s0 }) => db.submissions.where('activityId').equals(aid).filter(s => s.studentId === s0).first(), { aid, s0 });
+                if (pair[0] !== pair[1]) fails.push(writes[i][0] + ': Hub ' + pair.join(' vs '));
+                if (!row || row.markOnly || row.excused !== true) fails.push(writes[i][0] + ': row ' + JSON.stringify(row && { status: row.status, markOnly: row.markOnly, excused: row.excused }));
+            }
+            assert(fails.length === 0, fails.join(' | '));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i435 fix 3 (META, Dec 13): each other path that creates or saves an assignment, or marks Excused, pushes one queue_missing_plan (Add Assignment, quick edit, guide import, Behind list choice, delete, undo, restore, Excused)',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            stub.reply('queue_missing_plan', { status: 'success' });
+            const plans = () => stub.callsFor('queue_missing_plan').length;
+            const toasts = [];
+            await page.exposeFunction('recordToast3', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToast3(String(m)); return orig.call(this, m, ...rest); }; });
+            const step = async (label, fn, arg) => {
+                const n0 = plans();
+                await page.evaluate(fn, arg);
+                for (let i = 0; i < 40 && plans() < n0 + 1; i++) await page.waitForTimeout(100);
+                await page.waitForTimeout(200);
+                return [label, plans() - n0];
+            };
+            const got = [];
+            // Add Assignment (the modal)
+            got.push(await step('add assignment', async () => {
+                await modals.showAddActivity();
+                await new Promise(r => setTimeout(r, 300));
+                document.getElementById('activity-name').value = 'Fake Added';
+                document.getElementById('activity-class-id').value = String((await db.classes.toArray())[0].id);
+                document.getElementById('activity-start-date').value = '2026-12-14';
+                document.getElementById('activity-end-date').value = '2026-12-18';
+                await modals.saveActivity();
+            }));
+            // Quick edit (dates)
+            got.push(await step('quick edit', async a1 => {
+                await modals.showQuickEdit(a1);
+                await new Promise(r => setTimeout(r, 200));
+                document.getElementById('qe-end-date').value = '2026-12-11';
+                await modals.saveQuickEdit();
+            }, x.a1));
+            // Contract guide import (paste)
+            got.push(await step('guide import', async () => {
+                router.navigate('settings');
+                await new Promise(r => setTimeout(r, 300));
+                document.getElementById('import-contract-json').value = JSON.stringify({ contractCode: 'E9-2627-C9', title: 'Fake Guide', checkpoints: [{ number: 1, title: 'Fake CP' }] });
+                await pages.settings.importContractGuide('paste');
+            }));
+            // The Behind list choice
+            got.push(await step('behind list choice', a2 => pages.activities.setBehindListMode(a2, 'off'), x.a2));
+            // Delete, then its Undo
+            got.push(await step('delete', a2 => { router.navigate('activities'); return pages.activities.deleteActivity(a2); }, x.a2));
+            got.push(await step('undo', () => { const b = [...document.querySelectorAll('.toast button')].find(el => el.textContent.trim() === 'Undo'); if (b) b.click(); return new Promise(r => setTimeout(r, 300)); }));
+            // Delete again, then Restore from Deleted Items
+            await page.evaluate(a2 => db.activities.update(a2, { deletedAt: new Date().toISOString() }), x.a2);
+            got.push(await step('restore', a2 => pages.settings.restoreItem('activities', a2), x.a2));
+            // Excused, on and off
+            got.push(await step('excused on', ({ a1, s }) => pages.activityDetail.setExcused(a1, s, true), { a1: x.a1, s: ids.studentIds[0] }));
+            got.push(await step('excused off', ({ a1, s }) => pages.activityDetail.setExcused(a1, s, false), { a1: x.a1, s: ids.studentIds[0] }));
+            const wrong = got.filter(([, n]) => n !== 1);
+            assert(wrong.length === 0, 'pushes per path (want 1 each): ' + JSON.stringify(got));
+            // Quiet: the push itself raises no toast and no banner (the saves' own toasts are fine)
+            const quietToasts = toasts.filter(t => /Missing-work|\bplan\b|Google|reply|webhook|\bstored\b|\blost\b/i.test(t));
+            assert(quietToasts.length === 0, 'toasts from the push: ' + JSON.stringify(quietToasts));
+            const bannerText = await page.evaluate(() => { const el = document.getElementById('webhook-banner'); return el ? el.textContent.trim() : ''; });
+            assert(bannerText === '', 'banner: ' + bannerText);
+            const last = stub.callsFor('queue_missing_plan').slice(-1)[0].body;
+            assert(!/Ada|Tester|O'Brien|Liam/.test(JSON.stringify(last)), 'a name in the plan');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i435 (META, Dec 14): before the webhook paste, ten quick Excused ticks send one plan and write one "not stored" log line; a second burst the same day writes none; no toast or banner',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            const toasts = [];
+            await page.exposeFunction('recordToastX', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToastX(String(m)); return orig.call(this, m, ...rest); }; });
+            stub.reply('queue_missing_plan', { status: 'error', message: 'Invalid action' });   // today's webhook (P29h)
+            const plans = () => stub.callsFor('queue_missing_plan').length;
+            const logLines = () => page.evaluate(() => db.activityLog.toArray().then(r => r.map(x => x.description || x.details || '').filter(t => /Missing-work plan/.test(t))));
+            const settle = async n => { for (let i = 0; i < 60 && plans() < n; i++) await page.waitForTimeout(100); await page.waitForTimeout(800); };
+            const burst = (k) => page.evaluate(async ({ a1, s, k }) => { for (let i = 0; i < k; i++) await pages.activityDetail.setExcused(a1, s, i % 2 === 0); }, { a1: x.a1, s: ids.studentIds[0], k });
+            await burst(10);
+            await settle(1);
+            const first = { plans: plans(), log: await logLines() };
+            await burst(3);
+            await settle(2);
+            const second = { plans: plans(), log: await logLines() };
+            const marks = await page.evaluate(a1 => db.activityLog.toArray().then(r => r.filter(x => /^(Excused|No longer excused):/.test(x.description || x.details || '')).length), x.a1);
+            assert(first.plans === 1, 'plans after ten quick ticks (want 1): ' + first.plans);
+            assert(first.log.length === 1 && /not stored/.test(first.log[0]), 'log after the first burst: ' + JSON.stringify(first.log));
+            assert(second.plans === 2 && second.log.length === 1, 'second burst: ' + JSON.stringify(second));
+            assert(marks === 13, 'each tick still logs its own Excused line: ' + marks);
+            // Once the webhook stores it, the answer is logged again
+            stub.reply('queue_missing_plan', { status: 'success' });
+            await burst(1);
+            await settle(3);
+            const third = await logLines();
+            assert(plans() === 3 && third.length === 2 && /stored$/.test(third[third.length - 1]) && !/not stored$/.test(third[third.length - 1]), 'after the paste: ' + JSON.stringify(third));
+            const quietToasts = toasts.filter(t => /Missing-work|\bplan\b|Google|reply|webhook|\bstored\b|\blost\b/i.test(t));
+            assert(quietToasts.length === 0, 'toasts: ' + JSON.stringify(quietToasts));
+            const bannerText = await page.evaluate(() => { const el = document.getElementById('webhook-banner'); return el ? el.textContent.trim() : ''; });
+            assert(bannerText === '', 'banner: ' + bannerText);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 
@@ -16384,4 +16745,49 @@ async function r5Seed(page, extra) {
         await setClassMasteryMode(classId, 'weighted-average');
     }, { classId: ids.classId, activityId: ids.activityId, s: ids.studentIds, extra: extra || 0 });
     return ids;
+}
+
+// i435: two graded, past-due assignments with a Classroom link for the seedFakeData class, so every fake
+// student in period 1 is missing both on the Behind card
+async function i435Seed(page, ids) {
+    return page.evaluate(async ({ classId }) => {
+        const now = new Date().toISOString();
+        await setClassMasteryMode(classId, 'weighted-average');   // so the Progressbook export runs
+        const ni = await getActiveNonInstructionalDays();
+        const today = getTodayString();
+        let d = today, due = null;
+        for (let i = 0, n = 0; i < 30 && !due; i++) { const [y, m, dd] = d.split('-').map(Number); d = formatDateString(new Date(y, m - 1, dd - 1)); if (isSchoolDate(d, ni) && ++n === 2) due = d; }
+        const a1 = await db.activities.add({ name: 'Fake Missing One', classId, startDate: due, endDate: due, status: 'active', scoringType: 'points', defaultPoints: 10, classroomLinks: { 'FAKE-COURSE-1': 'FAKE-WORK-1' }, uid: 'i435-a1', createdAt: now, updatedAt: now });
+        const a2 = await db.activities.add({ name: 'Fake Missing Two', classId, startDate: due, endDate: due, status: 'active', scoringType: 'points', defaultPoints: 10, classroomLinks: { 'FAKE-COURSE-1': 'FAKE-WORK-2' }, uid: 'i435-a2', createdAt: now, updatedAt: now });
+        return { a1, a2, uid1: 'i435-a1', due };
+    }, ids);
+}
+
+// i435: draws an assignment's Grading tab (the student rows with their Excused boxes)
+// i435 fix 2: two students' Hub entries for one assignment, without the fields that name them
+// (displayName, email, team), as JSON strings to compare
+async function i435HubPair(page, activityId, a, b) {
+    return page.evaluate(async ({ activityId, a, b }) => {
+        const p = await hubSync.buildPayload(await db.activities.get(activityId), 'test-token', {});
+        const stu = await db.students.bulkGet([a, b]);
+        const dn = s => { const f = (s.firstName || '').trim(), l = (s.lastName || '').trim(); return l ? f + ' ' + l.charAt(0) + '.' : f; };
+        return stu.map(s => {
+            const r = p.activities[0].students.find(x => x.displayName === dn(s));
+            if (!r) return 'none';
+            const { displayName, email, teamName, ...rest } = r;
+            return JSON.stringify(rest);
+        });
+    }, { activityId, a, b });
+}
+
+async function i435Grading(page, activityId) {
+    await page.evaluate(async aid => {
+        state.selectedActivity = aid;
+        router.navigate('activity-detail');
+        await new Promise(r => setTimeout(r, 300));
+        pages.activityDetail.setTab('grading', document.querySelector('.tab-btn[onclick*="grading"]'));
+        await new Promise(r => setTimeout(r, 300));
+        const act = await db.activities.get(aid);
+        await pages.activityDetail.renderSubmissions(act, excludeDeleted(await db.students.toArray()).filter(s => s.classId === act.classId));
+    }, activityId);
 }

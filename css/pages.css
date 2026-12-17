@@ -1757,3 +1757,7 @@
 #student-skills-portfolio .sk5-summary__list { margin: 0; padding-left: 1.2em; }
 #student-skills-portfolio .sk5-summary__list li { margin-bottom: var(--space-xs); }
 .progress-report__summary-list { margin: 0 0 var(--space-sm); padding-left: 1.2em; }
+/* i435: the Excused mark on the Grading tab (teacher-only): a 44 px tap target, words first */
+.excused-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 8px; margin-left: var(--space-xs); font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); cursor: pointer; vertical-align: middle; }
+.excused-toggle input { width: 22px; height: 22px; margin: 0; cursor: pointer; }
+.excused-toggle:has(input:checked) { color: var(--color-text-primary); }

@@ -15858,9 +15858,7 @@ const tests = [
                 // A stopped feedback email for the flagged student, then a stopped Hub sync of the assignment
                 await page.evaluate(({ aid, sid }) => pages.activityDetail.sendStudentFeedback(aid, sid), { aid: ids.activityId, sid: s0 });
                 await page.waitForTimeout(300);
-                await page.evaluate(() => router.navigate('activities'));
-                await page.waitForTimeout(400);
-                await page.click(`#hub-sync-btn-${ids.activityId}`);
+                await page.evaluate(aid => hubSync.syncFromCard(aid, null), ids.activityId);   // the card's Sync to Hub
                 await page.waitForTimeout(500);
                 const r = await page.evaluate(() => {
                     const m = document.getElementById('modal-beta-would-send');

@@ -2660,8 +2660,10 @@ pages.settings = {
                     const resp = await webhookFetch(webhook, { method: 'POST', body: JSON.stringify(payload) });
                     const result = await resp.json();
                     if (result.status !== 'success') throw new Error(result.message || 'Sync failed');
-                    await db.activities.update(x.activityId, { lastHubSync: new Date().toISOString() });
-                    logAction('hub-sync', 'activity', x.activityId, 'Synced to Student Hub');
+                    if (!betaSend.stopped(result)) {   // B2W (i615): a stopped send stores no sync time and logs no sync
+                        await db.activities.update(x.activityId, { lastHubSync: new Date().toISOString() });
+                        logAction('hub-sync', 'activity', x.activityId, 'Synced to Student Hub');
+                    }
                     ok++;
                 } catch (err) {
                     failed.push({ name: x.name, why: err.message });

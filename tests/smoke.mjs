@@ -16038,6 +16038,374 @@ const tests = [
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
+    },
+    {
+        name: 'beta B2W (i615) part 1: a stopped Hub send stores no sync time and logs no sync: the card after a redraw, Full Edit after a reopen, End Class and the snow-day ripple; today\'s address still stores it',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context, ids } = await b02Open(browser, base, { clockTime: '2026-12-14T08:00:00-05:00' });
+            const aid = ids.activityId;
+            const stored = (p, id) => p.evaluate(x => db.activities.get(x).then(a => a.lastHubSync || null), id);
+            const openFe = async (p, id) => {
+                await p.evaluate(x => modals.openFullEdit(x), id);
+                await p.waitForFunction(x => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit' && pages.activityEdit._formFor.id === x, id, { timeout: 10000 });
+                await p.waitForTimeout(400);
+            };
+            try {
+                // The card: B06's words at the tap; after a redraw it still says not synced
+                await page.evaluate(() => router.navigate('activities'));
+                await page.waitForTimeout(400);
+                await b02Clear(page);
+                await page.click(`#hub-sync-btn-${aid}`);
+                await page.waitForTimeout(500);
+                await b02Expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub', count: 1, has: ['Test Activity 1'] }] });
+                const atTap = await page.evaluate(x => document.getElementById('hub-sync-line-' + x).textContent, aid);
+                assert(atTap === 'Hub: not synced (sending is off)', 'the card line at the tap: ' + atTap);
+                assert(await stored(page, aid) === null, 'the card stored a sync time: ' + await stored(page, aid));
+                await page.evaluate(() => { betaSend.closeSheet(); router.navigate('dashboard'); });
+                await page.waitForTimeout(400);
+                await page.evaluate(() => router.navigate('activities'));
+                await page.waitForTimeout(500);
+                const redrawn = await page.evaluate(x => document.getElementById('hub-sync-line-' + x).textContent, aid);
+                assert(redrawn === 'Hub: not synced yet', 'the card line after a redraw: ' + redrawn);
+                // Full Edit: Sync to Hub, then a reopen
+                await openFe(page, aid);
+                await b02Clear(page);
+                await page.evaluate(() => pages.activityEdit.syncToHub());
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub', count: 1 }] });
+                const feTap = await page.evaluate(() => document.getElementById('hub-sync-status').textContent);
+                assert(feTap === 'Not synced (sending is off)', 'Full Edit at the tap: ' + feTap);
+                assert(await stored(page, aid) === null, 'Full Edit stored a sync time: ' + await stored(page, aid));
+                await page.evaluate(() => betaSend.closeSheet());
+                await openFe(page, aid);
+                const feReopen = await page.evaluate(() => document.getElementById('hub-sync-status').textContent);
+                assert(feReopen === 'Not synced yet', 'Full Edit after a reopen: ' + feReopen);
+                // End Class's Hub sync
+                await b02Clear(page);
+                await page.evaluate(async x => {
+                    document.getElementById('end-class-hub-activities').innerHTML = '<input type="checkbox" class="hub-sync-checkbox" value="' + x + '" checked>';
+                    document.getElementById('end-class-period').value = '1';
+                    await modals.completeEndClass();
+                }, aid);
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub', count: 1 }] });
+                assert(await stored(page, aid) === null, 'End Class stored a sync time: ' + await stored(page, aid));
+                // The snow-day ripple's Hub sync, on an assignment whose time came with the copy of her live app
+                const onHub = await page.evaluate(async classId => {
+                    const now = new Date().toISOString();
+                    const year = await getActiveSchoolYear();
+                    const id = await db.activities.add({ name: 'Fake On Hub', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active', lastHubSync: '2026-12-01T12:00:00.000Z', createdAt: now, updatedAt: now });
+                    const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                    await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                    await pages.settings.offerRipple(newDay, []);
+                    await pages.settings.previewRipple();
+                    await pages.settings.applyRipple();
+                    return id;
+                }, ids.classId);
+                await b02Clear(page);
+                await page.evaluate(() => pages.settings.sendRippleToHub());
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub', count: 1, has: ['Fake On Hub'] }] });
+                const kept = await stored(page, onHub);
+                assert(kept === '2026-12-01T12:00:00.000Z', 'the ripple replaced the copied sync time: ' + kept);
+                const logged = await page.evaluate(() => db.activityLog.filter(r => r.action === 'hub-sync').count());
+                assert(logged === 0, 'a stopped Hub sync was logged as synced: ' + logged);
+                assert(stub.callsFor('sync_to_hub_sheet').length === 0, 'a Hub sync left the beta');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+            // Today's address (sending on): a real sync still stores the time and logs it
+            if (process.env.SHOPFLOW_BUILD === 'beta') return;   // /shopflow/ is the beta in that run
+            const todayStub = new WebhookStub();
+            const today = await openApp(browser, base, { stub: todayStub, localStorageInit: B06_HOOK });
+            try {
+                const t = await seedFakeData(today.page);
+                await today.page.evaluate(() => router.navigate('activities'));
+                await today.page.waitForTimeout(400);
+                await today.page.click(`#hub-sync-btn-${t.activityId}`);
+                await today.page.waitForTimeout(500);
+                const s1 = await stored(today.page, t.activityId);
+                assert(todayStub.callsFor('sync_to_hub_sheet').length === 1 && s1, 'today: the card did not sync and store: ' + s1);
+                await today.page.evaluate(x => db.activities.update(x, { lastHubSync: null }), t.activityId);
+                await openFe(today.page, t.activityId);
+                await today.page.evaluate(() => pages.activityEdit.syncToHub());
+                await today.page.waitForTimeout(300);
+                assert(await stored(today.page, t.activityId), 'today: Full Edit did not store the time');
+                await today.page.evaluate(x => db.activities.update(x, { lastHubSync: null }), t.activityId);
+                await today.page.evaluate(async x => {
+                    document.getElementById('end-class-hub-activities').innerHTML = '<input type="checkbox" class="hub-sync-checkbox" value="' + x + '" checked>';
+                    document.getElementById('end-class-period').value = '1';
+                    await modals.completeEndClass();
+                }, t.activityId);
+                await today.page.waitForTimeout(300);
+                assert(await stored(today.page, t.activityId), 'today: End Class did not store the time');
+                const logs = await today.page.evaluate(() => db.activityLog.filter(r => r.action === 'hub-sync').count());
+                assert(logs === 2, 'today: hub-sync log lines (card and Full Edit): ' + logs);
+                assert(real(today.errors).length === 0, 'today page errors: ' + real(today.errors).join(' | '));
+            } finally { await today.context.close(); }
+        }
+    },
+    {
+        name: 'beta B2W (i615) part 1: the other stopped sends store nothing from the answer: no Classroom link (quick form, Full Edit), no absence or feedback "sent" note, no push record, no Wildcat "queued" or "sent", no roster "emailed"',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context, ids } = await b02Open(browser, base);
+            const aid = ids.activityId;
+            try {
+                // Classroom create from the quick "+ Assignment" form (an edit with a create waiting for Save)
+                await b02Clear(page);
+                const quick = await page.evaluate(async x => {
+                    await modals.showEditActivity(x);
+                    await new Promise(r => setTimeout(r, 600));
+                    state._classroomPendingCreate = { 'FAKE-COURSE-Q': { maxPoints: 10 } };
+                    await modals.saveActivity();
+                    return (await db.activities.get(x)).classroomLinks || null;
+                }, aid);
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'create_classroom_coursework', kind: 'Classroom', count: 1, has: ['FAKE-COURSE-Q'] }] });
+                assert(quick === null, 'the quick form stored a link to a coursework that was never made: ' + JSON.stringify(quick));
+                // Classroom create from Full Edit (deferred until Save)
+                await page.evaluate(() => betaSend.closeSheet());
+                await page.evaluate(x => modals.openFullEdit(x), aid);
+                await page.waitForFunction(x => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit' && pages.activityEdit._formFor.id === x, aid, { timeout: 10000 });
+                await b02Clear(page);
+                const fe = await page.evaluate(async () => {
+                    state._classroomPendingCreate = { 'FAKE-COURSE-1': { maxPoints: 100 } };
+                    pages.activityEdit._materials = [];
+                    const data = { classroomLinks: {} };
+                    await pages.activityEdit._processPendingClassroomCreates(data, 'Fake New Assignment', '', '');
+                    return data.classroomLinks;
+                });
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'create_classroom_coursework', kind: 'Classroom', count: 1, has: ['Fake New Assignment'] }] });
+                assert(fe === null, 'Full Edit kept a link to a coursework that was never made: ' + JSON.stringify(fe));
+                // End Class absence notices
+                await page.evaluate(() => betaSend.closeSheet());
+                await b02Clear(page);
+                await page.evaluate(async () => {
+                    document.getElementById('end-class-hub-activities').innerHTML =
+                        '<input type="checkbox" class="absent-email-checkbox" data-period="1" data-student-id="1" data-student-name="Ada Tester" data-student-email="ada@example.test" data-missed="Fake checkpoint 1" checked>';
+                    document.getElementById('end-class-period').value = '1';
+                    await modals.completeEndClass();
+                });
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'send_absence_summary', kind: 'email', count: 2 }] });
+                const notes = () => page.evaluate(() => db.notes.toArray().then(a => a.map(n => n.entityType)));
+                assert(!(await notes()).includes('email-log'), 'an absence notice was noted as sent: ' + JSON.stringify(await notes()));
+                // Feedback: one student, then Send All
+                await page.evaluate(() => betaSend.closeSheet());
+                await page.evaluate(async ({ x, s }) => {
+                    await db.activities.update(x, { scoringType: 'points', defaultPoints: 50 });
+                    // End Class's dashboard redraw has already made empty submissions by itself; the feedback goes on those
+                    const put = async (sid, score, feedback) => {
+                        const had = await db.submissions.where('activityId').equals(x).filter(r => r.studentId === sid).toArray();
+                        if (had.length) for (const r of had) await db.submissions.update(r.id, { status: 'graded', score, feedback, submittedAt: new Date().toISOString() });
+                        else await db.submissions.add({ activityId: x, studentId: sid, status: 'graded', score, feedback, submittedAt: new Date().toISOString() });
+                    };
+                    await put(s[0], 40, 'Fake: nice bridge.');
+                    await put(s[2], 30, 'Fake: square the frame.');
+                }, { x: aid, s: ids.studentIds });
+                await b02Clear(page);
+                await page.evaluate(({ x, sid }) => pages.activityDetail.sendStudentFeedback(x, sid), { x: aid, sid: ids.studentIds[0] });
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'send_feedback', kind: 'email', count: 1 }] });
+                await page.evaluate(() => betaSend.closeSheet());
+                await b02Clear(page);
+                await page.evaluate(async x => { state.selectedActivity = x; await pages.activityDetail.sendAllFeedback(); }, aid);
+                await page.waitForTimeout(300);
+                // Both students again: no "sent" note was kept from the first, so neither counts as already sent
+                await b02Expect(page, stub, { items: [{ action: 'send_feedback', kind: 'email', count: 2 }] });
+                assert(!(await notes()).includes('feedback-log'), 'feedback was noted as sent: ' + JSON.stringify(await notes()));
+                // Push to Classroom
+                await page.evaluate(() => betaSend.closeSheet());
+                await b02Clear(page);
+                await page.evaluate(async x => {
+                    await db.activities.update(x, { classroomLinks: { 'FAKE-COURSE': 'FAKE-CW' } });
+                    state.selectedActivity = x;
+                    const btn = document.getElementById('push-classroom-btn') || Object.assign(document.createElement('button'), { id: 'push-classroom-btn' });
+                    if (!btn.isConnected) document.body.appendChild(btn);
+                    await pages.activityDetail.pushToClassroom();
+                }, aid);
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'push_to_classroom', kind: 'Classroom', count: 2 }] });
+                assert(!(await notes()).includes('classroom-push-log'), 'a stopped push was recorded: ' + JSON.stringify(await notes()));
+                // Wildcat no-show emails at Save
+                await page.evaluate(() => { betaSend.closeSheet(); router.navigate('attendance'); });
+                await page.waitForTimeout(300);
+                await b02Clear(page);
+                await page.evaluate(async s => {
+                    document.getElementById('attendance-period').value = 'wildcat';
+                    document.getElementById('attendance-date').value = getTodayString();
+                    pages.attendance.pendingChanges = { [String(s[0])]: 'absent', [String(s[2])]: 'absent' };
+                    await pages.attendance.saveAttendance();
+                }, ids.studentIds);
+                await page.waitForTimeout(400);
+                await b02Expect(page, stub, { anyOf: ['queue_absence', 'send_immediate'], kind: 'email', minItems: 2 });
+                const wild = await page.evaluate(() => db.attendance.where('period').equals('wildcat').toArray().then(a => a.map(r => ({ status: r.status, notified: 'absenceNotified' in r ? r.absenceNotified : '(none)' }))));
+                assert(wild.length === 2 && wild.every(r => r.status === 'absent' && r.notified === '(none)'), 'Wildcat rows: ' + JSON.stringify(wild));
+                // Notify teachers
+                await page.evaluate(() => betaSend.closeSheet());
+                await page.evaluate(async s => {
+                    for (const [i, id] of [s[1], s[3]].entries()) {
+                        await db.students.update(id, { email: 'fake' + i + '@school.test', wildcatTeacherEmail: 'fake.teacher@school.test', wildcatTeacher: 'Fake Teacher' });
+                        await db.attendance.add({ studentId: String(id), date: getTodayString(), period: 'wildcat', status: 'absent', createdAt: new Date().toISOString() });
+                    }
+                    router.navigate('dashboard');
+                    await new Promise(res => setTimeout(res, 400));
+                    await pages.dashboard.loadWildcatRoster();
+                }, ids.studentIds);
+                await b02Clear(page);
+                await page.evaluate(() => pages.dashboard.sendRosterNotifications());
+                await page.waitForTimeout(500);
+                await b02Expect(page, stub, { anyOf: ['send_roster_notifications'], kind: 'email', minItems: 1 });
+                const emailed = await page.evaluate(async () => (await rosterNotified.get(getTodayString())).size);
+                assert(emailed === 0, 'students were noted as emailed: ' + emailed);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B2W (i615) part 2: a stopped Drive push stores no push time (Upload only and the automatic push); Settings > Data reads "Last Push: none (sending is off)"; today\'s address still stores it',
+        fn: async ({ browser, base }) => {
+            const ls = { 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass' };
+            const { page, errors, stub, context } = await b02Open(browser, base, { localStorageInit: ls });
+            const pushTime = p => p.evaluate(() => appStorage.local.getItem('last-drive-sync-push'));
+            try {
+                await page.evaluate(() => router.navigate('settings'));
+                await b02Clear(page);
+                const up = await page.evaluate(() => { appStorage.local.setItem('drive-sync-enabled', 'false'); window.confirm = () => true; return driveSyncUploadOnly(); });
+                assert(up === 'uploaded', 'Upload only: ' + up);
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'save_to_drive', kind: 'Drive', count: 1 }] });
+                const result = await page.evaluate(() => appStorage.local.getItem('last-upload-only-result'));
+                assert(/^Upload only \(.*\): Upload stopped: sending is off$/.test(result || ''), 'Upload only\'s line: ' + result);
+                assert(await pushTime(page) === null, 'Upload only stored a push time: ' + await pushTime(page));
+                await b02Clear(page);
+                const auto = await page.evaluate(async () => { appStorage.local.setItem('drive-sync-enabled', 'true'); driveSync._dirty = true; const ok = await driveSync.push(); return { ok, dirty: driveSync._dirty }; });
+                assert(auto.dirty === false, 'the automatic push left work queued: ' + JSON.stringify(auto));
+                assert(await pushTime(page) === null, 'the automatic push stored a push time: ' + await pushTime(page));
+                // Settings > Data: no push time, and even a time a stopped push left before (Beta 1) is not shown
+                const line = async () => page.evaluate(() => {
+                    pages.settings.setTab('data', [...document.querySelectorAll('#page-settings .tab-btn')].find(b => b.textContent === 'Data'));
+                    driveSync.updateSyncStatusUI();
+                    const el = document.getElementById('drive-sync-last-push');
+                    return el.previousElementSibling.textContent.trim() + ' ' + el.textContent.trim();
+                });
+                const none = await line();
+                assert(none === 'Last Push: none (sending is off)', 'Settings > Data: ' + none);
+                await page.evaluate(() => appStorage.local.setItem('last-drive-sync-push', new Date().toISOString()));
+                const leftover = await line();
+                assert(leftover === 'Last Push: none (sending is off)', 'Settings > Data with a stored time: ' + leftover);
+                assert(stub.callsFor('save_to_drive').length === 0, 'an upload left the beta');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+            if (process.env.SHOPFLOW_BUILD === 'beta') return;   // /shopflow/ is the beta in that run
+            const todayStub = new WebhookStub();
+            const today = await openApp(browser, base, { stub: todayStub, localStorageInit: { ...B06_HOOK, 'drive-sync-password': 'test-sync-pass' } });
+            try {
+                await seedFakeData(today.page);
+                const up = await today.page.evaluate(() => { window.confirm = () => true; return driveSyncUploadOnly(); });
+                assert(up === 'uploaded' && todayStub.callsFor('save_to_drive').length === 1, 'today: Upload only: ' + up);
+                assert(await pushTime(today.page), 'today: Upload only did not store the push time');
+                const shown = await today.page.evaluate(() => { driveSync.updateSyncStatusUI(); return document.getElementById('drive-sync-last-push').textContent; });
+                assert(shown !== 'none (sending is off)' && shown !== 'Never', 'today: Last Push: ' + shown);
+                assert(real(today.errors).length === 0, 'today page errors: ' + real(today.errors).join(' | '));
+            } finally { await today.context.close(); }
+        }
+    },
+    {
+        name: 'beta B2W (i615) part 3: a sync time copied from her live app says so in the beta ("Hub: synced <date> in your live app", "Last synced in your live app: <date>"); today\'s words are unchanged',
+        fn: async ({ browser, base }) => {
+            const copied = '2026-12-01T17:00:00.000Z';
+            const look = async p => {
+                const aid = await p.evaluate(async t => {
+                    const a = (await db.activities.toArray())[0];
+                    await db.activities.update(a.id, { lastHubSync: t });
+                    return a.id;
+                }, copied);
+                await p.evaluate(() => router.navigate('dashboard'));
+                await p.waitForTimeout(300);
+                await p.evaluate(() => router.navigate('activities'));
+                await p.waitForTimeout(500);
+                const card = await p.evaluate(x => document.getElementById('hub-sync-line-' + x).textContent, aid);
+                await p.evaluate(x => modals.openFullEdit(x), aid);
+                await p.waitForFunction(x => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit' && pages.activityEdit._formFor.id === x, aid, { timeout: 10000 });
+                await p.waitForTimeout(400);
+                const fe = await p.evaluate(() => document.getElementById('hub-sync-status').textContent);
+                const when = await p.evaluate(t => new Date(t).toLocaleString(), copied);
+                return { card, fe, when };
+            };
+            const { page, errors, context } = await b02Open(browser, base);
+            try {
+                const b = await look(page);
+                assert(b.card === 'Hub: synced ' + b.when + ' in your live app', 'the beta\'s card: ' + b.card);
+                assert(b.fe === 'Last synced in your live app: ' + b.when, 'the beta\'s Full Edit: ' + b.fe);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+            if (process.env.SHOPFLOW_BUILD === 'beta') return;   // /shopflow/ is the beta in that run
+            const today = await openApp(browser, base, { localStorageInit: B06_HOOK });
+            try {
+                await seedFakeData(today.page);
+                const t = await look(today.page);
+                assert(t.card === 'Hub: synced ' + t.when, 'today\'s card: ' + t.card);
+                assert(t.fe === 'Last synced: ' + t.when, 'today\'s Full Edit: ' + t.fe);
+                assert(real(today.errors).length === 0, 'today page errors: ' + real(today.errors).join(' | '));
+            } finally { await today.context.close(); }
+        }
+    },
+    {
+        name: 'beta B2W (i615) part 4: offline, the bare folder (the manifest\'s start_url) opens from the service worker\'s cache, at the beta\'s address and at today\'s',
+        fn: async ({ browser }) => {
+            const dexieLocal = process.env.DEXIE_LOCAL;
+            const results = [];
+            for (const which of ['beta', 'today']) {
+                // Its own server, closed before the offline open: anything that renders after that came from the cache
+                const { server, base, betaBase } = await startServer();
+                const folder = which === 'beta' ? betaBase : base;
+                if (which === 'today' && process.env.SHOPFLOW_BUILD === 'beta') { server.close(); continue; }   // /shopflow/ is the beta in that run
+                const context = await browser.newContext({ serviceWorkers: 'allow', timezoneId: NEW_YORK });
+                watchContext(context);   // B02: the network watch covers this context too
+                await context.route('https://unpkg.com/dexie@*/**', route => dexieLocal
+                    ? route.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(dexieLocal, 'utf8') })
+                    : route.continue());
+                await context.route('https://unpkg.com/@phosphor-icons/**', route => route.fulfill({ status: 200, contentType: 'text/javascript', body: '/* icons stubbed */' }));
+                await context.route('https://fonts.googleapis.com/**', route => route.abort());
+                await context.route('https://fonts.gstatic.com/**', route => route.abort());
+                await context.route('https://script.google.com/**', route => route.abort());
+                const page = await context.newPage();
+                const errors = [];
+                page.on('pageerror', e => errors.push(String(e && e.message || e)));
+                try {
+                    // The first open, at the bare folder, as a home-screen launch would
+                    await page.goto(folder, { waitUntil: 'load' });
+                    const ready = await page.evaluate(async () => {
+                        await navigator.serviceWorker.ready;
+                        for (let i = 0; i < 100; i++) {
+                            const hit = await caches.match(new URL('index.html', location.href).href);
+                            if (hit && navigator.serviceWorker.controller) return true;
+                            await new Promise(r => setTimeout(r, 100));
+                        }
+                        return false;
+                    });
+                    assert(ready, which + ': the service worker did not cache index.html or does not control the page');
+                    server.closeAllConnections && server.closeAllConnections();
+                    await new Promise(r => server.close(r));
+                    await context.setOffline(true);
+                    let opened = 'yes';
+                    try { await page.goto(folder, { waitUntil: 'load', timeout: 15000 }); } catch (e) { opened = 'no: ' + String(e.message || e).split('\n')[0]; }
+                    assert(opened === 'yes', `${which}: offline, the bare folder ${new URL(folder).pathname} did not open (${opened})`);
+                    await waitForStartup(page);
+                    const out = await page.evaluate(async () => {
+                        let network = 'reachable';
+                        try { await fetch('./README.md?offline-probe=' + Date.now(), { cache: 'no-store' }); } catch (e) { network = 'unreachable'; }
+                        return { network, path: location.pathname, title: document.title, db: typeof db !== 'undefined' && db.isOpen() };
+                    });
+                    assert(out.network === 'unreachable', which + ': the network was still reachable; the test proves nothing');
+                    assert(out.path === new URL(folder).pathname && out.db, which + ': ' + JSON.stringify(out));
+                    assert(real(errors).length === 0, which + ' page errors: ' + real(errors).join(' | '));
+                    results.push(which + ' ' + out.title);
+                } finally { await context.close(); }
+            }
+            assert(results.length >= 1 && results[0].startsWith('beta ShopFlow Beta'), 'opened: ' + JSON.stringify(results));
+        }
     }
 ];
 

@@ -956,7 +956,7 @@ sendRosterNotifications: async function() {
             // If only noting who was emailed fails, say so plainly rather than "Failed to send".
             let recorded = true;
             try {
-                await rosterNotified.add(todayString, sentIds);
+                if (!betaSend.stopped(result)) await rosterNotified.add(todayString, sentIds);   // B2W (i615): nobody was emailed
             } catch (recErr) {
                 console.error('Roster record error:', recErr);
                 recorded = false;

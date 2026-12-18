@@ -272,9 +272,10 @@ const hubSync = {
             const result = await response.json();
             if (result.status !== 'success') throw new Error(result.message || 'Sync failed');
             const now = new Date().toISOString();
-            await db.activities.update(activityId, { lastHubSync: now });
+            const stopped = betaSend.stopped(result);   // B2W (i615): a stopped send stores no sync time and logs no sync
+            if (!stopped) await db.activities.update(activityId, { lastHubSync: now });
             sendWords.toast('Synced to Student Hub', 'success', 'the Student Hub not updated');
-            logAction('hub-sync', 'activity', activityId, 'Synced to Student Hub');
+            if (!stopped) logAction('hub-sync', 'activity', activityId, 'Synced to Student Hub');
             if (typeof driveSync !== 'undefined') driveSync.markDirty();
             const line = document.getElementById('hub-sync-line-' + activityId);
             if (line) line.textContent = sendWords.text('Hub: synced ' + new Date(now).toLocaleString(), 'Hub: not synced (sending is off)');

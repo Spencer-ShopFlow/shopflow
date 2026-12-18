@@ -1591,7 +1591,7 @@ pages.activityDetail = {
                 const notPushed = typeof result.total === 'number' ? result.total : grades.length;
                 sendWords.toast(msg, result.errors && result.errors.length > 0 ? 'warning' : 'success', `Classroom not updated (${sendWords.count(notPushed, 'score', 'scores')} not pushed)`);
 
-                await db.notes.add({
+                if (!betaSend.stopped(result)) await db.notes.add({   // B2W (i615): no push record for a stopped send
                     entityType: 'classroom-push-log',
                     entityId: activity.id,
                     text: 'Pushed ' + result.pushed + '/' + result.total + ' scores. ' + (result.errors || []).join('; '),
@@ -1837,8 +1837,8 @@ pages.activityDetail = {
             const result = await response.json();
 
             if (result.status === 'success') {
-                // Log each sent email
-                for (const fb of feedbacks) {
+                // Log each sent email (B2W, i615: not for a stopped send)
+                if (!betaSend.stopped(result)) for (const fb of feedbacks) {
                     await db.notes.add(formImport.feedbackLog(activity, fb.studentId));
                 }
 
@@ -1959,7 +1959,7 @@ pages.activityDetail = {
             const result = await response.json();
 
             if (result.status === 'success') {
-                await db.notes.add(formImport.feedbackLog(activity, studentId));
+                if (!betaSend.stopped(result)) await db.notes.add(formImport.feedbackLog(activity, studentId));   // B2W (i615)
 
                 sendWords.toast('Feedback sent to ' + displayName(student), 'success', 'feedback to ' + displayName(student) + ' not sent');
                 if (btn) { btn.textContent = sendWords.text('✓ Sent', 'Not sent'); btn.disabled = true; }

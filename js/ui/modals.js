@@ -1395,7 +1395,7 @@ const modals = {
                             const result = await resp.json();
 
                             if (result.status === 'success') {
-                                links[courseId] = result.courseworkId;
+                                if (!betaSend.stopped(result)) links[courseId] = result.courseworkId;   // B2W (i615): no made-up link
                                 sendWords.toast('✓ Created "' + result.title + '" in Classroom (' + result.maxPoints + ' pts)' + hubSync.leftNote(linksLeft), 'success', 'not created in Classroom');
                             } else {
                                 ui.showToast('Classroom create failed: ' + (result.message || 'Unknown error'), 'error');
@@ -2236,8 +2236,8 @@ const modals = {
                     const result = await response.json();
 
                     if (result.status === 'success') {
-                        // Log each email in db.notes for dashboard badges (Task 4.4)
-                        for (const cb of checkedAbsent) {
+                        // Log each email in db.notes for dashboard badges (Task 4.4); B2W (i615): not for a stopped send
+                        if (!betaSend.stopped(result)) for (const cb of checkedAbsent) {
                             const studentId = parseInt(cb.dataset.studentId);
                             await db.notes.add({
                                 entityType: 'email-log',
@@ -2288,7 +2288,8 @@ const modals = {
                         
                         if (result.status === 'success') {
                             const now = new Date().toISOString();
-                            await db.activities.update(activityId, { lastHubSync: now });
+                            // B2W (i615): a stopped send (sending off) stores no sync time
+                            if (!betaSend.stopped(result)) await db.activities.update(activityId, { lastHubSync: now });
                             syncCount++;
                         } else {
                             syncErrors++;

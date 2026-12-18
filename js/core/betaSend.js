@@ -19,6 +19,12 @@ const betaSend = {
     _sheetItems: [],
     _fakeSeq: 0,
 
+    // B2W (i615): true for the answer of a send stopped here (marked beta_would_send). Nothing was
+    // sent, so a caller stores no sync time, status, id or "sent" record from it; its words stay B06's.
+    stopped: function(result) {
+        return !!(result && result.beta_would_send);
+    },
+
     // What each webhook action would have done, in plain words
     ACTIONS: {
         send_immediate: { kind: 'email', label: 'Wildcat no-show email' },

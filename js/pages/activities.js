@@ -150,7 +150,7 @@ pages.activities = {
                 ${hubOn ? `<button class="btn btn--secondary" id="hub-sync-btn-${activity.id}" onclick="hubSync.syncFromCard(${activity.id}, this)">${icon('upload')}Sync to Hub</button>` : ''}
                 <button class="btn btn--danger" onclick="pages.activities.deleteActivity(${activity.id})">Delete</button>
             </div>
-            ${hubOn ? `<p class="hub-sync-line" id="hub-sync-line-${activity.id}" style="margin: var(--space-xs) var(--space-base) var(--space-sm); color: var(--color-text-tertiary); font-size: var(--font-size-caption);">${activity.lastHubSync ? 'Hub: synced ' + escapeHtml(new Date(activity.lastHubSync).toLocaleString()) : 'Hub: not synced yet'}</p>` : ''}
+            ${hubOn ? `<p class="hub-sync-line" id="hub-sync-line-${activity.id}" style="margin: var(--space-xs) var(--space-base) var(--space-sm); color: var(--color-text-tertiary); font-size: var(--font-size-caption);">${activity.lastHubSync ? 'Hub: synced ' + escapeHtml(new Date(activity.lastHubSync).toLocaleString()) + (betaCopy.isBeta() ? ' in your live app' : '') : 'Hub: not synced yet'}</p>` : ''}
         `;
         
         // Load and display class name
@@ -763,8 +763,9 @@ pages.activityEdit = {
             // Hub sync status
             const syncStatusEl = document.getElementById('hub-sync-status');
             if (syncStatusEl) {
+                // B2W (i615): in the beta a stored time came with the copy of her live app, and says so
                 syncStatusEl.textContent = activity.lastHubSync
-                    ? 'Last synced: ' + new Date(activity.lastHubSync).toLocaleString()
+                    ? (betaCopy.isBeta() ? 'Last synced in your live app: ' : 'Last synced: ') + new Date(activity.lastHubSync).toLocaleString()
                     : 'Not synced yet';
             }
             if (activity.lastHubSync) {
@@ -2172,8 +2173,9 @@ pages.activityEdit = {
 
             if (result.status === 'success') {
                 const now = new Date().toISOString();
+                const stopped = betaSend.stopped(result);   // B2W (i615): a stopped send stores no sync time and logs no sync
                 // s370: her own sync isn't a change from elsewhere, so Save won't ask about it
-                await db.transaction('rw', db.activities, async () => {
+                if (!stopped) await db.transaction('rw', db.activities, async () => {
                     const before = await db.activities.get(activityId);
                     await db.activities.update(activityId, { lastHubSync: now });
                     const f = this._formFor;
@@ -2186,7 +2188,7 @@ pages.activityEdit = {
                 if (this._formFor && this._formFor.id === activityId) showGuideImportTag(document.getElementById('fe-guide-version-tag'), await db.activities.get(activityId));
                 sendWords.toast('Synced to Student Hub', 'success', 'the Student Hub not updated');
                 pages.activityEdit.updateWidgetUrls();
-                logAction('hub-sync', 'activity', activityId, 'Synced to Student Hub');
+                if (!stopped) logAction('hub-sync', 'activity', activityId, 'Synced to Student Hub');
                 if (typeof driveSync !== 'undefined') driveSync.markDirty();
             } else {
                 throw new Error(result.message || 'Sync failed');
@@ -2721,7 +2723,7 @@ pages.activityEdit = {
                 const result = await resp.json();
 
                 if (result.status === 'success') {
-                    links[courseId] = result.courseworkId;
+                    if (!betaSend.stopped(result)) links[courseId] = result.courseworkId;   // B2W (i615): no made-up link
                     sendWords.toast('✓ Created "' + result.title + '" in Classroom' + hubSync.leftNote(capped.left), 'success', 'not created in Classroom');
                 } else {
                     ui.showToast('Classroom create failed: ' + (result.message || 'Unknown error'), 'error');

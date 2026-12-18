@@ -566,7 +566,7 @@ const driveSync = {
                 ok = true;
                 // Only clean if nothing changed while uploading; otherwise the next cycle uploads the newer data
                 if (this._changeSeq === seqAtStart) this._dirty = false;
-                appStorage.local.setItem('last-drive-sync-push', new Date().toISOString());
+                if (!sendWords.off()) appStorage.local.setItem('last-drive-sync-push', new Date().toISOString());   // B2W (i615)
                 this.updateSyncStatusUI();
                 console.log('Drive sync: pushed successfully');
             } else {
@@ -927,7 +927,8 @@ const driveSync = {
         const lastPullEl = document.getElementById('drive-sync-last-pull');
         if (lastPushEl) {
             const lastPush = appStorage.local.getItem('last-drive-sync-push');
-            lastPushEl.textContent = lastPush ? formatTimeAgo(new Date(lastPush)) : 'Never';
+            // B2W (i615): with sending off nothing is ever pushed, so no time shows (not even one a stopped push left)
+            lastPushEl.textContent = sendWords.off() ? 'none (sending is off)' : (lastPush ? formatTimeAgo(new Date(lastPush)) : 'Never');
         }
         if (lastPullEl) {
             const lastPull = appStorage.local.getItem('last-drive-sync-received');
@@ -1254,7 +1255,7 @@ async function driveSyncUploadOnly(options) {
             result = null;
         }
         if (result && result.status === 'success') {
-            appStorage.local.setItem('last-drive-sync-push', new Date().toISOString());
+            if (!sendWords.off()) appStorage.local.setItem('last-drive-sync-push', new Date().toISOString());   // B2W (i615): a stopped upload stores no push time
             show(sendWords.off() ? `Upload only (${stamp()}): Upload stopped: sending is off`
                 : `Upload only (${stamp()}): ✓ ${device} copy replaced${undo ? ' (cutover undone)' : ''} · sync-epoch: ${epoch || 'none'}`);
             return 'uploaded';

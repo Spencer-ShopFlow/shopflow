@@ -4,7 +4,7 @@
 //       node tests/smoke.mjs attendance (only tests whose name contains "attendance")
 // ============================================
 
-import { run, openApp, seedFakeData, assert, WebhookStub, waitForStartup, startServer, NEW_YORK, ROOT, startSites, routeExternals } from './harness.mjs';
+import { run, openApp, seedFakeData, assert, WebhookStub, waitForStartup, startServer, NEW_YORK, ROOT, startSites, routeExternals, watchContext, networkWatch } from './harness.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10480,6 +10480,7 @@ const tests = [
             // Its own server, so it can be closed: anything that renders after that came from the service worker's cache.
             const { server, base } = await startServer();
             const context = await browser.newContext({ serviceWorkers: 'allow', timezoneId: 'America/New_York' });
+            watchContext(context);   // B02: the network watch covers this context too
             const dexieLocal = process.env.DEXIE_LOCAL;
             await context.route('https://unpkg.com/dexie@*/**', route => dexieLocal
                 ? route.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(dexieLocal, 'utf8') })
@@ -13456,7 +13457,513 @@ const tests = [
             } finally { await context.close(); }
         }
     },
+    // ============================================
+    // Beta B02 (i577): the send-blocker. Every test opens the beta (/shopflow-beta/, sending off) with
+    // invented webhook settings, triggers one send path the way its control does, and checks: the
+    // "Sending is off in the beta" sheet (kind, recipient count, content), zero stopped requests at the
+    // fake webhook, and a would-send log record. The network watch (tests/harness.mjs) fails any test
+    // in the suite whose sending-off page lets a non-allow-listed action out.
+    // ============================================
+    {
+        name: 'beta B02 (i577) network watch: a webhook send or a Google send host from a sending-off page is caught; an allow-listed read and today\'s address are not',
+        fn: async ({ browser, base }) => {
+            const { page, context } = await b02Open(browser, base);
+            try {
+                await context.route('https://classroom.googleapis.com/**', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '{}' }));
+                networkWatch.reset();
+                await page.evaluate(async () => {
+                    const post = action => window['fe' + 'tch']('https://script.google.com/macros/s/TEST/exec', { method: 'POST', body: JSON.stringify({ action, token: 'test-token' }) }).catch(() => null);
+                    await post('send_feedback');
+                    await post('load_from_drive');
+                });
+                // The page's CSP lets fetch reach only the webhook's hosts, so a Google send host is reached by a navigation
+                await page.evaluate(() => { const a = document.createElement('a'); a.href = 'https://classroom.googleapis.com/v1/courses'; document.body.appendChild(a); a.click(); });
+                await page.waitForTimeout(300);
+                await page.waitForTimeout(300);
+                const caught = networkWatch.violations.slice();
+                assert(caught.length === 2 && /send_feedback/.test(caught[0]) && /classroom\.googleapis\.com/.test(caught[1]), 'the watch caught: ' + JSON.stringify(caught));
+                assert(networkWatch.requests.some(r => r.action === 'load_from_drive' && r.sendingOff), 'the allowed read was not recorded');
+                networkWatch.violations = [];   // caught on purpose: this test checks the watch itself
+                const today = await openApp(browser, base, { localStorageInit: B02_LS });
+                await today.page.evaluate(() => window['fe' + 'tch']('https://script.google.com/macros/s/TEST/exec', { method: 'POST', body: JSON.stringify({ action: 'send_feedback' }) }).catch(() => null));
+                if (process.env.SHOPFLOW_BUILD !== 'beta') assert(networkWatch.violations.length === 0, 'today\'s address (sending on) was flagged: ' + networkWatch.violations.join('; '));
+                networkWatch.violations = [];
+                await today.context.close();
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) End of Class (#198, #202, #203): absence emails and the Hub sync make one sheet, listed by kind; nothing leaves; Complete still finishes',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context, ids } = await b02Open(browser, base);
+            try {
+                await b02Clear(page);
+                await page.evaluate(async ({ aid }) => {
+                    const box = document.getElementById('end-class-hub-activities');
+                    box.innerHTML = '<input type="checkbox" class="hub-sync-checkbox" value="' + aid + '" checked>'
+                        + '<input type="checkbox" class="absent-email-checkbox" data-period="1" data-student-name="Ada Tester" data-student-email="ada@example.test" data-missed="Fake checkpoint 1" checked>'
+                        + '<input type="checkbox" class="absent-email-checkbox" data-period="1" data-student-name="Maya Sample" data-student-email="maya@example.test" data-missed="Fake checkpoint 1" checked>';
+                    document.getElementById('end-class-period').value = '1';
+                    await modals.completeEndClass();
+                }, { aid: ids.activityId });
+                await page.waitForTimeout(300);
+                const sheet = await b02Expect(page, stub, {
+                    items: [{ action: 'send_absence_summary', kind: 'email', count: 3, has: ['Ada Tester', 'maya@example.test', 'Fake checkpoint 1'] },
+                        { action: 'sync_to_hub_sheet', kind: 'Hub', count: 1, has: ['Test Activity 1'] }]
+                });
+                assert(sheet.items.length === 2, 'one sheet, two kinds: ' + JSON.stringify(sheet.items.map(i => i.action)));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) Wildcat no-show emails (#96): two drop-ins marked absent at Save make one sheet with both; nothing leaves; the attendance is saved',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context, ids } = await b02Open(browser, base);
+            try {
+                await page.evaluate(() => router.navigate('attendance'));
+                await page.waitForTimeout(300);
+                await b02Clear(page);
+                await page.evaluate(async s => {
+                    document.getElementById('attendance-period').value = 'wildcat';
+                    document.getElementById('attendance-date').value = getTodayString();
+                    pages.attendance.pendingChanges = { [String(s[0])]: 'absent', [String(s[2])]: 'absent' };
+                    await pages.attendance.saveAttendance();
+                }, ids.studentIds);
+                await page.waitForTimeout(400);
+                const sheet = await b02Expect(page, stub, { anyOf: ['queue_absence', 'send_immediate'], kind: 'email', minItems: 2, has: ['ada@example.test'] });
+                assert(sheet.items.length === 2, 'two no-show emails in one sheet: ' + sheet.items.length);
+                const saved = await page.evaluate(() => db.attendance.where('period').equals('wildcat').count());
+                assert(saved === 2, 'attendance saved: ' + saved);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) Notify teachers (#50, #52): the Wildcat roster emails are stopped and shown (teacher and students counted); nothing leaves',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context, ids } = await b02Open(browser, base);
+            try {
+                await page.evaluate(async s => {
+                    const now = new Date().toISOString();
+                    const today = getTodayString();
+                    for (const [i, id] of [s[1], s[2]].entries()) {
+                        await db.students.update(id, { email: 'fake' + i + '@school.test', wildcatTeacherEmail: 'fake.teacher@school.test', wildcatTeacher: 'Fake Teacher' });
+                        await db.attendance.add({ studentId: String(id), date: today, period: 'wildcat', status: 'absent', createdAt: now });
+                    }
+                    router.navigate('dashboard');
+                    await new Promise(res => setTimeout(res, 400));
+                    await pages.dashboard.loadWildcatRoster();
+                }, ids.studentIds);
+                await b02Clear(page);
+                await page.evaluate(() => pages.dashboard.sendRosterNotifications());
+                await page.waitForTimeout(500);
+                await b02Expect(page, stub, { items: [{ action: 'send_roster_notifications', kind: 'email', count: 3, has: ['fake.teacher@school.test', 'Fake Teacher'] }] });
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) feedback (#127, #141): one student\'s feedback and Send All Feedback are stopped and shown; nothing leaves',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context, ids } = await b02Open(browser, base);
+            try {
+                await page.evaluate(async ({ aid, s, cp }) => {
+                    await db.activities.update(aid, { scoringType: 'points', defaultPoints: 50 });
+                    await db.submissions.add({ activityId: aid, studentId: s[0], status: 'graded', score: 40, feedback: 'Fake: nice bridge.', submittedAt: new Date().toISOString() });
+                    await db.submissions.add({ activityId: aid, studentId: s[2], status: 'graded', score: 30, feedback: 'Fake: square the frame.', submittedAt: new Date().toISOString() });
+                }, { aid: ids.activityId, s: ids.studentIds, cp: ids.checkpointIds[0] });
+                await b02Clear(page);
+                await page.evaluate(({ aid, sid }) => pages.activityDetail.sendStudentFeedback(aid, sid), { aid: ids.activityId, sid: ids.studentIds[0] });
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'send_feedback', kind: 'email', count: 1, has: ['Fake: nice bridge.', 'ada@example.test'] }] });
+                await b02Clear(page);
+                await page.evaluate(async aid => {
+                    await db.notes.clear();   // the first one counts as sent today; Send All sends both again here
+                    state.selectedActivity = aid;
+                    await pages.activityDetail.sendAllFeedback();
+                }, ids.activityId);
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'send_feedback', kind: 'email', count: 2, has: ['Fake: square the frame.', 'maya@example.test'] }] });
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) Push to Classroom (#140): the grade push is stopped and shown with the number of scores; nothing leaves',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context, ids } = await b02Open(browser, base);
+            try {
+                await b02Clear(page);
+                await page.evaluate(async ({ aid, s }) => {
+                    await db.activities.update(aid, { scoringType: 'points', defaultPoints: 100, classroomLinks: { 'FAKE-COURSE': 'FAKE-CW' } });
+                    await db.submissions.add({ activityId: aid, studentId: s[0], status: 'graded', score: 90 });
+                    await db.submissions.add({ activityId: aid, studentId: s[1], status: 'graded', score: 80 });
+                    state.selectedActivity = aid;
+                    const btn = document.getElementById('push-classroom-btn') || Object.assign(document.createElement('button'), { id: 'push-classroom-btn' });
+                    if (!btn.isConnected) document.body.appendChild(btn);
+                    await pages.activityDetail.pushToClassroom();
+                }, { aid: ids.activityId, s: ids.studentIds });
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'push_to_classroom', kind: 'Classroom', count: 2, has: ['FAKE-CW'] }] });
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) Google Classroom in Full Edit (#166-#171): Load Courses still reads; Create, Update and New Topic are stopped and shown; nothing leaves',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context, ids } = await b02Open(browser, base);
+            try {
+                stub.reply('list_classroom_courses', { status: 'success', courses: [{ id: 'FAKE-COURSE-1', name: 'Fake Course One', section: '' }] });
+                await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
+                await page.waitForFunction(() => document.getElementById('fe-name')?.value === 'Test Activity 1', null, { timeout: 5000 });
+                await page.waitForFunction(() => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit', null, { timeout: 10000 });
+                // Load Courses: an allow-listed read; it reaches the fake webhook and fills the list
+                await page.evaluate(() => pages.activityEdit.loadCourses());
+                await page.waitForTimeout(300);
+                const options = await page.evaluate(() => [...document.getElementById('fe-classroom-course').options].map(o => o.textContent));
+                assert(stub.callsFor('list_classroom_courses').length === 1 && options.includes('Fake Course One'), 'Load Courses: ' + JSON.stringify(options));
+                assert(!(await b02Sheet(page)), 'a read opened the sheet');
+                // New Topic (the prompt answers with a made-up name)
+                await b02Clear(page);
+                await page.evaluate(() => { document.getElementById('fe-classroom-course').value = 'FAKE-COURSE-1'; return pages.activityEdit.createTopic(); });
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'create_classroom_topic', kind: 'Classroom', count: 1, has: ['FAKE-COURSE-1'] }] });
+                // Update
+                await b02Clear(page);
+                await page.evaluate(() => {
+                    const cw = document.getElementById('fe-classroom-cw');
+                    cw.innerHTML = '<option value="FAKE-CW-1">Fake CW</option>'; cw.value = 'FAKE-CW-1';
+                    return pages.activityEdit.updateCoursework();
+                });
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'update_classroom_coursework', kind: 'Classroom', count: 1, has: ['FAKE-CW-1', 'Test Activity 1'] }] });
+                // Create (deferred until Save)
+                await b02Clear(page);
+                await page.evaluate(async () => {
+                    state._classroomPendingCreate = { 'FAKE-COURSE-1': { maxPoints: 100 } };
+                    pages.activityEdit._materials = [];
+                    await pages.activityEdit._processPendingClassroomCreates({ classroomLinks: {} }, 'Fake New Assignment', '', '');
+                });
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'create_classroom_coursework', kind: 'Classroom', count: 1, has: ['Fake New Assignment'] }] });
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) quick form (activity modal): Update in Classroom is stopped and shown; nothing leaves',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context } = await b02Open(browser, base);
+            try {
+                await b02Clear(page);
+                await page.evaluate(() => {
+                    const set = (id, html, v) => { const el = document.getElementById(id); if (html !== null) el.innerHTML = html; el.value = v; };
+                    set('activity-classroom-course', '<option value="FAKE-COURSE-2">Fake</option>', 'FAKE-COURSE-2');
+                    set('activity-classroom-coursework', '<option value="FAKE-CW-2">Fake</option>', 'FAKE-CW-2');
+                    set('activity-name', null, 'Fake Quick Assignment');
+                    return modals.updateClassroomCoursework();
+                });
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'update_classroom_coursework', kind: 'Classroom', count: 1, has: ['Fake Quick Assignment', 'FAKE-CW-2'] }] });
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) skill rename (#231): "Update title in Classroom" reads the coursework (allowed) and stops the update; nothing else leaves',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context } = await b02Open(browser, base);
+            try {
+                stub.reply('list_classroom_coursework', { status: 'success', coursework: [{ id: 'FAKE-CW-S', title: 'Fake Old Skill Title', maxPoints: 10 }] });
+                const skillId = await page.evaluate(() => db.skills.add({ name: 'Fake New Skill Title', category: 'Fabrication', createdAt: new Date().toISOString() }));
+                await page.evaluate(sid => {
+                    pages.skills._classroomLinksOf = () => [['FAKE-COURSE-S', 'FAKE-CW-S']];
+                }, skillId);
+                await b02Clear(page);
+                await page.evaluate(sid => pages.skills.updateClassroomTitle(sid, 'Fake Old Skill Title'), skillId);
+                await page.waitForTimeout(300);
+                assert(stub.callsFor('list_classroom_coursework').length === 1, 'the read did not reach the webhook');
+                await b02Expect(page, stub, { items: [{ action: 'update_classroom_coursework', kind: 'Classroom', count: 1, has: ['Fake New Skill Title'] }] });
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) snow-day ripple (#250): Update in Classroom and Sync to the Hub are stopped and shown; nothing leaves; the app keeps its new dates',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context, ids } = await b02Open(browser, base, { clockTime: '2026-12-14T08:00:00-05:00' });
+            try {
+                const r = await page.evaluate(async ({ classId }) => {
+                    const now = new Date().toISOString();
+                    const year = await getActiveSchoolYear();
+                    const one = await db.activities.add({ name: 'Fake Linked One', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active', classroomLinks: { 'FAKE-COURSE-1': 'FAKE-CW-1' }, lastHubSync: '2026-12-01T12:00:00.000Z', createdAt: now, updatedAt: now });
+                    const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                    await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                    await pages.settings.offerRipple(newDay, []);
+                    await pages.settings.previewRipple();
+                    await pages.settings.applyRipple();
+                    return { one };
+                }, { classId: ids.classId });
+                await b02Clear(page);
+                await page.evaluate(() => pages.settings.sendRippleToClassroom());
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'update_classroom_coursework', kind: 'Classroom', count: 1, has: ['FAKE-CW-1', '2026-12-21'] }] });
+                await b02Clear(page);
+                await page.evaluate(() => pages.settings.sendRippleToHub());
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub', count: 1, has: ['Fake Linked One'] }] });
+                const end = await page.evaluate(id => db.activities.get(id).then(a => a.endDate), r.one);
+                assert(end === '2026-12-21', 'the app\'s new due date: ' + end);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) Student Hub (#113, #174): Sync to Hub on the card and in the editor are stopped and shown; nothing leaves',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context, ids } = await b02Open(browser, base);
+            try {
+                await page.evaluate(() => router.navigate('activities'));
+                await page.waitForTimeout(400);
+                await b02Clear(page);
+                await page.click(`#hub-sync-btn-${ids.activityId}`);
+                await page.waitForTimeout(500);
+                await b02Expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub', count: 1, has: ['Test Activity 1'] }] });
+                await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
+                await page.waitForFunction(() => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit', null, { timeout: 10000 });
+                await b02Clear(page);
+                await page.evaluate(() => pages.activityEdit.syncToHub());
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub', count: 1, has: ['Test Activity 1'] }] });
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) Drive (#260, #261, #263, #265): Sync Now downloads (allowed) and its upload is stopped and shown; Upload only is stopped and shown; the automatic push is stopped silently and logged; the look at the other copy reads',
+        fn: async ({ browser, base }) => {
+            const ls = { 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass' };
+            const { page, errors, stub, context } = await b02Open(browser, base, { localStorageInit: ls });
+            try {
+                for (let i = 0; i < 100 && stub.callsFor('load_from_drive').length === 0; i++) await page.waitForTimeout(100);
+                assert(stub.callsFor('load_from_drive').length >= 1, 'the pull on open (an allowed read) did not reach the webhook');
+                await page.evaluate(() => router.navigate('settings'));
+                await b02Clear(page);
+                const before = stub.callsFor('load_from_drive').length;
+                const line = await page.evaluate(async () => { await driveSyncNow(); return (document.getElementById('drive-sync-now-result') || {}).textContent; });
+                assert(/Uploaded/.test(line), 'Sync Now\'s result: ' + line);
+                await page.waitForTimeout(300);
+                assert(stub.callsFor('load_from_drive').length === before + 1, 'Sync Now did not download first');
+                await b02Expect(page, stub, { items: [{ action: 'save_to_drive', kind: 'Drive', count: 1, has: ['encrypted sync file'] }] });
+                await b02Clear(page);
+                const up = await page.evaluate(() => { appStorage.local.setItem('drive-sync-enabled', 'false'); window.confirm = () => true; return driveSyncUploadOnly(); });
+                assert(up === 'uploaded', 'Upload only: ' + up);
+                await page.waitForTimeout(300);
+                await b02Expect(page, stub, { items: [{ action: 'save_to_drive', kind: 'Drive', count: 1, has: ['encrypted sync file'] }] });
+                // The automatic push: no sheet, one log record marked automatic, nothing left dirty
+                await b02Clear(page);
+                const auto = await page.evaluate(async () => { appStorage.local.setItem('drive-sync-enabled', 'true'); driveSync._dirty = true; const ok = await driveSync.push(); return { ok, dirty: driveSync._dirty }; });
+                await page.waitForTimeout(200);
+                assert(!(await b02Sheet(page)), 'the automatic push opened the sheet');
+                const log = await page.evaluate(() => betaSend.readLog());
+                assert(log.length === 1 && log[0].action === 'save_to_drive' && log[0].automatic === true, 'automatic push log: ' + JSON.stringify(log.map(r => [r.action, r.automatic])));
+                assert(auto.dirty === false, 'the automatic push left work queued: ' + JSON.stringify(auto));
+                assert(stub.callsFor('save_to_drive').length === 0, 'an upload left the beta');
+                // The look at the other device's copy (#265) is a read
+                const lookBefore = stub.callsFor('load_from_drive').length;
+                await page.evaluate(() => driveSyncLook.run());
+                assert(stub.callsFor('load_from_drive').length === lookBefore + 1 && !(await b02Sheet(page)), 'the look did not read, or opened the sheet');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) allow-list (#39, #118, #59): Check Form Submissions and the Classroom list reads still reach the webhook and work; no sheet, no log',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context, ids } = await b02Open(browser, base);
+            try {
+                stub.reply('check_form_submissions', { status: 'success', submissions: [] });
+                stub.reply('list_classroom_topics', { status: 'success', topics: [{ topicId: 'FAKE-T1', name: 'Fake Topic' }] });
+                stub.reply('list_classroom_students', { status: 'success', students: [] });
+                stub.reply('list_classroom_coursework', { status: 'success', coursework: [] });
+                await b02Clear(page);
+                const out = await page.evaluate(async aid => {
+                    await db.activities.update(aid, { formSpreadsheetId: 'FAKE-SHEET', formUrl: 'https://docs.google.com/forms/d/FAKEFORMID/edit' });
+                    const url = appStorage.local.getItem('webhook_wildcat');
+                    const res = {};
+                    res.form = await formImport.fetchResponses(await db.activities.get(aid), url);
+                    for (const action of ['list_classroom_topics', 'list_classroom_students', 'list_classroom_coursework']) {
+                        res[action] = await (await webhookFetch(url, { method: 'POST', body: JSON.stringify({ action, token: 'test-token', courseId: 'FAKE-COURSE' }) })).json();
+                    }
+                    return res;
+                }, ids.activityId);
+                assert(out.form.status === 'success' && stub.callsFor('check_form_submissions').length === 1, 'form read: ' + JSON.stringify(out.form));
+                assert(out.list_classroom_topics.topics[0].name === 'Fake Topic' && !out.list_classroom_topics.beta_would_send, 'topics read: ' + JSON.stringify(out.list_classroom_topics));
+                for (const a of ['list_classroom_topics', 'list_classroom_students', 'list_classroom_coursework']) assert(stub.callsFor(a).length === 1, a + ' did not reach the webhook');
+                assert(!(await b02Sheet(page)), 'a read opened the sheet');
+                assert((await page.evaluate(() => betaSend.readLog())).length === 0, 'a read was logged');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) unknown and future actions (missing-work pushes, #160): anything not on the allow-list is stopped by default and shown',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context } = await b02Open(browser, base);
+            try {
+                await b02Clear(page);
+                const replies = await page.evaluate(async () => {
+                    const url = appStorage.local.getItem('webhook_wildcat');
+                    const out = [];
+                    for (const action of ['queue_missing_plan', 'create_classroom_rubric', 'a_future_action']) {
+                        out.push(await (await webhookFetch(url, { method: 'POST', body: JSON.stringify({ action, token: 'test-token', classes: [{ classUid: 'FAKE' }] }) })).json());
+                    }
+                    return out;
+                });
+                assert(replies.every(r => r.status === 'success' && r.beta_would_send === true), 'replies: ' + JSON.stringify(replies));
+                const sheet = await b02Expect(page, stub, { items: [{ action: 'queue_missing_plan', kind: 'email' }, { action: 'create_classroom_rubric', kind: 'Classroom' }, { action: 'a_future_action', kind: 'other' }] });
+                assert(sheet.items.length === 3, 'items: ' + sheet.items.length);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) no retries, no banner (#26): a stopped send answers at once in the success shape; no webhook banner; the token never shows; Settings > Beta lists it and opens its content',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context } = await b02Open(browser, base);
+            try {
+                await b02Clear(page);
+                const t0 = Date.now();
+                const r = await page.evaluate(async () => (await webhookFetch(appStorage.local.getItem('webhook_wildcat'), { method: 'POST', body: JSON.stringify({ action: 'send_feedback', token: 'test-token', feedbacks: [{ studentEmail: 'ada@example.test', feedback: 'Fake words' }] }) })).json());
+                assert(Date.now() - t0 < 1500, 'a stopped send waited (a retry?)');
+                assert(r.status === 'success' && r.beta_would_send === true && r.sent === 1, 'reply: ' + JSON.stringify(r));
+                assert(stub.calls.length === 0 || stub.calls.every(c => c.action === 'load_from_drive'), 'calls: ' + stub.calls.map(c => c.action));
+                assert(await page.evaluate(() => !document.getElementById('webhook-banner')), 'the webhook banner showed');
+                const sheet = await b02Sheet(page);
+                assert(sheet && sheet.title === 'Sending is off in the beta', 'sheet: ' + JSON.stringify(sheet));
+                assert(!sheet.items[0].content.includes('test-token'), 'the token is shown in the sheet');
+                await page.click('#beta-would-send-ok');
+                assert(!(await b02Sheet(page)), 'OK did not close the sheet');
+                await page.evaluate(() => router.navigate('settings'));
+                await page.waitForTimeout(300);
+                await page.click('#settings-tab-btn-beta');
+                const row = page.locator('#beta-would-send-log details.beta-log__row').first();
+                assert(await row.count() === 1, 'no log row in Settings > Beta');
+                const text = await row.locator('summary').textContent();
+                assert(/email/.test(text) && /send_feedback/.test(text) && /1 recipient/.test(text), 'log row: ' + text);
+                await row.locator('summary').click();
+                assert(await row.locator('pre').isVisible() && /Fake words/.test(await row.locator('pre').textContent()), 'tapping the row does not show its content');
+                const stored = await page.evaluate(() => appStorage.local.getItem('beta-would-send-log'));
+                assert(!stored.includes('test-token'), 'the token is in the log');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) device-only log: the last 50 only; never in Export JSON, the sync file, a ratings export or a Hub payload',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context, ids } = await b02Open(browser, base);
+            try {
+                await b02Clear(page);
+                const out = await page.evaluate(async aid => {
+                    const url = appStorage.local.getItem('webhook_wildcat');
+                    for (let i = 1; i <= 55; i++) {
+                        await webhookFetch(url, { method: 'POST', body: JSON.stringify({ action: 'send_feedback', token: 'test-token', feedbacks: [{ studentEmail: 'ada@example.test', feedback: 'FAKE-MARKER-' + i }] }), betaAutomatic: true });
+                    }
+                    const log = betaSend.readLog();
+                    const exportJson = JSON.stringify(await pages.settings.buildExportData());
+                    const syncFile = JSON.stringify(await driveSync.buildSyncFile());
+                    const hub = JSON.stringify(await hubSync.buildPayload(await db.activities.get(aid), 'test-token', { classroomDetails: true }));
+                    ratingsExport.open();
+                    const rows = await ratingsExport.make();
+                    const ratings = ratingsExport.toCsv((rows && rows.rows) || []);
+                    return { n: log.length, first: log[0].content, last: log[log.length - 1].content, exportJson, syncFile, hub, ratings };
+                }, ids.activityId);
+                assert(out.n === 50 && /FAKE-MARKER-6"/.test(out.first) && /FAKE-MARKER-55"/.test(out.last), `log kept ${out.n}: first ${out.first.slice(0, 80)}`);
+                for (const k of ['exportJson', 'syncFile', 'hub', 'ratings']) {
+                    assert(!/FAKE-MARKER|beta-would-send|beta_would_send/.test(out[k]), `the would-send log reached the ${k}`);
+                }
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B02 (i577) a build setting, not a switch: no control turns sending on; today\'s address (sending on) still sends as before',
+        fn: async ({ browser, base }) => {
+            const { page, context } = await b02Open(browser, base);
+            try {
+                const html = await page.evaluate(() => document.body.innerHTML);
+                assert(!/sending[^<]{0,40}(toggle|switch)|id="[^"]*sending-(on|toggle)/i.test(html), 'a sending control exists');
+                const frozen = await page.evaluate(() => { try { SHOPFLOW_BUILD.sending = 'on'; } catch (e) { /* frozen */ } return SHOPFLOW_BUILD.sendingOn; });
+                assert(frozen === false, 'the setting changed at run time');
+            } finally { await context.close(); }
+            if (process.env.SHOPFLOW_BUILD === 'beta') return;   // /shopflow/ is the beta in that run
+            const stub = new WebhookStub();
+            const today = await openApp(browser, base, { stub, localStorageInit: B02_LS });
+            try {
+                await today.page.evaluate(() => webhookFetch(localStorage.getItem('webhook_wildcat'), { method: 'POST', body: JSON.stringify({ action: 'send_feedback', token: 'test-token', feedbacks: [] }) }));
+                assert(stub.callsFor('send_feedback').length === 1, 'today\'s app no longer sends');
+                assert(!(await b02Sheet(today.page)), 'today\'s app showed the beta sheet');
+            } finally { await today.context.close(); }
+        }
+    },
 ];
+
+// Beta B02 (i577): the beta with invented webhook settings (sending off), seeded with fake data
+const B02_LS = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_absent: 'https://script.google.com/macros/s/TEST/exec',
+    webhook_token: 'test-token', 'automations-enabled': 'true', 'ferpa-webhook-acknowledged': 'true', teacher_email: 'fake.teacher@example.test' };
+async function b02Open(browser, base, opts = {}) {
+    const betaBase = base.replace('/shopflow/', '/shopflow-beta/');
+    const stub = opts.stub || new WebhookStub();
+    const r = await openApp(browser, betaBase, { ...opts, stub, localStorageInit: { ...B02_LS, ...(opts.localStorageInit || {}) } });
+    r.ids = await seedFakeData(r.page);
+    return r;
+}
+// The sheet as shown, or null when it is not open
+function b02Sheet(page) {
+    return page.evaluate(() => {
+        const m = document.getElementById('modal-beta-would-send');
+        if (!m || m.classList.contains('hidden')) return null;
+        return { title: m.querySelector('.modal__title').textContent.trim(), items: [...m.querySelectorAll('.beta-send__item')].map(el => ({
+            kind: el.dataset.kind, action: el.dataset.action, count: Number(el.querySelector('.beta-send__count').textContent),
+            content: el.querySelector('.beta-send__content').textContent })) };
+    });
+}
+// Closes the sheet and empties the log and the stub's record, before the next send path
+async function b02Clear(page) {
+    await page.evaluate(() => {
+        if (typeof betaSend !== 'undefined') { betaSend._sheetItems = []; const m = document.getElementById('modal-beta-would-send'); if (m) m.classList.add('hidden'); }
+        appStorage.local.removeItem('beta-would-send-log');
+    });
+}
+// The checks every send path makes: the sheet (title, kind, recipient count, content), zero stopped
+// requests at the fake webhook, and one log record per item. Returns the sheet.
+async function b02Expect(page, stub, { items = null, anyOf = null, kind = null, minItems = 1, has = [] }) {
+    const actions = items ? items.map(i => i.action) : anyOf;
+    const left = stub.calls.filter(c => actions.includes(c.action));
+    assert(left.length === 0, `${left.length} stopped request(s) left the page: ${left.map(c => c.action).join(', ')}`);
+    const sheet = await b02Sheet(page);
+    assert(sheet, `no "Sending is off in the beta" sheet for ${actions.join(', ')}`);
+    assert(sheet.title === 'Sending is off in the beta', 'sheet title: ' + sheet.title);
+    if (items) {
+        assert(sheet.items.length === items.length, `sheet items: ${JSON.stringify(sheet.items.map(i => i.action))}, expected ${JSON.stringify(actions)}`);
+        items.forEach((want, i) => {
+            const got = sheet.items[i];
+            assert(got.action === want.action && got.kind === want.kind, `item ${i}: ${got.kind} ${got.action}, expected ${want.kind} ${want.action}`);
+            if (want.count !== undefined) assert(got.count === want.count, `item ${i} (${got.action}) recipients: ${got.count}, expected ${want.count}`);
+            for (const h of want.has || []) assert(got.content.includes(h), `item ${i} (${got.action}) content lacks "${h}": ${got.content.slice(0, 300)}`);
+            assert(!got.content.includes('test-token'), 'the token is shown');
+        });
+    } else {
+        assert(sheet.items.length >= minItems && sheet.items.every(i => anyOf.includes(i.action) && i.kind === kind), 'sheet items: ' + JSON.stringify(sheet.items.map(i => [i.kind, i.action])));
+        for (const h of has) assert(sheet.items.some(i => i.content.includes(h)), `no item holds "${h}"`);
+    }
+    const log = await page.evaluate(() => betaSend.readLog());
+    assert(log.length === sheet.items.length && log.every((r, i) => r.action === sheet.items[i].action && !r.automatic), 'log: ' + JSON.stringify(log.map(r => [r.action, r.automatic])));
+    return sheet;
+}
 
 
 // q12 (i458): 6 fake items (plus one deleted) and the checkouts for the shopping-list tests.

@@ -54,8 +54,30 @@ function webhookJsonResponse(obj) {
     return new Response(JSON.stringify(obj), { status: 200, headers: { 'Content-Type': 'application/json' } });
 }
 
+// Beta B02 (item i577): THE ONE CHOKE POINT. Every call the app makes to the webhook comes through
+// webhookFetch() (static check 6 in tests/static-checks.mjs). When the build's sending setting is off
+// (js/core/build.js; a build setting, not a switch: no control on screen turns it on), only the
+// actions below reach Google. Each was read in both webhook files (the live P29h and the i436 file)
+// and writes nothing: no sheet, Drive, email, Classroom, Script Properties, Cache or Lock change.
+// Everything else (any action not listed, including ones added later) stops here, before any
+// request, and js/core/betaSend.js shows or logs what would have gone.
+const WEBHOOK_BETA_ALLOWED = new Set([
+    'load_from_drive',                                   // the sync file download (a read)
+    'check_form_submissions',                            // reads a form's responses
+    'list_classroom_courses', 'list_classroom_coursework', 'list_classroom_topics', 'list_classroom_students'
+]);
+
+function webhookSendingOn() {
+    return typeof SHOPFLOW_BUILD === 'undefined' || SHOPFLOW_BUILD.sendingOn;
+}
+
+// options.betaAutomatic (true for sends a timer or the app starts by itself, not a tap) only tells
+// the beta to log the stop silently; it is never passed on to fetch().
 async function webhookFetch(url, options) {
     const action = webhookActionOf(options);
+    const automatic = !!(options && options.betaAutomatic);
+    if (options && 'betaAutomatic' in options) { options = { ...options }; delete options.betaAutomatic; }
+    if (!webhookSendingOn() && !WEBHOOK_BETA_ALLOWED.has(action)) return betaSend.stop(action, options, { automatic });
     const canRetry = WEBHOOK_RETRY_SAFE.has(action);
     for (let attempt = 1; ; attempt++) {
         let response = null, text = null, error = null;

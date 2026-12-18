@@ -111,6 +111,38 @@ for (const [file, src] of Object.entries(sources)) {
     }
 }
 
+// ---- 6. Beta B02 (i577): nothing reaches the webhook or a Google host except through the one choke point ----
+// (a) No network or send primitive anywhere in the app but js/core/webhook.js: fetch(, XMLHttpRequest,
+//     sendBeacon, EventSource, WebSocket, a form's .submit(), a mailto: or Gmail compose link.
+// (b) webhook.js calls fetch() exactly once, inside webhookFetch(), after the sending-off guard.
+// (c) The allow-list is exactly the actions proven read-only in both webhook files (B02 report); adding
+//     one is a deliberate change here too.
+// sw.js is the service worker: it fetches only the app's own files and the two script libraries.
+{
+    const PRIMITIVES = /(?<![\w$.])fetch\(|\bXMLHttpRequest\b|\bsendBeacon\b|\bEventSource\b|\bWebSocket\b|\.submit\(\s*\)|mailto:|mail\.google\.com/g;
+    for (const [file, src] of Object.entries(sources)) {
+        if (file.replace(/\\/g, '/') === 'js/core/webhook.js') continue;
+        for (const m of src.matchAll(PRIMITIVES)) {
+            problems.push(`${file}:${src.slice(0, m.index).split('\n').length} has "${m[0]}" outside the webhook choke point (js/core/webhook.js); in the beta it would not be stopped (B02)`);
+        }
+    }
+    const wh = (sources['js/core/webhook.js'] || '').replace(/\/\/[^\n]*/g, '');   // comments mention fetch() too
+    const fetches = [...wh.matchAll(/(?<![\w$.])fetch\(/g)];
+    const start = wh.indexOf('async function webhookFetch(');
+    const body = start >= 0 ? wh.slice(start, wh.indexOf('\n}', start)) : '';
+    const guard = body.search(/if \(!webhookSendingOn\(\) && !WEBHOOK_BETA_ALLOWED\.has\(action\)\) return betaSend\.stop\(/);
+    const fetchAt = body.search(/(?<![\w$.])fetch\(/);
+    if (fetches.length !== 1) problems.push(`js/core/webhook.js calls fetch() ${fetches.length} times; only webhookFetch() may (B02)`);
+    if (guard < 0) problems.push('js/core/webhook.js: webhookFetch() has no sending-off guard (B02: with sending off, only the allow-list may reach Google)');
+    else if (fetchAt < 0 || fetchAt < guard) problems.push('js/core/webhook.js: webhookFetch() calls fetch() before its sending-off guard (B02)');
+    const allow = /const WEBHOOK_BETA_ALLOWED = new Set\(\[([\s\S]*?)\]\)/.exec(wh);
+    const listed = allow ? [...allow[1].matchAll(/'([a-z_]+)'/g)].map(m => m[1]).sort().join() : '';
+    const proven = ['check_form_submissions', 'list_classroom_courses', 'list_classroom_coursework', 'list_classroom_students', 'list_classroom_topics', 'load_from_drive'].join();
+    if (listed !== proven) problems.push(`js/core/webhook.js: the beta allow-list is "${listed}", not the proven reads "${proven}" (B02)`);
+    const sw = read('sw.js');
+    if (/script\.google|googleapis|mailto:/.test(sw)) problems.push('sw.js names a Google script host or mailto: (B02: the service worker never sends)');
+}
+
 // ---- 4. P20 (plan row 3-24, design §8.2.3): the identity reference registry is complete ----
 // A guard against forgetting, not a proof: it scans the source as text. Every property written with
 // a record-id-like name must be in identity.REFS / TYPED / NESTED or in NOT_RECORD_IDS; every
@@ -252,4 +284,4 @@ for (const [file, src] of Object.entries(sources)) {
 
 const unique = [...new Set(problems)];
 if (unique.length) { console.log(unique.map(p => 'FAIL  ' + p).join('\n')); console.log(`\n${unique.length} problem(s)`); process.exit(1); }
-console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete; storage only through js/core/storage.js');
+console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete; storage only through js/core/storage.js; nothing sends except through the webhook choke point');

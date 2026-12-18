@@ -553,7 +553,9 @@ const driveSync = {
                     timestamp: new Date().toISOString(),
                     schemaVersion: db.verno,
                     ...(data.syncFormat ? { syncFormat: data.syncFormat } : {})   // P20: the webhook's format guard
-                })
+                }),
+                // Beta B02: an upload no tap asked for (a change, a timer) is stopped silently in the beta
+                betaAutomatic: !(opts && opts.manual)
             });
 
             const result = await response.json();

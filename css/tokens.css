@@ -1,0 +1,98 @@
+/* ========================================== */
+/* ShopFlow design tokens (Beta B05, i580)     */
+/* The one place colours, type, space, radius  */
+/* and sizes are defined. Names are exactly    */
+/* those of the style guide's tokens.json      */
+/* (Design System "ShopFlow", Dec 16).         */
+/* No hex colour may appear outside this file  */
+/* (tests/static-checks.mjs, check 6).         */
+/* Dark theme only.                            */
+/* ========================================== */
+@font-face {
+    font-family: "DM Sans";
+    font-style: normal;
+    font-weight: 500 800;
+    font-display: swap;
+    /* google/fonts ofl/dmsans (OFL, fonts/OFL-DM-Sans.txt): variable font, weights 500-800 and
+       optical size kept, Latin subset, carried in the app and cached by the service worker */
+    src: url("../fonts/dm-sans-latin-500-800.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+    color-scheme: dark;
+
+    /* Colour */
+    --surface-0: #121417;
+    --surface-1: #1C1F24;
+    --surface-2: #23272E;
+    --surface-sheet: #181B20;
+    --line: #262A31;
+    --line-strong: #2E333B;
+    --ink: #F2F3F5;
+    --ink-2: #C9CDD3;
+    --ink-3: #A3A8B0;
+    --accent: #22D3EE;
+    --accent-ink: #062A31;
+    --accent-text: #67E8F9;
+    --accent-soft: #0F2A30;
+    --accent-chip: #17414A;
+    --course-pe: #A5F3FC;
+    --course-e1: #22D3EE;
+    --course-e2: #2DD4BF;
+    --course-e3: #7AA2F7;
+    --level-b: #164E5A;
+    --level-d: #0E7490;
+    --level-p: #22D3EE;
+    --level-a: #A5F3FC;
+    --level-none: #23272E;
+    --warn: #FDBA8C;
+    --warn-bg: #3A2418;
+    --caution: #FCD58A;
+    --caution-bg: #3A3016;
+    --ok: #86EFAC;
+    --ok-bg: #1E3324;
+    --sync-dot: #4ADE80;
+
+    /* Type: one family (families.sans), DM Sans 500-800 */
+    --font-sans: "DM Sans", system-ui, sans-serif;
+    --type-page-title-size: 34px;   --type-page-title-line: 40px;   --type-page-title-weight: 800;
+    --type-now-title-size: 40px;    --type-now-title-line: 44px;    --type-now-title-weight: 800;
+    --type-big-number-size: 32px;   --type-big-number-line: 36px;   --type-big-number-weight: 800;
+    --type-section-size: 18px;      --type-section-line: 24px;      --type-section-weight: 800;
+    --type-body-size: 15px;         --type-body-line: 22px;         --type-body-weight: 600;
+    --type-body-strong-size: 15px;  --type-body-strong-line: 22px;  --type-body-strong-weight: 700;
+    --type-label-size: 13px;        --type-label-line: 18px;        --type-label-weight: 700;
+    --type-eyebrow-size: 13px;      --type-eyebrow-line: 16px;      --type-eyebrow-weight: 800;
+    --type-eyebrow-tracking: .08em;
+    --type-chip-size: 12px;         --type-chip-line: 16px;         --type-chip-weight: 800;
+
+    /* Space (spacing.tokens) */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 18px;
+    --space-5: 22px;
+    --space-6: 32px;
+    --space-page-ipad: 24px;
+
+    /* Radius (radius.tokens) */
+    --radius-sm: 8px;
+    --radius-md: 14px;
+    --radius-lg: 22px;
+    --radius-xl: 26px;
+    --radius-pill: 999px;
+
+    /* Size (size.tokens) */
+    --touch-min: 44px;
+    --touch-main: 52px;
+    --rating-button: 52px;
+
+    /* Print sheets only (not in tokens.json; a printed page is black on white paper).
+       Flagged for META in the B05 report. */
+    --print-paper: #FFFFFF;
+    --print-ink: #111111;
+    --print-ink-2: #444444;
+    --print-line: #999999;
+    --print-line-soft: #CCCCCC;
+}

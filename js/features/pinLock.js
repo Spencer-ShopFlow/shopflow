@@ -250,9 +250,9 @@
             if (!isPersisted) {
                 const granted = await navigator.storage.persist();
                 if (granted) {
-                    console.log('✅ Storage persistence granted — data protected from eviction.');
+                    console.log('✓ Storage persistence granted — data protected from eviction.');
                 } else {
-                    console.warn('⚠️ Storage persistence denied — data may be cleared by browser.');
+                    console.warn('Storage persistence denied — data may be cleared by browser.');
                 }
             }
         }

@@ -40,14 +40,14 @@ const notesManager = {
             notes.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
             
             if (notes.length === 0) {
-                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic; font-size: 0.9em;">No notes yet. Add one above!</p>';
+                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic; font-size: var(--type-label-size);">No notes yet. Add one above!</p>';
                 return;
             }
 
             container.innerHTML = notes.map(note => `
-                <div class="note-card" style="background: var(--color-background-alt); padding: 12px; border-radius: 6px; margin-bottom: 10px; border-left: 3px solid var(--color-primary);">
-                    <p style="margin-bottom: 8px; white-space: pre-wrap; font-size: 0.95em; color: var(--color-text-primary);">${escapeHtml(note.content)}</p>
-                    <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.8em; color: var(--color-text-tertiary);">
+                <div class="note-card" style="background: var(--color-background-alt); padding: 12px; border-radius: var(--radius-sm); margin-bottom: 10px; border-left: 3px solid var(--color-primary);">
+                    <p style="margin-bottom: 8px; white-space: pre-wrap; font-size: var(--type-label-size); color: var(--color-text-primary);">${escapeHtml(note.content)}</p>
+                    <div style="display: flex; justify-content: space-between; align-items: center; font-size: var(--type-label-size); color: var(--color-text-tertiary);">
                         <span>${new Date(note.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span>
                         <button onclick="notesManager.deleteNote(${note.id}, '${escapeHtml(entityType)}', ${escapeHtml(entityId)}, '${escapeHtml(containerId)}')" style="background: none; border: none; color: var(--color-error); cursor: pointer; padding: 4px;">Delete</button>
                     </div>
@@ -388,6 +388,6 @@ async function initializePeriodYearMap() {
             key: 'period-year-map', 
             value: {}
         });
-        console.log('✅ Period-year mapping initialized (empty — configure in Settings → Periods)');
+        console.log('✓ Period-year mapping initialized (empty — configure in Settings → Periods)');
     }
 }

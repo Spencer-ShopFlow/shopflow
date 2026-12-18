@@ -458,10 +458,10 @@ loadWildcatTasks: async function() {
                 <input type="checkbox" id="wildcat-check-signup-${record.id}" onchange="pages.dashboard.markWildcatComplete(${record.id}, 'signup')">
                 <label for="wildcat-check-signup-${record.id}" style="flex: 1; cursor: pointer;">
                     <strong>${escapeHtml(displayName(student))}</strong>${escapeHtml(student.wildcatTeacher) ? ` → ${escapeHtml(student.wildcatTeacher)}` : ''}
-                    <div style="font-size: 0.8em; color: var(--color-text-tertiary);">Sign-up Notification · ${escapeHtml(state.flexPeriodName)} on ${escapeHtml(record.targetDate)}</div>
+                    <div style="font-size: var(--type-label-size); color: var(--color-text-tertiary);">Sign-up Notification · ${escapeHtml(state.flexPeriodName)} on ${escapeHtml(record.targetDate)}</div>
                 </label>
                 <span class="badge badge--warning">Email Needed</span>
-                <button onclick="pages.dashboard.cancelWildcatSignup(${record.id})" style="margin-left: var(--space-xs); background: none; border: 1px solid var(--color-error); color: var(--color-error); border-radius: var(--radius-sm); padding: 2px 8px; cursor: pointer; font-size: 0.8em;">Cancel</button>
+                <button onclick="pages.dashboard.cancelWildcatSignup(${record.id})" style="margin-left: var(--space-xs); background: none; border: 1px solid var(--color-error); color: var(--color-error); border-radius: var(--radius-sm); padding: 2px 8px; cursor: pointer; font-size: var(--type-label-size);">Cancel</button>
             `;
             container.appendChild(div);
         });
@@ -491,13 +491,13 @@ loadWildcatTasks: async function() {
             
             hasPendingTasks = true;
             const div = document.createElement('div');
-            div.style.cssText = 'display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-error); border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: rgba(220, 38, 38, 0.05);';
+            div.style.cssText = 'display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-error); border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: var(--warn-bg);';
             div.id = `wildcat-task-noshow-${record.studentId}`;
             div.innerHTML = `
                 <input type="checkbox" id="wildcat-check-noshow-${record.studentId}" onchange="pages.dashboard.markWildcatComplete(${record.studentId}, 'noshow')">
                 <label for="wildcat-check-noshow-${record.studentId}" style="flex: 1; cursor: pointer;">
                     <strong>${escapeHtml(displayName(student))}</strong>${escapeHtml(student.wildcatTeacher) ? ` → ${escapeHtml(student.wildcatTeacher)}` : ''}
-                    <div style="font-size: 0.8em; color: var(--color-error);">No-Show Notification</div>
+                    <div style="font-size: var(--type-label-size); color: var(--color-error);">No-Show Notification</div>
                 </label>
                 <span class="badge badge--error">Email Needed</span>
             `;
@@ -595,7 +595,7 @@ loadStationIssues: async function() {
             if (!team) continue;
             
             const div = document.createElement('div');
-            div.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid var(--color-warning); border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: rgba(234, 88, 12, 0.1);';
+            div.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid var(--color-warning); border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: var(--warn-bg);';
             div.innerHTML = `
                 <div>
                     <strong>${escapeHtml(team.name)}</strong>
@@ -750,18 +750,18 @@ loadWildcatRoster: async function() {
             if (record.status === 'unmarked') {
                 statusText = 'Pending';
                 badgeClass = 'badge--warning'; 
-                borderColor = '#f59e0b'; 
-                bgColor = 'rgba(245, 158, 11, 0.1)';
+                borderColor = 'var(--caution)'; 
+                bgColor = 'var(--caution-bg)';
             } else if (record.status === 'present' || record.status === 'late') {
                 statusText = 'Showed up';
                 badgeClass = 'badge--success';
                 borderColor = 'var(--color-success)';
-                bgColor = 'rgba(22, 163, 74, 0.1)';
+                bgColor = 'var(--ok-bg)';
             } else {
                 statusText = 'No-show';
                 badgeClass = 'badge--error';
                 borderColor = 'var(--color-error)';
-                bgColor = 'rgba(220, 38, 38, 0.1)';
+                bgColor = 'var(--warn-bg)';
             }
             
             const div = document.createElement('div');
@@ -782,7 +782,7 @@ loadWildcatRoster: async function() {
             renderedStudentIds.add(student.id);
 
             const div = document.createElement('div');
-            div.style.cssText = `display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid #f59e0b; border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: rgba(245, 158, 11, 0.1);`;
+            div.style.cssText = `display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid var(--caution); border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: var(--caution-bg);`;
             div.innerHTML = `
                 <strong>${escapeHtml(displayName(student))}</strong>
                 <span class="badge badge--warning">Expected (pending)</span>
@@ -996,7 +996,7 @@ rosterResultText: function(r) {
     else parts[0] += ' sent';
     if (refused > 0) parts.push(`${refused} refused (no email or wrong domain)`);
     if (n(r.failed) > 0) parts.push(`${n(r.failed)} failed`);
-    return { text: (refused > 0 || n(r.failed) > 0 ? '⚠️ ' : '✅ ') + 'Wildcat emails: ' + parts.join(', ') + '.', ok: refused === 0 && n(r.failed) === 0 };
+    return { text: (refused > 0 || n(r.failed) > 0 ? '' : '✓ ') + 'Wildcat emails: ' + parts.join(', ') + '.', ok: refused === 0 && n(r.failed) === 0 };
 },
 
 resolveStationIssue: async function(checkoutId) {
@@ -1382,17 +1382,17 @@ loadActiveAssignments: async function() {
             <div class="card" style="margin-bottom: var(--space-sm); padding: var(--space-sm) var(--space-base);">
                 <div style="display: flex; align-items: center; gap: var(--space-sm); cursor: pointer;"
                       onclick="pages.dashboard.toggleAssignmentExpand(${activityId})">
-                    <span id="assign-chevron-${activityId}" style="font-size: 0.8em; color: var(--color-text-tertiary); transition: transform 0.2s; width: 16px;">▶</span>
+                    <span id="assign-chevron-${activityId}" style="font-size: var(--type-label-size); color: var(--color-text-tertiary); transition: transform 0.2s; width: 16px;">▸</span>
                     <div style="flex: 1; min-width: 0;">
                         <div style="display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-sm);">
                             <strong style="font-size: var(--font-size-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(activity.name)}</strong>
                             <span style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); white-space: nowrap;">${className}</span>
                         </div>
                         <div style="display: flex; align-items: center; gap: var(--space-sm); margin-top: 4px;">
-                            <div style="flex: 1; height: 6px; background: var(--color-background-secondary); border-radius: 3px; overflow: hidden;">
-                                <div style="width: ${dayPercent}%; height: 100%; background: ${dayBarColor}; border-radius: 3px; transition: width 0.3s;"></div>
+                            <div style="flex: 1; height: 6px; background: var(--color-background-secondary); border-radius: var(--radius-sm); overflow: hidden;">
+                                <div style="width: ${dayPercent}%; height: 100%; background: ${dayBarColor}; border-radius: var(--radius-sm); transition: width 0.3s;"></div>
                             </div>
-                            <span style="font-size: 11px; color: var(--color-text-tertiary); white-space: nowrap;">${dayLabel}</span>
+                            <span style="font-size: var(--type-label-size); color: var(--color-text-tertiary); white-space: nowrap;">${dayLabel}</span>
                         </div>
                     </div>
                 </div>
@@ -1423,12 +1423,12 @@ _renderAssignmentLevel2: function(teamsData, unaffiliatedProgress, totalCps, act
         <div style="margin-bottom: var(--space-xs);">
             <div style="display: flex; align-items: center; gap: var(--space-sm); cursor: pointer; padding: 4px 0;"
                   onclick="pages.dashboard.toggleTeamExpand(${activityId}, ${teamId})">
-                <span id="team-chevron-${activityId}-${teamId}" style="font-size: 0.7em; color: var(--color-text-tertiary); width: 14px;">▶</span>
+                <span id="team-chevron-${activityId}-${teamId}" style="font-size: var(--type-label-size); color: var(--color-text-tertiary); width: 14px;">▸</span>
                 <span style="font-size: var(--font-size-body-small); font-weight: 500; min-width: 80px;">${escapeHtml(td.team.name)}</span>
-                <div style="flex: 1; height: 5px; background: var(--color-background-secondary); border-radius: 3px; overflow: hidden;">
-                    <div style="width: ${teamPercent}%; height: 100%; background: var(--color-primary); border-radius: 3px;"></div>
+                <div style="flex: 1; height: 5px; background: var(--color-background-secondary); border-radius: var(--radius-sm); overflow: hidden;">
+                    <div style="width: ${teamPercent}%; height: 100%; background: var(--color-primary); border-radius: var(--radius-sm);"></div>
                 </div>
-                <span style="font-size: 11px; color: var(--color-text-tertiary); white-space: nowrap;">${td.teamCompletedCps}/${totalCps}</span>
+                <span style="font-size: var(--type-label-size); color: var(--color-text-tertiary); white-space: nowrap;">${td.teamCompletedCps}/${totalCps}</span>
             </div>
 
             <div id="team-expand-${activityId}-${teamId}" style="display: none; padding-left: 22px;">
@@ -1437,10 +1437,10 @@ _renderAssignmentLevel2: function(teamsData, unaffiliatedProgress, totalCps, act
                     return `
                     <div style="display: flex; align-items: center; gap: var(--space-sm); padding: 2px 0;">
                         <span style="font-size: var(--font-size-body-small); width: 100px; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(displayName(mp.student))}</span>
-                        <div style="flex: 1; height: 4px; background: var(--color-background-secondary); border-radius: 2px; overflow: hidden;">
-                            <div style="width: ${pct}%; height: 100%; background: var(--color-success); border-radius: 2px;"></div>
+                        <div style="flex: 1; height: 4px; background: var(--color-background-secondary); border-radius: var(--radius-sm); overflow: hidden;">
+                            <div style="width: ${pct}%; height: 100%; background: var(--color-success); border-radius: var(--radius-sm);"></div>
                         </div>
-                        <span style="font-size: 10px; color: var(--color-text-tertiary); white-space: nowrap;">${mp.completed}/${totalCps}</span>
+                        <span style="font-size: var(--type-label-size); color: var(--color-text-tertiary); white-space: nowrap;">${mp.completed}/${totalCps}</span>
                     </div>`;
                 }).join('')}
             </div>
@@ -1460,10 +1460,10 @@ _renderAssignmentLevel2: function(teamsData, unaffiliatedProgress, totalCps, act
             html += `
             <div style="display: flex; align-items: center; gap: var(--space-sm); padding: 2px 0;">
                 <span style="font-size: var(--font-size-body-small); width: 100px; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(displayName(sp.student))}</span>
-                <div style="flex: 1; height: 4px; background: var(--color-background-secondary); border-radius: 2px; overflow: hidden;">
-                    <div style="width: ${pct}%; height: 100%; background: var(--color-success); border-radius: 2px;"></div>
+                <div style="flex: 1; height: 4px; background: var(--color-background-secondary); border-radius: var(--radius-sm); overflow: hidden;">
+                    <div style="width: ${pct}%; height: 100%; background: var(--color-success); border-radius: var(--radius-sm);"></div>
                 </div>
-                <span style="font-size: 10px; color: var(--color-text-tertiary); white-space: nowrap;">${sp.completed}/${totalCps}</span>
+                <span style="font-size: var(--type-label-size); color: var(--color-text-tertiary); white-space: nowrap;">${sp.completed}/${totalCps}</span>
             </div>`;
         }
 
@@ -1483,7 +1483,7 @@ toggleAssignmentExpand: function(activityId) {
     if (!expandEl) return;
     const isHidden = expandEl.style.display === 'none';
     expandEl.style.display = isHidden ? '' : 'none';
-    if (chevron) chevron.textContent = isHidden ? '▼' : '▶';
+    if (chevron) chevron.textContent = isHidden ? '▼' : '▸';
 },
 
 toggleTeamExpand: function(activityId, teamId) {
@@ -1492,7 +1492,7 @@ toggleTeamExpand: function(activityId, teamId) {
     if (!expandEl) return;
     const isHidden = expandEl.style.display === 'none';
     expandEl.style.display = isHidden ? '' : 'none';
-    if (chevron) chevron.textContent = isHidden ? '▼' : '▶';
+    if (chevron) chevron.textContent = isHidden ? '▼' : '▸';
 },
 
 loadTasks: async function() {
@@ -1687,7 +1687,7 @@ checkAllFormSubmissions: async function(btn) {
     btn.textContent = originalText;
 
     // Show summary
-    let msg = `✅ ${totalMatched} new submission${totalMatched !== 1 ? 's' : ''} across ${assignmentsUpdated} assignment${assignmentsUpdated !== 1 ? 's' : ''}`;
+    let msg = `✓ ${totalMatched} new submission${totalMatched !== 1 ? 's' : ''} across ${assignmentsUpdated} assignment${assignmentsUpdated !== 1 ? 's' : ''}`;
     if (totalAutoGraded > 0) msg += ` · ${totalAutoGraded} auto-graded`;
     if (totalUnmatched > 0) msg += ` (${totalUnmatched} unmatched emails)`;
     if (errors > 0) msg += ` — ${errors} assignment${errors !== 1 ? 's' : ''} failed (${firstError})`;
@@ -1740,8 +1740,8 @@ startAutoCheckTimer: function() {
             due.forEach(t => this._autoCheckFiredToday.add(`${todayKey}-${t}`));
             const scheduled = due[due.length - 1];
             {
-                console.log(`⏰ Scheduled auto-check firing (${due.join(', ')})`);
-                ui.showToast(`⏰ Auto-checking form submissions (${scheduled})...`, 'info', 5000);
+                console.log(`Scheduled auto-check firing (${due.join(', ')})`);
+                ui.showToast(`Auto-checking form submissions (${scheduled})...`, 'info', 5000);
 
                 // Use a fake button object so checkAllFormSubmissions can update it
                 const fakeBtn = { 
@@ -1750,7 +1750,7 @@ startAutoCheckTimer: function() {
                     _original: 'Check Submissions' 
                 };
                 this.checkAllFormSubmissions(fakeBtn).then(() => {
-                    ui.showToast('⏰ Scheduled submission check complete!', 'success', 5000);
+                    ui.showToast('Scheduled submission check complete!', 'success', 5000);
                 });
             }
         }
@@ -2234,7 +2234,7 @@ loadTodaysEvents: async function() {
             const color = categoryColors[event.category] || 'var(--color-primary)';
             
             const div = document.createElement('div');
-            div.style.cssText = `padding: var(--space-sm); border-left: 4px solid ${color}; background: rgba(0,0,0,0.02); border-radius: var(--radius-sm); margin-bottom: var(--space-xs); cursor: pointer;`;
+            div.style.cssText = `padding: var(--space-sm); border-left: 4px solid ${color}; background: color-mix(in srgb, var(--surface-0) 2%, transparent); border-radius: var(--radius-sm); margin-bottom: var(--space-xs); cursor: pointer;`;
             div.onclick = () => modals.showEditEvent(event.id);
             div.innerHTML = `
                 <div style="font-weight: 600;">${escapeHtml(event.title)}</div>

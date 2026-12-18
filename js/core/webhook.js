@@ -159,7 +159,7 @@ const webhookBanner = {
         }
         el.innerHTML = kinds.map(k => `
             <div class="webhook-banner__row" data-kind="${k}">
-                <span class="webhook-banner__text">⚠️ ${escapeHtml(this._messages[k])}</span>
+                <span class="webhook-banner__text">${icon('alert')}${escapeHtml(this._messages[k])}</span>
                 <button type="button" class="webhook-banner__close" aria-label="Close" onclick="webhookBanner.clear('${k}')">✕</button>
             </div>`).join('');
     }

@@ -282,6 +282,135 @@ for (const [file, src] of Object.entries(sources)) {
     }
 }
 
+// ---- 6-9. Beta B05 (i580): the style guide's tokens are the only colours; no emoji; one font; contrast ----
+{
+    const tokensCss = fs.existsSync(path.join(ROOT, 'css/tokens.css')) ? read('css/tokens.css') : '';
+    const TOKEN = {};
+    for (const m of tokensCss.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)) TOKEN[m[1]] = m[2].trim();
+    if (!tokensCss) problems.push('css/tokens.css is missing: the style guide\'s tokens have no stylesheet (B05 4.1)');
+    const listFiles = (dir, ext) => {
+        const out = [];
+        (function walk(d) {
+            if (!fs.existsSync(path.join(ROOT, d))) return;
+            for (const e of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) {
+                const rel = path.join(d, e.name);
+                if (e.isDirectory()) walk(rel); else if (e.name.endsWith(ext)) out.push(rel);
+            }
+        })(dir);
+        return out;
+    };
+    const lineAt = (text, i) => text.slice(0, i).split('\n').length;
+
+    // 6. No hex colour (or rgb()/hsl() colour literal) outside css/tokens.css. Three places cannot read a
+    //    CSS property; each is let through BY NAME (file and key) and must equal its token's value.
+    const BY_NAME = [
+        { file: 'manifest.json', re: /"background_color":\s*"([^"]*)"/, token: '--surface-0' },
+        { file: 'manifest.json', re: /"theme_color":\s*"([^"]*)"/, token: '--surface-0' },
+        { file: 'manifest-beta.json', re: /"background_color":\s*"([^"]*)"/, token: '--surface-0' },
+        { file: 'manifest-beta.json', re: /"theme_color":\s*"([^"]*)"/, token: '--surface-0' },
+        { file: 'index.html', re: /<meta name="theme-color" content="([^"]*)">/, token: '--surface-0' }
+    ];
+    const colourFiles = [...listFiles('css', '.css').filter(f => f !== path.join('css', 'tokens.css')), ...jsFiles, 'index.html', 'sw.js',
+        'manifest.json', 'manifest-beta.json', 'tests/make-beta-icons.mjs'].filter(f => fs.existsSync(path.join(ROOT, f)));
+    const HEX = /(?<![&\w])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])/g;
+    const RGBLIT = /\b(?:rgba?|hsla?)\(\s*\d/g;
+    // "#133" in a comment is a pull request or row number, not a colour
+    const isRefNumber = (text, m) => /^#\d{3}$/.test(m[0]) && /(\/\/|\/\*|^\s*\*)/.test(text.slice(text.lastIndexOf('\n', m.index) + 1, m.index));
+    for (const f of colourFiles) {
+        let text = read(f);
+        for (const b of BY_NAME.filter(b => b.file === f)) {
+            const m = text.match(b.re);
+            if (!m) { problems.push(`${f}: ${b.re} not found (it must hold the token ${b.token})`); continue; }
+            if (m[1].toLowerCase() !== String(TOKEN[b.token] || '').toLowerCase()) problems.push(`${f}: ${m[0]} must equal the token ${b.token} (${TOKEN[b.token]})`);
+            text = text.replace(m[0], m[0].replace(m[1], 'TOKEN'));
+        }
+        for (const m of text.matchAll(HEX)) if (!isRefNumber(text, m)) problems.push(`${f}:${lineAt(text, m.index)} has the hex colour ${m[0]}; take it from css/tokens.css`);
+        for (const m of text.matchAll(/(?:color|background(?:-color)?|border(?:-[a-z]+)?-color|fill|stroke)\s*[:=]\s*['"]?(white|black|red|green|blue|orange|yellow|gray|grey)\b/gi)) problems.push(`${f}:${lineAt(text, m.index)} names the colour ${m[1]}; take it from css/tokens.css`);
+        for (const m of text.matchAll(/\.style\.(?:color|background(?:Color)?|borderColor)\s*=\s*['"](white|black|red|green|blue|orange|yellow|gray|grey)['"]/g)) problems.push(`${f}:${lineAt(text, m.index)} names the colour ${m[1]}; take it from css/tokens.css`);
+        for (const m of text.matchAll(RGBLIT)) problems.push(`${f}:${lineAt(text, m.index)} has a colour literal ${text.slice(m.index, m.index + 18)}…; take it from css/tokens.css`);
+    }
+
+    // 7. No emoji in index.html or js/ (Extended_Pictographic), comments included
+    for (const f of ['index.html', ...jsFiles]) {
+        const text = read(f);
+        for (const m of text.matchAll(/\p{Extended_Pictographic}/gu)) problems.push(`${f}:${lineAt(text, m.index)} has the emoji ${m[0]}; use a line icon (js/ui/icons.js) or words`);
+    }
+
+    // 8. One font family: every @font-face is DM Sans, fonts/ holds only DM Sans, and every
+    //    font-family in the styles, index.html and js/ is a token (var(--font-…)) or inherit
+    for (const f of listFiles('css', '.css')) {
+        const text = read(f);
+        for (const m of text.matchAll(/@font-face\s*\{[^}]*font-family:\s*["']?([^"';]+)/g)) {
+            if (m[1].trim() !== 'DM Sans') problems.push(`${f}: @font-face declares "${m[1].trim()}"; the app has one family, DM Sans`);
+        }
+    }
+    if (fs.existsSync(path.join(ROOT, 'fonts'))) for (const f of fs.readdirSync(path.join(ROOT, 'fonts'))) {
+        if (!/dm-sans|DM-Sans/.test(f)) problems.push(`fonts/${f} is not DM Sans; remove every other face`);
+    }
+    for (const f of [...listFiles('css', '.css'), 'index.html', ...jsFiles]) {
+        const text = read(f);
+        for (const m of text.matchAll(/font-family\s*:\s*([^;"'`}]+)/g)) {
+            const v = m[1].trim();
+            if (f === path.join('css', 'tokens.css') && m.index < text.indexOf(':root')) continue;   // its @font-face, checked above
+            if (!/^(var\(--font-[a-z-]+\)|inherit)(\s*!important)?$/.test(v)) problems.push(`${f}:${lineAt(text, m.index)} sets font-family: ${v}; use var(--font-family)`);
+        }
+        for (const m of text.matchAll(/\.style\.fontFamily\s*=/g)) problems.push(`${f}:${lineAt(text, m.index)} sets style.fontFamily; use var(--font-family)`);
+    }
+
+    // 9. Contrast of every pair the style guide sanctions (WCAG 2): text 4.5:1; large text and icons 3:1
+    const lum = hex => {
+        const h = String(hex || '').replace('#', '');
+        if (!/^[0-9a-fA-F]{6}$/.test(h)) return NaN;
+        const c = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    };
+    const ratio = (a, b) => { const [x, y] = [lum(TOKEN[a]), lum(TOKEN[b])].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    const SURFACES = ['--surface-0', '--surface-1', '--surface-2', '--surface-sheet'];
+    const PAIRS = [];
+    for (const t of ['--ink', '--ink-2', '--ink-3', '--accent-text', '--warn', '--caution', '--ok']) for (const s of SURFACES) PAIRS.push([t, s, 4.5]);
+    PAIRS.push(['--accent-text', '--accent-soft', 4.5], ['--ink', '--accent-soft', 4.5], ['--level-a', '--accent-chip', 4.5],
+        ['--warn', '--warn-bg', 4.5], ['--caution', '--caution-bg', 4.5], ['--ok', '--ok-bg', 4.5],
+        ['--ink', '--level-b', 4.5], ['--ink', '--level-d', 4.5], ['--accent-ink', '--level-p', 4.5], ['--accent-ink', '--level-a', 4.5],
+        ['--ink', '--level-none', 4.5], ['--accent-ink', '--accent', 4.5]);
+    for (const c of ['--course-pe', '--course-e1', '--course-e2', '--course-e3', '--accent', '--sync-dot']) for (const s of ['--surface-0', '--surface-1']) PAIRS.push([c, s, 3]);
+    for (const [fg, bg, min] of PAIRS) {
+        const r = ratio(fg, bg);
+        if (!(r >= min)) problems.push(`contrast ${fg} on ${bg} is ${isNaN(r) ? 'not computable (token missing)' : r.toFixed(2) + ':1'}; the guide needs ${min}:1`);
+    }
+    if (process.env.CONTRAST_TABLE) for (const [fg, bg, min] of PAIRS) console.log(`${fg} on ${bg}: ${ratio(fg, bg).toFixed(2)}:1 (needs ${min}:1)`);
+}
+
+// ---- 10. Beta B05 fixes round 2 (fix 1): no stylesheet, font or icon font from outside the app ----
+// In index.html, css/, js/, sw.js and the manifests: no <link rel="stylesheet"> or preconnect / dns-prefetch /
+// preload to another host, no @import or @font-face url() to another host, and no URL of a font host, a font
+// file, a stylesheet or an icon-font package (a script such as Phosphor's injects its own font). The CSP's
+// style-src and font-src name no outside host. Outside script libraries are not this check's business.
+{
+    const files = ['index.html', 'sw.js', 'manifest.json', 'manifest-beta.json', ...jsFiles,
+        ...fs.readdirSync(path.join(ROOT, 'css')).filter(f => f.endsWith('.css')).map(f => path.join('css', f))].filter(f => fs.existsSync(path.join(ROOT, f)));
+    const lineOf = (text, i) => text.slice(0, i).split('\n').length;
+    const EXTERNAL = /^(https?:)?\/\//i;
+    const FONTISH = /fonts\.(googleapis|gstatic)\.com|use\.typekit\.net|@phosphor-icons|phosphor-icons|font-?awesome|material-(icons|symbols)|bootstrap-icons|ionicons|remixicon|\.(woff2?|ttf|otf|eot|css)([?#]|$)/i;
+    for (const f of files) {
+        const text = read(f);
+        for (const m of text.matchAll(/<link\b[^>]*>/gi)) {
+            const tag = m[0];
+            const href = (tag.match(/\bhref\s*=\s*["']([^"']*)["']/i) || [])[1] || '';
+            const rel = ((tag.match(/\brel\s*=\s*["']([^"']*)["']/i) || [])[1] || '').toLowerCase();
+            if (EXTERNAL.test(href) && /stylesheet|preconnect|dns-prefetch|preload|prefetch/.test(rel)) problems.push(`${f}:${lineOf(text, m.index)} links ${rel} ${href} from outside the app`);
+        }
+        for (const m of text.matchAll(/@import\s+(?:url\(\s*)?["']?([^"')\s;]+)/gi)) if (EXTERNAL.test(m[1])) problems.push(`${f}:${lineOf(text, m.index)} imports the stylesheet ${m[1]} from outside the app`);
+        for (const m of text.matchAll(/@font-face\s*\{([^}]*)\}/gi)) for (const u of m[1].matchAll(/url\(\s*["']?([^"')]+)/gi)) if (EXTERNAL.test(u[1])) problems.push(`${f}:${lineOf(text, m.index)} @font-face loads ${u[1]} from outside the app`);
+        for (const m of text.matchAll(/(?:https?:)?\/\/[a-z0-9.-]+\.[a-z]{2,}[^\s'"`)<>;]*/gi)) if (FONTISH.test(m[0])) problems.push(`${f}:${lineOf(text, m.index)} names ${m[0]}: a font, stylesheet or icon font from outside the app`);
+    }
+    const csp = (read('index.html').match(/http-equiv="Content-Security-Policy"\s+content="([^"]*)"/i) || [])[1] || '';
+    for (const dir of ['style-src', 'font-src']) {
+        const v = (csp.split(';').map(x => x.trim()).find(x => x.startsWith(dir + ' ')) || '').slice(dir.length).trim();
+        const hosts = v.split(/\s+/).filter(x => /^(https?:)?\/\/|^[a-z0-9-]+\.[a-z0-9.-]+$/i.test(x));
+        if (hosts.length) problems.push(`index.html Content-Security-Policy ${dir} allows ${hosts.join(' ')}; the app loads no stylesheet or font from outside`);
+    }
+}
+
 const unique = [...new Set(problems)];
 if (unique.length) { console.log(unique.map(p => 'FAIL  ' + p).join('\n')); console.log(`\n${unique.length} problem(s)`); process.exit(1); }
-console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete; storage only through js/core/storage.js; nothing sends except through the webhook choke point');
+console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete; storage only through js/core/storage.js; nothing sends except through the webhook choke point; colours only from css/tokens.css; no emoji; one font family (DM Sans); token contrast; no stylesheet, font or icon font from outside');

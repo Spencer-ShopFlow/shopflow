@@ -155,7 +155,7 @@ const autoBackup = {
             });
             await this.prune(id);
 
-            console.log(`✅ Auto-backup saved: ${label}`);
+            console.log(`✓ Auto-backup saved: ${label}`);
             appStorage.local.removeItem('auto-backup-last-failure');
             this.refreshFailureLine();   // i419: the next success clears the dashboard line
             return true;
@@ -163,7 +163,7 @@ const autoBackup = {
             console.error('Auto-backup failed:', err);
             // 3-18: say so, instead of failing silently
             const msg = this.recordFailure(err);
-            if (typeof ui !== 'undefined') ui.showToast(`⚠️ The ${slot === 'noon' ? '12:00' : '4:00'} Auto-Backup failed: ${msg}. Export a backup by hand today (Settings → Data → Export JSON).`, 'warning', 10000);
+            if (typeof ui !== 'undefined') ui.showToast(`The ${slot === 'noon' ? '12:00' : '4:00'} Auto-Backup failed: ${msg}. Export a backup by hand today (Settings → Data → Export JSON).`, 'warning', 10000);
             return false;
         }
     },
@@ -386,7 +386,7 @@ const autoBackup = {
         }
 
         const confirmed = confirm(
-            `⚠️ Restore to: "${backup.label}"?\n\n` +
+            `Restore to: "${backup.label}"?\n\n` +
             `This will REPLACE all current data with that snapshot.\n` +
             `Any changes made after that snapshot will be lost.\n\n` +
             `Your current data will be saved as a safety snapshot first, ` +
@@ -940,14 +940,14 @@ const driveSync = {
         const autoOffEl = document.getElementById('drive-sync-auto-off');
         if (autoOffEl) {
             const autoOff = appStorage.local.getItem('drive-sync-enabled') === 'true' && !this.autoSyncAllowed();
-            autoOffEl.textContent = autoOff ? '⏸️ Automatic sync is off because Email Automations are off. Sync Now still works.' : '';
+            autoOffEl.textContent = autoOff ? 'Automatic sync is off because Email Automations are off. Sync Now still works.' : '';
             autoOffEl.style.display = autoOff ? '' : 'none';
         }
         // P16 N6: "Sync paused" stays on screen until a copy is applied again
         const pausedEl = document.getElementById('drive-sync-paused');
         if (pausedEl) {
             const paused = appStorage.local.getItem('drive-sync-paused') || '';
-            pausedEl.textContent = paused ? '⛔ ' + paused : '';
+            pausedEl.textContent = paused ? '✗ ' + paused : '';
             pausedEl.style.display = paused ? '' : 'none';
         }
         const pausedClear = document.getElementById('drive-sync-paused-clear');
@@ -960,7 +960,7 @@ const driveSync = {
         // P20: a refused upload shows here; the undo button only with sync off and a refusal on record
         const refused = appStorage.local.getItem('drive-sync-format-refused') || '';
         const refusedEl = document.getElementById('drive-sync-format-refused');
-        if (refusedEl) { refusedEl.textContent = refused ? '⛔ ' + refused : ''; refusedEl.style.display = refused ? '' : 'none'; }
+        if (refusedEl) { refusedEl.textContent = refused ? '✗ ' + refused : ''; refusedEl.style.display = refused ? '' : 'none'; }
         const undoBtn = document.getElementById('drive-upload-undo-btn');
         if (undoBtn) {
             undoBtn.style.display = 'none';
@@ -1057,32 +1057,32 @@ async function driveSyncNow() {
         const pullResult = await driveSyncPull.checkOnLoad({ manual: true });
         if (pullResult === 'deferred') {
             // i255: the update bar is reloading the app; the new version syncs when it opens
-            ui.showToast('⏳ ShopFlow is updating. Sync again after it reloads.', 'info', 8000);
+            ui.showToast('ShopFlow is updating. Sync again after it reloads.', 'info', 8000);
             if (resultEl) resultEl.textContent = '';
             return;
         }
         if (pullResult === 'applied') {
-            pullMsg = '✅ Downloaded updates';
+            pullMsg = '✓ Downloaded updates';
             // P20 (§8.2.1): references to records this device doesn't have are counted, never guessed
             if (driveSync._lastUnresolved > 0) pullMsg += ` · ${driveSync._lastUnresolved} reference${driveSync._lastUnresolved === 1 ? '' : 's'} to records this device doesn't have`;
         } else if (pullResult === 'none') {
-            pullMsg = '✅ Nothing new to download';
+            pullMsg = '✓ Nothing new to download';
         } else if (pullResult === 'queued') {
-            pullMsg = '⏳ Update received — applies when you close this form';
+            pullMsg = 'Update received — applies when you close this form';
         } else if (pullResult === 'refused') {
             const other = syncThisDevice() === 'iPad' ? 'PC' : 'iPad';
-            pullMsg = `⛔ Download refused: the ${other}'s copy is from the other side of ${driveSync._lastRefusedEvent || 'the skills migration'}`;
+            pullMsg = `✗ Download refused: the ${other}'s copy is from the other side of ${driveSync._lastRefusedEvent || 'the skills migration'}`;
             pullOk = false;
         } else if (pullResult === 'disabled') {
-            pullMsg = '❌ Download skipped — sync not configured';
+            pullMsg = '✗ Download skipped — sync not configured';
             pullOk = false;
         } else {
-            pullMsg = '❌ Download failed';
+            pullMsg = '✗ Download failed';
             pullOk = false;
         }
     } catch (err) {
         console.error('Sync Now: pull threw', err);
-        pullMsg = '❌ Download failed';
+        pullMsg = '✗ Download failed';
         pullOk = false;
     }
 
@@ -1094,7 +1094,7 @@ async function driveSyncNow() {
     }
     driveSync._dirty = true;
     const pushOk = await driveSync.push({ manual: true });
-    const pushMsg = pushOk ? '✅ Uploaded' : '❌ Upload failed';
+    const pushMsg = pushOk ? '✓ Uploaded' : '✗ Upload failed';
 
     const allOk = pushOk && pullOk;
     const when = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -1160,7 +1160,7 @@ const driveSyncPull = {
                 decryptedData = JSON.parse(decryptedText);
             } catch (decryptErr) {
                 console.error('Drive sync: decryption failed — password mismatch?', decryptErr);
-                const failMsg = decryptErr && decryptErr.newerFormat ? '⚠️ ' + secureStorage.NEWER_FORMAT_MESSAGE : '⚠️ Sync data found but decryption failed. Check that both devices use the same sync password.';
+                const failMsg = decryptErr && decryptErr.newerFormat ? '' + secureStorage.NEWER_FORMAT_MESSAGE : 'Sync data found but decryption failed. Check that both devices use the same sync password.';
                 ui.showToast(failMsg, 'error', 8000);
                 return 'failed';
             }
@@ -1171,7 +1171,7 @@ const driveSyncPull = {
             if (localEpoch !== remoteEpoch) {
                 const msg = driveSync.epochRefusalMessage(localEpoch, remoteEpoch);
                 driveSync.setSyncPaused(msg);
-                ui.showToast('⛔ ' + msg, 'error', 12000);
+                ui.showToast('✗ ' + msg, 'error', 12000);
                 return 'refused';
             }
 
@@ -1254,16 +1254,16 @@ async function driveSyncUploadOnly(options) {
         }
         if (result && result.status === 'success') {
             appStorage.local.setItem('last-drive-sync-push', new Date().toISOString());
-            show(`Upload only (${stamp()}): ✅ ${device} copy replaced${undo ? ' (cutover undone)' : ''} · sync-epoch: ${epoch || 'none'}`);
+            show(`Upload only (${stamp()}): ✓ ${device} copy replaced${undo ? ' (cutover undone)' : ''} · sync-epoch: ${epoch || 'none'}`);
             return 'uploaded';
         }
         // 2-04: a lost reply (after webhookFetch's retry) comes back as replyLost; it isn't a refusal
         if (result && result.status === 'error' && !result.replyLost) {
-            show(`Upload only (${stamp()}): ❌ Not replaced: ${result.message || 'the script refused it'}`);
+            show(`Upload only (${stamp()}): ✗ Not replaced: ${result.message || 'the script refused it'}`);
             return 'failed';
         }
         // Timeout or a non-JSON reply (i137): the upload may still have worked
-        show(`Upload only (${stamp()}): ❓ No reply. The upload may still have worked. Check it from the other device with "Look at the other device's Drive copy".`);
+        show(`Upload only (${stamp()}): No reply. The upload may still have worked. Check it from the other device with "Look at the other device's Drive copy".`);
         return 'unknown';
     } finally {
         driveSync._uploadOnlyRunning = false;
@@ -1298,9 +1298,9 @@ const driveSyncLook = {
             });
             result = await response.json();
         } catch (err) {
-            return note('❓ No reply from Google. Nothing was changed. Try again in a minute.');
+            return note('No reply from Google. Nothing was changed. Try again in a minute.');
         }
-        if (result.replyLost) return note('❓ No reply from Google. Nothing was changed. Try again in a minute.');
+        if (result.replyLost) return note('No reply from Google. Nothing was changed. Try again in a minute.');
         if (result.status === 'no_data') return note(`The ${other} has no Drive copy yet. Nothing was changed.`);
         if (result.status !== 'success') return note(`Couldn't fetch it: ${result.message || 'unknown error'}. Nothing was changed.`);
 

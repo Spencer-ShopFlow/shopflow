@@ -178,7 +178,7 @@ pages.attendance = {
             // Render "Save Attendance" Button at the TOP
             const saveContainer = document.createElement('div');
             saveContainer.style.cssText = 'padding-bottom: var(--space-md); text-align: right;';
-            saveContainer.innerHTML = `<button id="attendance-save-btn" style="background-color: var(--color-primary); color: white; border: none; padding: var(--space-sm) var(--space-lg); border-radius: 4px; font-weight: bold; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">Save Attendance</button>`;
+            saveContainer.innerHTML = `<button id="attendance-save-btn" style="background-color: var(--color-primary); color: var(--accent-ink); border: none; padding: var(--space-sm) var(--space-lg); border-radius: var(--radius-sm); font-weight: bold; cursor: pointer; box-shadow: 0 2px 4px color-mix(in srgb, var(--surface-0) 10%, transparent);">Save Attendance</button>`;
             saveContainer.querySelector('button').onclick = () => this.saveAttendance();
             if (this._saving) { saveContainer.querySelector('button').disabled = true; saveContainer.querySelector('button').textContent = 'Saving…'; }
             studentList.appendChild(saveContainer);
@@ -277,7 +277,7 @@ pages.attendance = {
             onSwipeLeft: () => this.setStatus(student.id, 'absent', isEnrolled),
             rightColor: 'var(--color-warning)',
             leftColor: 'var(--color-error)',
-            rightIcon: '🕐',
+            rightIcon: icon('clock'),
             leftIcon: '✗',
             ignoreSelector: '.attendance__remove-btn'
         });

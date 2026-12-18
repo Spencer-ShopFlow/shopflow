@@ -13,7 +13,6 @@ importScripts('./js/core/build.js', './js/core/storage.js');
 
 const EXTERNAL_SCRIPTS = [
     'https://unpkg.com/dexie@4.0.8/dist/dexie.js',
-    'https://unpkg.com/@phosphor-icons/web@2.1.1/src/index.js',
 ];
 
 const LOCAL_FILES = [
@@ -28,18 +27,15 @@ const LOCAL_FILES = [
     './manifest-beta.json',
     './icons/beta-192.png',
     './icons/beta-512.png',
+    './css/tokens.css',
     './css/base.css',
     './css/layout.css',
     './css/components.css',
     './css/pages.css',
     './css/responsive.css',
     './css/utilities.css',
-    './fonts/barlow-latin-400-normal.woff2',
-    './fonts/barlow-latin-500-normal.woff2',
-    './fonts/barlow-latin-600-normal.woff2',
-    './fonts/barlow-latin-700-normal.woff2',
-    './fonts/barlow-condensed-latin-600-normal.woff2',
-    './fonts/barlow-condensed-latin-700-normal.woff2',
+    './fonts/dm-sans-latin-500-800.woff2',
+    './js/ui/icons.js',
     './js/core/constants.js',
     './js/core/utils.js',
     './js/core/state.js',

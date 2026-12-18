@@ -1,9 +1,9 @@
 // ============================================
 // STUDENT HUB SYNC: one payload builder (Master Plan 5-02, first half; her request, 1 Oct)
-// Used by Full Edit's 📤 Sync to Student Hub, the 📤 Sync to Hub button on each assignment
+// Used by Full Edit's Sync to Student Hub, the Sync to Hub button on each assignment
 // card, and End Class. The payload is what Full Edit and End Class sent before, with one
 // agreed change (META, 1 Oct): resourceLinks also carries the Classroom materials' links, so
-// the widget's 🔗 Links section shows every link. With no Classroom materials, it's unchanged.
+// the widget's Links section shows every link. With no Classroom materials, it's unchanged.
 // ============================================
 
 const hubSync = {
@@ -68,7 +68,7 @@ const hubSync = {
 
     // Classroom refuses a new assignment with more than 20 attachments (CourseWork allows at most
     // 20 material items), so a create sends the first 20: the Site page and the Classroom materials
-    // come first, then the resource links. The rest stay in the widget's 🔗 Links. ↑ Update is not
+    // come first, then the resource links. The rest stay in the widget's Links. ↑ Update is not
     // capped: it attaches nothing, and the webhook (P29f) lists the missing links in the description.
     MAX_CREATE_MATERIALS: 20,
     forCreate: function(materials) {
@@ -76,7 +76,7 @@ const hubSync = {
         return { materials: list.slice(0, this.MAX_CREATE_MATERIALS), left: Math.max(0, list.length - this.MAX_CREATE_MATERIALS) };
     },
     leftNote: function(left) {
-        return left > 0 ? ' · ' + left + ' link' + (left === 1 ? '' : 's') + ' not attached (Classroom allows 20; students see them in 🔗 Links)' : '';
+        return left > 0 ? ' · ' + left + ' link' + (left === 1 ? '' : 's') + ' not attached (Classroom allows 20; students see them in Links)' : '';
     },
 
     // The sync_to_hub_sheet payload for one activity (moved unchanged from Full Edit's syncToHub).
@@ -255,7 +255,7 @@ const hubSync = {
         };
     },
 
-    // The card's 📤 Sync to Hub: the same sync as Full Edit's button, for a saved assignment
+    // The card's Sync to Hub: the same sync as Full Edit's button, for a saved assignment
     syncFromCard: async function(activityId, btn) {
         const webhook = appStorage.local.getItem('webhook_wildcat');
         if (!webhook) { ui.showToast('Webhook not configured', 'error'); return; }
@@ -273,7 +273,7 @@ const hubSync = {
             if (result.status !== 'success') throw new Error(result.message || 'Sync failed');
             const now = new Date().toISOString();
             await db.activities.update(activityId, { lastHubSync: now });
-            ui.showToast('📤 Synced to Student Hub', 'success');
+            ui.showToast('Synced to Student Hub', 'success');
             logAction('hub-sync', 'activity', activityId, 'Synced to Student Hub');
             if (typeof driveSync !== 'undefined') driveSync.markDirty();
             const line = document.getElementById('hub-sync-line-' + activityId);

@@ -47,8 +47,8 @@ async function keepClassroomLinksAfterFailedSave(activityId, links, before) {
         } catch (e) { console.error('Keeping the Classroom link failed:', e); }
     }
     ui.showToast(kept
-        ? '⚠️ The save failed, but the Classroom assignment it just created is still linked here. Nothing else was saved. Save again.'
-        : '⚠️ The save failed after the Classroom assignment was created, so ShopFlow isn\'t linked to it. Nothing was saved. Saving again creates another one: delete the extra one in Classroom.', 'warning', 12000);
+        ? 'The save failed, but the Classroom assignment it just created is still linked here. Nothing else was saved. Save again.'
+        : 'The save failed after the Classroom assignment was created, so ShopFlow isn\'t linked to it. Nothing was saved. Saving again creates another one: delete the extra one in Classroom.', 'warning', 12000);
     return kept;
 }
 
@@ -283,7 +283,7 @@ function getTodayString() {
 // i388 (her request, Nov 10): which guide is imported, when, and whether students have it. Teacher-only.
 // A contract import stores guideVersion (the guide's own label, e.g. "v7"; null when the guide has none)
 // and importedAt on the assignment. "Not synced yet" shows while the last import is later than the last
-// successful Hub sync (lastHubSync, written only on success by Full Edit's and the card's 📤 Sync and by
+// successful Hub sync (lastHubSync, written only on success by Full Edit's and the card's Sync and by
 // End Class): an import doesn't reach students until a sync. No importedAt (never imported) → no tag.
 // Returns null or { label: "v7 · imported Dec 10", notSynced, text: label plus " · not synced yet", title }.
 function guideImportTag(activity, now) {
@@ -807,7 +807,7 @@ function renderTaskCard(task, options = {}) {
     } else {
         // Full card style: thicker left border
         if (isOverdue) {
-            borderStyle = 'border-left: 4px solid var(--color-error); background: rgba(220, 38, 38, 0.05);';
+            borderStyle = 'border-left: 4px solid var(--color-error); background: var(--warn-bg);';
         } else if (isAbsenceFollowUp) {
             borderStyle = 'border-left: 4px solid var(--color-warning);';
         }
@@ -818,24 +818,24 @@ function renderTaskCard(task, options = {}) {
 
     // --- Absence badge ---
     const absenceBadge = isAbsenceFollowUp && task.absenceDates && task.absenceDates.length > 1
-        ? `<span style="display:inline-block; background: var(--color-warning); color: white; border-radius: 999px; padding: 0 ${compact ? '6px' : '8px'}; font-size: ${compact ? '11px' : '12px'}; font-weight: 600; margin-left: 4px;">${task.absenceDates.length} days${compact ? '' : ' absent'}</span>`
+        ? `<span style="display:inline-block; background: var(--color-warning); color: var(--accent-ink); border-radius: var(--radius-pill); padding: 0 ${compact ? '6px' : '8px'}; font-size: ${compact ? '11px' : '12px'}; font-weight: 600; margin-left: 4px;">${task.absenceDates.length} days${compact ? '' : ' absent'}</span>`
         : (isAbsenceFollowUp && !compact)
-            ? '<span style="display:inline-block; background: var(--color-warning); color: white; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600;">Absent</span>'
+            ? '<span style="display:inline-block; background: var(--color-warning); color: var(--accent-ink); border-radius: var(--radius-pill); padding: 0 8px; font-size: var(--type-label-size); font-weight: 600;">Absent</span>'
             : '';
 
-    const labelPrefix = (isAbsenceFollowUp && !compact) ? '🏠 ' : '';   // R2: no emoji on the dashboard row; the Tasks page keeps it
+    const labelPrefix = (isAbsenceFollowUp && !compact) ? icon('home') : '';   // R2: no icon on the dashboard row; the Tasks page keeps it (B05: a line icon)
 
     if (compact) {
         // ── Dashboard compact row ──
         el.className = 'dashboard-task-row';
-        el.style.cssText = `display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs); ${isOverdue ? 'background: rgba(220, 38, 38, 0.05); border-color: var(--color-error);' : ''} ${borderStyle}`;
+        el.style.cssText = `display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs); ${isOverdue ? 'background: var(--warn-bg); border-color: var(--color-error);' : ''} ${borderStyle}`;
 
         el.innerHTML = `
             <input type="checkbox" data-task-complete="${task.id}" style="cursor: pointer; min-width: 20px;">
             <div style="flex: 1; min-width: 0; cursor: ${task.linkedEntityType ? 'pointer' : 'default'};" data-task-navigate="${task.id}">
                 <div style="font-weight: 500; ${isAuto ? 'font-size: var(--font-size-body-small);' : ''}">${labelPrefix}${escapeHtml(task.description)}${absenceBadge}</div>
-                ${dueDate ? `<div style="font-size: 0.8em; color: ${isOverdue ? 'var(--color-error)' : 'var(--color-text-tertiary)'};">Due: ${escapeHtml(dueDate.toLocaleDateString())}</div>` : ''}
-                ${isAbsenceFollowUp && !dueDate ? '<div style="font-size: 0.8em; color: var(--color-text-tertiary);">Follow up when student returns</div>' : ''}
+                ${dueDate ? `<div style="font-size: var(--type-label-size); color: ${isOverdue ? 'var(--color-error)' : 'var(--color-text-tertiary)'};">Due: ${escapeHtml(dueDate.toLocaleDateString())}</div>` : ''}
+                ${isAbsenceFollowUp && !dueDate ? '<div style="font-size: var(--type-label-size); color: var(--color-text-tertiary);">Follow up when student returns</div>' : ''}
             </div>
             <span style="width: 8px; height: 8px; border-radius: 50%; background: ${priorityColors[task.priority] || priorityColors.medium}; flex-shrink: 0;"></span>
         `;
@@ -948,7 +948,7 @@ function renderTaskCard(task, options = {}) {
             rightColor: 'var(--color-success)',
             leftColor: 'var(--color-info)',
             rightIcon: '✓',
-            leftIcon: '📅',
+            leftIcon: icon('calendar'),
             ignoreSelector: compact
                 ? 'input[type="checkbox"]'
                 : 'input[type="checkbox"], .btn--danger'

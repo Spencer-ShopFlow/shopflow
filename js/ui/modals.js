@@ -345,7 +345,7 @@ const modals = {
         const teachers = await db.teachers.orderBy('lastName').toArray();
         
         if (teachers.length === 0) {
-            listContainer.innerHTML = '<div style="padding: var(--space-sm); color: #666; text-align: center;">No teachers added yet.</div>';
+            listContainer.innerHTML = '<div style="padding: var(--space-sm); color: var(--ink-3); text-align: center;">No teachers added yet.</div>';
             return;
         }
 
@@ -357,9 +357,9 @@ const modals = {
             row.innerHTML = `
                 <div>
                     <strong>${escapeHtml(teacher.lastName)}</strong><br>
-                    <span style="font-size: 0.85em; color: #666;">${escapeHtml(teacher.email)}</span>
+                    <span style="font-size: var(--type-label-size); color: var(--ink-3);">${escapeHtml(teacher.email)}</span>
                 </div>
-                <button type="button" onclick="modals.deleteTeacher(${teacher.id})" style="background: none; border: none; color: #dc2626; cursor: pointer; font-size: 0.9em; padding: 5px;">Delete</button>
+                <button type="button" onclick="modals.deleteTeacher(${teacher.id})" style="background: none; border: none; color: var(--warn); cursor: pointer; font-size: var(--type-label-size); padding: 5px;">Delete</button>
             `;
             listContainer.appendChild(row);
         });
@@ -411,7 +411,7 @@ const modals = {
         if (!row) return;
         const panel = document.createElement('div');
         panel.className = 'teacher-reassign';
-        panel.style.cssText = 'flex-basis: 100%; margin-top: var(--space-sm); padding: var(--space-sm); background: var(--color-background-warning, #fff8e1); border-radius: var(--radius-md);';
+        panel.style.cssText = 'flex-basis: 100%; margin-top: var(--space-sm); padding: var(--space-sm); background: var(--color-background-warning); border-radius: var(--radius-md);';
         panel.innerHTML = `
             <p style="margin: 0 0 var(--space-xs);">${affected.length} student(s) have this teacher as their Wildcat teacher. Move them to:</p>
             <select id="teacher-reassign-${id}" class="form-select" style="width: 100%; margin-bottom: var(--space-xs);">
@@ -984,7 +984,7 @@ const modals = {
                 const links = state._classroomLinksTemp || {};
                 Array.from(select.options).forEach(function(opt) {
                     if (opt.value && links[opt.value]) {
-                        opt.textContent = '✅ ' + opt.textContent;
+                        opt.textContent = '✓ ' + opt.textContent;
                     }
                 });
 
@@ -1120,8 +1120,8 @@ const modals = {
         // Mark the course with a pending indicator
         const courseSelect = document.getElementById('activity-classroom-course');
         const selectedOpt = courseSelect.options[courseSelect.selectedIndex];
-        if (selectedOpt && !selectedOpt.textContent.startsWith('⏳')) {
-            selectedOpt.textContent = '⏳ ' + selectedOpt.textContent.replace(/^✅ /, '');
+        if (selectedOpt && !selectedOpt.textContent.startsWith('… ')) {
+            selectedOpt.textContent = '… ' + selectedOpt.textContent.replace(/^✓ /, '');
         }
 
         ui.showToast('Queued — will create in Classroom when you click Save', 'info');
@@ -1164,7 +1164,7 @@ const modals = {
             const result = await resp.json();
 
             if (result.status === 'success') {
-                ui.showToast('✅ Updated in Classroom: ' + result.title + ' (' + result.maxPoints + ' pts)', 'success');
+                ui.showToast('✓ Updated in Classroom: ' + result.title + ' (' + result.maxPoints + ' pts)', 'success');
             } else {
                 ui.showToast('Update failed: ' + (result.message || 'Unknown error'), 'error');
             }
@@ -1239,7 +1239,7 @@ const modals = {
         div.innerHTML = `
             <input type="text" class="form-input cp-question" placeholder="Teacher asks/checks..." value="${escapeHtml(question)}" style="font-size: var(--font-size-body-small);">
             <input type="text" class="form-input cp-expected-response" placeholder="Student should answer/demo..." value="${escapeHtml(response)}" style="font-size: var(--font-size-body-small);">
-            <button type="button" class="btn--icon" onclick="this.parentElement.remove()" style="color: var(--color-error); font-size: 14px; padding: 4px;">✕</button>
+            <button type="button" class="btn--icon" onclick="this.parentElement.remove()" style="color: var(--color-error); font-size: var(--type-body-size); padding: 4px;">✕</button>
         `;
         container.appendChild(div);
     },
@@ -1323,7 +1323,7 @@ const modals = {
             }
         });
         if (badDates.length > 0) {
-            ui.showToast(`⚠️ ${badDates.join(', ')} fall${badDates.length === 1 ? 's' : ''} on a non-instructional day`, 'warning');
+            ui.showToast(`${badDates.join(', ')} fall${badDates.length === 1 ? 's' : ''} on a non-instructional day`, 'warning');
         }
 
         // The Form fields: a Google Forms link, and the responses sheet's id (a pasted link is fine) (3-02).
@@ -1396,7 +1396,7 @@ const modals = {
 
                             if (result.status === 'success') {
                                 links[courseId] = result.courseworkId;
-                                ui.showToast('✅ Created "' + result.title + '" in Classroom (' + result.maxPoints + ' pts)' + hubSync.leftNote(linksLeft), 'success');
+                                ui.showToast('✓ Created "' + result.title + '" in Classroom (' + result.maxPoints + ' pts)' + hubSync.leftNote(linksLeft), 'success');
                             } else {
                                 ui.showToast('Classroom create failed: ' + (result.message || 'Unknown error'), 'error');
                             }
@@ -1579,7 +1579,7 @@ const modals = {
             );
             
             if (activeCheckouts.length === 0) {
-                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No tools checked out this period 🎉</p>';
+                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No tools checked out this period</p>';
                 return;
             }
             
@@ -1738,7 +1738,7 @@ const modals = {
             if (stale()) return;
 
             if (absentRecords.length === 0) {
-                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No absences this period 🎉</p>';
+                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No absences this period</p>';
                 return;
             }
 
@@ -1778,8 +1778,8 @@ const modals = {
                 const notice = document.createElement('p');
                 notice.style.cssText = 'font-size: var(--font-size-body-small); color: var(--color-text-warning); margin-bottom: var(--space-sm);';
                 notice.textContent = automationsEnabled
-                    ? '⚠️ No absence webhook URL configured. Set one in Settings → Email Automations.'
-                    : '⚠️ Email automations are disabled. Enable in Settings → Email Automations.';
+                    ? 'No absence webhook URL configured. Set one in Settings → Email Automations.'
+                    : 'Email automations are disabled. Enable in Settings → Email Automations.';
                 rows.appendChild(notice);
             }
 
@@ -1846,8 +1846,8 @@ const modals = {
                         style="margin-top: 3px;">
                     <div style="flex: 1;">
                         <strong>${escapeHtml(displayName(student))}</strong>
-                        ${alreadySent ? '<span style="background: var(--color-background-info); color: var(--color-text-info); padding: 1px 6px; border-radius: 4px; font-size: 11px; margin-left: 6px;">✉ Sent</span>' : ''}
-                        ${!hasEmail ? '<span style="background: var(--color-background-warning); color: var(--color-text-warning); padding: 1px 6px; border-radius: 4px; font-size: 11px; margin-left: 6px;">No email</span>' : ''}
+                        ${alreadySent ? '<span style="background: var(--color-background-info); color: var(--color-text-info); padding: 1px 6px; border-radius: var(--radius-sm); font-size: var(--type-label-size); margin-left: 6px;">' + icon('send') + 'Sent</span>' : ''}
+                        ${!hasEmail ? '<span style="background: var(--color-background-warning); color: var(--color-text-warning); padding: 1px 6px; border-radius: var(--radius-sm); font-size: var(--type-label-size); margin-left: 6px;">No email</span>' : ''}
                         <p style="color: var(--color-text-secondary); font-size: var(--font-size-body-small); margin-top: 2px;">
                             Missed: ${escapeHtml(missedSummary)}
                         </p>
@@ -2246,7 +2246,7 @@ const modals = {
                                 createdAt: new Date().toISOString()
                             });
                         }
-                        ui.showToast(`✉ Sent ${absences.length} absence notification(s)`, 'success');
+                        ui.showToast(`Sent ${absences.length} absence notification(s)`, 'success');
                     } else {
                         console.error('Absence email error:', result);
                         ui.showToast('Failed to send absence emails — check console', 'error');
@@ -2300,10 +2300,10 @@ const modals = {
                 }
                 
                 if (syncCount > 0) {
-                    ui.showToast(`📤 Synced ${syncCount} activit${syncCount === 1 ? 'y' : 'ies'} to Student Hub`, 'success');
+                    ui.showToast(`Synced ${syncCount} activit${syncCount === 1 ? 'y' : 'ies'} to Student Hub`, 'success');
                 }
                 if (syncErrors > 0) {
-                    ui.showToast(`⚠️ ${syncErrors} activit${syncErrors === 1 ? 'y' : 'ies'} failed to sync`, 'error');
+                    ui.showToast(`${syncErrors} activit${syncErrors === 1 ? 'y' : 'ies'} failed to sync`, 'error');
                 }
             }
         }
@@ -2582,7 +2582,7 @@ const modals = {
                 
                 if (isOverdue) {
                     div.style.borderColor = 'var(--color-error)';
-                    div.style.backgroundColor = 'rgba(220, 38, 38, 0.1)';
+                    div.style.backgroundColor = 'var(--warn-bg)';
                 }
                 
                 container.appendChild(div);
@@ -2630,7 +2630,7 @@ const modals = {
                 }
             }
             if (uncertified.length > 0) {
-                const proceed = confirm(`⚠️ The following students are NOT certified on ${item.name}:\n\n${uncertified.join('\n')}\n\nCheck out anyway?`);
+                const proceed = confirm(`The following students are NOT certified on ${item.name}:\n\n${uncertified.join('\n')}\n\nCheck out anyway?`);
                 if (!proceed) return;
             }
         }

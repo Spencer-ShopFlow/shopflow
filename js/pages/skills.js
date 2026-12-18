@@ -48,7 +48,7 @@ pages.skills = {
         }
 
         container.innerHTML = '';
-        const defaultColors = ['var(--color-error)', 'var(--color-warning)', 'var(--color-info)', '#8b5cf6', '#3b82f6', '#10b981', '#f97316', '#ec4899'];
+        const defaultColors = ['var(--color-error)', 'var(--color-warning)', 'var(--color-info)', 'var(--course-e3)', 'var(--accent-text)', 'var(--ok)', 'var(--warn)', 'var(--course-e3)'];
         const categories = await getSkillCategories();
         const categoryColors = {};
         categories.forEach((cat, i) => {
@@ -68,12 +68,12 @@ pages.skills = {
                 <div class="card__body" style="padding: var(--space-base);">
                     <div style="display: flex; justify-content: space-between; align-items: start;">
                         <h3 style="font-size: var(--font-size-h3);">${escapeHtml(skill.name)}</h3>
-                        <span class="badge" style="background: ${categoryColors[skill.category] || categoryColors.Other}; color: white;">${escapeHtml(skill.category)}</span>
+                        <span class="badge" style="background: var(--surface-2); color: var(--ink); border-left: 4px solid ${categoryColors[skill.category] || categoryColors.Other || 'var(--ink-3)'};">${escapeHtml(skill.category)}</span>
                     </div>
                     ${skill.description ? `<p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs);">${escapeHtml(skill.description)}</p>` : ''}
                     <div style="display: flex; gap: var(--space-sm); margin-top: var(--space-sm); font-size: var(--font-size-body-small);">
                         <span style="color: var(--color-text-tertiary);">${total} rated</span>
-                        ${counts.Advanced > 0 ? `<span style="color: #f59e0b;">★ ${counts.Advanced} Advanced</span>` : ''}
+                        ${counts.Advanced > 0 ? `<span style="color: var(--level-a);">★ ${counts.Advanced} Advanced</span>` : ''}
                         ${counts.Proficient > 0 ? `<span style="color: var(--color-success);">${counts.Proficient} Proficient</span>` : ''}
                         ${counts.Developing > 0 ? `<span style="color: var(--color-info);">${counts.Developing} Developing</span>` : ''}
                     </div>
@@ -268,7 +268,7 @@ pages.skills = {
                 const payload = { action: 'update_classroom_coursework', courseId, courseWorkId, title };
                 if (cw.maxPoints) payload.maxPoints = cw.maxPoints;
                 const result = await call(payload);
-                if (result.status === 'success') ui.showToast(`✅ Classroom title updated: "${result.title || title}"`, 'success');
+                if (result.status === 'success') ui.showToast(`✓ Classroom title updated: "${result.title || title}"`, 'success');
                 else byHand(`The update didn't work (${result.message || 'unknown error'}).`);
             } catch (err) {
                 byHand(`The update didn't work (${err.message}).`);
@@ -334,7 +334,7 @@ pages.skills = {
         classes.forEach(cls => {
             const btn = document.createElement('button');
             btn.className = `btn btn--secondary ${this.matrixClassFilter === cls.id ? 'active' : ''}`;
-            btn.style.cssText = this.matrixClassFilter === cls.id ? `background: ${cls.color}; color: white; border-color: ${cls.color};` : `border-left: 4px solid ${cls.color};`;
+            btn.style.cssText = this.matrixClassFilter === cls.id ? `background: var(--accent-soft); color: var(--ink); border-color: ${courseShade(cls)};` : `border-left: 4px solid ${courseShade(cls)};`;
             btn.textContent = cls.name;
             btn.onclick = () => {
                 this.matrixClassFilter = this.matrixClassFilter === cls.id ? null : cls.id;
@@ -355,12 +355,8 @@ pages.skills = {
             return;
         }
 
-        const levelColors = {
-            'Advanced': '#f59e0b',
-            'Proficient': 'var(--color-success)',
-            'Developing': 'var(--color-info)',
-            'Beginning': 'var(--color-error)',
-        };
+        // Beta B05: level shades (the select still shows the level's word)
+        const levelColors = LEVEL_FILL;
 
         // i414 (b097): the grid scrolls both ways in its own box; the header row, the name column and the corner are pinned (css/pages.css)
         let html = '<table class="skills-matrix__table" style="width: 100%; font-size: var(--font-size-body-small);">';
@@ -393,11 +389,12 @@ pages.skills = {
                     }
                 }
                 const currentLevel = calcLevel || manualLevel?.level || '';
-                const color = levelColors[currentLevel] || 'var(--color-border)';
+                const color = levelColors[currentLevel] || 'var(--level-none)';
+                const ink = LEVEL_TEXT[currentLevel] || 'var(--ink)';
 
                 html += `<td style="text-align: center; padding: var(--space-xs); border-bottom: 1px solid var(--color-border);">
                     <select onchange="pages.skills.saveSkillLevel(${student.id}, ${skill.id}, this.value)"
-                        style="padding: 2px 4px; border: 2px solid ${color}; border-radius: var(--radius-sm); font-size: var(--font-size-caption); background: var(--color-background); cursor: pointer; width: 85px; color: ${color}; font-weight: 600;">
+                        style="padding: 2px 4px; border: 2px solid ${color}; border-radius: var(--radius-sm); font-size: var(--font-size-caption); background: ${color}; cursor: pointer; width: 85px; color: ${ink}; font-weight: 600;">
                         <option value="" ${!currentLevel ? 'selected' : ''} style="color: var(--color-text-primary);">—</option>
                         <option value="Beginning" ${currentLevel === 'Beginning' ? 'selected' : ''} style="color: var(--color-text-primary);">Beginning</option>
                         <option value="Developing" ${currentLevel === 'Developing' ? 'selected' : ''} style="color: var(--color-text-primary);">Developing</option>
@@ -625,7 +622,7 @@ pages.skills = {
         classes.forEach(cls => {
             const btn = document.createElement('button');
             btn.className = 'btn btn--secondary';
-            btn.style.cssText = `font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm); border-left: 3px solid ${cls.color};`;
+            btn.style.cssText = `font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm); border-left: 3px solid ${courseShade(cls)};`;
             btn.textContent = cls.name;
             btn.onclick = () => this.loadCertifyStudents(cls.id);
             filterContainer.appendChild(btn);
@@ -727,7 +724,7 @@ pages.skills = {
             return;
         }
 
-        const categoryColors = { 'NGSS': 'var(--color-info)', 'State': '#8b5cf6', 'Custom': 'var(--color-warning)' };
+        const categoryColors = { 'NGSS': 'var(--color-info)', 'State': 'var(--course-e3)', 'Custom': 'var(--color-warning)' };
 
         container.innerHTML = '';
         standards.forEach(standard => {
@@ -744,7 +741,7 @@ pages.skills = {
                             <strong style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">${escapeHtml(standard.code)}</strong>
                             <h3 style="font-size: var(--font-size-h3); margin-top: 2px;">${escapeHtml(standard.name)}</h3>
                         </div>
-                        <span class="badge" style="background: ${categoryColors[standard.category] || '#888'}; color: white;">${escapeHtml(standard.category)}</span>
+                        <span class="badge" style="background: var(--surface-2); color: var(--ink); border-left: 4px solid ${categoryColors[standard.category] || 'var(--ink-3)'};">${escapeHtml(standard.category)}</span>
                     </div>
                     ${standard.description ? `<p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs);">${escapeHtml(standard.description).substring(0, 120)}${standard.description.length > 120 ? '...' : ''}</p>` : ''}
                     <div style="margin-top: var(--space-sm); font-size: var(--font-size-body-small);">

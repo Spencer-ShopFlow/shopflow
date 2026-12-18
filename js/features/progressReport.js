@@ -192,7 +192,7 @@ const progressReport = {
                         <strong>Progress report</strong>
                         ${options.length > 1 ? `<label>Class <select id="progress-report-class" onchange="progressReport.changeClass(this.value)">${options.map((o, i) => `<option value="${i}">${escapeHtml(o.name)}</option>`).join('')}</select></label>` : ''}
                         <span style="flex: 1;"></span>
-                        <button type="button" class="btn btn--primary" id="progress-report-print" onclick="progressReport.print()">🖨️ Print</button>
+                        <button type="button" class="btn btn--primary" id="progress-report-print" onclick="progressReport.print()">${icon('printer')}Print</button>
                         <button type="button" class="btn btn--secondary" id="progress-report-close" onclick="progressReport.close()">Close</button>
                     </div>
                     <label class="progress-report__comment-label" for="progress-report-comment">Comment for this printout (optional, one line, not saved)</label>

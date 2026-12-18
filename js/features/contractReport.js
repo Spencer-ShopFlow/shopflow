@@ -163,7 +163,7 @@ const contractReport = {
                 <h3 class="deliv-panel__title">Deliverables</h3>
                 <span class="deliv-panel__note">For the contract report only: marks never change a rating, score, export or grade.</span>
                 <span style="flex: 1;"></span>
-                <button type="button" class="btn btn--secondary deliv-panel__btn" id="contract-report-print-all" onclick="contractReport.openForClass()">🖨 Print for the whole class</button>
+                <button type="button" class="btn btn--secondary deliv-panel__btn" id="contract-report-print-all" onclick="contractReport.openForClass()">${icon('printer')}Print for the whole class</button>
             </div>`;
         if (!deliverables.length) {
             html += '<p class="deliv-panel__empty" id="deliv-empty">This assignment lists no deliverables. Add them in Full Edit, Contract Brief.</p>';
@@ -177,7 +177,7 @@ const contractReport = {
             html += `<details class="deliv-team" data-deliv-team="${E(gkey)}"${openTeams.has(gkey) ? ' open' : ''}>
                 <summary class="deliv-team__summary"><strong>${E(g.name)}</strong> · ${g.students.length} student${g.students.length === 1 ? '' : 's'}${total ? ` · ${marked} of ${total} marked` : ''}</summary>
                 <div class="deliv-team__body"><table class="deliv-table"><thead><tr><th class="deliv-table__d">Deliverable</th>${g.teamId != null ? '<th class="deliv-table__team">Whole team</th>' : ''}${g.students.map(s =>
-                    `<th class="deliv-table__s" data-student-id="${E(String(s.id))}">${E(displayName(s))}<br><button type="button" class="btn btn--secondary deliv-panel__btn deliv-print-one" onclick="contractReport.openForStudent(${JSON.stringify(s.id).replace(/"/g, '&quot;')})">🖨 Print contract report</button></th>`).join('')}</tr></thead><tbody>`;
+                    `<th class="deliv-table__s" data-student-id="${E(String(s.id))}">${E(displayName(s))}<br><button type="button" class="btn btn--secondary deliv-panel__btn deliv-print-one" onclick="contractReport.openForStudent(${JSON.stringify(s.id).replace(/"/g, '&quot;')})">${icon('printer')}Print contract report</button></th>`).join('')}</tr></thead><tbody>`;
             deliverables.forEach((d, di) => {
                 html += `<tr data-d-index="${di}"><td class="deliv-table__d">${E(d)}</td>`;
                 if (g.teamId != null) {
@@ -431,7 +431,7 @@ const contractReport = {
                     <div class="progress-report__toolbar-row">
                         <strong>Contract report${n > 1 ? ` · ${n} students, one per page` : ''}</strong>
                         <span style="flex: 1;"></span>
-                        <button type="button" class="btn btn--primary" id="contract-report-print" onclick="contractReport.print()">🖨 Print</button>
+                        <button type="button" class="btn btn--primary" id="contract-report-print" onclick="contractReport.print()">${icon('printer')}Print</button>
                         <button type="button" class="btn btn--secondary" id="contract-report-close" onclick="contractReport.close()">Close</button>
                     </div>
                     <label class="progress-report__comment-label" for="contract-report-comment">Comment for this printout (optional, one line, not saved${n > 1 ? ', printed on every page' : ''})</label>

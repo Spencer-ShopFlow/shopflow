@@ -672,11 +672,11 @@
 .beta-pill[hidden] { display: none; }
 
 /* Beta B02 (i577): the "Sending is off in the beta" sheet and the would-send log (js/core/betaSend.js) */
-.beta-send__item { border-top: 1px solid var(--color-border, #ddd); padding: var(--space-sm, 8px) 0; }
+.beta-send__item { border-top: 1px solid var(--color-border); padding: var(--space-sm, 8px) 0; }
 .beta-send__item:first-child { border-top: none; }
 .beta-send__content { white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; font-size: 12px;
-    background: var(--color-bg-secondary, #f4f4f4); padding: var(--space-sm, 8px); border-radius: 6px; margin: 4px 0 0; }
-.beta-log__row { border-top: 1px solid var(--color-border, #ddd); padding: 6px 0; }
+    background: var(--color-background-secondary); padding: var(--space-sm, 8px); border-radius: 6px; margin: 4px 0 0; }
+.beta-log__row { border-top: 1px solid var(--color-border); padding: 6px 0; }
 .beta-log__row summary { cursor: pointer; }
 
 .badge--priority {

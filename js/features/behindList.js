@@ -121,14 +121,15 @@ const behindList = {
 
             // 1. Missing graded work
             const missing = [];
-            // i445: each student's own due date (dueDateFor: an extension, else endDate) decides late and how late
+            // i445: each student's own due date (dueDateFor: an extension, else endDate, moved on by this device's
+            // "Extended time" accommodation, B28) decides late and how late
             const graded = acts.filter(a => this.isGradedActivity(a) && a.endDate && (!d.yearStart || a.endDate >= d.yearStart))
                 .sort((x, y) => S(x.endDate).localeCompare(S(y.endDate)) || S(x.name).localeCompare(S(y.name)));
             for (const s of roster) {
                 if (away.has(S(s.id))) continue;
                 for (const a of graded) {
                     const sub = subBy.get(S(a.id) + '|' + S(s.id));
-                    const due = dueDateFor(a, sub);
+                    const due = dueDateFor(a, sub, { studentId: s.id, nonInstructionalDays: niDays });   // B28: and this device's Extended time
                     const late = this.schoolDaysLate(due, today, niDays);
                     if (!(late > 0 && this.inWindow(a, late))) continue;
                     let reason = null;

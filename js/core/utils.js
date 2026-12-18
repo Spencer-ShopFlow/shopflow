@@ -233,10 +233,21 @@ function dueMoment(value) {
 // i445 (q22): one student's due date for one assignment: their own extension (submission.dueDate,
 // 'YYYY-MM-DD', set on the Grading tab) when there is one, else the assignment's (endDate). Every
 // per-student late or missing check reads it; per-assignment checks keep reading endDate.
-function dueDateFor(activity, submission) {
+//
+// B28 (i446): with opts { studentId, nonInstructionalDays }, a student marked "Extended time" on this
+// device (accommodations, below) gets the assignment's date moved on by that many school days, the way
+// an extension would; an explicit extension on the row still wins. Without opts nothing changes, so
+// only the readers that pass opts (the Behind list, the overdue alert) see the device's flag.
+function dueDateFor(activity, submission, opts) {
     const own = submission && !submission.deletedAt && submission.dueDate ? String(submission.dueDate).slice(0, 10) : null;
     if (own && DATE_ONLY_RE.test(own)) return own;
-    return activity && activity.endDate ? String(activity.endDate).slice(0, 10) : null;
+    const base = activity && activity.endDate ? String(activity.endDate).slice(0, 10) : null;
+    if (!base || !opts) return base;
+    const sid = opts.studentId != null ? opts.studentId : (submission ? submission.studentId : null);
+    const n = sid == null ? 0 : accommodations.extraDays(sid);
+    let d = base;
+    for (let i = 0; i < n && d; i++) d = nextSchoolDateAfter(d, opts.nonInstructionalDays || []);
+    return d || base;
 }
 
 // i445: the first school day after dateStr (s730's calendar), for the extension's default date
@@ -245,6 +256,77 @@ function nextSchoolDateAfter(dateStr, nonInstructionalDays) {
     for (let i = 0; d && i < 60 && !isSchoolDate(d, nonInstructionalDays); i++) d = addDaysToDateString(d, 1);
     return d;
 }
+
+// ============================================
+// ACCOMMODATION FLAGS (Beta B28, item i446): her marks on a student, kept on THIS DEVICE ONLY.
+// They are not in the database, so they are never in the sync file, the Drive backup, the automatic
+// backups, Export JSON, the Hub payload (or the widget, which reads it), any other export or print,
+// an email, a Classroom call or the would-send log. They live in one Local Storage key that no sync,
+// backup, export or send code reads (tests/static-checks.mjs fails if one of those files names it).
+// Her two devices can differ, and the card says so. A reset device loses its flags (switch-over list).
+// Nothing here is logged: no flag name is ever written next to a student id.
+// ============================================
+
+// PLACEHOLDER (META, Dec 14): the final list is hers, as a Decisions row before switch-over. A different
+// list is a change to this constant only. Fixed words, no free text. days: true = "adds school days".
+const ACCOMMODATION_FLAGS = [
+    { id: 'extended-time', label: 'Extended time', days: true },
+    { id: 'note-only', label: 'Note only', days: false }
+];
+
+const accommodations = {
+    KEY: 'device-accommodations',   // one list of { studentId, flag, days, setAt }
+    DEFAULT_DAYS: 1,                // as i445's extension: one school day
+    MAX_DAYS: 20,
+
+    // B01's appStorage (the beta's own ShopFlowBeta: names) when the build has it, else today's Local Storage
+    _area: function() { return typeof appStorage !== 'undefined' ? appStorage.local : localStorage; },
+
+    _read: function() {
+        try {
+            const v = JSON.parse(this._area().getItem(this.KEY) || '[]');
+            return Array.isArray(v) ? v.filter(r => r && r.studentId != null && ACCOMMODATION_FLAGS.some(f => f.id === r.flag)) : [];
+        } catch (e) { return []; }
+    },
+
+    _write: function(list) {
+        try {
+            if (list.length) this._area().setItem(this.KEY, JSON.stringify(list));
+            else this._area().removeItem(this.KEY);
+            return true;
+        } catch (e) { return false; }   // storage refused or full: the card says it wasn't saved
+    },
+
+    _days: function(value) {
+        const n = Math.round(Number(value));
+        return Number.isFinite(n) && n >= 1 ? Math.min(n, this.MAX_DAYS) : this.DEFAULT_DAYS;
+    },
+
+    // The one read for other screens (the quick-look card, B33; the printouts' exclusion, B32):
+    // this student's flags on this device, in ACCOMMODATION_FLAGS order, as copies.
+    flagsFor: function(studentId) {
+        const rows = this._read().filter(r => String(r.studentId) === String(studentId));
+        return ACCOMMODATION_FLAGS.filter(f => rows.some(r => r.flag === f.id)).map(({ id, label, days }) => {
+            const r = rows.find(x => x.flag === id);
+            return { flag: id, label, days: days ? this._days(r.days) : null, setAt: r.setAt || null };
+        });
+    },
+
+    // Turns one flag on (with its days, for a flag that has them) or off. Returns true when saved.
+    set: function(studentId, flag, on, days) {
+        const def = ACCOMMODATION_FLAGS.find(f => f.id === flag);
+        if (!def || studentId == null) return false;
+        const list = this._read().filter(r => !(String(r.studentId) === String(studentId) && r.flag === flag));
+        if (on) list.push({ studentId: String(studentId), flag, days: def.days ? this._days(days) : null, setAt: new Date().toISOString() });
+        return this._write(list);
+    },
+
+    // School days "Extended time" adds to this student's in-app due dates on this device (0 when not set)
+    extraDays: function(studentId) {
+        const f = this.flagsFor(studentId).find(x => x.days != null);
+        return f ? f.days : 0;
+    }
+};
 
 // The ISO (UTC) moment of a wall-clock date and time on the device: localDateTimeToISO('2027-03-15', '06:00')
 // is 10:00 UTC (daylight time) where a hard-coded -05:00 gave 11:00 UTC, 7 AM. Also takes one

@@ -14644,7 +14644,7 @@ const tests = [
         }
     },
     {
-        name: 'beta B06 (i581) header: a read-only sync pill shows the dashboard sync line\'s state on every page (sync-dot when synced; no tap behaviour), and at 820 x 1180 where-you-are still shows, with an ellipsis, while only the app name gives way (C1)',
+        name: 'beta B06 (i581) header: a read-only sync pill shows the dashboard sync line\'s state on every page (in the beta Auto-Sync is held off, B03 #32/#260: "Sync is off on this device", no dot; no tap behaviour), and at 820 x 1180 where-you-are still shows, with an ellipsis, while only the app name gives way (C1)',
         fn: async ({ browser, base }) => {
             const betaBase = base.replace('/shopflow/', '/shopflow-beta/');
             const { page, errors, context } = await openApp(browser, betaBase, { localStorageInit: { 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-17T14:05:00.000Z' } });
@@ -14660,7 +14660,8 @@ const tests = [
                 for (const p of B06_PAGES) {
                     await b06Go(page, p, ids);
                     const s = await pill();
-                    if (!s || s.kind !== 'ok' || s.label !== s.line || !/^Synced/.test(s.text) || s.dot !== 'rgb(74, 222, 128)' || s.tag === 'BUTTON' || s.onclick || s.radius !== '999px') bad.push(p + ' ' + JSON.stringify(s));
+                    // B1F: B03 holds Auto-Sync off in the beta (even when stored on, as here), so the pill reads off on every page
+                    if (!s || s.kind !== 'off' || s.label !== s.line || s.line !== 'Sync is off on this device' || s.dot !== null || s.tag === 'BUTTON' || s.onclick || s.radius !== '999px') bad.push(p + ' ' + JSON.stringify(s));
                 }
                 assert(!bad.length, 'sync pill: ' + bad.join(' | '));
                 // Another state: sync off on this device; the pill follows the line, with no dot
@@ -14965,22 +14966,30 @@ const tests = [
         }
     },
     {
-        name: 'beta B06 (i581) sending off, Drive upload: Sync Now\'s line and toast say "Upload stopped: sending is off" and Upload only\'s result the same, never "Uploaded" or a check mark on the upload',
+        name: 'beta B06 (i581) sending off, Drive upload: Sync Now opens Refresh my copy (B03 #260) and uploads nothing; Upload only\'s result says "Upload stopped: sending is off", never "Uploaded" or a check mark on the upload',
         fn: async ({ browser, base }) => {
             const ls = { ...B06_HOOK, 'drive-sync-password': 'fake-sync-pass-123', 'drive-sync-enabled': 'true' };
             const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { localStorageInit: ls });
             try {
                 await seedFakeData(page);
+                // B1F: a copy from Drive, as B03's Copy in my data records it, so Refresh my copy can open
+                await page.evaluate(async () => {
+                    const row = await db.settings.get('sync-epoch');
+                    const value = { ...((row && row.value) || { id: null }), beta: { copiedAt: new Date().toISOString(), route: 'drive', file: 'PC', fileTime: new Date().toISOString(), sourceEpoch: null } };
+                    await db.settings.put({ ...(row || {}), key: 'sync-epoch', value });
+                });
                 const t = await b06Toasts(page, async () => {
                     await driveSyncNow();
+                    window.__toasts.push('sheet: ' + (document.getElementById('beta-refresh-sheet').hidden ? 'hidden' : 'open'));
                     window.__toasts.push('line: ' + appStorage.local.getItem('last-sync-now-result'));
                     appStorage.local.setItem('drive-sync-enabled', 'false');
                     window.confirm = () => true;
                     await driveSyncUploadOnly();
                     window.__toasts.push('upload only: ' + appStorage.local.getItem('last-upload-only-result'));
                 });
-                assert(t.some(x => /^line: Last Sync Now \(.*\): .* · Upload stopped: sending is off$/.test(x)), 'Sync Now line: ' + t.join(' | '));
-                assert(t.some(x => /^(info|error|success): .* · Upload stopped: sending is off$/.test(x)), 'Sync Now toast: ' + t.join(' | '));
+                // B03 #260: in the beta Sync Now opens Refresh my copy instead of syncing, so it writes no Sync Now line
+                assert(t.includes('sheet: open'), 'Sync Now did not open Refresh my copy: ' + t.join(' | '));
+                assert(t.includes('line: null'), 'Sync Now wrote a sync line: ' + t.join(' | '));
                 assert(t.some(x => /^upload only: Upload only \(.*\): Upload stopped: sending is off$/.test(x)), 'Upload only: ' + t.join(' | '));
                 assert(!t.some(x => /Uploaded|✓ (iPad|PC) copy replaced/.test(x)), 'a message still says it uploaded: ' + t.join(' | '));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));

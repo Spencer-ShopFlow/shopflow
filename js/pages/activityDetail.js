@@ -725,6 +725,9 @@ pages.activityDetail = {
             this.renderCompleteIncompleteGrading(container, activity, students, submissionMap, showSendBtns, sentToday);
         }
         
+        // s840 (spec §7): the Form's conclusion-question scores, as suggested skill ratings she reviews and saves
+        if (isMasteryMode) await this.renderConclusionProposals(container, activity, students, submissionMap);
+
         // Show/hide Send All Feedback button
         const feedbackBtn = document.getElementById('send-feedback-btn');
         if (feedbackBtn) {
@@ -1125,6 +1128,7 @@ pages.activityDetail = {
 
                 html += `<div class="mastery-obs-section" style="margin-top: var(--space-sm); padding-top: var(--space-sm); border-top: 2px dashed var(--color-border);">
                     <div style="font-weight: 600; font-size: var(--font-size-body-small); color: var(--color-info); margin-bottom: var(--space-sm);">Skill Observations</div>`;
+                evidenceLabels['conclusion-questions'] = 'Form questions';   // s840
 
                 linkedSkills.forEach(skill => {
                     const currentLevel = skillLevelsMap.get(student.id + '-' + skill.id);
@@ -2076,6 +2080,194 @@ pages.activityDetail = {
         }
     },
     
+    // ── s840 (spec §7): conclusion questions → skill ratings ──
+    // A panel on the grading tab of a skills-graded activity whose assessment questions carry skill tags:
+    // per student with a Form response, each tagged skill's score and the suggested level, which she can
+    // change (never above the cap) or drop before saving. Nothing counts until she saves (§7, teacher
+    // override). Skills with too few questions are shown, not rated. Teacher-only.
+    // B27 (i589): each saved rating belongs to one Form submission (formSubmittedAt = the submission's
+    // submittedAt; observedAt the same, so the engine places it at the submission time). Checking the Form
+    // again, by hand or on the schedule, never proposes or saves it twice; a later submission is proposed
+    // again. "Don't count" is remembered for that submission (a removed record marked notCounted). The panel
+    // has no inline handlers: its Save buttons are wired by one listener.
+    conclusionProposalsFor: async function(activity, sub) {
+        const config = await masteryEngine.configFor(activity.classId);
+        const skills = await db.skills.toArray();
+        return { config, result: masteryEngine.conclusionProposals(activity, sub && sub.formResponses, skills, config) };
+    },
+
+    // B27: the Form submission a saved rating belongs to: its submittedAt ('' when it has none)
+    conclusionSubmissionKey: function(sub) {
+        return String((sub && sub.submittedAt) || '');
+    },
+
+    // B27: true when a saved record belongs to this submission. A record with no key (saved before B27) counts for the current one.
+    conclusionForSubmission: function(o, key) {
+        return o.formSubmittedAt == null || String(o.formSubmittedAt) === key;
+    },
+
+    renderConclusionProposals: async function(container, activity, students, submissionMap) {
+        const tagged = (Array.isArray(activity.assessmentQuestions) ? activity.assessmentQuestions : [])
+            .filter(q => q && typeof q === 'object' && typeof q.skill === 'string' && q.skill.trim());
+        if (!tagged.length) return;
+        const config = await masteryEngine.configFor(activity.classId);
+        const skills = await db.skills.toArray();
+        const allowed = masteryEngine.mcqLevels(config);
+        const S = x => String(x);
+        const records = (await db.skillObservations.where('activityId').equals(activity.id).toArray())
+            .filter(o => o.evidenceType === 'conclusion-questions');
+        const saved = excludeDeleted(records);
+        let rows = '', waiting = 0, pending = 0;
+        // R6: why questions didn't count, for the whole class. Unknown skill tags come from the questions (the same
+        // for everyone); the rest are the most found for any one student.
+        const notes = { unknownSkills: masteryEngine.conclusionProposals(activity, null, skills, config).unknownSkills, notInForm: 0, unscorable: 0, ambiguous: 0 };
+        for (const student of students) {
+            const sub = submissionMap.get(student.id);
+            if (!sub || !sub.formResponses || !Array.isArray(sub.formResponses.answers) || !sub.formResponses.answers.length) { waiting++; continue; }
+            const res = masteryEngine.conclusionProposals(activity, sub.formResponses, skills, config);
+            for (const k of ['notInForm', 'unscorable', 'ambiguous']) notes[k] = Math.max(notes[k], res[k] || 0);
+            if (!res.skills.length) continue;
+            const key = this.conclusionSubmissionKey(sub);
+            const same = (o, g) => S(o.studentId) === S(student.id) && S(o.skillId) === S(g.skillId);
+            rows += `<div class="cq-student" data-student-id="${escapeHtml(S(student.id))}" style="border-top: 1px solid var(--color-border); padding: var(--space-sm) 0;">
+                <div style="font-weight: 600; margin-bottom: var(--space-xs);">${escapeHtml(displayName(student))}</div>`;
+            for (const g of res.skills) {
+                const score = `${g.correct} of ${g.asked} right (${g.pct}%)`;
+                if (!g.level) {
+                    rows += `<div class="cq-row cq-too-few" data-skill-id="${g.skillId}" style="display: flex; gap: var(--space-sm); align-items: center; flex-wrap: wrap; min-height: 44px; font-size: var(--font-size-body-small);">
+                        <span style="min-width: 160px;">${escapeHtml(g.skillName)}</span><span>${score}</span>
+                        <span style="color: var(--color-text-tertiary); font-style: italic;">Not enough questions to rate</span></div>`;
+                    continue;
+                }
+                const mine = saved.find(o => same(o, g) && this.conclusionForSubmission(o, key));
+                const dropped = !mine && records.some(o => o.deletedAt && o.notCounted && same(o, g) && this.conclusionForSubmission(o, key));
+                const earlier = !mine && !dropped && saved.find(o => same(o, g) && !this.conclusionForSubmission(o, key));
+                const rowState = mine ? 'saved' : (dropped ? 'not-counted' : 'pending');
+                if (rowState === 'pending') pending++;
+                const current = mine ? (allowed.includes(mine.rating) ? mine.rating : g.level) : (dropped ? '' : g.level);
+                const status = mine ? 'Saved: ' + escapeHtml(mine.rating)
+                    : dropped ? 'Not counted'
+                    : earlier ? 'New Form answers. Not saved yet (the earlier ones: ' + escapeHtml(earlier.rating) + ')'
+                    : 'Not saved yet';
+                rows += `<div class="cq-row" data-skill-id="${g.skillId}" data-state="${rowState}" style="display: flex; gap: var(--space-sm); align-items: center; flex-wrap: wrap; min-height: 44px; font-size: var(--font-size-body-small);">
+                    <span style="min-width: 160px;">${escapeHtml(g.skillName)}</span><span>${score}</span>
+                    <select class="cq-level" data-suggested="${g.level}" aria-label="Rating for ${escapeHtml(g.skillName)}" style="min-height: 44px; padding: 4px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm);">
+                        ${allowed.slice().reverse().map(l => `<option value="${l}" ${current === l ? 'selected' : ''}>${l}${l === g.level ? ' (suggested)' : ''}</option>`).join('')}
+                        <option value="" ${current === '' ? 'selected' : ''}>Don't count</option>
+                    </select>
+                    <span class="cq-status" style="color: var(--color-text-secondary);">${status}</span>
+                </div>`;
+            }
+            rows += `<button type="button" class="btn btn--primary cq-save" data-student-id="${escapeHtml(S(student.id))}" style="min-height: 44px; margin-top: var(--space-xs);">Save Form ratings</button></div>`;
+        }
+        const warn = [];
+        if (notes.unknownSkills.length) warn.push(`Skill not found (not rated): ${notes.unknownSkills.map(escapeHtml).join(', ')}. Fix the guide's "skill" names.`);
+        if (notes.notInForm) warn.push(`${notes.notInForm} tagged question(s) aren't in the Form's responses with the same wording, so they aren't counted.`);
+        if (notes.unscorable) warn.push(`${notes.unscorable} answer(s) match none of the guide's options, so they weren't marked.`);
+        if (notes.ambiguous) warn.push(`${notes.ambiguous} question(s) share their wording with another, so they weren't counted.`);
+        const html = `<details id="cq-proposals" class="cq-proposals" data-pending="${pending}" open style="border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-base); margin-top: var(--space-lg); background: var(--color-background-secondary);">
+            <summary style="cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center;">Form questions: suggested skill ratings${pending ? ` (${pending} to review)` : ''}</summary>
+            <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin: var(--space-xs) 0;">From each student's Form answers, for skills with at least ${escapeHtml(String(config.mcq.minQuestions))} tagged questions: 80% or more suggests Proficient, 40–79% Developing, under 40% Beginning. Multiple choice never suggests Advanced. Nothing counts until you save it.</p>
+            ${warn.map(w => `<p class="cq-warning" style="font-size: var(--font-size-body-small); color: var(--color-warning); margin: var(--space-xs) 0;">${w}</p>`).join('')}
+            ${rows || '<p style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary);">No Form answers on tagged questions yet.</p>'}
+            ${waiting ? `<p style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-top: var(--space-xs);">${waiting} student(s) have no Form response yet.</p>` : ''}
+        </details>`;
+        container.insertAdjacentHTML('beforeend', html);
+        const panel = container.lastElementChild;
+        if (panel && panel.id === 'cq-proposals') {
+            panel.addEventListener('click', e => {
+                const btn = e.target.closest('button.cq-save');
+                if (!btn || !panel.contains(btn)) return;
+                const student = students.find(s => S(s.id) === btn.dataset.studentId);
+                if (student) this.saveConclusionRatings(activity.id, student.id);
+            });
+        }
+    },
+
+    // Saves one student's Form ratings for this activity and their current Form submission: one observation per
+    // rated skill, evidence 'conclusion-questions', originalRating = the suggestion, observedAt and formSubmittedAt
+    // = the submission time (B27). Saving again updates them in place (createdAt and uid stay); "Don't count", or a
+    // skill no longer rated, removes it (deletedAt), and "Don't count" is remembered for the submission (notCounted).
+    // Ratings saved from an earlier submission are left as they are. The level is what she chose on the tab, else the
+    // suggestion; never above the cap.
+    saveConclusionRatings: async function(activityId, studentId) {
+        try {
+            const S = x => String(x);
+            const activity = await db.activities.get(activityId);
+            const sub = activity && await db.submissions.where('activityId').equals(activityId).filter(s => S(s.studentId) === S(studentId)).first();
+            if (!activity || !sub || !sub.formResponses) { ui.showToast('No Form response to rate', 'warning'); return; }
+            const { config, result } = await this.conclusionProposalsFor(activity, sub);
+            const allowed = masteryEngine.mcqLevels(config);
+            const key = this.conclusionSubmissionKey(sub);
+            const box = [...document.querySelectorAll('#cq-proposals .cq-student')].find(el => el.dataset.studentId === S(studentId));
+            const chosen = new Map();
+            for (const g of result.skills) {
+                if (!g.level) continue;
+                const sel = box && box.querySelector(`.cq-row[data-skill-id="${g.skillId}"] select.cq-level`);
+                const v = sel ? sel.value : g.level;
+                chosen.set(S(g.skillId), { g, level: v === '' ? null : (allowed.includes(v) ? v : g.level) });
+            }
+            const now = new Date().toISOString();
+            const at = key || now;
+            let written = 0;
+            await saveTogether(['skillObservations'], async () => {
+                const all = (await db.skillObservations.where('activityId').equals(activityId).toArray())
+                    .filter(o => o.evidenceType === 'conclusion-questions' && S(o.studentId) === S(studentId) && this.conclusionForSubmission(o, key));
+                const mine = all.filter(o => !o.deletedAt)
+                    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')) || S(a.id).localeCompare(S(b.id), undefined, { numeric: true }));
+                const kept = new Set();
+                for (const o of mine) {
+                    const c = chosen.get(S(o.skillId));
+                    // Not counted any more, or a second live one on the skill (two devices saved before syncing; R6): removed. The oldest is kept.
+                    if (!c || !c.level || kept.has(S(o.skillId))) {
+                        const dropped = !!c && !c.level && !kept.has(S(o.skillId));
+                        await db.skillObservations.update(o.id, { deletedAt: now, updatedAt: now, ...(dropped ? { notCounted: true } : {}) });
+                        if (dropped) kept.add(S(o.skillId));
+                        written++;
+                        continue;
+                    }
+                    kept.add(S(o.skillId));
+                }
+                for (const [skillKey, c] of chosen) {
+                    const note = `From the Form: ${c.g.correct} of ${c.g.asked} right (${c.g.pct}%)`;
+                    if (!c.level) {
+                        // "Don't count", remembered for this submission so checking the Form again doesn't propose it again
+                        if (!kept.has(skillKey) && !all.some(x => S(x.skillId) === skillKey && x.deletedAt && x.notCounted)) {
+                            await db.skillObservations.add({
+                                studentId, skillId: c.g.skillId, activityId, checkpointId: null, rating: c.g.level, originalRating: c.g.level,
+                                evidenceType: 'conclusion-questions', note, observedAt: at, formSubmittedAt: key || null,
+                                notCounted: true, deletedAt: now, createdAt: now, updatedAt: now
+                            });
+                            written++;
+                        }
+                        continue;
+                    }
+                    const o = mine.find(x => S(x.skillId) === skillKey);
+                    if (o) {
+                        if (o.rating !== c.level || o.originalRating !== c.g.level || o.note !== note || (o.formSubmittedAt || null) !== (key || null)) {
+                            await db.skillObservations.update(o.id, { rating: c.level, originalRating: c.g.level, note, observedAt: o.observedAt || at, formSubmittedAt: key || null, updatedAt: now });
+                            written++;
+                        }
+                    } else {
+                        await db.skillObservations.add({
+                            studentId, skillId: c.g.skillId, activityId, checkpointId: null, rating: c.level, originalRating: c.g.level,
+                            evidenceType: 'conclusion-questions', note, observedAt: at, formSubmittedAt: key || null, createdAt: now, updatedAt: now
+                        });
+                        written++;
+                    }
+                }
+            });
+            driveSync.markDirty();
+            logAction('conclusion-questions', 'submission', activityId, `Form ratings for student ${studentId}: ${written} change(s)`);
+            ui.showToast(`Form ratings saved (${[...chosen.values()].filter(c => c.level).length} skill(s))`, 'success');
+            const allStudents = this._data?.allStudents;
+            if (allStudents && state.selectedActivity === activityId) this.renderSubmissions(activity, allStudents);
+        } catch (err) {
+            console.error('Error saving Form ratings:', err);
+            ui.showToast('Failed to save Form ratings', 'error');
+        }
+    },
+
     saveSkillObservation: async function(activityId, studentId, skillId) {
         try {
             // Read selected rating from the button group

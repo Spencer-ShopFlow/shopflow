@@ -1892,9 +1892,24 @@ pages.activityEdit = {
                     </select>
                     <input type="text" class="form-input" placeholder="Brief explanation" style="flex: 1;" value="${escapeHtml(aq.explanation || '')}" onchange="pages.activityEdit._assessmentQuestions[${i}].explanation = this.value">
                 </div>
+                <input type="text" class="form-input fe-aq-skill" list="fe-aq-skill-names" placeholder="Skill (optional): a library skill name, rated from the Form answers" aria-label="Skill for question ${i + 1}" value="${escapeHtml(typeof aq.skill === 'string' ? aq.skill : '')}">
             `;
             container.appendChild(block);
+            // B27 (i589, spec §7, template §9.2): the question's skill tag, shown and kept; blank removes it. No inline handler.
+            block.querySelector('.fe-aq-skill').addEventListener('change', e => {
+                const v = e.target.value.trim();
+                if (v) aq.skill = v; else delete aq.skill;
+            });
         });
+        // B27: the library's visible skill names, offered for the tags
+        const names = document.createElement('datalist');
+        names.id = 'fe-aq-skill-names';
+        container.appendChild(names);
+        db.skills.toArray().then(list => {
+            names.innerHTML = list.filter(sk => !isSkillHidden(sk) && typeof sk.name === 'string' && sk.name.trim())
+                .map(sk => sk.name).sort((a, b) => a.localeCompare(b))
+                .map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
+        }).catch(err => console.error('Could not list the skills for the question tags:', err));
     },
 
     // ── Documentation Checklist helpers ──

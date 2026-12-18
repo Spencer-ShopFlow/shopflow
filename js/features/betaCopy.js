@@ -215,7 +215,7 @@ const betaCopy = {
         const f = input && input.files && input.files[0];
         if (!f) return null;
         const phraseEl = document.getElementById('beta-file-password');
-        const password = phraseEl && phraseEl.value ? phraseEl.value : prompt('🔓 Enter the password of this backup file:');
+        const password = phraseEl && phraseEl.value ? phraseEl.value : prompt('Enter the password of this backup file:');
         if (phraseEl) phraseEl.value = '';
         try {
             return await this.run('Import a backup file', async () => {

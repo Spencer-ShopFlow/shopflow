@@ -1963,8 +1963,9 @@ const tests = [
                 const card = c.firstElementChild;
                 return { text: c.textContent, border: card ? card.style.borderColor : '' };
             }, studentIds[0]);
-            assert(/Due Dec 10/.test(co.text), `the checkout's due date is not Dec 10: ${co.text.replace(/\s+/g, ' ').trim().slice(0, 120)}`);
-            assert(!/color-error/.test(co.border), 'a checkout due today shows as overdue at 8:30 PM');
+            // Beta B21 (i588): H2's "Who has them" row says "Due today" for Dec 10 (the board's chip), and "n days late" when overdue
+            assert(/Due today/.test(co.text), `the checkout's due date is not today (Dec 10): ${co.text.replace(/\s+/g, ' ').trim().slice(0, 120)}`);
+            assert(!/color-error/.test(co.border) && !/late/.test(co.text), 'a checkout due today shows as overdue at 8:30 PM');
             assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
             await context.close();
         }
@@ -5289,8 +5290,9 @@ const tests = [
             // The inventory page shows the unit and the consumable mark
             await page.evaluate(() => router.navigate('inventory'));
             await page.waitForTimeout(500);
-            const card = await page.evaluate(() => [...document.querySelectorAll('.card')].map(c => c.textContent.replace(/\s+/g, ' ')).find(t => t.includes('Fake Tape')) || '');
-            assert(/Total Quantity: 10 rolls Consumable/.test(card), 'inventory card: ' + card);
+            // Beta B21 (i588): the card is now an H1 row (name, spot and type, chips, count); the unit and the Consumable mark stay
+            const card = await page.evaluate(() => [...document.querySelectorAll('.inventory-row')].map(c => c.textContent.replace(/\s+/g, ' ')).find(t => t.includes('Fake Tape')) || '');
+            assert(/Consumable/.test(card) && /10 rolls/.test(card), 'inventory card: ' + card);
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }

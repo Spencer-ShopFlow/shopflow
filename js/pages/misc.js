@@ -243,8 +243,10 @@ pages.inventory = {
         if (out) chips.push(`<span class="badge badge--info inventory-chip">${out} out</span>`);
         if (certified) chips.push(`<span class="badge badge--info inventory-chip">Cert: ${certified} certified</span>`);
         if (low) chips.push(`<span class="badge badge--error inventory-chip">Low: reorder at ${escapeHtml(item.threshold)}</span>`);
+        // Today's Consumable mark (Update existing equipment sets it), and a consumable's count in its unit
+        if (item.consumable) chips.push('<span class="badge badge--info inventory-chip">Consumable</span>');
         const qty = Number(item.quantity) || 0;
-        const count = item.category === 'materials'
+        const count = item.category === 'materials' || item.consumable
             ? (item.unit ? `${qty} ${item.unit}` : String(qty))
             : `${qty - out} of ${qty}`;
         return `<button type="button" class="inventory-row" data-item-id="${Number(item.id)}">
@@ -316,7 +318,7 @@ pages.inventory = {
         const qty = Number(item.quantity) || 0;
         const s = this.sectionOf(item.location);
         const where = s ? ['Section ' + s.letter, s.spot].filter(Boolean).join(' · ') : (String(item.location || '').trim() || this.NO_SECTION);
-        document.getElementById('inventory-item-where').textContent = `${where} · ${this.typeWord(item)}`;
+        document.getElementById('inventory-item-where').textContent = `${where} · ${this.typeWord(item)}${item.consumable ? ' · Consumable' : ''}`;
         document.getElementById('inventory-item-name').textContent = item.name;
         const certified = new Set(d.certs.filter(c => c.toolId === item.id).map(c => c.studentId)).size;
         const parts = item.category === 'materials'

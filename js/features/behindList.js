@@ -129,7 +129,7 @@ const behindList = {
                 if (away.has(S(s.id))) continue;
                 for (const a of graded) {
                     const sub = subBy.get(S(a.id) + '|' + S(s.id));
-                    const due = dueDateFor(a, sub, { studentId: s.id, nonInstructionalDays: niDays });   // B28: and this device's Extended time
+                    const due = dueDateFor(a, sub, { student: s, nonInstructionalDays: niDays });   // B28: and this device's Extended time
                     const late = this.schoolDaysLate(due, today, niDays);
                     if (!(late > 0 && this.inWindow(a, late))) continue;
                     let reason = null;

@@ -1116,7 +1116,7 @@ pages.studentDetail = {
         `;
 
         container.innerHTML = html;
-        this.wireAccommodations(student.id);
+        this.wireAccommodations(student);
 
         // Sprint 13.1: Load student team history
         try {
@@ -1153,7 +1153,7 @@ pages.studentDetail = {
     // In Privacy mode nothing is drawn, not even the heading.
     accommodationsHtml: function(student) {
         if (typeof privacyMode !== 'undefined' && privacyMode.isOn()) return '';
-        const set = accommodations.flagsFor(student.id);
+        const set = accommodations.flagsFor(student);   // keyed by the student's uid (id if none)
         const rows = ACCOMMODATION_FLAGS.map(f => {
             const on = set.find(x => x.flag === f.id);
             const name = `accommodation-${f.id}`;
@@ -1180,33 +1180,34 @@ pages.studentDetail = {
             </section>`;
     },
 
-    wireAccommodations: function(studentId) {
+    wireAccommodations: function(student) {
+        const who = { id: student.id, uid: student.uid };   // the flags are keyed by uid (id if none)
         const box = document.getElementById('student-accommodations');
         if (!box) return;
         const status = msg => { const el = document.getElementById('student-accommodations-status'); if (el) el.textContent = msg; };
         const redraw = () => {
-            const html = this.accommodationsHtml({ id: studentId });
+            const html = this.accommodationsHtml(who);
             const now = document.getElementById('student-accommodations');
             if (!now || !now.isConnected || !html) return;
             const tmp = document.createElement('div');
             tmp.innerHTML = html;
             now.replaceWith(tmp.firstElementChild);
-            this.wireAccommodations(studentId);
+            this.wireAccommodations(who);
         };
         box.querySelectorAll('.accommodations__switch button').forEach(btn => btn.addEventListener('click', () => {
             const flag = btn.dataset.flag;
             const on = btn.dataset.on === '1';
             const daysEl = document.getElementById(`accommodation-${flag}-days`);
-            const ok = accommodations.set(studentId, flag, on, daysEl ? daysEl.value : undefined);
+            const ok = accommodations.set(who, flag, on, daysEl ? daysEl.value : undefined);
             redraw();
             status(ok ? 'Saved on this device.' : 'Not saved: this device would not keep it. Try again.');
         }));
         // The days field saves in place (no redraw): its change fires on blur, often inside a tap on a switch
         box.querySelectorAll('.accommodations__days-input').forEach(input => input.addEventListener('change', () => {
             const flag = input.dataset.flag;
-            if (!accommodations.flagsFor(studentId).some(x => x.flag === flag)) return;
-            const ok = accommodations.set(studentId, flag, true, input.value);
-            const kept = accommodations.flagsFor(studentId).find(x => x.flag === flag);
+            if (!accommodations.flagsFor(who).some(x => x.flag === flag)) return;
+            const ok = accommodations.set(who, flag, true, input.value);
+            const kept = accommodations.flagsFor(who).find(x => x.flag === flag);
             if (kept && kept.days != null) input.value = kept.days;
             status(ok ? 'Saved on this device.' : 'Not saved: this device would not keep it. Try again.');
         }));

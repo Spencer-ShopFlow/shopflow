@@ -234,17 +234,19 @@ function dueMoment(value) {
 // 'YYYY-MM-DD', set on the Grading tab) when there is one, else the assignment's (endDate). Every
 // per-student late or missing check reads it; per-assignment checks keep reading endDate.
 //
-// B28 (i446): with opts { studentId, nonInstructionalDays }, a student marked "Extended time" on this
+// B28 (i446): with opts { student, nonInstructionalDays }, a student marked "Extended time" on this
 // device (accommodations, below) gets the assignment's date moved on by that many school days, the way
 // an extension would; an explicit extension on the row still wins. Without opts nothing changes, so
 // only the readers that pass opts (the Behind list, the overdue alert) see the device's flag.
+// opts.student is the student row (the flag is keyed by its uid); a bare opts.studentId, or the
+// submission's studentId, finds only a flag kept for a student with no uid.
 function dueDateFor(activity, submission, opts) {
     const own = submission && !submission.deletedAt && submission.dueDate ? String(submission.dueDate).slice(0, 10) : null;
     if (own && DATE_ONLY_RE.test(own)) return own;
     const base = activity && activity.endDate ? String(activity.endDate).slice(0, 10) : null;
     if (!base || !opts) return base;
-    const sid = opts.studentId != null ? opts.studentId : (submission ? submission.studentId : null);
-    const n = sid == null ? 0 : accommodations.extraDays(sid);
+    const who = opts.student || (opts.studentId != null ? opts.studentId : (submission ? submission.studentId : null));
+    const n = who == null ? 0 : accommodations.extraDays(who);
     let d = base;
     for (let i = 0; i < n && d; i++) d = nextSchoolDateAfter(d, opts.nonInstructionalDays || []);
     return d || base;
@@ -275,8 +277,12 @@ const ACCOMMODATION_FLAGS = [
 ];
 
 /* global appStorage */   // B01's storage helper: defined in the beta's builds only (the typeof check below)
+// Keyed by the student's uid (P20), as dashKeepers keys its snoozes: in uid mode her two devices'
+// local ids can differ, so a copy-in or Refresh from the other device's file can give a student a
+// different id. A student with no uid yet falls back to the local id (a record with no uid).
+// Every function takes the student row ({ id, uid }); a bare id means a student with no uid.
 const accommodations = {
-    KEY: 'device-accommodations',   // one list of { studentId, flag, days, setAt }
+    KEY: 'device-accommodations',   // one list of { uid, studentId, flag, days, setAt } (uid null: keyed by id)
     DEFAULT_DAYS: 1,                // as i445's extension: one school day
     MAX_DAYS: 20,
 
@@ -286,7 +292,7 @@ const accommodations = {
     _read: function() {
         try {
             const v = JSON.parse(this._area().getItem(this.KEY) || '[]');
-            return Array.isArray(v) ? v.filter(r => r && r.studentId != null && ACCOMMODATION_FLAGS.some(f => f.id === r.flag)) : [];
+            return Array.isArray(v) ? v.filter(r => r && (r.uid || r.studentId != null) && ACCOMMODATION_FLAGS.some(f => f.id === r.flag)) : [];
         } catch (e) { return []; }
     },
 
@@ -303,10 +309,23 @@ const accommodations = {
         return Number.isFinite(n) && n >= 1 ? Math.min(n, this.MAX_DAYS) : this.DEFAULT_DAYS;
     },
 
+    // Who a call means: { uid, id } from a student row, or { uid: null, id } from a bare id
+    _who: function(student) {
+        if (student && typeof student === 'object') return { uid: student.uid ? String(student.uid) : null, id: student.id != null ? String(student.id) : null };
+        return { uid: null, id: student != null ? String(student) : null };
+    },
+
+    // A record is this student's: by uid when the student has one; else a record with no uid and the same id
+    _mine: function(r, who) {
+        if (who.uid) return String(r.uid || '') === who.uid;
+        return !r.uid && who.id != null && String(r.studentId) === who.id;
+    },
+
     // The one read for other screens (the quick-look card, B33; the printouts' exclusion, B32):
-    // this student's flags on this device, in ACCOMMODATION_FLAGS order, as copies.
-    flagsFor: function(studentId) {
-        const rows = this._read().filter(r => String(r.studentId) === String(studentId));
+    // this student's flags on this device, in ACCOMMODATION_FLAGS order, as copies. Pass the student row.
+    flagsFor: function(student) {
+        const who = this._who(student);
+        const rows = this._read().filter(r => this._mine(r, who));
         return ACCOMMODATION_FLAGS.filter(f => rows.some(r => r.flag === f.id)).map(({ id, label, days }) => {
             const r = rows.find(x => x.flag === id);
             return { flag: id, label, days: days ? this._days(r.days) : null, setAt: r.setAt || null };
@@ -314,17 +333,18 @@ const accommodations = {
     },
 
     // Turns one flag on (with its days, for a flag that has them) or off. Returns true when saved.
-    set: function(studentId, flag, on, days) {
+    set: function(student, flag, on, days) {
         const def = ACCOMMODATION_FLAGS.find(f => f.id === flag);
-        if (!def || studentId == null) return false;
-        const list = this._read().filter(r => !(String(r.studentId) === String(studentId) && r.flag === flag));
-        if (on) list.push({ studentId: String(studentId), flag, days: def.days ? this._days(days) : null, setAt: new Date().toISOString() });
+        const who = this._who(student);
+        if (!def || (!who.uid && who.id == null)) return false;
+        const list = this._read().filter(r => !(this._mine(r, who) && r.flag === flag));
+        if (on) list.push({ uid: who.uid, studentId: who.id, flag, days: def.days ? this._days(days) : null, setAt: new Date().toISOString() });
         return this._write(list);
     },
 
     // School days "Extended time" adds to this student's in-app due dates on this device (0 when not set)
-    extraDays: function(studentId) {
-        const f = this.flagsFor(studentId).find(x => x.days != null);
+    extraDays: function(student) {
+        const f = this.flagsFor(student).find(x => x.days != null);
         return f ? f.days : 0;
     }
 };

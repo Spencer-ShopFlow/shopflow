@@ -181,7 +181,7 @@ const alertsEngine = {
                     if (hasSubmitted(student.id, activity.id)) continue;
                     // i445: a student with an extension is overdue only after their own date
                     const own = dueDateFor(activity, allSubmissions.find(s => s.studentId === student.id && s.activityId === activity.id && !s.deletedAt),
-                        { studentId: student.id, nonInstructionalDays: overdueNiDays });   // B28: and this device's Extended time
+                        { student, nonInstructionalDays: overdueNiDays });   // B28: and this device's Extended time
                     if (!own || own >= todayStr) continue;
                     const completedCount = activityCheckpoints.filter(cp =>
                         allCompletions.some(c => c.checkpointId === cp.id && c.studentId === student.id && c.completed)

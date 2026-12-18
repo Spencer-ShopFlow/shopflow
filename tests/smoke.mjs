@@ -12497,23 +12497,24 @@ const tests = [
             assert(box && box.height >= 44, 'the Shopping list button is under 44 px: ' + JSON.stringify(box));
             assert((await btn.textContent()).trim() === 'Shopping list', 'button text: ' + await btn.textContent());
             await btn.click();
-            await page.waitForSelector('#modal-shopping-list:not(.hidden)');
+            // B21 (i588): the list is board H3, a view of the Inventory page, one row per item (have, reorder at, where; Buy n)
+            await page.waitForSelector('#inventory-shopping:not(.hidden)');
             await page.waitForSelector('#shopping-list-body .shopping-list__group');
             const list = await i458ReadList(page);
             const want = [
-                { source: 'Fake Supplier A', categories: [{ category: 'Materials', items: [
-                    ['Fake Glue Sticks', '3 each', '5', '7 each', 'Bin 1'],
-                    ['Fake Sandpaper', '4 sheets', '4', '4 sheets', 'Bin 2']] }] },
-                { source: 'Source not listed', categories: [{ category: 'Electronics', items: [
-                    ['Fake Zip Ties', '0 each', '10', '20 each', '']] }] }
+                { source: 'Fake Supplier A · 2 items', items: [
+                    ['Fake Glue Sticks', 'have 3 each · reorder at 5 · Bin 1', 'Buy 7 each'],
+                    ['Fake Sandpaper', 'have 4 sheets · reorder at 4 · Bin 2', 'Buy 4 sheets']] },
+                { source: 'No source set yet · 1 item', items: [
+                    ['Fake Zip Ties', 'have 0 each · reorder at 10', 'Buy 20 each']] }
             ];
             assert(JSON.stringify(list) === JSON.stringify(want), 'the list: ' + JSON.stringify(list));
-            const text = await page.textContent('#modal-shopping-list');
+            const text = await page.textContent('#inventory-shopping');
             for (const absent of ['Fake Coping Saw', 'Fake Tape Roll', 'Fake Wood Screws', 'Fake Deleted Glue']) assert(!text.includes(absent), absent + ' is on the list');
-            assert(/suggested/i.test(text), 'the amount is not labelled suggested');
+            assert(/Buy \d/.test(text), 'the amount is not labelled Buy (B21: board H3)');
             assert(/never orders/i.test(text), 'the list does not say ShopFlow never orders');
             // Nothing on it orders, sends or links out
-            const outs = await page.evaluate(() => [...document.querySelectorAll('#modal-shopping-list a, #modal-shopping-list form')].length);
+            const outs = await page.evaluate(() => [...document.querySelectorAll('#inventory-shopping a, #inventory-shopping form')].length);
             assert(outs === 0, 'links or forms in the shopping list: ' + outs);
             assert(ids.sandpaper, 'fixture');
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
@@ -12566,15 +12567,16 @@ const tests = [
             await page.waitForTimeout(400);
             await page.evaluate(() => pages.inventory.setFilter('low-stock'));
             await page.waitForTimeout(400);
-            const shown = await page.evaluate(() => [...document.querySelectorAll('#inventory-grid .card .card__title')].map(h => h.textContent.trim()));
+            // B21 (i588): items are rows in section groups (board H1); sorted by name here, as the old grid was
+            const shown = await page.evaluate(() => [...document.querySelectorAll('#inventory-grid .inventory-row__name')].map(h => h.textContent.trim()).sort());
             const wantLow = ['Fake Coping Saw', 'Fake Glue Sticks', 'Fake Sandpaper', 'Fake Zip Ties'];
             assert(JSON.stringify(shown) === JSON.stringify(wantLow), 'Low Stock filter: ' + JSON.stringify(shown));
             // The Low Stock badge on the All view marks the same items
             await page.evaluate(() => pages.inventory.setFilter('all'));
             await page.waitForTimeout(400);
-            const badged = await page.evaluate(() => [...document.querySelectorAll('#inventory-grid .card')]
-                .filter(c => [...c.querySelectorAll('.badge')].some(b => b.textContent.trim() === 'Low Stock'))
-                .map(c => c.querySelector('.card__title').textContent.trim()));
+            const badged = await page.evaluate(() => [...document.querySelectorAll('#inventory-grid .inventory-row')]
+                .filter(c => [...c.querySelectorAll('.badge')].some(b => /^Low: reorder at \d+$/.test(b.textContent.trim())))
+                .map(c => c.querySelector('.inventory-row__name').textContent.trim()).sort());
             assert(JSON.stringify(badged) === JSON.stringify(wantLow), 'Low Stock badges: ' + JSON.stringify(badged));
             // The low-stock task: same items, same text and key as before (s910 groups by them)
             const tasks = await page.evaluate(async () => {
@@ -12667,8 +12669,9 @@ const tests = [
                 window.__printed = [];
                 window.print = () => {
                     const vis = id => { const el = document.getElementById(id); return !!el && getComputedStyle(el).display !== 'none'; };
-                    window.__printed.push({ cls: document.body.classList.contains('shopping-list-print'), app: vis('app'), list: vis('modal-shopping-list'),
-                        footer: getComputedStyle(document.querySelector('#modal-shopping-list .modal__footer')).display });
+                    // B21 (i588): the list is a view of the Inventory page; the header, the list's own buttons and the rest of the page hide
+                    window.__printed.push({ cls: document.body.classList.contains('shopping-list-print'), app: vis('inventory-main') || !!(document.querySelector('#app > header') && getComputedStyle(document.querySelector('#app > header')).display !== 'none'), list: vis('inventory-shopping'),
+                        footer: getComputedStyle(document.querySelector('#inventory-shopping .shopping-list__actions')).display });
                 };
             });
             const callsBefore = stub.calls.length;
@@ -12682,8 +12685,8 @@ const tests = [
             await page.emulateMedia({ media: 'screen' });
             const printed = await page.evaluate(() => ({ p: window.__printed, cls: document.body.classList.contains('shopping-list-print') }));
             assert(printed.p.length === 1 && !printed.p[0].app && printed.p[0].list && printed.p[0].footer === 'none', 'print: ' + JSON.stringify(printed));
-            await page.click('#modal-shopping-list .modal__close');
-            await page.waitForSelector('#modal-shopping-list', { state: 'hidden' });
+            await page.click('#shopping-list-back');
+            await page.waitForSelector('#inventory-shopping', { state: 'hidden' });
             await page.waitForTimeout(300);
             const after = await snap();
             assert(JSON.stringify(after) === JSON.stringify(before), 'the shopping list wrote something: ' + JSON.stringify({ before: before.counts, after: after.counts, seq: [before.seq, after.seq], dirty: after.dirty }));
@@ -12716,22 +12719,432 @@ const tests = [
             await page.evaluate(() => { window.print = () => {}; pages.inventory.printShoppingList(); });
             const vis = () => page.evaluate(() => {
                 const d = el => (el ? getComputedStyle(el).display : 'missing');
-                return { app: d(document.getElementById('app')), list: d(document.getElementById('modal-shopping-list')),
-                    footer: d(document.querySelector('#modal-shopping-list .modal__footer')) };
+                // B21 (i588): "app" is the app's header and the rest of the Inventory page; "footer" the list's Copy and Print
+                const hdr = document.querySelector('#app > header');
+                const app = d(hdr) === 'none' && d(document.getElementById('inventory-main')) === 'none' ? 'none' : 'shown';
+                return { app, list: d(document.getElementById('inventory-shopping')),
+                    footer: d(document.querySelector('#inventory-shopping .shopping-list__actions')) };
             });
             await page.emulateMedia({ media: 'print' });
             const during = await vis();
             await page.emulateMedia({ media: 'screen' });
             assert(during.app === 'none' && during.list !== 'none' && during.footer === 'none', 'after print() returned, print media shows: ' + JSON.stringify(during));
             // Closed: print media shows the app again
-            await page.click('#modal-shopping-list .modal__close');
-            await page.waitForSelector('#modal-shopping-list', { state: 'hidden' });
+            await page.click('#shopping-list-back');
+            await page.waitForSelector('#inventory-shopping', { state: 'hidden' });
             await page.emulateMedia({ media: 'print' });
             const closed = await vis();
             await page.emulateMedia({ media: 'screen' });
             assert(closed.app !== 'none' && closed.list === 'none', 'with the list closed, print media shows: ' + JSON.stringify(closed));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
+        }
+    },
+    // ---- Beta B21 (i588): Inventory, boards H1, H2, H3 (fake data only) ----
+    {
+        name: 'beta B21 (i588) 1 sections: A1, A, S12, "Cabinet A", empty, " section b-2 " and T1 group by the letter rule; the section filter lists only letters in use; no stored location changes',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                await b21Items(page, [
+                    { name: 'Fake Calipers', location: 'A1' }, { name: 'Fake Bench Vise', location: 'A' }, { name: 'Fake Band Saw', location: 'S12' },
+                    { name: 'Fake Cabinet Drill', location: 'Cabinet A' }, { name: 'Fake Loose Clamp', location: '' }, { name: 'Fake Spare Bits', location: ' section b-2 ' },
+                    { name: 'Fake Odd Spot', location: 'T1' }
+                ]);
+                const before = await page.evaluate(async () => (await db.inventory.toArray()).map(i => [i.name, i.location]));
+                await page.evaluate(() => router.navigate('inventory'));
+                await page.waitForSelector('#inventory-grid .inventory-section');
+                const read = () => page.evaluate(() => [...document.querySelectorAll('#inventory-grid .inventory-section')].map(s => ({
+                    title: s.querySelector('.inventory-section__title').textContent.trim(),
+                    rows: [...s.querySelectorAll('.inventory-row')].map(r => r.querySelector('.inventory-row__name').textContent.trim() + ' | ' + r.querySelector('.inventory-row__where').textContent.trim())
+                })));
+                const got = await read();
+                const want = [
+                    { title: 'Section A · 2 items', rows: ['Fake Bench Vise | Section A · Tool', 'Fake Calipers | A1 · Tool'] },
+                    { title: 'Section B · 1 item', rows: ['Fake Spare Bits | B2 · Tool'] },
+                    { title: 'Section S · 1 item', rows: ['Fake Band Saw | S12 · Tool'] },
+                    { title: 'No section yet · 3 items', rows: ['Fake Cabinet Drill | Cabinet A · Tool', 'Fake Loose Clamp | Tool', 'Fake Odd Spot | T1 · Tool'] }
+                ];
+                assert(JSON.stringify(got) === JSON.stringify(want), 'groups: ' + JSON.stringify(got));
+                const parse = await page.evaluate(() => ['A1', 'a 1', 'A-1', 'Section A1', 'A', ' section b-2 ', 'S12', 'T1', 'Cabinet A', ''].map(l => JSON.stringify(pages.inventory.sectionOf(l))));
+                assert(JSON.stringify(parse) === JSON.stringify(['{"letter":"A","spot":"A1"}', '{"letter":"A","spot":"A1"}', '{"letter":"A","spot":"A1"}', '{"letter":"A","spot":"A1"}', '{"letter":"A","spot":""}', '{"letter":"B","spot":"B2"}', '{"letter":"S","spot":"S12"}', 'null', 'null', 'null']), 'the rule: ' + JSON.stringify(parse));
+                const opts = await page.evaluate(() => [...document.querySelectorAll('#inventory-section-filter option')].map(o => o.textContent.trim()));
+                assert(JSON.stringify(opts) === JSON.stringify(['All sections', 'Section A', 'Section B', 'Section S']), 'section filter: ' + JSON.stringify(opts));
+                await page.selectOption('#inventory-section-filter', 'A');
+                await page.waitForTimeout(250);
+                const onlyA = await read();
+                assert(onlyA.length === 1 && onlyA[0].title === 'Section A · 2 items', 'Section A filter: ' + JSON.stringify(onlyA));
+                const after = await page.evaluate(async () => (await db.inventory.toArray()).map(i => [i.name, i.location]));
+                assert(JSON.stringify(after) === JSON.stringify(before), 'a stored location changed: ' + JSON.stringify(after));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B21 (i588) 2 filters and search: All, Tools, Materials, Low stock and Checked out give today\'s results, alone and with a section; Find an item searches name, category and location',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                await i458Fixture(page);
+                await page.evaluate(async () => {
+                    const t = '2026-09-01T12:00:00.000Z';
+                    await db.inventory.bulkAdd([
+                        { name: 'Fake Calipers', category: 'tools', quantity: 3, threshold: 0, location: 'A1', createdAt: t },
+                        { name: 'Fake Dowels', category: 'materials', quantity: 2, threshold: 5, location: 'A2', createdAt: t },
+                        { name: 'Fake Meter', category: 'electronics', quantity: 1, threshold: 0, location: 'C3', createdAt: t }
+                    ]);
+                    const cal = (await db.inventory.where('name').equals('Fake Calipers').first()).id;
+                    await db.checkouts.add({ itemId: cal, studentId: 9003, checkedOutAt: t, returnedAt: null });
+                    router.navigate('inventory');
+                });
+                await page.waitForSelector('#inventory-grid .inventory-row');
+                // Today's rules (the pre-B21 render), computed here from the tables
+                const expect = (filter, section, q) => page.evaluate(({ filter, section, q }) => (async () => {
+                    let items = excludeDeleted(await db.inventory.toArray());
+                    const cos = await db.checkouts.toArray();
+                    if (q) items = items.filter(i => i.name.toLowerCase().includes(q) || (i.category || '').toLowerCase().includes(q) || (i.location || '').toLowerCase().includes(q));
+                    if (filter === 'tools') items = items.filter(i => i.category === 'tools');
+                    if (filter === 'materials') items = items.filter(i => i.category === 'materials');
+                    if (filter === 'low-stock') items = items.filter(i => inventoryLow(i, cos));
+                    if (filter === 'checked-out') { const out = new Set(cos.filter(c => !c.returnedAt).map(c => c.itemId)); items = items.filter(i => out.has(i.id)); }
+                    if (section) items = items.filter(i => { const s = pages.inventory.sectionOf(i.location); return s && s.letter === section; });
+                    return items.map(i => i.name).sort();
+                })(), { filter, section, q });
+                const shown = () => page.evaluate(() => [...document.querySelectorAll('#inventory-grid .inventory-row__name')].map(n => n.textContent.trim()).sort());
+                const bad = [];
+                for (const section of ['', 'A']) {
+                    await page.selectOption('#inventory-section-filter', section);
+                    for (const f of ['all', 'tools', 'materials', 'low-stock', 'checked-out']) {
+                        await page.click(`#page-inventory .inventory-filter-btn[data-filter="${f}"]`);
+                        await page.waitForTimeout(200);
+                        const [got, want] = [await shown(), await expect(f, section, '')];
+                        if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(`${f}/${section || 'all'}: ${JSON.stringify(got)} vs ${JSON.stringify(want)}`);
+                        const pressed = await page.evaluate(f => document.querySelector(`#page-inventory .inventory-filter-btn[data-filter="${f}"]`).getAttribute('aria-pressed'), f);
+                        if (pressed !== 'true') bad.push(`${f}: not pressed`);
+                    }
+                }
+                const counts = await page.evaluate(() => ({ low: document.querySelectorAll('#inventory-grid').length }));
+                assert(counts.low === 1, 'grid');
+                await page.selectOption('#inventory-section-filter', '');
+                await page.click('#page-inventory .inventory-filter-btn[data-filter="all"]');
+                for (const q of ['glue', 'electronics', 'bin 2', 'a1']) {
+                    await page.fill('#inventory-search', q);
+                    await page.waitForTimeout(200);
+                    const [got, want] = [await shown(), await expect('all', '', q)];
+                    if (JSON.stringify(got) !== JSON.stringify(want) || !got.length) bad.push(`search ${q}: ${JSON.stringify(got)} vs ${JSON.stringify(want)}`);
+                }
+                assert(!bad.length, bad.join(' | '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B21 (i588) 3 tiles: Tools out now (and how many past their return date), Low on stock, Station issues and Items equal today\'s counts',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00', timezoneId: NEW_YORK });
+            try {
+                const ids = await seedFakeData(page);
+                await i458Fixture(page);
+                await page.evaluate(async ({ team }) => {
+                    const t = '2026-12-01T12:00:00.000Z';
+                    const saw = await db.inventory.add({ name: 'Fake Saw', category: 'tools', quantity: 4, threshold: 0, location: 'B1', createdAt: t });
+                    await db.checkouts.bulkAdd([
+                        { itemId: saw, studentId: 9001, checkedOutAt: t, returnedAt: null, dueDate: '2026-12-14' },
+                        { itemId: saw, studentId: 9002, checkedOutAt: t, returnedAt: null, dueDate: '2026-12-20' },
+                        { itemId: saw, studentId: 9003, checkedOutAt: t, returnedAt: t, dueDate: '2026-12-01' }
+                    ]);
+                    await db.stationCheckouts.add({ date: '2026-12-16', period: '1', teamId: team, status: 'needs-work', notes: '', createdAt: t });
+                    router.navigate('inventory');
+                }, { team: ids.teamId });
+                await page.waitForSelector('#inventory-grid .inventory-row');
+                await page.waitForTimeout(300);
+                const tiles = await page.evaluate(() => Object.fromEntries(['out', 'low', 'stations', 'items'].map(k => {
+                    const el = document.getElementById('inventory-tile-' + k);
+                    return [k, [el.querySelector('.stat-tile__label').textContent.trim(), el.querySelector('.stat-tile__number').textContent.trim(), el.querySelector('.stat-tile__note').textContent.trim()]];
+                })));
+                const want = await page.evaluate(async () => {
+                    const items = excludeDeleted(await db.inventory.toArray());
+                    const live = new Set(items.map(i => i.id));
+                    const cos = await db.checkouts.toArray();
+                    const out = cos.filter(c => !c.returnedAt && live.has(c.itemId));
+                    return { out: out.length, late: out.filter(c => c.dueDate && c.dueDate < '2026-12-16').length, low: items.filter(i => inventoryLow(i, cos)).length, items: items.length };
+                });
+                assert(JSON.stringify(tiles.out) === JSON.stringify(['Tools out now', String(want.out), `${want.late} past ${want.late === 1 ? 'its' : 'their'} return date`]), 'tools out: ' + JSON.stringify(tiles.out) + ' want ' + JSON.stringify(want));
+                assert(JSON.stringify(tiles.low) === JSON.stringify(['Low on stock', String(want.low), 'at or below reorder']), 'low: ' + JSON.stringify(tiles.low));
+                assert(JSON.stringify(tiles.stations) === JSON.stringify(['Station issues', '1', 'need work, from End class today']), 'stations: ' + JSON.stringify(tiles.stations));
+                assert(tiles.items[0] === 'Items' && tiles.items[1] === String(want.items) && tiles.items[2], 'items: ' + JSON.stringify(tiles.items));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B21 (i588) 4 check-out: the sheet opens on the period now; Certified, Has one out, Not certified; the certification line and Cancel keeps nothing; Back by sets the date three ways; quantity and notes save; Check in; an overdue check-out makes today\'s task; Privacy mode shows counts only',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00', timezoneId: NEW_YORK });
+            try {
+                const ids = await seedFakeData(page);
+                const s = ids.studentIds;
+                const it = await page.evaluate(async ({ s, aid }) => {
+                    const t = '2026-12-01T12:00:00.000Z';
+                    await db.activities.update(aid, { startDate: '2026-12-07', endDate: '2026-12-22' });
+                    const cal = await db.inventory.add({ name: 'Fake Calipers', category: 'tools', quantity: 5, threshold: 0, location: 'A1', createdAt: t });
+                    const glue = await db.inventory.add({ name: 'Fake Glue', category: 'materials', quantity: 20, threshold: 0, location: 'B2', createdAt: t });
+                    await db.certifications.add({ studentId: s[0], toolId: cal, certifiedAt: t });
+                    await db.checkouts.add({ itemId: cal, studentId: s[1], checkedOutAt: t, returnedAt: null, dueDate: '2026-12-14', period: '1' });
+                    homeView.setLive('1');
+                    router.navigate('inventory');
+                    return { cal, glue };
+                }, { s, aid: ids.activityId });
+                await page.waitForSelector('#inventory-grid .inventory-row');
+                await page.click(`.inventory-row[data-item-id="${it.cal}"]`);
+                await page.waitForSelector('#inventory-item:not(.hidden) .inventory-holder');
+                const item = await page.evaluate(() => ({ where: document.getElementById('inventory-item-where').textContent, counts: document.getElementById('inventory-item-counts').textContent, due: document.querySelector('.inventory-due').textContent }));
+                assert(item.where === 'Section A · A1 · Tool', 'where: ' + item.where);
+                assert(item.counts.startsWith('5 in the shop · 4 on the shelf · 1 out · needs the Fake Calipers certification'), 'counts: ' + item.counts);
+                assert(item.due === '2 days late', 'due chip: ' + item.due);
+                // An overdue check-out makes today's task (row #215)
+                const tasks = await page.evaluate(async () => { const out = []; await autoTasks.checkOverdueCheckouts(out, () => true, '2026-12-16'); return out.map(t => t.autoKey); });
+                assert(tasks.length === 1 && /^overdue-co-/.test(tasks[0]), 'overdue tasks: ' + JSON.stringify(tasks));
+                const open = async () => { await page.click('#inventory-item-checkout'); await page.waitForSelector('#modal-checkout:not(.hidden) .checkout-row'); await page.waitForTimeout(150); };
+                await open();
+                const sheet = await page.evaluate(() => ({ title: document.getElementById('checkout-modal-title').textContent, period: document.getElementById('checkout-period').value,
+                    rows: [...document.querySelectorAll('.checkout-row')].map(r => [r.querySelector('.checkout-row__name').textContent.trim(), (r.querySelector('.checkout-row__status') || {}).textContent]) }));
+                assert(sheet.title === 'Check out · Period 1 roster' && sheet.period === '1', 'sheet: ' + JSON.stringify(sheet));
+                const names = await page.evaluate(async s => Promise.all(s.map(async id => displayName(await db.students.get(id)))), s);
+                const status = Object.fromEntries(sheet.rows);
+                assert(status[names[0]] === 'Certified' && status[names[1]] === 'Has one out' && status[names[2]] === 'Not certified' && status[names[3]] === 'Not certified' && sheet.rows.length === 4, 'statuses: ' + JSON.stringify(sheet.rows));
+                // Not certified: one line asks; Cancel keeps nothing
+                const before = await page.evaluate(() => db.checkouts.count());
+                await page.check(`.checkout-student-checkbox[value="${s[2]}"]`);
+                await page.waitForTimeout(200);
+                const line = await page.evaluate(() => { const l = document.getElementById('checkout-cert-line'); return { hidden: l.hidden, text: l.textContent, btn: document.getElementById('checkout-submit-btn').textContent }; });
+                assert(!line.hidden && line.text === `${names[2]} isn't certified on fake calipers. Check out anyway?` && line.btn === 'Check out 1', 'cert line: ' + JSON.stringify(line));
+                await page.click('#checkout-cancel-btn');
+                await page.waitForSelector('#modal-checkout', { state: 'hidden' });
+                assert(await page.evaluate(() => db.checkouts.count()) === before, 'Cancel saved a check-out');
+                // Back by, three ways
+                const dates = {};
+                for (const v of ['end-class', 'tomorrow', 'contract']) {
+                    await open();
+                    await page.check(`input[name="checkout-backby"][value="${v}"]`);
+                    await page.waitForTimeout(150);
+                    dates[v] = await page.inputValue('#checkout-due-date');
+                    await page.click('#checkout-cancel-btn');
+                    await page.waitForSelector('#modal-checkout', { state: 'hidden' });
+                }
+                assert(JSON.stringify(dates) === JSON.stringify({ 'end-class': '2026-12-16', tomorrow: '2026-12-17', contract: '2026-12-22' }), 'Back by: ' + JSON.stringify(dates));
+                // Not certified, anyway: it goes through with Back by and notes
+                await open();
+                await page.check(`.checkout-student-checkbox[value="${s[2]}"]`);
+                await page.check('input[name="checkout-backby"][value="tomorrow"]');
+                await page.click('#checkout-more > summary');
+                await page.fill('#checkout-notes', 'Fake note');
+                await page.waitForTimeout(150);
+                await page.click('#checkout-submit-btn');
+                await page.waitForSelector('#modal-checkout', { state: 'hidden' });
+                const row = await page.evaluate(async ({ cal, sid }) => (await db.checkouts.toArray()).find(c => c.itemId === cal && c.studentId === sid), { cal: it.cal, sid: s[2] });
+                assert(row && row.dueDate === '2026-12-17' && row.notes === 'Fake note' && row.period === '1' && !row.returnedAt, 'the check-out: ' + JSON.stringify(row));
+                await page.waitForFunction(() => document.querySelectorAll('#checkouts-container .inventory-holder').length === 2);
+                // Materials: quantity and notes
+                await page.click('#inventory-item-back');
+                await page.click(`.inventory-row[data-item-id="${it.glue}"]`);
+                await page.waitForSelector('#inventory-item:not(.hidden)');
+                await open();
+                await page.check(`.checkout-student-checkbox[value="${s[3]}"]`);
+                await page.click('#checkout-more > summary');
+                await page.fill('#checkout-quantity', '3');
+                await page.fill('#checkout-notes', 'Fake glue note');
+                await page.click('#checkout-submit-btn');
+                await page.waitForSelector('#modal-checkout', { state: 'hidden' });
+                const glue = await page.evaluate(async id => ({ q: (await db.inventory.get(id)).quantity, c: (await db.checkouts.toArray()).filter(c => c.itemId === id).map(c => [c.quantity, c.notes, !!c.returnedAt]) }), it.glue);
+                assert(glue.q === 17 && JSON.stringify(glue.c) === JSON.stringify([[3, 'Fake glue note', true]]), 'materials: ' + JSON.stringify(glue));
+                // Check in returns it and the counts follow
+                await page.click('#inventory-item-back');
+                await page.click(`.inventory-row[data-item-id="${it.cal}"]`);
+                await page.waitForSelector('#inventory-item:not(.hidden) .inventory-holder');
+                await page.click('#checkouts-container .inventory-checkin >> nth=0');
+                await page.waitForFunction(() => document.querySelectorAll('#checkouts-container .inventory-holder').length === 1);
+                await page.waitForTimeout(200);
+                const counts = await page.evaluate(() => document.getElementById('inventory-item-counts').textContent);
+                assert(counts.startsWith('5 in the shop · 4 on the shelf · 1 out'), 'counts after Check in: ' + counts);
+                // Privacy mode: counts, no names, on the sheet and on who has them
+                await page.evaluate(() => privacyMode.set(true));
+                await page.evaluate(() => pages.inventory.render());
+                await page.waitForTimeout(300);
+                await page.click('#inventory-item-checkout');
+                await page.waitForSelector('#modal-checkout:not(.hidden)');
+                await page.waitForTimeout(300);
+                const priv = await page.evaluate(() => document.getElementById('modal-checkout').innerText + ' ' + document.getElementById('inventory-item').innerText);
+                for (const n of names) assert(!priv.includes(n), 'Privacy mode shows a name');
+                assert(/4 students · 1 certified · 1 with one out · 2 not certified/.test(priv), 'privacy counts: ' + priv);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B21 (i588) 5 item form: Section and spot save as "A1" (or "A"); an old location that is not a section survives an edit of another field; Delete is in the Edit sheet with Undo',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const old = (await b21Items(page, [{ name: 'Fake Old Spot', location: 'Cabinet A, Shelf 3' }]))[0];
+                await page.evaluate(() => router.navigate('inventory'));
+                await page.waitForSelector('#inventory-grid .inventory-row');
+                await page.click('#inventory-add-btn');
+                await page.waitForSelector('#modal-inventory:not(.hidden)');
+                assert(await page.evaluate(() => document.getElementById('inventory-delete-btn').hidden), 'Delete shows on Add');
+                await page.fill('#inventory-name', 'Fake New Clamp');
+                await page.selectOption('#inventory-category', 'tools');
+                await page.fill('#inventory-quantity', '4');
+                await page.fill('#inventory-threshold', '1');
+                await page.selectOption('#inventory-section', 'A');
+                await page.fill('#inventory-spot', '1');
+                await page.evaluate(() => modals.saveInventoryItem());
+                await page.waitForSelector('#modal-inventory', { state: 'hidden' });
+                await page.click('#inventory-add-btn');
+                await page.waitForSelector('#modal-inventory:not(.hidden)');
+                await page.fill('#inventory-name', 'Fake Section Only');
+                await page.selectOption('#inventory-category', 'materials');
+                await page.fill('#inventory-quantity', '4');
+                await page.fill('#inventory-threshold', '1');
+                await page.selectOption('#inventory-section', 'S');
+                await page.evaluate(() => modals.saveInventoryItem());
+                await page.waitForSelector('#modal-inventory', { state: 'hidden' });
+                const saved = await page.evaluate(async () => Object.fromEntries((await db.inventory.toArray()).map(i => [i.name, i.location])));
+                assert(saved['Fake New Clamp'] === 'A1' && saved['Fake Section Only'] === 'S', 'saved: ' + JSON.stringify(saved));
+                // The old location: shown as stored, kept through an edit of the quantity
+                await page.evaluate(id => modals.showEditInventoryItem(id), old);
+                await page.waitForSelector('#modal-inventory:not(.hidden)');
+                const form = await page.evaluate(() => ({ sec: document.getElementById('inventory-section').value, note: document.getElementById('inventory-location-old').textContent, hidden: document.getElementById('inventory-location-old').hidden }));
+                assert(form.sec === '' && !form.hidden && form.note.includes('Cabinet A, Shelf 3'), 'old location in the form: ' + JSON.stringify(form));
+                await page.fill('#inventory-quantity', '9');
+                await page.evaluate(() => modals.saveInventoryItem());
+                await page.waitForSelector('#modal-inventory', { state: 'hidden' });
+                const kept = await page.evaluate(id => db.inventory.get(id), old);
+                assert(kept.location === 'Cabinet A, Shelf 3' && kept.quantity === 9, 'kept: ' + JSON.stringify(kept));
+                // Picking a section replaces it
+                await page.evaluate(id => modals.showEditInventoryItem(id), old);
+                await page.waitForSelector('#modal-inventory:not(.hidden)');
+                await page.selectOption('#inventory-section', 'C');
+                await page.fill('#inventory-spot', '3');
+                await page.evaluate(() => modals.saveInventoryItem());
+                await page.waitForSelector('#modal-inventory', { state: 'hidden' });
+                assert((await page.evaluate(id => db.inventory.get(id), old)).location === 'C3', 'section pick did not save C3');
+                // Delete, from the Edit sheet; Undo brings it back
+                await page.evaluate(id => modals.showEditInventoryItem(id), old);
+                await page.waitForSelector('#modal-inventory:not(.hidden)');
+                await page.click('#inventory-delete-btn');
+                await page.waitForSelector('#modal-inventory', { state: 'hidden' });
+                await page.waitForTimeout(300);
+                assert((await page.evaluate(id => db.inventory.get(id), old)).deletedAt, 'Delete did not delete');
+                await page.evaluate(() => { const b = [...document.querySelectorAll('.toast button')].find(x => /undo/i.test(x.textContent)); if (b) b.click(); });
+                await page.waitForTimeout(400);
+                assert(!(await page.evaluate(id => db.inventory.get(id), old)).deletedAt, 'Undo did not restore');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B21 (i588) 6 shopping list (H3): today\'s low items grouped by source with "No source set yet", have and reorder and Buy n; Copy gives today\'s text; print shows only the list, and the app again once it closes',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-10T15:00:00-05:00' });
+            try {
+                await i458Fixture(page);
+                await page.evaluate(() => {
+                    window.__clip = [];
+                    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: t => { window.__clip.push(t); return Promise.resolve(); } } });
+                    router.navigate('inventory');
+                });
+                await page.waitForSelector('#inventory-grid .inventory-row');
+                await page.click('#inventory-shopping-list-btn');
+                await page.waitForSelector('#inventory-shopping:not(.hidden) .shopping-list__group');
+                const list = await page.evaluate(() => ({
+                    title: document.getElementById('shopping-list-title').textContent,
+                    note: document.querySelector('#inventory-shopping .shopping-list__note').textContent,
+                    groups: [...document.querySelectorAll('#shopping-list-body .shopping-list__group')].map(g => [g.querySelector('.shopping-list__source').textContent.trim(),
+                        ...[...g.querySelectorAll('.shopping-list__item')].map(r => [r.querySelector('.shopping-list__name').textContent.trim(), r.querySelector('.shopping-list__have').textContent.trim(), r.querySelector('.shopping-list__buy').textContent.trim()].join(' | '))])
+                }));
+                assert(list.title === 'Shopping list' && list.note === 'Everything at or below its reorder number, grouped by where you buy it. ShopFlow never orders anything.', 'head: ' + JSON.stringify(list));
+                assert(JSON.stringify(list.groups) === JSON.stringify([
+                    ['Fake Supplier A · 2 items', 'Fake Glue Sticks | have 3 each · reorder at 5 · Bin 1 | Buy 7 each', 'Fake Sandpaper | have 4 sheets · reorder at 4 · Bin 2 | Buy 4 sheets'],
+                    ['No source set yet · 1 item', 'Fake Zip Ties | have 0 each · reorder at 10 | Buy 20 each']
+                ]), 'groups: ' + JSON.stringify(list.groups));
+                await page.click('#shopping-list-copy');
+                await page.waitForFunction(() => window.__clip.length > 0);
+                const clip = await page.evaluate(() => window.__clip[0]);
+                const text = await page.evaluate(async () => pages.inventory.shoppingListText(await pages.inventory.shoppingListData()));
+                assert(clip === text && clip.includes('\nSource not listed\n') && clip.startsWith('Shopping list (draft), Dec 10, 2026'), 'copy: ' + JSON.stringify(clip));
+                // Print: only the list (no class set around print())
+                await page.evaluate(() => { window.print = () => {}; pages.inventory.printShoppingList(); });
+                const vis = () => page.evaluate(() => {
+                    const d = el => (el ? getComputedStyle(el).display : 'missing');
+                    return { header: d(document.querySelector('#app > header, .app-header, header.header')), list: d(document.getElementById('inventory-shopping')), main: d(document.getElementById('inventory-main')),
+                        actions: d(document.querySelector('.shopping-list__actions')), back: d(document.getElementById('shopping-list-back')), dash: d(document.getElementById('page-dashboard')), cls: document.body.className };
+                });
+                await page.emulateMedia({ media: 'print' });
+                const during = await vis();
+                await page.emulateMedia({ media: 'screen' });
+                assert(during.header === 'none' && during.list !== 'none' && during.main === 'none' && during.actions === 'none' && during.back === 'none' && during.dash === 'none', 'print shows: ' + JSON.stringify(during));
+                await page.click('#shopping-list-back');
+                await page.waitForSelector('#inventory-shopping', { state: 'hidden' });
+                await page.emulateMedia({ media: 'print' });
+                const closed = await vis();
+                await page.emulateMedia({ media: 'screen' });
+                assert(closed.header !== 'none' && closed.main !== 'none', 'with the list closed, print shows: ' + JSON.stringify(closed));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B21 (i588) 7 stations: an End class station issue shows on Inventory\'s Stations card and Mark Resolved clears it; row #51 is gone from the old dashboard card; the Station issues tile is never blank',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00', timezoneId: NEW_YORK });
+            try {
+                const ids = await seedFakeData(page);
+                const old = await page.evaluate(() => ({ piece: !!document.querySelector('#old-dashboard-card #old-dashboard-stations'), list: !!document.querySelector('#old-dashboard-card #station-issues-list') }));
+                assert(!old.piece && !old.list, 'row #51 is still in the old dashboard card: ' + JSON.stringify(old));
+                const sc = await page.evaluate(async team => {
+                    await db.stationCheckouts.add({ date: '2026-12-15', period: '1', teamId: team, status: 'good', notes: '', createdAt: '2026-12-15T20:00:00.000Z' });
+                    const id = await db.stationCheckouts.add({ date: '2026-12-16', period: '1', teamId: team, status: 'needs-work', notes: '', createdAt: '2026-12-16T14:00:00.000Z' });
+                    homeView.setLive('1');
+                    router.navigate('inventory');
+                    return id;
+                }, ids.teamId);
+                await page.waitForSelector('#station-issues-list .station-resolve');
+                const card = await page.evaluate(() => ({ text: document.getElementById('inventory-stations').innerText.replace(/\s+/g, ' '), tile: document.querySelector('#inventory-tile-stations .stat-tile__number').textContent }));
+                assert(/Test Team A · Period 1 Needs work/.test(card.text) && /Mark Resolved/.test(card.text) && card.tile === '1', 'card: ' + JSON.stringify(card));
+                assert(/Last End class check Test Team A Needs work · Dec 16/.test(card.text), 'last check: ' + card.text);
+                await page.click('#station-issues-list .station-resolve');
+                await page.waitForFunction(() => !document.querySelector('#station-issues-list .station-resolve'));
+                const after = await page.evaluate(async id => ({ status: (await db.stationCheckouts.get(id)).status, n: document.querySelector('#inventory-tile-stations .stat-tile__number').textContent, note: document.querySelector('#inventory-tile-stations .stat-tile__note').textContent, list: document.getElementById('station-issues-list').innerText.trim() }), sc);
+                assert(after.status === 'resolved' && after.n === '0' && after.note === 'none open today' && after.list === 'No station issues today', 'after: ' + JSON.stringify(after));
+                // The home dashboard still renders with the piece gone
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(500);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B21 (i588) 8 Update from a file runs today\'s equipment import and its preview from the Inventory page; Apply adds the item and the list shows it',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                await page.evaluate(() => router.navigate('inventory'));
+                await page.waitForSelector('#inventory-import-btn');
+                const file = path.join(os.tmpdir(), `shopflow-test-${process.pid}-b21-equipment.csv`);
+                fs.writeFileSync(file, 'item,category,shopflow_category,consumable,quantity,unit,location,source,reorder_at,notes\r\nFake Import Saw,,tools,no,3,,A4,,,\r\n');
+                const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#inventory-import-btn')]);
+                await chooser.setFiles(file);
+                await page.waitForSelector('#modal-equipment-update:not(.hidden)');
+                const counts = await page.evaluate(() => document.getElementById('equipment-update-counts').textContent.replace(/\s+/g, ' ').trim());
+                assert(/1 will add/.test(counts), 'preview: ' + counts);
+                await page.click('#equipment-update-apply');
+                await page.waitForSelector('#modal-equipment-update', { state: 'hidden' });
+                await page.waitForFunction(() => [...document.querySelectorAll('#inventory-grid .inventory-row__name')].some(n => n.textContent.trim() === 'Fake Import Saw'));
+                const onPage = await page.evaluate(() => !document.getElementById('page-inventory').classList.contains('hidden'));
+                assert(onPage, 'the import left the Inventory page');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
         }
     },
     // ── R3 (s940, i390): the checkpoint screen in Workshop Blueprint. Fake roster only. ──
@@ -14208,7 +14621,7 @@ const tests = [
             for (const size of ['pc', 'ipad-landscape', 'ipad-portrait']) {
                 const r = await b06Sheets(browser, base, size);
                 report.push(...r.bad.map(b => size + ' ' + b));
-                assert(r.count === 33, `${size}: sheets opened ${r.count} (expected 33: 29 in index.html and 4 built in js/): ` + r.ids.join(', ') + ' | problems: ' + r.bad.join(' | '));
+                assert(r.count === 32, `${size}: sheets opened ${r.count} (expected 32: 28 in index.html and 4 built in js/; B21 made the shopping list a view): ` + r.ids.join(', ') + ' | problems: ' + r.bad.join(' | '));
             }
             assert(!report.length, `${report.length} sheet problem(s): ` + report.slice(0, 20).join(' | '));
         }
@@ -14645,7 +15058,8 @@ const tests = [
                     sync: !!document.getElementById('dashboard-sync-line'), backup: !!document.getElementById('dashboard-backup-failure'),
                     pull: !!document.getElementById('dashboard-pull-indicator'), privacy: !!document.getElementById('privacy-toggle'),
                     schedule: !!document.querySelector('#app-menu #schedule-selector'),
-                    old: ['old-dashboard-alerts', 'old-dashboard-for-you', 'old-dashboard-stations', 'dashboard-wildcat-tasks'].map(id => !!document.querySelector('#old-dashboard-card #' + id)),
+                    // B21 (i588) moved #old-dashboard-stations (row #51) to Inventory's Stations card: it is checked there
+                    old: ['old-dashboard-alerts', 'old-dashboard-for-you', 'dashboard-wildcat-tasks'].map(id => !!document.querySelector('#old-dashboard-card #' + id)),
                     oldClosed: !document.getElementById('old-dashboard-card').open,
                     gone: ['dashboard-tasks-list', 'dashboard-setup-card', 'setup-card', 'current-period-indicator', 'sidebar'].filter(id => document.getElementById(id)),
                     getting: /Getting started/i.test(document.getElementById('page-dashboard').textContent),
@@ -15225,15 +15639,22 @@ async function i458Fixture(page) {
     });
 }
 
-// Reads the open shopping list: [{ source, categories: [{ category, items: [[name, available, reorder-at, suggested, location]] }] }]
+// Reads the open shopping list (B21: board H3): [{ source, items: [[name, have line, buy]] }]
 async function i458ReadList(page) {
     return page.evaluate(() => [...document.querySelectorAll('#shopping-list-body .shopping-list__group')].map(g => ({
         source: g.querySelector('.shopping-list__source').textContent.trim(),
-        categories: [...g.querySelectorAll('.shopping-list__category')].map(c => ({
-            category: c.querySelector('.shopping-list__category-name').textContent.trim(),
-            items: [...c.querySelectorAll('.shopping-list__item')].map(r => [...r.cells].map(td => td.textContent.trim()))
-        }))
+        items: [...g.querySelectorAll('.shopping-list__item')].map(r => ['.shopping-list__name', '.shopping-list__have', '.shopping-list__buy'].map(sel => r.querySelector(sel).textContent.trim()))
     })));
+}
+
+// Beta B21 (i588): fake tools with the given names and stored locations; returns their ids in order
+async function b21Items(page, list) {
+    return page.evaluate(async list => {
+        const t = '2026-09-01T12:00:00.000Z';
+        const ids = [];
+        for (const o of list) ids.push(await db.inventory.add({ category: 'tools', quantity: 2, threshold: 0, notes: '', createdAt: t, updatedAt: t, ...o }));
+        return ids;
+    }, list);
 }
 
 // ---- Beta B01 (i576) helpers ----
@@ -15738,9 +16159,9 @@ const B06_SHEETS = [
     { id: 'modal-teachers', row: '#76', noOwn: true, page: 'students', pre: 'button[onclick="modals.showAddStudent()"]', tap: 'button[onclick="modals.showTeacherManager()"]', afterHide: 'modal-student' },
     { id: 'modal-team', row: '#99', page: 'teams', tap: 'button[onclick="modals.showAddTeam()"]' },
     { id: 'modal-quick-edit', row: '#116', page: 'activity-detail', tap: 'button[onclick="modals.showQuickEdit(state.selectedActivity)"]' },
-    { id: 'modal-inventory', row: '#205', page: 'inventory', tap: 'button[onclick="modals.showAddInventoryItem()"]' },
-    { id: 'modal-checkout', row: '#212', page: 'inventory', tap: 'button[onclick^="pages.inventory.showCheckoutModal"]' },
-    { id: 'modal-shopping-list', row: '#207', page: 'inventory', tap: '#inventory-shopping-list-btn' },
+    // B21 (i588): Add item; Check out from the item page (H2); the shopping list is now a view of the page (H3), not a sheet
+    { id: 'modal-inventory', row: '#205', page: 'inventory', tap: '#inventory-add-btn' },
+    { id: 'modal-checkout', row: '#212', page: 'inventory', pre: '.inventory-row', tap: '#inventory-item-checkout' },
     { id: 'modal-add-task', row: '#221', page: 'tasks', tap: '#add-task-btn' },
     { id: 'modal-event', row: '#218', page: 'calendar', tap: 'button[onclick="modals.showAddEvent()"]' },
     { id: 'modal-progressbook', row: '#63', page: 'students', tap: 'button[onclick="pages.students.openProgressbookNumbers()"]' },

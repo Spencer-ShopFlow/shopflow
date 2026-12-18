@@ -4,7 +4,7 @@
 // Update CACHE_VERSION when deploying changes.
 // ============================================
 
-const CACHE_VERSION = 'esb-v139';
+const CACHE_VERSION = 'esb-v140';
 
 // Beta B01 (i576): the build's settings and the storage-name helper. Every cache this worker
 // opens, matches or deletes is this build's own (the beta's names start with its namespace),

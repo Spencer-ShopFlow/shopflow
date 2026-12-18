@@ -38,14 +38,15 @@ const betaSample = {
             return row.id;
         };
 
-        // Four classes, one per period, in four distinct colours
+        // Four classes, one per period, in four distinct colours: the style guide's four course shades
+        // (css/tokens.css), read as #rrggbb as the class form's colour field wants (js/core/constants.js)
         const classDefs = [
-            ['Sample Engineering 0', '#0072B2', '1'],
-            ['Sample Engineering 1', '#D55E00', '2'],
-            ['Sample Engineering 2', '#009E73', '3'],
-            ['Sample Engineering 3', '#CC79A7', '4']
+            ['Sample Engineering 0', '--course-pe', '1'],
+            ['Sample Engineering 1', '--course-e1', '2'],
+            ['Sample Engineering 2', '--course-e2', '3'],
+            ['Sample Engineering 3', '--course-e3', '4']
         ];
-        const classIds = classDefs.map(([name, color, period]) => add('classes', { name, color, periods: [Number(period)], createdAt: made, updatedAt: made }));
+        const classIds = classDefs.map(([name, token, period]) => add('classes', { name, color: courseShadeOptions.value(token), periods: [Number(period)], createdAt: made, updatedAt: made }));
         out.settings.push({ key: 'period-year-map', value: { 1: classIds[0], 2: classIds[1], 3: classIds[2], 4: classIds[3] }, updatedAt: made });
         out.settings.push({ key: 'active-school-year', value: year, updatedAt: made });
 

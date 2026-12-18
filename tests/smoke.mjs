@@ -13912,6 +13912,95 @@ const tests = [
     },
     // Beta B03 (i578): copy in, refresh, sample data (tests/b03-tests.mjs)
     ...b03Tests({ real }),
+    {
+        name: "roster import (B04, M-4): the Jan 4 changes in one file: a new student is added and enrolled, a period move adds the new period and lists the old one, a leaver is listed; ticked, both end on Jan 4 and attendance follows from that day, earlier days keep the old roster",
+        fn: async ({ browser, base }) => {
+            // Jan 5, 2027, 10:00 in New York: second semester, still school year 2026-2027
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2027-01-05T10:00:00-05:00' });
+            const ids = await seedFakeData(page);   // Ada, Liam, Maya, Noah: Test Engineering 1, period 1
+            const [ada, liam, maya, noah] = ids.studentIds;
+            await page.evaluate(async ({ classId }) => {
+                await db.settings.put({ key: 'period-year-map', value: { 1: classId, 2: classId } });
+            }, { classId: ids.classId });
+            // The new semester's file: Ada and Maya stay in period 1; Liam moves to period 2; Noah has left;
+            // a new student (invented) joins period 2
+            const csv = [
+                'First Name,Last Name,Anonymous ID,Class,Period,Email,Wildcat Teacher',
+                'Ada,Tester,,Test Engineering 1,1,ada@example.test,Teacher',
+                "Liam,O'Brien,,Test Engineering 1,2,liam@example.test,Teacher",
+                'Maya,Sample,,Test Engineering 1,1,maya@example.test,Teacher',
+                'Fake,Newcomer,,Test Engineering 1,2,newcomer@example.test,Teacher'
+            ].join('\n') + '\n';
+            const file = path.join(os.tmpdir(), `shopflow-test-${process.pid}-b04-roster.csv`);
+            fs.writeFileSync(file, csv);
+            const snap = () => page.evaluate(async () => JSON.stringify({ s: await db.students.toArray(), e: await db.enrollments.toArray() }));
+            const before = await snap();
+            await page.evaluate(() => router.navigate('students'));
+            await page.setInputFiles('#csv-file-input', file);
+            await page.waitForSelector('#modal-roster-import:not(.hidden)', { timeout: 8000 });
+            fs.unlinkSync(file);
+            const preview = await page.evaluate(() => ({
+                counts: document.getElementById('roster-import-counts').textContent.replace(/\s+/g, ' ').trim(),
+                adds: [...document.querySelectorAll('#roster-add-list li')].map(li => li.textContent.trim()),
+                updates: [...document.querySelectorAll('#roster-update-list li')].map(li => li.textContent.trim()),
+                ends: [...document.querySelectorAll('#roster-end-section .roster-end-check')].map(c => ({ eid: Number(c.value), sid: Number(c.dataset.studentId), checked: c.checked, label: c.closest('label').textContent.replace(/\s+/g, ' ').trim() }))
+            }));
+            assert(preview.counts === '1 will add · 1 will update · 2 unchanged · 0 skipped', 'counts: ' + preview.counts);
+            assert(preview.adds.length === 1 && /Fake Newcomer/.test(preview.adds[0]) && /new enrollment: period 2/.test(preview.adds[0]), 'adds: ' + JSON.stringify(preview.adds));
+            assert(preview.updates.length === 1 && /O'Brien/.test(preview.updates[0]) && /new enrollment: period 2/.test(preview.updates[0]), 'updates: ' + JSON.stringify(preview.updates));
+            // The old period of the move, and the leaver, are listed unticked
+            const listed = preview.ends.map(r => `${r.sid}:${/period (\d)/.exec(r.label)[1]}`).sort();
+            assert(JSON.stringify(listed) === JSON.stringify([`${liam}:1`, `${noah}:1`].sort()), 'Not in this file: ' + JSON.stringify(preview.ends));
+            assert(preview.ends.every(r => !r.checked), 'a box was ticked by default: ' + JSON.stringify(preview.ends));
+            assert(await snap() === before, 'the preview wrote something');
+            // She ticks both and sets Jan 4
+            for (const r of preview.ends) await page.check(`#roster-end-check-${r.eid}`);
+            await page.fill('#roster-end-date', '2027-01-04');
+            await page.dispatchEvent('#roster-end-date', 'change');
+            await page.click('#roster-import-apply');
+            await page.waitForSelector('#modal-roster-import', { state: 'hidden' });
+            const after = await page.evaluate(async () => {
+                const year = await getActiveSchoolYear();
+                const s = await db.students.toArray(), e = await db.enrollments.toArray();
+                const nc = s.find(x => x.email === 'newcomer@example.test');
+                return { year, nc, e, students: s.length };
+            });
+            assert(after.year === '2026-2027', 'school year on Jan 5: ' + after.year);
+            assert(after.nc && after.nc.status === 'active' && !!after.nc.anonId, 'new student: ' + JSON.stringify(after.nc));
+            const enr = sid => after.e.filter(x => x.studentId === sid).map(x => `${x.period}${x.endedOn ? ' ended ' + x.endedOn : ''}${x.schoolYear === '2026-2027' ? '' : ' year ' + x.schoolYear}`).sort();
+            assert(JSON.stringify(enr(after.nc.id)) === JSON.stringify(['2']), 'new student enrollments: ' + JSON.stringify(enr(after.nc.id)));
+            assert(JSON.stringify(enr(liam)) === JSON.stringify(['1 ended 2027-01-04', '2']), 'Liam (moved): ' + JSON.stringify(enr(liam)));
+            assert(JSON.stringify(enr(noah)) === JSON.stringify(['1 ended 2027-01-04']), 'Noah (left): ' + JSON.stringify(enr(noah)));
+            assert(JSON.stringify(enr(ada)) === JSON.stringify(['1']) && JSON.stringify(enr(maya)) === JSON.stringify(['1']), 'Ada, Maya: ' + JSON.stringify([enr(ada), enr(maya)]));
+            assert(after.e.every(x => !x.deletedAt) && after.students === JSON.parse(before).s.length + 1, 'nothing deleted, one student added');
+            // Attendance follows: on Jan 4 and after, period 1 is Ada and Maya; period 2 is Liam and the new student.
+            // On Fri Dec 18 (first semester) period 1 still lists Liam and Noah: earlier days keep their roster.
+            const sel = (id, v) => page.evaluate(({ id, v }) => { const s = document.getElementById(id); if (![...s.options].some(o => o.value === v)) { const o = document.createElement('option'); o.value = v; o.textContent = v; s.appendChild(o); } s.value = v; }, { id, v });
+            const enrolledOn = async (period, date) => {
+                await page.evaluate(() => router.navigate('attendance'));
+                await page.waitForTimeout(200);
+                await sel('attendance-period', period);
+                return page.evaluate(async date => {
+                    document.getElementById('attendance-date').value = date;
+                    pages.attendance.pendingChanges = {};
+                    await pages.attendance.render();
+                    let enrolled = false; const out = [];
+                    for (const el of document.getElementById('attendance-student-list').children) {
+                        if (!el.classList.contains('attendance__student-item')) { if (/Enrolled in Period/.test(el.textContent)) enrolled = true; else if (/Other Students/.test(el.textContent)) enrolled = false; continue; }
+                        if (enrolled) out.push(Number(el.dataset.studentId));
+                    }
+                    return out.sort((a, b) => a - b);
+                }, date);
+            };
+            const ids1 = [ada, maya].sort((a, b) => a - b), ids2 = [liam, after.nc.id].sort((a, b) => a - b);
+            const p1jan4 = await enrolledOn('1', '2027-01-04'), p2jan4 = await enrolledOn('2', '2027-01-04'), p1dec18 = await enrolledOn('1', '2026-12-18');
+            assert(JSON.stringify(p1jan4) === JSON.stringify(ids1), 'period 1 on Jan 4: ' + JSON.stringify(p1jan4));
+            assert(JSON.stringify(p2jan4) === JSON.stringify(ids2), 'period 2 on Jan 4: ' + JSON.stringify(p2jan4));
+            assert(JSON.stringify(p1dec18) === JSON.stringify([ada, liam, maya, noah].sort((a, b) => a - b)), 'period 1 on Dec 18: ' + JSON.stringify(p1dec18));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    }
 ];
 
 // Beta B02 (i577): the beta with invented webhook settings (sending off), seeded with fake data

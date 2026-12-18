@@ -195,6 +195,36 @@ for (const [file, src] of Object.entries(sources)) {
     }
 }
 
+// ---- B28 (i446): accommodation flags stay on the device ----
+// The flags live in one Local Storage key read only through `accommodations` (js/core/utils.js). No
+// code that builds the sync file, the Drive backup or the automatic backups (driveSync.js), the Hub
+// payload the widget reads (hubSync.js), a webhook call (webhook.js, betaSend.js), Classroom calls,
+// Export JSON, Student Analytics, the students CSV or any other export may name it. A whole file is
+// checked where it is all sync or export code; in settings.js and students.js, the export functions.
+{
+    const NAMES = [/device-accommodations/, /\baccommodations\s*\./, /\bACCOMMODATION_FLAGS\b/, /\bflagsFor\s*\(/];
+    const WHOLE = ['js/features/driveSync.js', 'js/features/hubSync.js', 'js/core/webhook.js', 'js/core/betaSend.js',
+        'js/features/exportManager.js', 'js/features/progressbookExport.js', 'js/features/ratingsExport.js', 'js/features/formImport.js'];
+    const PARTS = { 'js/pages/settings.js': ['buildExportData', 'exportData', 'exportStudentAnalytics'], 'js/pages/students.js': ['exportToCSV'] };
+    const bodyOf = (src, name) => {
+        const start = src.search(new RegExp('\\n    ' + name + ': (?:async )?function\\b'));
+        if (start < 0) return null;
+        const rest = src.slice(start + 1);
+        const end = rest.slice(1).search(/\n    [A-Za-z_$][\w$]*: (?:async )?function\b/);
+        return end < 0 ? rest : rest.slice(0, end + 1);
+    };
+    const look = (label, text) => { for (const re of NAMES) if (re.test(text)) problems.push(`${label} names the accommodation flags (${re}); they stay on the device (B28, i446)`); };
+    for (const f of WHOLE) if (sources[f] !== undefined) look(f, sources[f]);
+    for (const [f, names] of Object.entries(PARTS)) {
+        for (const n of names) {
+            const body = sources[f] !== undefined ? bodyOf(sources[f], n) : null;
+            if (body === null) problems.push(`${f}: ${n} not found (the B28 accommodation check reads it)`);
+            else look(`${f} ${n}`, body);
+        }
+    }
+}
+
 const unique = [...new Set(problems)];
 if (unique.length) { console.log(unique.map(p => 'FAIL  ' + p).join('\n')); console.log(`\n${unique.length} problem(s)`); process.exit(1); }
 console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete');
+console.log('PASS  B28 accommodation flags: not named by sync, backup, Hub, webhook, Classroom or export code');

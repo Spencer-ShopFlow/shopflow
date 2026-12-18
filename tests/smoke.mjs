@@ -15478,6 +15478,288 @@ const tests = [
             assert(real(a.errors).length === 0 && real(b.errors).length === 0, 'page errors');
             await a.context.close(); await b.context.close();
         }
+    },
+    {
+        name: 'B28 (i446) test 1: the Accommodations card on the student page: set and remove a flag (days default 1, "Saved on this device only"), it survives a reload, every control 44 px and labelled; in Privacy mode the card is absent from the page',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const [s0, s1] = ids.studentIds;
+            const open = async sid => {
+                await page.evaluate(id => router.navigate('student-detail', id), sid);
+                await page.waitForFunction(id => pages.studentDetail._data && pages.studentDetail._data.student.id === id && !!document.getElementById('student-detail-content').textContent.trim(), sid, { timeout: 8000 });
+                await page.waitForTimeout(200);
+            };
+            const card = () => page.evaluate(() => {
+                const c = document.getElementById('student-accommodations');
+                if (!c) return null;
+                const shown = [...c.querySelectorAll('button, input')].filter(e => !e.closest('[hidden]'));
+                return {
+                    text: c.textContent.replace(/\s+/g, ' ').trim(),
+                    on: [...c.querySelectorAll('.accommodations__row')].map(r => r.dataset.flag + ':' + r.querySelector('button[aria-pressed="true"]').textContent.trim()),
+                    days: (() => { const d = document.getElementById('accommodation-extended-time-days'); return d && !d.closest('[hidden]') ? d.value : null; })(),
+                    heights: shown.map(e => Math.round(e.getBoundingClientRect().height)),
+                    unlabelled: shown.filter(e => e.tagName === 'INPUT' ? !document.querySelector(`label[for="${e.id}"]`) : !e.textContent.trim()).length,
+                    groupsLabelled: [...c.querySelectorAll('[role="group"]')].every(g => !!document.getElementById(g.getAttribute('aria-labelledby'))),
+                    inline: c.querySelectorAll('[onclick],[onchange],[oninput],[style]').length
+                };
+            });
+            const flags = sid => page.evaluate(id => accommodations.flagsFor(id).map(f => `${f.flag}:${f.days}`), sid);
+            const tap = async (flag, on) => { await page.click(`#student-accommodations .accommodations__row[data-flag="${flag}"] button[data-on="${on ? 1 : 0}"]`); await page.waitForTimeout(100); };
+            await open(s0);
+            const c0 = await card();
+            assert(c0, 'no Accommodations card on the student page');
+            assert(/^Accommodations Saved on this device only\./.test(c0.text) && /Extended time/.test(c0.text) && /Note only/.test(c0.text), 'card text: ' + c0.text);
+            assert(JSON.stringify(c0.on) === JSON.stringify(['extended-time:Off', 'note-only:Off']) && c0.days === null, 'a new student has a flag: ' + JSON.stringify(c0));
+            await tap('extended-time', true);
+            const c1 = await card();
+            assert(JSON.stringify(c1.on) === JSON.stringify(['extended-time:On', 'note-only:Off']) && c1.days === '1', 'Extended time on (default 1 day): ' + JSON.stringify(c1));
+            assert(JSON.stringify(await flags(s0)) === JSON.stringify(['extended-time:1']), 'stored: ' + JSON.stringify(await flags(s0)));
+            assert(c1.heights.length >= 5 && c1.heights.every(h => h >= 44) && c1.unlabelled === 0 && c1.groupsLabelled && c1.inline === 0, 'controls: ' + JSON.stringify(c1));
+            await page.fill('#accommodation-extended-time-days', '2');
+            await page.dispatchEvent('#accommodation-extended-time-days', 'change');
+            await page.waitForTimeout(100);
+            await tap('note-only', true);
+            const status = await page.evaluate(() => document.getElementById('student-accommodations-status').textContent);
+            assert(JSON.stringify(await flags(s0)) === JSON.stringify(['extended-time:2', 'note-only:null']) && /Saved on this device/.test(status), 'after 2 days and Note only: ' + JSON.stringify(await flags(s0)) + ' ' + status);
+            assert(JSON.stringify(await flags(s1)) === '[]', 'a classmate got a flag: ' + JSON.stringify(await flags(s1)));
+            await page.reload(); await waitForStartup(page);
+            await open(s0);
+            const c2 = await card();
+            assert(JSON.stringify(c2.on) === JSON.stringify(['extended-time:On', 'note-only:On']) && c2.days === '2', 'after a reload: ' + JSON.stringify(c2));
+            await tap('note-only', false);
+            assert(JSON.stringify(await flags(s0)) === JSON.stringify(['extended-time:2']), 'Note only off: ' + JSON.stringify(await flags(s0)));
+            // Privacy mode: the card is not drawn at all (not hidden), not even its heading
+            await page.evaluate(() => privacyMode.set(true));
+            await open(s0);
+            const priv = await page.evaluate(() => ({ el: !!document.getElementById('student-accommodations'), any: document.querySelectorAll('.accommodations, [id^="accommodation-"]').length, text: /Accommodations|Extended time|Note only/.test(document.getElementById('page-student-detail').innerHTML) }));
+            assert(!priv.el && priv.any === 0 && !priv.text, 'Privacy mode: ' + JSON.stringify(priv));
+            await page.evaluate(() => privacyMode.set(false));
+            await open(s0);
+            assert((await card()) && JSON.stringify((await card()).on) === JSON.stringify(['extended-time:On', 'note-only:Off']), 'Privacy mode off again: ' + JSON.stringify(await card()));
+            await tap('extended-time', false);
+            assert(JSON.stringify(await flags(s0)) === '[]' && (await card()).days === null, 'all off: ' + JSON.stringify(await flags(s0)));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B28 (i446) test 2: Extended time: the Behind card and the overdue alert treat the student as late only after the extended date; a classmate is unaffected; an i445 extension wins; Note only changes nothing',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const [s0, s1, s2, s3] = ids.studentIds;
+            const r = await page.evaluate(async ({ classId, s0, s1, s2 }) => {
+                const now = new Date().toISOString();
+                const a = await db.activities.add({ name: 'Fake Acc Lab', classId, startDate: '2026-11-30', endDate: '2026-12-01', status: 'active', scoringType: 'points', defaultPoints: 10, createdAt: now, updatedAt: now });
+                const set = [accommodations.set(s0, 'extended-time', true, 2), accommodations.set(s1, 'note-only', true), accommodations.set(s2, 'extended-time', true, 2)];
+                await db.submissions.add({ activityId: a, studentId: s2, status: 'not-started', dueDate: '2026-12-08', extendedAt: now, markOnly: true, createdAt: now, updatedAt: now });
+                const at = async today => (await behindList.load(today)).periods.flatMap(p => p.missing).filter(m => m.activityId === a)
+                    .map(m => `${m.studentId}:${m.daysLate}:${m.dueDate}${m.extended ? ':ext' : ''}`).sort();
+                const act = await db.activities.get(a);
+                const unit = [dueDateFor(act, null), dueDateFor(act, null, { studentId: s0, nonInstructionalDays: [] }), dueDateFor(act, { studentId: s0 }, { nonInstructionalDays: [] }),
+                    dueDateFor(act, null, { studentId: s1, nonInstructionalDays: [] }), dueDateFor(act, { studentId: s2, dueDate: '2026-12-08' }, { nonInstructionalDays: [] }),
+                    dueDateFor(act, null, { studentId: s0, nonInstructionalDays: [{ name: 'Fake Day', type: 'holiday', start: '2026-12-02' }] })];
+                return { set, a, unit, thu: await at('2026-12-03'), fri: await at('2026-12-04'), wed: await at('2026-12-09') };
+            }, { classId: ids.classId, s0, s1, s2 });
+            assert(r.set.every(Boolean), 'flags not set: ' + r.set);
+            // Tue Dec 1 + 2 school days = Thu Dec 3; with a no-school Wed Dec 2, Fri Dec 4. Without opts: unchanged.
+            assert(JSON.stringify(r.unit) === JSON.stringify(['2026-12-01', '2026-12-03', '2026-12-03', '2026-12-01', '2026-12-08', '2026-12-04']), 'dueDateFor: ' + JSON.stringify(r.unit));
+            assert(!r.thu.some(x => x.startsWith(s0 + ':')) && r.thu.includes(`${s1}:2:2026-12-01`) && r.thu.includes(`${s3}:2:2026-12-01`), 'Thu Dec 3 (the extended date): ' + r.thu);
+            assert(r.fri.includes(`${s0}:1:2026-12-03:ext`) && r.fri.includes(`${s1}:3:2026-12-01`) && r.fri.includes(`${s3}:3:2026-12-01`) && !r.fri.some(x => x.startsWith(s2 + ':')), 'Fri Dec 4: ' + r.fri);
+            assert(r.wed.includes(`${s2}:1:2026-12-08:ext`) && r.wed.includes(`${s0}:4:2026-12-03:ext`) && r.wed.includes(`${s1}:6:2026-12-01`), 'Wed Dec 9 (the i445 extension wins): ' + r.wed);
+            // The overdue alert (autoTasks, alert type 3): Extended time (10 school days) holds it back; Note only doesn't
+            const al = await page.evaluate(async ({ classId, s0, s1 }) => {
+                const now = new Date().toISOString();
+                const today = getTodayString();
+                const a = await db.activities.add({ name: 'Fake Acc Overdue', classId, startDate: addDaysToDateString(today, -10), endDate: addDaysToDateString(today, -2), status: 'active', scoringType: 'points', createdAt: now, updatedAt: now });
+                await db.checkpoints.add({ activityId: a, number: 1, title: 'Fake CP', createdAt: now });
+                accommodations.set(s0, 'extended-time', true, 10);
+                await alertsEngine.refresh();
+                const keys = (await db.alerts.toArray()).map(x => x.alertKey).filter(k => /^overdue-/.test(k) && k.endsWith('-' + a));
+                return { a, keys: keys.sort(), flagged: (await db.alerts.toArray()).filter(x => /^overdue-/.test(x.alertKey)).map(x => x.detail).join(' | ') };
+            }, { classId: ids.classId, s0, s1 });
+            assert(!al.keys.includes(`overdue-${s0}-${al.a}`) && al.keys.includes(`overdue-${s1}-${al.a}`) && al.keys.includes(`overdue-${s3}-${al.a}`), 'overdue alerts: ' + al.keys);
+            assert(!/accommodat|Extended time|Note only|extended-time|note-only/i.test(al.flagged), 'an alert names a flag: ' + al.flagged);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B28 (i446) tests 3 and 9: the Hub payload (the widget reads it) is the same with Extended time, with the same i445 extension and with no flag; two devices that disagree about the flag build byte-identical payloads; the flag never syncs',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const A = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(A.page);
+            const x = await i445Seed(A.page, ids);
+            const [s0, s1] = ids.studentIds;
+            const push = p => p.evaluate(async () => { driveSync._dirty = true; await driveSync.push(); });
+            const pull = p => p.evaluate(async () => { await driveSyncPull.checkOnLoad(); if (driveSyncPull.applyPending) await driveSyncPull.applyPending(); });
+            const hub = p => p.evaluate(async aid => JSON.stringify(await hubSync.buildPayload(await db.activities.get(aid), 'test-token', {})), x.a1);
+            await push(A.page);
+            const B = await openApp(browser, base, { stub, localStorageInit: ls });
+            await B.page.evaluate(() => { Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)' }); });
+            await pull(B.page); await B.page.waitForTimeout(300);
+            const none = await hub(A.page);
+            // Device A: Extended time, 2 school days (the extended date is a school day after the seeded break)
+            const days = 2;
+            const ext = await A.page.evaluate(async ({ due, days }) => { let d = due; const ni = await getActiveNonInstructionalDays(); for (let i = 0; i < days; i++) d = nextSchoolDateAfter(d, ni); return d; }, { due: x.due, days });
+            await A.page.evaluate(({ s0, s1, days }) => [accommodations.set(s0, 'extended-time', true, days), accommodations.set(s1, 'note-only', true)], { s0, s1, days });
+            const withFlagA = await hub(A.page);
+            const onB = await hub(B.page);
+            stub.calls = [];
+            await push(A.page);
+            await pull(B.page); await B.page.waitForTimeout(300);
+            const bFlags = await B.page.evaluate(({ s0, s1 }) => [accommodations.flagsFor(s0), accommodations.flagsFor(s1), localStorage.getItem(accommodations.KEY)], { s0, s1 });
+            const onBAfter = await hub(B.page);
+            const pushed = JSON.stringify(stub.calls.map(c => c.body));
+            const fileA = await A.page.evaluate(async () => JSON.stringify(await driveSync.buildSyncFile()));
+            const decrypted = await B.page.evaluate(async enc => { try { return await secureStorage.decrypt(enc, 'test-sync-pass'); } catch (e) { return 'unreadable: ' + e.message; } }, (Object.values(stub.driveFiles).find(f => f.deviceId && /pc/i.test(f.deviceId)) || Object.values(stub.driveFiles)[0] || {}).encryptedData || '');
+            // The same days as an i445 extension instead of the flag (device A)
+            await A.page.evaluate(s0 => accommodations.set(s0, 'extended-time', false), s0);
+            const saved = await A.page.evaluate(({ a1, s0, ext }) => pages.activityDetail.setExtension(a1, s0, ext), { a1: x.a1, s0, ext });
+            const withExtA = await hub(A.page);
+            const behind = await A.page.evaluate(async () => (await behindList.load(getTodayString())).periods.length);
+            const leak = /accommodat|Extended time|Note only|extended-time|note-only/i;
+            assert(saved === true && behind >= 0, 'the i445 extension was not saved for ' + ext);
+            assert(withFlagA === none, 'device A: the Hub payload changed when the flag was set');
+            assert(onB === withFlagA && onBAfter === withFlagA, 'devices A (flag) and B (no flag) built different payloads: ' + [withFlagA.length, onB.length, onBAfter.length]);
+            const strip = s => { const p = JSON.parse(s); for (const a of p.activities) for (const st of a.students) { delete st.displayName; delete st.email; delete st.teamName; } return JSON.stringify(p); };
+            assert(JSON.stringify(JSON.parse(withExtA).activities[0].students.find(z => /^Ada/.test(z.displayName))) === JSON.stringify(JSON.parse(withFlagA).activities[0].students.find(z => /^Ada/.test(z.displayName))) && strip(withExtA) === strip(withFlagA), 'the payload with the i445 extension differs from the one with the flag');
+            assert(!leak.test(withFlagA) && !leak.test(withExtA) && !withFlagA.includes(ext), 'a flag (or its date) in the Hub payload');
+            assert(JSON.stringify(bFlags) === JSON.stringify([[], [], null]), 'the flag reached device B: ' + JSON.stringify(bFlags));
+            assert(!leak.test(pushed) && !leak.test(fileA) && decrypted.startsWith('{') && !leak.test(decrypted), 'the flag is in the sync file or an upload: ' + (decrypted.startsWith('{') ? 'leak' : decrypted));
+            assert(real(A.errors).length === 0 && real(B.errors).length === 0, 'page errors: ' + real(A.errors).concat(real(B.errors)).join(' | '));
+            await A.context.close(); await B.context.close();
+        }
+    },
+    {
+        name: 'B28 (i446) test 4: every export (Progressbook, ratings, Student Analytics, students CSV, Export JSON) is the same with the flags as without, matches the same i445 extension, and names no flag',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const x = await i445Seed(page, ids);
+            const [s0, s1] = ids.studentIds;
+            await page.evaluate(async ({ s0, a1 }) => {
+                const now = new Date().toISOString();
+                const sk = await db.skills.add({ name: 'Fake Measuring', category: 'technical', createdAt: now });
+                await db.skillObservations.add({ studentId: s0, skillId: sk, activityId: a1, rating: 'Proficient', evidenceType: 'checkpoint_conversation', createdAt: now, updatedAt: now });
+            }, { s0, a1: x.a1 });
+            const outputs = () => page.evaluate(async ({ classId }) => {
+                await progressbookExport.open(classId);
+                const L = progressbookExport._last;
+                const pb = JSON.stringify(L.rows) + JSON.stringify(L.gaps) + progressbookExport.buildCsv(L.rows, 'technical') + progressbookExport.buildCsv(L.rows, 'professional');
+                progressbookExport.close();
+                const [students, skills, skillObservations] = await Promise.all([db.students.toArray(), db.skills.toArray(), db.skillObservations.toArray()]);
+                const rr = ratingsExport.buildRows({ students, skills, skillObservations }, { nameFmt: 'first-last', skillFmt: 'new', from: '', ratingFmt: 'letter' });
+                const ratings = ratingsExport.toCsv(rr.rows) + JSON.stringify(rr);
+                const files = [];
+                const orig = window.downloadCSV;
+                window.downloadCSV = (content, filename) => files.push(filename + '\n' + content);
+                await pages.settings.exportStudentAnalytics();
+                await pages.students.exportToCSV(false);
+                await pages.students.exportToCSV(true);
+                window.downloadCSV = orig;
+                const data = await pages.settings.buildExportData();
+                delete data.exportDate; delete data.alerts; delete data.activityLog;
+                return { pb, ratings, analytics: files[0] || '', students: files.slice(1).join('\n'), json: JSON.stringify(data), submissions: JSON.stringify(data.submissions) };
+            }, { classId: ids.classId });
+            const none = await outputs();
+            const set = await page.evaluate(({ s0, s1 }) => [accommodations.set(s0, 'extended-time', true, 2), accommodations.set(s1, 'note-only', true)], { s0, s1 });
+            const flagged = await outputs();
+            const ext = await page.evaluate(async ({ due }) => { let d = due; const ni = await getActiveNonInstructionalDays(); for (let i = 0; i < 2; i++) d = nextSchoolDateAfter(d, ni); return d; }, { due: x.due });
+            await page.evaluate(s0 => accommodations.set(s0, 'extended-time', false), s0);
+            const saved = await page.evaluate(({ a1, s0, ext }) => pages.activityDetail.setExtension(a1, s0, ext), { a1: x.a1, s0, ext });
+            const withExt = await outputs();
+            const leak = /accommodat|Extended time|Note only|extended-time|note-only/i;
+            assert(set.every(Boolean) && saved === true, 'not set: ' + JSON.stringify({ set, saved }));
+            assert(none.analytics.length > 50 && none.students.length > 50 && none.pb.length > 50 && /Fake Measuring/.test(none.ratings), 'an export came out empty: ' + JSON.stringify({ a: none.analytics.length, s: none.students.length, pb: none.pb.length, r: none.ratings.slice(0, 80) }));
+            for (const k of ['pb', 'ratings', 'analytics', 'students', 'json']) {
+                assert(flagged[k] === none[k], `${k}: the export changed when the flags were set`);
+                assert(!leak.test(flagged[k]) && !leak.test(withExt[k]), `${k}: names a flag`);
+            }
+            for (const k of ['pb', 'ratings', 'analytics', 'students']) assert(withExt[k] === flagged[k], `${k}: the export with the same i445 extension differs from the one with the flag`);
+            // Export JSON carries the i445 extension (a synced submission row, as #162 built it); only that row differs
+            const jsonWithout = s => { const d = JSON.parse(s); delete d.submissions; return JSON.stringify(d); };
+            assert(jsonWithout(withExt.json) === jsonWithout(flagged.json) && withExt.submissions !== flagged.submissions && withExt.submissions.includes(ext), 'Export JSON: more than the extension row differs');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B28 (i446) test 5: nothing leaves the device: with flags set by tapping the card, every request body (load, tap, save, a full sync, a Hub sync), the sync file, the uploaded file decrypted, an automatic backup snapshot and the widget payload name no flag',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const [s0, s1] = ids.studentIds;
+            await page.evaluate(id => router.navigate('student-detail', id), s0);
+            await page.waitForSelector('#student-accommodations', { timeout: 8000 });
+            await page.click('#student-accommodations .accommodations__row[data-flag="extended-time"] button[data-on="1"]');
+            await page.fill('#accommodation-extended-time-days', '3');
+            await page.dispatchEvent('#accommodation-extended-time-days', 'change');
+            await page.click('#student-accommodations .accommodations__row[data-flag="note-only"] button[data-on="1"]');
+            await page.evaluate(id => accommodations.set(id, 'note-only', true), s1);
+            // A save of real data (a note), a full sync, an automatic backup and a Hub sync, all after the flags
+            await page.evaluate(async ({ s0, aid }) => {
+                const now = new Date().toISOString();
+                await db.notes.add({ entityType: 'student', entityId: s0, content: 'Fake note', createdAt: now, updatedAt: now });
+                driveSync._dirty = true; await driveSync.push();
+                await autoBackup.save('noon');
+                await hubSync.syncFromCard(aid, null);
+            }, { s0, aid: ids.activityId });
+            await page.waitForTimeout(300);
+            const r = await page.evaluate(async aid => {
+                const last = await backupDb.backups.orderBy('createdAt').last();
+                return {
+                    stored: localStorage.getItem(accommodations.KEY),
+                    file: JSON.stringify(await driveSync.buildSyncFile()),
+                    snapshot: last ? JSON.stringify(last) : '',
+                    widget: JSON.stringify(await hubSync.buildPayload(await db.activities.get(aid), 'test-token', {}))
+                };
+            }, ids.activityId);
+            const enc = (stub.callsFor('save_to_drive').slice(-1)[0] || { body: {} }).body.encryptedData || '';
+            const decrypted = await page.evaluate(async e => { try { return await secureStorage.decrypt(e, 'test-sync-pass'); } catch (err) { return 'unreadable: ' + err.message; } }, enc);
+            const bodies = JSON.stringify(stub.calls.map(c => c.body));
+            const leak = /accommodat|Extended time|Note only|extended-time|note-only/i;
+            assert(/extended-time/.test(r.stored) && /note-only/.test(r.stored), 'the flags were not stored: ' + r.stored);
+            assert(stub.callsFor('save_to_drive').length >= 1 && r.snapshot.length > 100 && decrypted.startsWith('{'), 'no upload or no snapshot: ' + JSON.stringify({ up: stub.callsFor('save_to_drive').length, snap: r.snapshot.length, dec: decrypted.slice(0, 40) }));
+            assert(stub.calls.length >= 2, 'no Hub sync call: ' + stub.calls.map(c => c.action));
+            for (const [k, v] of Object.entries({ bodies, file: r.file, decrypted, snapshot: r.snapshot, widget: r.widget })) assert(!leak.test(v), k + ' names a flag');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B28 (i446) test 7: the prints (progress report, contract report, step packet) are the same with the flags and name none',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const [s0] = ids.studentIds;
+            await page.evaluate(async ({ aid }) => {
+                await db.activities.update(aid, { instructionSteps: [{ title: 'Fake step one', body: 'Fake body' }, { title: 'END OF DAY 1', body: '' }, { title: 'Fake step two', body: 'Fake body two' }] });
+            }, { aid: ids.activityId });
+            const prints = () => page.evaluate(async ({ s0, aid, classId }) => {
+                const pr = await progressReport.gather(s0, classId, '');
+                const cr = await contractReport.gather(aid, [s0], '');
+                const activity = await db.activities.get(aid);
+                const sp = stepPacket.build({ activity, className: 'Fake Class' });
+                return { progress: progressReport.html(pr), contract: cr.map(x => contractReport.html(x)).join(''), steps: stepPacket.html(sp) };
+            }, { s0, aid: ids.activityId, classId: ids.classId });
+            const none = await prints();
+            await page.evaluate(s0 => [accommodations.set(s0, 'extended-time', true, 2), accommodations.set(s0, 'note-only', true)], s0);
+            const flagged = await prints();
+            const leak = /accommodat|Extended time|Note only|extended-time|note-only/i;
+            assert(none.progress.length > 50 && none.steps.includes('Fake step one'), 'a print came out empty: ' + JSON.stringify({ p: none.progress.length, s: none.steps.slice(0, 60) }));
+            for (const k of ['progress', 'contract', 'steps']) {
+                assert(flagged[k] === none[k], k + ': the print changed when the flags were set');
+                assert(!leak.test(flagged[k]), k + ': names a flag');
+            }
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
     }
 ];
 

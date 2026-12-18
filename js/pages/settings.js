@@ -232,13 +232,13 @@ pages.settings = {
         if (!toggle) return;
 
         // Restore saved state
-        const enabled = localStorage.getItem('drive-sync-enabled') === 'true';
+        const enabled = appStorage.local.getItem('drive-sync-enabled') === 'true';
         toggle.checked = enabled;
         label.textContent = enabled ? 'On' : 'Off';
         config.style.display = 'block';
 
         // Restore saved password
-        const savedPassword = localStorage.getItem('drive-sync-password');
+        const savedPassword = appStorage.local.getItem('drive-sync-password');
         if (savedPassword) passwordInput.value = savedPassword;
 
         // Update last push/pull times
@@ -249,9 +249,9 @@ pages.settings = {
         if (toggle.dataset.syncListener === '1') return;
         toggle.dataset.syncListener = '1';
         toggle.addEventListener('change', function() {
-            const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
-            const webhookUrl = localStorage.getItem('webhook_absent') ||
-                                localStorage.getItem('webhook_wildcat');
+            const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') ||
+                                appStorage.local.getItem('webhook_wildcat');
 
             if (toggle.checked && (!automationsEnabled || !webhookUrl)) {
                 ui.showToast('Automations must be enabled and webhook URL set before enabling sync.', 'error', 5000);
@@ -266,14 +266,14 @@ pages.settings = {
                     toggle.checked = false;
                     return;
                 }
-                localStorage.setItem('drive-sync-password', pass);
-                localStorage.setItem('drive-sync-enabled', 'true');
+                appStorage.local.setItem('drive-sync-password', pass);
+                appStorage.local.setItem('drive-sync-enabled', 'true');
                 label.textContent = 'On';
                 config.style.display = 'block';
                 ui.showToast('Drive sync enabled! First push in 30 seconds.', 'success');
                 driveSync.markDirty();
             } else {
-                localStorage.setItem('drive-sync-enabled', 'false');
+                appStorage.local.setItem('drive-sync-enabled', 'false');
                 label.textContent = 'Off';
                 ui.showToast('Drive sync disabled.', 'info');
             }
@@ -383,24 +383,24 @@ pages.settings = {
             const device = isIOS ? 'iPad' : 'PC';
             let appVersion = 'unknown';
             try {
-                const names = (typeof caches !== 'undefined') ? await caches.keys() : [];
+                const names = await appStorage.caches.keys();   // B01: this build's caches only
                 const v = names.filter(n => /^esb-v\d+$/.test(n)).sort((a, b) => parseInt(b.slice(5)) - parseInt(a.slice(5)))[0];
                 if (v) appVersion = v;
             } catch (e) { /* caches unavailable (private mode) */ }
             const when = key => {
-                const iso = localStorage.getItem(key);
+                const iso = appStorage.local.getItem(key);
                 if (!iso) return 'never';
                 const d = new Date(iso);
                 return isNaN(d) ? 'never' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
             };
-            const syncOn = localStorage.getItem('drive-sync-enabled') === 'true';
+            const syncOn = appStorage.local.getItem('drive-sync-enabled') === 'true';
             // P16 C4.2: one line saying whether the skills migration has run on this device
             const epochRow = await db.settings.get('sync-epoch');
             const epochVal = epochRow && epochRow.value;
             const epochText = (epochVal && epochVal.id)
                 ? `done ${new Date(epochVal.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} (${epochVal.id})`
                 : 'not done';
-            const pausedMsg = localStorage.getItem('drive-sync-paused') || '';
+            const pausedMsg = appStorage.local.getItem('drive-sync-paused') || '';
             // Tables the Drive sync never merges (driveSync.applyPulledData skips them)
             const localOnly = new Set(['activityLog']);
             // P20: after the identity cutover the epoch line names it, alerts stay on each device
@@ -859,19 +859,19 @@ pages.settings = {
     // Load all webhook URLs into their input fields and set toggle state
     loadWebhooks: function() {
         // Set toggle state from localStorage
-        const enabled = localStorage.getItem('automations-enabled') === 'true';
+        const enabled = appStorage.local.getItem('automations-enabled') === 'true';
         this.setAutomationsUI(enabled);
 
         // Load saved URLs
         const webhookTypes = ['wildcat', 'absent', 'token', 'widget-base'];
         webhookTypes.forEach(type => {
-            const savedUrl = localStorage.getItem(`webhook_${type}`) || '';
+            const savedUrl = appStorage.local.getItem(`webhook_${type}`) || '';
             const urlInput = document.getElementById(`webhook-${type}`);
             if (urlInput) urlInput.value = savedUrl;
         });
         // Load auto-check times
-        const time1 = localStorage.getItem('auto-check-time-1') || '';
-        const time2 = localStorage.getItem('auto-check-time-2') || '';
+        const time1 = appStorage.local.getItem('auto-check-time-1') || '';
+        const time2 = appStorage.local.getItem('auto-check-time-2') || '';
         const input1 = document.getElementById('auto-check-time-1');
         const input2 = document.getElementById('auto-check-time-2');
         if (input1) input1.value = time1;
@@ -887,8 +887,8 @@ pages.settings = {
             this.setAutomationsUI(false);
         } else {
             // Turning off — no confirmation needed
-            localStorage.setItem('automations-enabled', 'false');
-            localStorage.removeItem('ferpa-webhook-acknowledged');
+            appStorage.local.setItem('automations-enabled', 'false');
+            appStorage.local.removeItem('ferpa-webhook-acknowledged');
             this.setAutomationsUI(false);
             // 1-16 (s390): automatic Drive sync stops too (driveSync.autoSyncAllowed); Sync Now still works
             if (typeof driveSync !== 'undefined') driveSync.updateSyncStatusUI();
@@ -898,8 +898,8 @@ pages.settings = {
 
     // User clicked "I Agree & Enable" in the FERPA modal
     acceptFerpa: function() {
-        localStorage.setItem('automations-enabled', 'true');
-        localStorage.setItem('ferpa-webhook-acknowledged', 'true');
+        appStorage.local.setItem('automations-enabled', 'true');
+        appStorage.local.setItem('ferpa-webhook-acknowledged', 'true');
         ui.hideModal('modal-ferpa-agreement');
         this.setAutomationsUI(true);
         if (typeof driveSync !== 'undefined') driveSync.updateSyncStatusUI();   // 1-16: automatic sync resumes
@@ -936,10 +936,10 @@ pages.settings = {
         const url = urlInput.value.trim();
         
         if (url !== '') {
-            localStorage.setItem(`webhook_${type}`, url);
+            appStorage.local.setItem(`webhook_${type}`, url);
             ui.showToast(`${type.charAt(0).toUpperCase() + type.slice(1)} webhook saved!`, 'success');
         } else {
-            localStorage.removeItem(`webhook_${type}`);
+            appStorage.local.removeItem(`webhook_${type}`);
             ui.showToast(`${type.charAt(0).toUpperCase() + type.slice(1)} webhook cleared.`, 'info');
         }
     },
@@ -947,8 +947,8 @@ pages.settings = {
     saveAutoCheckTimes: function() {
         const time1 = document.getElementById('auto-check-time-1').value || '';
         const time2 = document.getElementById('auto-check-time-2').value || '';
-        localStorage.setItem('auto-check-time-1', time1);
-        localStorage.setItem('auto-check-time-2', time2);
+        appStorage.local.setItem('auto-check-time-1', time1);
+        appStorage.local.setItem('auto-check-time-2', time2);
         ui.showToast(`Auto-check times saved${time1 ? ': ' + time1 : ''}${time2 ? ', ' + time2 : ''}`, 'success');
     },    
 
@@ -971,7 +971,7 @@ pages.settings = {
         data.exportDevice = navigator.userAgent;
         data.webhooks = {};
         ['wildcat', 'absent'].forEach(type => {
-            const url = localStorage.getItem(`webhook_${type}`);
+            const url = appStorage.local.getItem(`webhook_${type}`);
             if (url) data.webhooks[type] = url;
         });
         if (uidMode) identity.markExport(data, await identity.spaceToken());
@@ -1647,12 +1647,12 @@ pages.settings = {
             // Restore webhook URLs
             if (data.webhooks) {
                 Object.keys(data.webhooks).forEach(type => {
-                    localStorage.setItem(`webhook_${type}`, data.webhooks[type]);
+                    appStorage.local.setItem(`webhook_${type}`, data.webhooks[type]);
                 });
             }
             if (data.webhookUrl !== undefined) {
                 if (typeof data.webhookUrl === 'string' && data.webhookUrl.trim().startsWith('https://')) {
-                    localStorage.setItem('webhook_wildcat', data.webhookUrl);
+                    appStorage.local.setItem('webhook_wildcat', data.webhookUrl);
                 }
             }
 
@@ -2502,8 +2502,8 @@ pages.settings = {
     sendRippleToClassroom: async function() {
         const r = this._ripple;
         if (!r || !r.classroom || r.sending || r.classroomResult) return;
-        const webhook = localStorage.getItem('webhook_wildcat');
-        const token = localStorage.getItem('webhook_token') || '';
+        const webhook = appStorage.local.getItem('webhook_wildcat');
+        const token = appStorage.local.getItem('webhook_token') || '';
         if (!webhook) { ui.showToast('No webhook is set up on this device, so nothing was sent to Classroom. ShopFlow\'s dates are shifted.', 'error', 8000); return; }
         r.sending = true;
         const btn = document.getElementById('ripple-classroom-btn');
@@ -2544,8 +2544,8 @@ pages.settings = {
     sendRippleToHub: async function() {
         const r = this._ripple;
         if (!r || !r.hub || r.hubSending || r.hubResult) return;
-        const webhook = localStorage.getItem('webhook_wildcat');
-        const token = localStorage.getItem('webhook_token') || '';
+        const webhook = appStorage.local.getItem('webhook_wildcat');
+        const token = appStorage.local.getItem('webhook_token') || '';
         if (!webhook) { ui.showToast('No webhook is set up on this device, so nothing was sent to the Hub. ShopFlow\'s dates are shifted.', 'error', 8000); return; }
         if (hubSync._busy) { ui.showToast('A Hub sync is already running. Try again in a moment.', 'warning'); return; }
         r.hubSending = true;

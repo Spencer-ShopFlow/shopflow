@@ -4,7 +4,7 @@
 //       node tests/smoke.mjs attendance (only tests whose name contains "attendance")
 // ============================================
 
-import { run, openApp, seedFakeData, assert, WebhookStub, waitForStartup, startServer, NEW_YORK } from './harness.mjs';
+import { run, openApp, seedFakeData, assert, WebhookStub, waitForStartup, startServer, NEW_YORK, ROOT, startSites, routeExternals } from './harness.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13088,7 +13088,374 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
-    }
+    },
+    // ============================================
+    // Beta B01 (i576): the beta shell. Pages under /shopflow-beta/ get js/core/build.js as committed (the beta's
+    // settings); pages under /shopflow/ get today's settings (tests/harness.mjs), so the rest of this file is
+    // "the old suite with the settings off".
+    // ============================================
+    {
+        name: 'beta B01 (i576) isolation: staging and the beta in one browser keep their own records, settings, PIN and caches; staging\'s worker never controls a beta page; staging\'s update cycle leaves the beta\'s data and it re-caches',
+        fn: async ({ browser }) => {
+            const staging = b01StagingSite();
+            console.log(`      staging at /shopflow/: ${staging.label}`);
+            const sites = { '/shopflow/': { dir: staging.dir, build: 'today' }, '/shopflow-beta/': { dir: ROOT, build: 'beta' } };
+            const { server, base, betaBase } = await startSites(sites);
+            const { context } = await b01Context(browser);
+            const errors = [];
+            const betaCache = B01_NS + '-' + b01CacheVersion(ROOT);
+            try {
+                // Staging first: its own PIN, made-up data set A, privacy mode on
+                const S = await context.newPage();
+                S.on('pageerror', e => errors.push('staging: ' + e.message));
+                await b01Open(S, base + 'index.html');
+                assert(await b01PinPanel(S) === 'setup', 'staging did not open on its first-run PIN setup');
+                await b01SetPin(S, '1111', 'fake staging phrase');
+                await b01Seed(S, 'A', 3);
+                await S.evaluate(() => pages.dashboard.togglePrivacy());
+                // The beta: no PIN, no data of its own yet (map row #2: the first-run PIN setup)
+                const B = await context.newPage();
+                B.on('pageerror', e => errors.push('beta: ' + e.message));
+                await b01Open(B, betaBase + 'index.html');
+                assert(await b01PinPanel(B) === 'setup', `the beta did not open on its own first-run PIN setup (panel: ${await b01PinPanel(B)}): staging's PIN reached it`);
+                const fresh = await b01State(B);
+                assert(fresh.students.length === 0 && fresh.tag === null, 'the beta opened with staging\'s records: ' + JSON.stringify(fresh));
+                await B.evaluate(() => pinLock.unlock());
+                await b01Seed(B, 'B', 2);
+                // Reload each, in both orders
+                for (const order of [[S, B], [B, S]]) {
+                    for (const p of order) { await p.reload({ waitUntil: 'load' }); await b01Ready(p); }
+                }
+                const s = await b01State(S), b = await b01State(B), o = await b01Origin(S);
+                assert(JSON.stringify(s.students) === JSON.stringify(['FakeA1', 'FakeA2', 'FakeA3']) && s.classes === 1 && s.tag === 'A', 'staging does not see only its own records: ' + JSON.stringify(s));
+                assert(JSON.stringify(b.students) === JSON.stringify(['FakeB1', 'FakeB2']) && b.classes === 1 && b.tag === 'B', 'the beta does not see only its own records: ' + JSON.stringify(b));
+                assert(s.dbName === 'EngineeringSecondBrain' && b.dbName === B01_NS + '_EngineeringSecondBrain' && b.backupName === B01_NS + '_EngineeringSecondBrain_Backups', 'database names: ' + JSON.stringify([s.dbName, b.dbName, b.backupName]));
+                for (const n of ['EngineeringSecondBrain', B01_NS + '_EngineeringSecondBrain']) assert(o.dbs.includes(n), `database ${n} missing: ${o.dbs}`);
+                // Local Storage: the beta's keys all carry its prefix; staging's none
+                const betaKeys = o.keys.filter(k => k.startsWith(B01_NS + ':')), stagingKeys = o.keys.filter(k => !k.startsWith(B01_NS + ':'));
+                assert(stagingKeys.includes('pin-hash') && stagingKeys.includes('dashboard-privacy-mode'), 'staging\'s own keys missing: ' + stagingKeys);
+                assert(!betaKeys.includes(B01_NS + ':pin-hash') && !betaKeys.includes(B01_NS + ':dashboard-privacy-mode'), 'staging\'s PIN or privacy mode reached the beta\'s keys: ' + betaKeys);
+                assert(s.privacy === 'true' && b.privacy === 'false', `privacy mode is not per app: staging ${s.privacy}, beta ${b.privacy}`);
+                // Caches: disjoint names
+                const stagingCaches = o.caches.filter(c => !c.startsWith(B01_NS + '-'));
+                assert(o.caches.includes(betaCache) && stagingCaches.length >= 1, 'cache names: ' + o.caches);
+                // Service workers: each controls only its own pages; the beta's scope is exactly /shopflow-beta/
+                assert(s.controller === base + 'sw.js', 'staging page controller: ' + s.controller);
+                assert(b.controller === betaBase + 'sw.js', 'a beta page is controlled by ' + b.controller);
+                assert(b.scope.endsWith('/shopflow-beta/') && b.scope === betaBase, 'beta worker scope: ' + b.scope);
+                // A PIN set in the beta does not lock or change staging, and staging's does not unlock the beta
+                const stagingHash = await S.evaluate(() => localStorage.getItem('pin-hash'));
+                await B.reload({ waitUntil: 'load' }); await b01Ready(B);
+                assert(await b01PinPanel(B) === 'setup', 'the beta asked for a PIN it never set');
+                await b01SetPin(B, '2222', 'fake beta phrase');
+                await S.reload({ waitUntil: 'load' }); await b01Ready(S);
+                assert(await b01PinPanel(S) === 'unlock', 'staging lost its PIN');
+                assert(await S.evaluate(() => localStorage.getItem('pin-hash')) === stagingHash, 'setting the beta\'s PIN changed staging\'s');
+                assert(await b01TryPin(S, '1111'), 'staging\'s own PIN no longer unlocks it');
+                await B.reload({ waitUntil: 'load' }); await b01Ready(B);
+                assert(!(await b01TryPin(B, '1111')), 'staging\'s PIN unlocked the beta');
+                assert(await b01TryPin(B, '2222'), 'the beta\'s PIN does not unlock it');
+                // Staging's update cycle: a bumped staging version installs and activates
+                const before = (await b01Origin(S)).caches;
+                const stagingOld = b01CacheVersion(staging.dir);
+                sites['/shopflow/'].swCacheVersion = 'esb-v990';
+                await S.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(); await r.update(); });
+                // Done when staging's activate has run: its own old cache is gone (every staging version deletes that)
+                const after = await S.evaluate(async old => {
+                    for (let i = 0; i < 150; i++) {
+                        const k = await caches.keys();
+                        const r = await navigator.serviceWorker.getRegistration();
+                        if (k.includes('esb-v990') && !k.includes(old) && r.active && r.active.state === 'activated' && !r.installing && !r.waiting) return k.sort();
+                        await new Promise(res => setTimeout(res, 100));
+                    }
+                    return null;
+                }, stagingOld);
+                assert(after, 'staging\'s bumped version never activated');
+                b01Findings.push(`staging ${staging.label}: caches before its update ${JSON.stringify(before)}, after ${JSON.stringify(after)}; the beta's cache ${after.includes(betaCache) ? 'was kept' : 'was DELETED by staging\'s worker'}`);
+                console.log('      ' + b01Findings[b01Findings.length - 1]);
+                // The beta's data and settings are intact, and it still opens and re-caches
+                await B.reload({ waitUntil: 'load' }); await b01Ready(B);
+                assert(await b01PinPanel(B) === 'unlock', 'the beta lost its PIN in staging\'s update');
+                assert(await b01TryPin(B, '2222'), 'the beta\'s PIN stopped working after staging\'s update');
+                const b2 = await b01State(B);
+                assert(JSON.stringify(b2.students) === JSON.stringify(['FakeB1', 'FakeB2']) && b2.tag === 'B', 'the beta\'s records changed in staging\'s update: ' + JSON.stringify(b2));
+                assert(b2.controller === betaBase + 'sw.js', 'after staging\'s update a beta page is controlled by ' + b2.controller);
+                const recached = await B.evaluate(async ({ name, file }) => {
+                    for (let i = 0; i < 100; i++) {
+                        if ((await caches.keys()).includes(name) && await (await caches.open(name)).match(new URL(file, location.href).href)) return true;
+                        await new Promise(res => setTimeout(res, 100));
+                    }
+                    return false;
+                }, { name: betaCache, file: 'js/init.js' });
+                assert(recached, `the beta did not re-cache (${betaCache} with js/init.js) on its next open`);
+                // Offline after the re-cache: the beta opens from its own cache again (Dexie included, which the
+                // beta's worker now keeps when it fetches it after a loss)
+                const dexieBack = await B.evaluate(async name => {
+                    for (let i = 0; i < 50; i++) {
+                        const c = await caches.open(name);
+                        if ((await c.keys()).some(r => /unpkg\.com\/dexie@/.test(r.url))) return true;
+                        await new Promise(res => setTimeout(res, 100));
+                    }
+                    return false;
+                }, betaCache);
+                assert(dexieBack, 'the beta did not put Dexie back in its cache after staging deleted it');
+                await context.setOffline(true);
+                await B.reload({ waitUntil: 'load' }); await b01Ready(B);
+                assert(await b01TryPin(B, '2222'), 'offline, the beta did not open from its own cache after re-caching');
+                const b3 = await b01State(B);
+                assert(JSON.stringify(b3.students) === JSON.stringify(['FakeB1', 'FakeB2']), 'offline, the beta\'s records: ' + JSON.stringify(b3));
+                await context.setOffline(false);
+                const s2 = await b01State(S);
+                assert(JSON.stringify(s2.students) === JSON.stringify(['FakeA1', 'FakeA2', 'FakeA3']), 'staging\'s own records changed: ' + JSON.stringify(s2));
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally {
+                await context.close();
+                server.close();
+            }
+        }
+    },
+    {
+        name: 'beta B01 (i576) service worker: the beta\'s activate deletes only its own stale caches (a staging-named cache stays)',
+        fn: async ({ browser }) => {
+            const sites = { '/shopflow/': { dir: ROOT, build: 'today' }, '/shopflow-beta/': { dir: ROOT, build: 'beta' } };
+            const { server, betaBase } = await startSites(sites);
+            const { context } = await b01Context(browser);
+            try {
+                const B = await context.newPage();
+                await b01Open(B, betaBase + 'index.html');
+                const current = B01_NS + '-' + b01CacheVersion(ROOT);
+                await B.evaluate(async () => { await caches.open('esb-v137'); await caches.open('ShopFlowBeta-esb-v100'); });
+                sites['/shopflow-beta/'].swCacheVersion = 'esb-v991';
+                await B.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(); await r.update(); });
+                const keys = await B.evaluate(async () => {
+                    let k = [];
+                    for (let i = 0; i < 150; i++) {
+                        k = (await caches.keys()).sort();
+                        const r = await navigator.serviceWorker.getRegistration();
+                        if (k.includes('ShopFlowBeta-esb-v991') && r.active && !r.installing && !r.waiting && !k.includes('ShopFlowBeta-esb-v100')) return k;
+                        await new Promise(res => setTimeout(res, 100));
+                    }
+                    return k;
+                });
+                assert(keys.includes('ShopFlowBeta-esb-v991'), 'the bumped beta worker did not make its own cache ShopFlowBeta-esb-v991: ' + keys);
+                assert(keys.includes('esb-v137'), 'the beta deleted a staging-named cache: ' + keys);
+                assert(!keys.includes('ShopFlowBeta-esb-v100') && !keys.includes(current), 'the beta kept its own stale caches: ' + keys);
+            } finally {
+                await context.close();
+                server.close();
+            }
+        }
+    },
+    {
+        name: 'beta B01 (i576) manifest and icon: its own id, start_url and scope under /shopflow-beta/; every icon it names (and the Apple touch icon) exists at its size; today\'s address keeps today\'s',
+        fn: async ({ browser, base }) => {
+            const betaBase = base.replace('/shopflow/', '/shopflow-beta/');
+            const { page, context } = await openApp(browser, betaBase);
+            try {
+                const out = await page.evaluate(async () => {
+                    const href = document.querySelector('link[rel="manifest"]').href;
+                    const m = await (await fetch(href)).json();
+                    const icons = [];
+                    for (const i of m.icons) {
+                        const img = new Image(); img.src = new URL(i.src, href).href;
+                        try { await img.decode(); icons.push({ sizes: i.sizes, got: `${img.naturalWidth}x${img.naturalHeight}`, src: i.src }); } catch (e) { icons.push({ sizes: i.sizes, got: 'missing', src: i.src }); }
+                    }
+                    const apple = new Image(); apple.src = document.querySelector('link[rel="apple-touch-icon"]').href;
+                    let appleSize = 'missing';
+                    try { await apple.decode(); appleSize = `${apple.naturalWidth}x${apple.naturalHeight}`; } catch (e) { /* missing */ }
+                    const abs = u => new URL(u, href).pathname;
+                    return { href, name: m.name, id: abs(m.id || m.start_url), start: abs(m.start_url), scope: abs(m.scope || '.'), icons, apple: document.querySelector('link[rel="apple-touch-icon"]').getAttribute('href'), appleSize,
+                        appleTitle: document.querySelector('meta[name="apple-mobile-web-app-title"]').content, title: document.title };
+                });
+                assert(/\/shopflow-beta\/manifest-beta\.json$/.test(out.href), 'the beta links ' + out.href);
+                assert(out.name === 'ShopFlow Beta' && out.title === 'ShopFlow Beta' && out.appleTitle === 'ShopFlow Beta', 'names: ' + JSON.stringify(out));
+                for (const k of ['id', 'start', 'scope']) assert(out[k] === '/shopflow-beta/', `manifest ${k} is ${out[k]}, not /shopflow-beta/`);
+                assert(out.icons.length >= 2 && out.icons.every(i => i.got === i.sizes), 'icons: ' + JSON.stringify(out.icons));
+                assert(JSON.stringify(out.icons.map(i => i.sizes).sort()) === JSON.stringify(['192x192', '512x512']), 'the beta does not have every size today\'s manifest uses: ' + JSON.stringify(out.icons));
+                assert(out.apple === 'icons/beta-192.png' && out.appleSize === '192x192', 'Apple touch icon: ' + out.apple + ' ' + out.appleSize);
+            } finally { await context.close(); }
+            // Today's address (settings off) keeps today's manifest, whose id (its start_url) is /shopflow/
+            const today = await b01OpenToday(browser);   // today's settings, whatever SHOPFLOW_BUILD says
+            try {
+                const t = await today.page.evaluate(async () => {
+                    const href = document.querySelector('link[rel="manifest"]').href;
+                    const m = await (await fetch(href)).json();
+                    return { href, id: new URL(m.id || m.start_url, href).pathname, title: document.title, apple: document.querySelector('link[rel="apple-touch-icon"]').getAttribute('href') };
+                });
+                assert(/\/shopflow\/manifest\.json$/.test(t.href) && t.id === '/shopflow/' && t.title === 'ShopFlow for Teachers' && t.apple === 'icon-192.png', 'today\'s identity changed: ' + JSON.stringify(t));
+            } finally { await today.close(); }
+        }
+    },
+    {
+        name: 'beta B01 (i576) signs: "Beta · sending off" in the header of every page; Settings > Beta and About show the build number; with the settings off there is no pill, no Beta tab and no build line',
+        fn: async ({ browser, base }) => {
+            const betaBase = base.replace('/shopflow/', '/shopflow-beta/');
+            const { page, errors, context } = await openApp(browser, betaBase);
+            try {
+                const ids = await seedFakeData(page);
+                const ALL = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'activity-edit', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
+                const seen = [];
+                for (const p of ALL) {
+                    await page.evaluate(({ p, ids }) => {
+                        if (p === 'activity-detail') return pages.activityDetail.open(ids.activityId);
+                        router.navigate(p, p === 'student-detail' ? ids.studentIds[0] : p === 'team-detail' ? ids.teamId : undefined);
+                    }, { p, ids });
+                    await page.waitForTimeout(200);
+                    const r = await page.evaluate(p => {
+                        const pill = document.getElementById('beta-pill');
+                        const sec = document.getElementById('page-' + p);
+                        const vis = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+                        return { page: p, shown: vis(sec), pill: vis(pill) ? pill.textContent : null, inHeader: !!(pill && pill.closest('header.header')) };
+                    }, p);
+                    seen.push(r);
+                }
+                const bad = seen.filter(r => !r.shown || r.pill !== 'Beta \u00b7 sending off' || !r.inHeader);
+                assert(bad.length === 0, 'pages without the pill in the header: ' + JSON.stringify(bad));
+                assert(await page.textContent('.header__logo h1') === 'ShopFlow Beta', 'the header does not name the beta');
+                // Settings > Beta: the build number (map row #289 for About)
+                await page.evaluate(() => router.navigate('settings'));
+                await page.click('#settings-tab-btn-beta');
+                assert(await page.isVisible('#settings-tab-beta'), 'Settings > Beta did not open');
+                const beta = await page.evaluate(() => ({ build: document.getElementById('beta-build-number').textContent, sending: document.getElementById('beta-sending-state').textContent }));
+                const committed = await page.evaluate(() => SHOPFLOW_BUILD.buildNumber);
+                assert(committed && beta.build === committed && beta.sending === 'off', 'Settings > Beta: ' + JSON.stringify(beta));
+                await page.evaluate(() => pages.settings.setTab('about', [...document.querySelectorAll('#page-settings .tab-btn')].find(b => b.textContent === 'About')));
+                const about = await page.evaluate(() => ({ name: document.getElementById('about-app-name').textContent, build: document.getElementById('about-build-number').hidden ? null : document.getElementById('about-build-number').textContent }));
+                assert(about.name === 'ShopFlow Beta' && about.build === 'Build ' + committed, 'About: ' + JSON.stringify(about));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+            // Settings off (today's app at /shopflow/): nothing of the beta shows
+            const today = await b01OpenToday(browser);   // today's settings, whatever SHOPFLOW_BUILD says
+            try {
+                const t = await today.page.evaluate(() => ({
+                    pill: document.getElementById('beta-pill').hidden, tab: document.getElementById('settings-tab-btn-beta').hidden,
+                    build: document.getElementById('about-build-number').hidden, logo: document.querySelector('.header__logo h1').textContent
+                }));
+                assert(t.pill && t.tab && t.build && t.logo === 'ShopFlow for Teachers', 'the settings-off app shows beta signs: ' + JSON.stringify(t));
+            } finally { await today.close(); }
+        }
+    },
+    {
+        name: 'beta B01 (i576) storage names: the beta\'s databases, settings and auto-backups live under ShopFlowBeta; with no sync settings, pull on open does nothing and calls nothing; Settings > Data\'s sync fields are there and empty; settings off keeps today\'s names',
+        fn: async ({ browser, base }) => {
+            const betaBase = base.replace('/shopflow/', '/shopflow-beta/');
+            const { page, errors, context, stub } = await openApp(browser, betaBase);
+            try {
+                const pull = await page.evaluate(() => driveSyncPull.checkOnLoad());
+                assert(pull === 'disabled', 'pull on open with no sync settings returned ' + pull);
+                await page.evaluate(() => privacyMode.set(true));
+                await page.evaluate(() => autoBackup.save('b01-test'));
+                const out = await page.evaluate(async () => ({
+                    db: db.name, backups: backupDb.name, backupCount: await backupDb.backups.count(),
+                    keys: Object.keys(localStorage).sort(), dbs: (await indexedDB.databases()).map(d => d.name).sort(),
+                    helperKeys: typeof appStorage === 'undefined' ? [] : appStorage.local.keys().sort()
+                }));
+                assert(out.db === 'ShopFlowBeta_EngineeringSecondBrain' && out.backups === 'ShopFlowBeta_EngineeringSecondBrain_Backups', 'names: ' + JSON.stringify(out));
+                assert(out.backupCount >= 1, 'the auto-backup did not land in the beta\'s own backups database (map row #279)');
+                assert(JSON.stringify(out.dbs) === JSON.stringify(['ShopFlowBeta_EngineeringSecondBrain', 'ShopFlowBeta_EngineeringSecondBrain_Backups']), 'databases on the origin: ' + out.dbs);
+                assert(out.keys.length > 0 && out.keys.every(k => k.startsWith('ShopFlowBeta:')), 'a beta setting was saved without its prefix: ' + out.keys);
+                assert(out.keys.includes('ShopFlowBeta:dashboard-privacy-mode') && out.helperKeys.includes('dashboard-privacy-mode'), 'privacy mode (map row #35) is not the beta\'s own: ' + out.keys);
+                assert(!out.keys.some(k => /webhook|drive-sync|pin-hash/.test(k)), 'the beta started with sync, webhook or PIN settings: ' + out.keys);
+                assert(stub.calls.length === 0, 'the beta called the webhook: ' + stub.calls.map(c => c.action));
+                await page.evaluate(() => { router.navigate('settings'); pages.settings.setTab('data', [...document.querySelectorAll('#page-settings .tab-btn')].find(b => b.textContent === 'Data')); });
+                await page.waitForTimeout(300);
+                const sync = await page.evaluate(() => ({ toggle: document.getElementById('drive-sync-toggle').checked, password: document.getElementById('drive-sync-password-input').value, present: !!document.getElementById('drive-sync-config') }));
+                assert(sync.present && !sync.toggle && sync.password === '', 'Settings > Data sync (map rows #260-#262): ' + JSON.stringify(sync));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+            const today = await b01OpenToday(browser);   // today's settings, whatever SHOPFLOW_BUILD says
+            try {
+                await today.page.evaluate(() => privacyMode.set(true));
+                const t = await today.page.evaluate(async () => ({ db: db.name, keys: Object.keys(localStorage), ns: typeof appStorage === 'undefined' ? null : appStorage.namespace }));
+                assert(t.db === 'EngineeringSecondBrain' && t.ns === '' && t.keys.includes('dashboard-privacy-mode'), 'settings off changed today\'s names: ' + JSON.stringify(t));
+            } finally { await today.close(); }
+        }
+    },
+    {
+        name: 'beta B01 (i576) walk: in the beta (settings on), the PIN lock (map rows #1-#5, #283), the school year (#6), the offline bar (#21), the export reminder (#29) and the preferences (#284, #285, #288) work, and keep their state under its own names',
+        fn: async ({ browser, base }) => {
+            const betaBase = base.replace('/shopflow/', '/shopflow-beta/');
+            const { page, errors, context } = await openApp(browser, betaBase);
+            try {
+                const panel = () => page.evaluate(() => ['unlock', 'setup', 'forgot', 'reset'].find(p => { const el = document.getElementById('pin-panel-' + p); return el && el.style.display === 'block'; }) || 'none');
+                const locked = () => page.evaluate(() => document.getElementById('pin-lock-screen').style.display !== 'none');
+                const reloadToLock = async () => {
+                    await page.reload({ waitUntil: 'load' });
+                    await page.waitForFunction(() => { const s = document.getElementById('pin-lock-screen'); return s && s.style.display && s.style.display !== 'none'; }, null, { timeout: 15000 });
+                };
+                const unlockWith = async pin => { await page.fill('#pin-input', pin); await page.evaluate(() => pinLock.attemptUnlock()); await page.waitForTimeout(150); return !(await locked()); };
+                // #29: a fresh beta has never been exported, so the reminder shows; recording an export keeps its time under the beta's names
+                await page.waitForFunction(() => /exported a backup yet/.test(document.getElementById('toast-container').textContent), null, { timeout: 8000 });
+                // #2: first-run setup (the beta starts with no PIN of its own)
+                assert(!(await page.evaluate(() => pinLock.isConfigured())), 'the beta started with a PIN');
+                await page.evaluate(() => pinLock.showPanel('setup'));
+                await page.fill('#pin-setup-pin', '4321'); await page.fill('#pin-setup-confirm', '4321'); await page.fill('#pin-setup-recovery', 'fake beta phrase');
+                await page.evaluate(() => pinLock.saveNewPin());
+                assert(!(await locked()), 'Save PIN & Continue did not unlock');
+                // #1: the lock screen after a reload: a wrong PIN is refused, the right one unlocks
+                await reloadToLock();
+                assert(await panel() === 'unlock', 'after a reload the lock screen shows ' + await panel());
+                assert(!(await unlockWith('0000')), 'a wrong PIN unlocked the beta');
+                assert(/Incorrect PIN/.test(await page.textContent('#pin-error-msg')), 'no "Incorrect PIN" message');
+                assert(await unlockWith('4321'), 'the PIN did not unlock the beta');
+                // #3, #4: Forgot PIN, then a new PIN after the recovery phrase
+                await reloadToLock();
+                await page.evaluate(() => pinLock.showPanel('forgot'));
+                await page.fill('#pin-recovery-input', 'not the phrase'); await page.evaluate(() => pinLock.verifyRecovery());
+                assert(await panel() === 'forgot' && /incorrect/.test(await page.textContent('#pin-recovery-error')), 'a wrong recovery phrase was accepted');
+                await page.fill('#pin-recovery-input', 'fake beta phrase'); await page.evaluate(() => pinLock.verifyRecovery());
+                assert(await panel() === 'reset', 'the right recovery phrase did not open the reset panel');
+                await page.fill('#pin-reset-new', '5678'); await page.fill('#pin-reset-confirm', '5678'); await page.fill('#pin-reset-recovery', 'fake beta phrase two');
+                await page.evaluate(() => pinLock.saveResetPin());
+                assert(!(await locked()), 'Save New PIN did not unlock');
+                await reloadToLock();
+                assert(await unlockWith('5678'), 'the reset PIN does not unlock');
+                // #283: Change PIN in Settings > PIN Lock
+                await page.evaluate(() => { router.navigate('settings'); pages.settings.setTab('pin', [...document.querySelectorAll('#page-settings .tab-btn')].find(b => b.textContent === 'PIN Lock')); });
+                await page.fill('#settings-pin-current', '5678'); await page.fill('#settings-pin-new', '2468'); await page.fill('#settings-pin-confirm', '2468'); await page.fill('#settings-pin-recovery', 'fake beta phrase three');
+                await page.evaluate(() => pinLock.changePin());
+                await reloadToLock();
+                assert(!(await unlockWith('5678')) && await unlockWith('2468'), 'Change PIN did not take');
+                const keys = await page.evaluate(() => Object.keys(localStorage).sort());
+                assert(keys.includes('ShopFlowBeta:pin-hash') && keys.includes('ShopFlowBeta:pin-recovery-hash') && !keys.includes('pin-hash'), 'the PIN is not kept under the beta\'s names: ' + keys);
+                // #5: the idle lock (the same timer, shortened for the test: 15 minutes is too long to wait)
+                await page.evaluate(() => { pinLock.INACTIVITY_MINUTES = 0.005; pinLock.resetInactivityTimer(); });
+                await page.waitForFunction(() => document.getElementById('pin-lock-screen').style.display !== 'none', null, { timeout: 5000 });
+                assert(await panel() === 'unlock', 'the idle lock showed ' + await panel());
+                await page.evaluate(() => { pinLock.INACTIVITY_MINUTES = 15; });
+                assert(await unlockWith('2468'), 'after the idle lock the PIN does not unlock');
+                // #6: the header's school year
+                assert(/^School year \d{4}-\d{4}$/.test((await page.textContent('#header-school-year')).trim()), 'header school year: ' + await page.textContent('#header-school-year'));
+                // #21: the offline bar
+                await context.setOffline(true);
+                await page.waitForFunction(() => !document.getElementById('offline-bar').classList.contains('hidden'), null, { timeout: 5000 });
+                await context.setOffline(false);
+                await page.waitForFunction(() => document.getElementById('offline-bar').classList.contains('hidden'), null, { timeout: 5000 });
+                // #29 (cont.): Export JSON records its time
+                await page.evaluate(() => exportReminder.recordExport());
+                const exp = await page.evaluate(async () => ({ ls: localStorage.getItem('ShopFlowBeta:last-manual-export'), db: (await db.settings.get('last-manual-export') || {}).value, plain: localStorage.getItem('last-manual-export') }));
+                assert(exp.ls && exp.db && exp.plain === null, 'export time: ' + JSON.stringify(exp));
+                // #284, #285, #288: Preferences save to the beta's own database
+                await page.evaluate(() => { router.navigate('settings'); pages.settings.setTab('preferences', [...document.querySelectorAll('#page-settings .tab-btn')].find(b => b.textContent === 'Preferences')); });
+                await page.waitForTimeout(300);
+                await page.evaluate(async () => {
+                    const sel = document.getElementById('setting-backup-reminder-days'); sel.value = '14'; await pages.settings.saveBackupReminderDays();
+                    const dp = document.getElementById('setting-default-period');
+                    dp.innerHTML += '<option value="3">Period 3</option>'; dp.value = '3'; await pages.settings.saveDefaultPeriod();
+                    await pages.settings.toggleQuickAction('end-class', false);
+                    await pages.settings.loadQuickActions();
+                });
+                const prefs = await page.evaluate(async () => ({
+                    db: db.name,
+                    reminder: (await db.settings.get('backup-reminder-days')).value,
+                    period: (await db.settings.get('default-period')).value,
+                    endClassOn: document.querySelector('[data-action-id="end-class"] input[type="checkbox"]').checked
+                }));
+                assert(prefs.db === 'ShopFlowBeta_EngineeringSecondBrain' && prefs.reminder === 14 && prefs.period === '3' && prefs.endClassOn === false, 'preferences: ' + JSON.stringify(prefs));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
 ];
 
 
@@ -13126,6 +13493,99 @@ async function i458ReadList(page) {
             items: [...c.querySelectorAll('.shopping-list__item')].map(r => [...r.cells].map(td => td.textContent.trim()))
         }))
     })));
+}
+
+// ---- Beta B01 (i576) helpers ----
+const B01_NS = 'ShopFlowBeta';
+// What the isolation test saw staging's worker do (also printed in the run)
+const b01Findings = [];
+// The staging site's code for the isolation test: SHOPFLOW_STAGING_DIR, a folder holding the commit the fork's
+// staging site serves (see the B01 report); without it, this tree with today's settings (the base's code)
+function b01StagingSite() {
+    const dir = process.env.SHOPFLOW_STAGING_DIR ? path.resolve(process.env.SHOPFLOW_STAGING_DIR) : ROOT;
+    return { dir, label: process.env.SHOPFLOW_STAGING_LABEL || (process.env.SHOPFLOW_STAGING_DIR ? dir : 'this tree with the settings off') };
+}
+// Today's app (settings off) on a site of its own, so the check holds in the settings-on run too
+async function b01OpenToday(browser) {
+    const site = await startSites({ '/shopflow/': { dir: ROOT, build: 'today' } });
+    const opened = await openApp(browser, site.base);
+    return { ...opened, close: async () => { await opened.context.close(); site.server.close(); } };
+}
+// The CACHE_VERSION in a tree's sw.js
+function b01CacheVersion(dir) {
+    return /const CACHE_VERSION = '([^']+)'/.exec(fs.readFileSync(path.join(dir, 'sw.js'), 'utf8'))[1];
+}
+// A context with service workers on, outside calls stubbed as in openApp
+async function b01Context(browser) {
+    const context = await browser.newContext({ serviceWorkers: 'allow', timezoneId: NEW_YORK });
+    const stub = new WebhookStub();
+    await routeExternals(context, stub);
+    await context.addInitScript(() => { window.confirm = () => true; window.prompt = () => 'test-pass-1234'; window.alert = () => {}; });
+    return { context, stub };
+}
+// Start-up done (the PIN screen shows) and the page's service worker in control
+async function b01Ready(page) {
+    await page.waitForFunction(() => typeof db !== 'undefined' && db.isOpen && db.isOpen(), null, { timeout: 15000 });
+    await page.waitForFunction(() => { const s = document.getElementById('pin-lock-screen'); return s && s.style.display && s.style.display !== 'none'; }, null, { timeout: 15000 });
+    await page.evaluate(async () => {
+        await navigator.serviceWorker.ready;
+        for (let i = 0; i < 100 && !navigator.serviceWorker.controller; i++) await new Promise(r => setTimeout(r, 100));
+    });
+}
+async function b01Open(page, url) {
+    await page.goto(url, { waitUntil: 'load' });
+    await b01Ready(page);
+}
+// Which PIN panel shows: 'setup', 'unlock' or 'none'
+const b01PinPanel = page => page.evaluate(() => ['setup', 'unlock'].find(p => { const el = document.getElementById('pin-panel-' + p); return el && el.style.display === 'block'; }) || 'none');
+// A PIN set through the first-run panel (the app's own path)
+async function b01SetPin(page, pin, phrase) {
+    await page.fill('#pin-setup-pin', pin);
+    await page.fill('#pin-setup-confirm', pin);
+    await page.fill('#pin-setup-recovery', phrase);
+    await page.evaluate(() => pinLock.saveNewPin());
+}
+// Types a PIN on the lock screen; true if the app unlocked
+async function b01TryPin(page, pin) {
+    await page.fill('#pin-input', pin);
+    await page.evaluate(() => pinLock.attemptUnlock());
+    await page.waitForTimeout(150);
+    return page.evaluate(() => document.getElementById('pin-lock-screen').style.display === 'none');
+}
+// A made-up data set: one class, n students and a settings row, through the app's database
+function b01Seed(page, tag, n) {
+    return page.evaluate(async ({ tag, n }) => {
+        const now = new Date().toISOString();
+        const classId = await db.classes.add({ name: `Fake ${tag} Class`, color: '#3366cc', periods: [1], createdAt: now });
+        for (let i = 1; i <= n; i++) {
+            await db.students.add({ firstName: `Fake${tag}${i}`, lastName: 'Isolation', name: `Fake${tag}${i} Isolation`, email: `fake.${tag.toLowerCase()}${i}@example.test`, classId, status: 'active', createdAt: now, updatedAt: now });
+        }
+        await db.settings.put({ key: 'b01-isolation-tag', value: tag });
+    }, { tag, n });
+}
+// One page's view: its own records and names, its worker
+function b01State(page) {
+    return page.evaluate(async () => {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const tag = await db.settings.get('b01-isolation-tag');
+        return {
+            students: (await db.students.toArray()).map(s => s.firstName).sort(),
+            classes: await db.classes.count(),
+            tag: tag ? tag.value : null,
+            dbName: db.name, backupName: backupDb.name,
+            controller: navigator.serviceWorker.controller ? navigator.serviceWorker.controller.scriptURL : null,
+            scope: reg ? reg.scope : null,
+            privacy: document.getElementById('privacy-toggle') ? document.getElementById('privacy-toggle').getAttribute('aria-pressed') : null
+        };
+    });
+}
+// The whole origin's storage, as the browser holds it
+function b01Origin(page) {
+    return page.evaluate(async () => ({
+        keys: Object.keys(localStorage).sort(),
+        dbs: (await indexedDB.databases()).map(d => d.name).sort(),
+        caches: (await caches.keys()).sort()
+    }));
 }
 
 run(tests);

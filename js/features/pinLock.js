@@ -35,7 +35,7 @@
 
             // Check if a PIN has been set
             isConfigured() {
-                return !!localStorage.getItem('pin-hash');
+                return !!appStorage.local.getItem('pin-hash');
             },
 
             // Show the lock screen with a specific panel
@@ -96,7 +96,7 @@
                 }
 
                 const inputHash = await this.hash(input);
-                const storedHash = localStorage.getItem('pin-hash');
+                const storedHash = appStorage.local.getItem('pin-hash');
 
                 if (inputHash === storedHash) {
                     errorEl.textContent = '';
@@ -128,8 +128,8 @@
                     return;
                 }
 
-                localStorage.setItem('pin-hash', await this.hash(pin));
-                localStorage.setItem('pin-recovery-hash', await this.hash(recovery));
+                appStorage.local.setItem('pin-hash', await this.hash(pin));
+                appStorage.local.setItem('pin-recovery-hash', await this.hash(recovery));
 
                 errorEl.textContent = '';
                 this.unlock();
@@ -140,7 +140,7 @@
                 const input = document.getElementById('pin-recovery-input').value;
                 const errorEl = document.getElementById('pin-recovery-error');
                 const inputHash = await this.hash(input);
-                const storedHash = localStorage.getItem('pin-recovery-hash');
+                const storedHash = appStorage.local.getItem('pin-recovery-hash');
 
                 if (inputHash === storedHash) {
                     errorEl.textContent = '';
@@ -171,8 +171,8 @@
                     return;
                 }
 
-                localStorage.setItem('pin-hash', await this.hash(newPin));
-                localStorage.setItem('pin-recovery-hash', await this.hash(recovery));
+                appStorage.local.setItem('pin-hash', await this.hash(newPin));
+                appStorage.local.setItem('pin-recovery-hash', await this.hash(recovery));
 
                 errorEl.textContent = '';
                 ui.showToast('PIN updated successfully!', 'success');
@@ -188,7 +188,7 @@
                 const errorEl = document.getElementById('settings-pin-error');
 
                 const currentHash = await this.hash(current);
-                const storedHash = localStorage.getItem('pin-hash');
+                const storedHash = appStorage.local.getItem('pin-hash');
 
                 if (currentHash !== storedHash) {
                     errorEl.textContent = 'Current PIN is incorrect.';
@@ -207,8 +207,8 @@
                     return;
                 }
 
-                localStorage.setItem('pin-hash', await this.hash(newPin));
-                localStorage.setItem('pin-recovery-hash', await this.hash(recovery));
+                appStorage.local.setItem('pin-hash', await this.hash(newPin));
+                appStorage.local.setItem('pin-recovery-hash', await this.hash(recovery));
 
                 // Clear inputs
                 ['settings-pin-current', 'settings-pin-new', 'settings-pin-confirm', 'settings-pin-recovery']

@@ -133,8 +133,8 @@ pages.activityDetail = {
             return;
         }
 
-        const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
-        const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
+        const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
+        const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
         if (!automationsEnabled || !webhookUrl) {
             ui.showToast('Email automations must be enabled in Settings', 'error');
             return;
@@ -693,8 +693,8 @@ pages.activityDetail = {
 
         // Query which students already received feedback today (for per-student send buttons)
         const todayStr = getTodayString();
-        const automationsOn = localStorage.getItem('automations-enabled') === 'true';
-        const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
+        const automationsOn = appStorage.local.getItem('automations-enabled') === 'true';
+        const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
         const showSendBtns = automationsOn && !!webhookUrl;
         let sentToday = new Set();
         if (showSendBtns) sentToday = await formImport.feedbackSentToday(activity);   // this activity, local date (BUG8)
@@ -724,8 +724,8 @@ pages.activityDetail = {
         // Show/hide Send All Feedback button
         const feedbackBtn = document.getElementById('send-feedback-btn');
         if (feedbackBtn) {
-            const automationsOn = localStorage.getItem('automations-enabled') === 'true';
-            const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
+            const automationsOn = appStorage.local.getItem('automations-enabled') === 'true';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
             const hasFeedback = [...submissionMap.values()].some(s => s?.feedback && s.feedback.trim() !== '');
             feedbackBtn.style.display = (automationsOn && webhookUrl && hasFeedback) ? '' : 'none';
         }
@@ -742,8 +742,8 @@ pages.activityDetail = {
         if (classroomBtn) {
             const actForBtn = await db.activities.get(state.selectedActivity);
             const hasClassroomLink = actForBtn && actForBtn.classroomLinks && Object.keys(actForBtn.classroomLinks).length > 0;
-            const automationsOn = localStorage.getItem('automations-enabled') === 'true';
-            const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
+            const automationsOn = appStorage.local.getItem('automations-enabled') === 'true';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
             classroomBtn.style.display = (hasClassroomLink && automationsOn && webhookUrl) ? '' : 'none';
         }
 
@@ -1443,8 +1443,8 @@ pages.activityDetail = {
                 return;
             }
 
-            const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
-            const token = localStorage.getItem('webhook_token') || '';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
+            const token = appStorage.local.getItem('webhook_token') || '';
             if (!webhookUrl) {
                 ui.showToast('No webhook URL configured', 'error');
                 return;
@@ -1710,8 +1710,8 @@ pages.activityDetail = {
             const activity = await db.activities.get(state.selectedActivity);
             if (!activity) return;
 
-            const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
-            const token = localStorage.getItem('webhook_token') || '';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
+            const token = appStorage.local.getItem('webhook_token') || '';
             if (!webhookUrl) {
                 ui.showToast('No webhook URL configured', 'error');
                 return;
@@ -1861,8 +1861,8 @@ pages.activityDetail = {
             const activity = await db.activities.get(activityId);
             if (!activity) return;
 
-            const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
-            const token = localStorage.getItem('webhook_token') || '';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
+            const token = appStorage.local.getItem('webhook_token') || '';
             if (!webhookUrl) {
                 ui.showToast('No webhook URL configured', 'error');
                 return;

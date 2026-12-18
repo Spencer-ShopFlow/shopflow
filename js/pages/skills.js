@@ -241,7 +241,7 @@ pages.skills = {
     offerClassroomTitleUpdate: function(oldSkill, newName) {
         if (this._classroomLinksOf(oldSkill).length === 0) return;
         const oldName = String(oldSkill.name || '').trim();
-        if (!localStorage.getItem('webhook_wildcat')) {
+        if (!appStorage.local.getItem('webhook_wildcat')) {
             ui.showToast(`Classroom still shows the old title "${oldName}". Rename it in Classroom by hand.`, 'warning', 12000);
             return;
         }
@@ -251,8 +251,8 @@ pages.skills = {
 
     updateClassroomTitle: async function(skillId, oldName) {
         const skill = await db.skills.get(skillId);
-        const webhook = localStorage.getItem('webhook_wildcat');
-        const token = localStorage.getItem('webhook_token') || '';
+        const webhook = appStorage.local.getItem('webhook_wildcat');
+        const token = appStorage.local.getItem('webhook_token') || '';
         if (!skill || !webhook) return;
         const title = String(skill.name || '').trim();
         const byHand = why => ui.showToast(`Classroom still shows the old title "${oldName}". ${why} Rename it to "${title}" in Classroom by hand.`, 'error', 12000);

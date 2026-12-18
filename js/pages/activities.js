@@ -115,7 +115,7 @@ pages.activities = {
             ? activity.checkpoints.map(cp => `${escapeHtml(cp.number)}. ${escapeHtml(cp.title)}`).join('<br>')
             : 'No checkpoints';
         
-        const hubOn = !!localStorage.getItem('webhook_wildcat');   // the Hub sync needs the webhook
+        const hubOn = !!appStorage.local.getItem('webhook_wildcat');   // the Hub sync needs the webhook
         card.innerHTML = `
             <div class="card__header">
                 <div>
@@ -2143,9 +2143,9 @@ pages.activityEdit = {
         const activityId = this._formFor?.mode === 'edit' ? this._formFor.id : null; // EP24
         if (!activityId) { ui.showToast('Save the activity first', 'error'); return; }
 
-        const webhook = localStorage.getItem('webhook_wildcat');
+        const webhook = appStorage.local.getItem('webhook_wildcat');
         if (!webhook) { ui.showToast('Webhook not configured', 'error'); return; }
-        const token = localStorage.getItem('webhook_token') || '';
+        const token = appStorage.local.getItem('webhook_token') || '';
 
         const statusEl = document.getElementById('hub-sync-status');
         if (statusEl) statusEl.textContent = 'Syncing...';
@@ -2204,7 +2204,7 @@ pages.activityEdit = {
     },
 
     updateWidgetUrls: function() {
-        const baseUrl = localStorage.getItem('webhook_widget-base');
+        const baseUrl = appStorage.local.getItem('webhook_widget-base');
         const activityName = document.getElementById('fe-name').value.trim();
         const urlBlock = document.getElementById('hub-widget-urls');
 
@@ -2226,8 +2226,8 @@ pages.activityEdit = {
         select.disabled = true;
 
         try {
-            const webhook = localStorage.getItem('webhook_wildcat');
-            const token = localStorage.getItem('webhook_token') || '';
+            const webhook = appStorage.local.getItem('webhook_wildcat');
+            const token = appStorage.local.getItem('webhook_token') || '';
             const resp = await webhookFetch(webhook, {
                 method: 'POST',
                 body: JSON.stringify({ token, action: 'list_classroom_courses' })
@@ -2299,8 +2299,8 @@ pages.activityEdit = {
         cwSelect.disabled = true;
 
         try {
-            const webhook = localStorage.getItem('webhook_wildcat');
-            const token = localStorage.getItem('webhook_token') || '';
+            const webhook = appStorage.local.getItem('webhook_wildcat');
+            const token = appStorage.local.getItem('webhook_token') || '';
             const resp = await webhookFetch(webhook, {
                 method: 'POST',
                 body: JSON.stringify({ token, action: 'list_classroom_coursework', courseId })
@@ -2341,8 +2341,8 @@ pages.activityEdit = {
         topicSelect.innerHTML = '<option value="">Loading...</option>';
 
         try {
-            const webhook = localStorage.getItem('webhook_wildcat');
-            const token = localStorage.getItem('webhook_token') || '';
+            const webhook = appStorage.local.getItem('webhook_wildcat');
+            const token = appStorage.local.getItem('webhook_token') || '';
             const resp = await webhookFetch(webhook, {
                 method: 'POST',
                 body: JSON.stringify({ token, action: 'list_classroom_topics', courseId })
@@ -2368,8 +2368,8 @@ pages.activityEdit = {
         if (!courseId) { ui.showToast('Select a course first', 'error'); return; }
 
         try {
-            const webhook = localStorage.getItem('webhook_wildcat');
-            const token = localStorage.getItem('webhook_token') || '';
+            const webhook = appStorage.local.getItem('webhook_wildcat');
+            const token = appStorage.local.getItem('webhook_token') || '';
             const resp = await webhookFetch(webhook, {
                 method: 'POST',
                 body: JSON.stringify({ token, action: 'create_classroom_topic', courseId, name: topicName.trim() })
@@ -2626,8 +2626,8 @@ pages.activityEdit = {
         const title = document.getElementById('fe-name').value.trim();
         const maxPoints = parseInt(document.getElementById('fe-classroom-max-points').value) || 100;
         const endDate = document.getElementById('fe-end-date').value;
-        const webhook = localStorage.getItem('webhook_wildcat');
-        const token = localStorage.getItem('webhook_token') || '';
+        const webhook = appStorage.local.getItem('webhook_wildcat');
+        const token = appStorage.local.getItem('webhook_token') || '';
 
         if (!webhook) {
             ui.showToast('No webhook configured', 'error');
@@ -2673,8 +2673,8 @@ pages.activityEdit = {
         const pendingCourseIds = Object.keys(pendingCreates).filter(c => pendingCreates[c].renderToken === formToken);
         if (pendingCourseIds.length === 0) return;
 
-        const webhook = localStorage.getItem('webhook_wildcat');
-        const token = localStorage.getItem('webhook_token') || '';
+        const webhook = appStorage.local.getItem('webhook_wildcat');
+        const token = appStorage.local.getItem('webhook_token') || '';
         if (!webhook) return;
 
         const links = activityData.classroomLinks || {};
@@ -2823,8 +2823,8 @@ pages.activityEdit = {
     _pushRubricToClassroom: async function(activityId, activityData, rubric) {
       if (!activityData.classroomLinks) return;
 
-      const webhook = localStorage.getItem('webhook_wildcat');
-      const token = localStorage.getItem('webhook_token') || '';
+      const webhook = appStorage.local.getItem('webhook_wildcat');
+      const token = appStorage.local.getItem('webhook_token') || '';
       if (!webhook) return;
 
       const links = activityData.classroomLinks;

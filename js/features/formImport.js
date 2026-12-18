@@ -83,7 +83,7 @@ const formImport = {
         const payload = {
             action: 'check_form_submissions',
             spreadsheetId: activity.formSpreadsheetId,
-            token: localStorage.getItem('webhook_token') || ''
+            token: appStorage.local.getItem('webhook_token') || ''
         };
         // The form's editor id, if formUrl is an edit link; a students' link gives null (i156)
         const formId = formIdFromUrl(activity.formUrl);

@@ -6,17 +6,28 @@
 
 const CACHE_VERSION = 'esb-v138';
 
+// Beta B01 (i576): the build's settings and the storage-name helper. Every cache this worker
+// opens, matches or deletes is this build's own (the beta's names start with its namespace),
+// because the fork's staging site and the beta share one origin and so one Cache Storage.
+importScripts('./js/core/build.js', './js/core/storage.js');
+
 const EXTERNAL_SCRIPTS = [
     'https://unpkg.com/dexie@4.0.8/dist/dexie.js',
     'https://unpkg.com/@phosphor-icons/web@2.1.1/src/index.js',
 ];
 
 const LOCAL_FILES = [
+    './js/core/build.js',
+    './js/core/storage.js',
+    './js/core/appIdentity.js',
     './index.html',
     './sw.js',
     './manifest.json',
     './icon-192.png',
     './icon-512.png',
+    './manifest-beta.json',
+    './icons/beta-192.png',
+    './icons/beta-512.png',
     './css/base.css',
     './css/layout.css',
     './css/components.css',
@@ -75,7 +86,7 @@ const LOCAL_FILES = [
 // On install — cache all external scripts
 self.addEventListener('install', event => {
     event.waitUntil(
-        caches.open(CACHE_VERSION).then(async cache => {
+        appStorage.caches.open(CACHE_VERSION).then(async cache => {
             // Cache external scripts (best effort — may fail if offline on first load)
             await Promise.allSettled(
                 EXTERNAL_SCRIPTS.map(url =>
@@ -100,14 +111,15 @@ self.addEventListener('install', event => {
     );
 });
 
-// On activate — delete old caches
+// On activate — delete this build's old caches. B01: only this build's (appStorage.caches sees
+// only caches named with this build's namespace), never another app's on the same origin.
 self.addEventListener('activate', event => {
     event.waitUntil(
-        caches.keys().then(keys =>
+        appStorage.caches.keys().then(keys =>
             Promise.all(
                 keys
                     .filter(key => key !== CACHE_VERSION)
-                    .map(key => caches.delete(key))
+                    .map(key => appStorage.caches.delete(key))
             )
         ).then(() => self.clients.claim())
     );
@@ -129,21 +141,30 @@ self.addEventListener('fetch', event => {
     // Only intercept our known external scripts
     if (EXTERNAL_SCRIPTS.some(script => url.startsWith(script.split('?')[0]))) {
         event.respondWith(
-            caches.match(event.request).then(cached => {
+            appStorage.caches.match(event.request).then(cached => {
                 if (cached) {
                     // Serve from cache, refresh in background
                     fetch(event.request)
                         .then(response => {
                             if (response && response.ok) {
-                                caches.open(CACHE_VERSION)
+                                appStorage.caches.open(CACHE_VERSION)
                                     .then(cache => cache.put(event.request, response));
                             }
                         })
                         .catch(() => {}); // Silent fail — we already have a cached copy
                     return cached;
                 }
-                // Not in cache — try network
-                return fetch(event.request).catch(() => {
+                // Not in cache — try network, and keep a copy. B01: another app on this origin (the
+                // staging site's worker) may have deleted this build's caches; this puts the file
+                // back on the next online open, so opening offline works again.
+                return fetch(event.request).then(response => {
+                    if (response && response.ok) {
+                        const respClone = response.clone();
+                        appStorage.caches.open(CACHE_VERSION)
+                            .then(cache => cache.put(event.request, respClone));
+                    }
+                    return response;
+                }).catch(() => {
                     console.warn('SW: Offline and no cache for', url);
                 });
             })
@@ -160,18 +181,18 @@ self.addEventListener('fetch', event => {
                 .then(response => {
                     if (response && response.ok) {
                         const respClone = response.clone();
-                        caches.open(CACHE_VERSION)
+                        appStorage.caches.open(CACHE_VERSION)
                             .then(cache => cache.put(reqClone, respClone));
                     }
                     return response;
                 })
-                .catch(() => caches.match(event.request))
+                .catch(() => appStorage.caches.match(event.request))
         );
         return;
     }
 
     // For everything else — network first, fall back to cache
     event.respondWith(
-        fetch(event.request).catch(() => caches.match(event.request))
+        fetch(event.request).catch(() => appStorage.caches.match(event.request))
     );
 });

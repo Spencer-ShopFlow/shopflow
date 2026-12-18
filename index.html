@@ -14,6 +14,10 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="ShopFlow">
     <link rel="apple-touch-icon" href="icon-192.png">
+    <!-- Beta B01 (i576): the build's settings, the storage-name helper and the app's identity, before everything else -->
+    <script src="js/core/build.js"></script>
+    <script src="js/core/storage.js"></script>
+    <script src="js/core/appIdentity.js"></script>
     
     <!-- Service Worker Registration + Update Detection -->
     <script>
@@ -261,6 +265,8 @@
             <div class="header__logo">
                 <h1>ShopFlow for Teachers</h1>
             </div>
+            <!-- Beta B01 (i576): shown only in the beta (js/core/appIdentity.js); reads the sending setting -->
+            <span id="beta-pill" class="badge badge--info beta-pill" role="status" hidden></span>
             
             <!-- Active School Year -->
             <div id="header-school-year" style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); white-space: nowrap; cursor: pointer;" onclick="router.navigate('settings')" title="Click to change school year in Settings"></div>
@@ -1599,6 +1605,8 @@
                     <button class="tab-btn" onclick="pages.settings.setTab('deleted', this)">Deleted Items</button>
                     <button class="tab-btn" onclick="pages.settings.setTab('about', this)">About</button>
                     <button class="tab-btn" onclick="pages.settings.setTab('preferences', this)">Preferences</button>
+                    <!-- Beta B01 (i576): only in the beta (js/core/appIdentity.js shows it and wires the tap) -->
+                    <button type="button" class="tab-btn" id="settings-tab-btn-beta" hidden>Beta</button>
                 </div>
 
                 <div id="settings-tab-classes" class="settings-content">
@@ -1908,7 +1916,7 @@
                                     <button class="btn btn--secondary btn--sm" onclick="
                                         const newPass = document.getElementById('drive-sync-password-input').value.trim();
                                         if (!newPass) { ui.showToast('Enter a password first', 'error'); return; }
-                                        localStorage.setItem('drive-sync-password', newPass);
+                                        appStorage.local.setItem('drive-sync-password', newPass);
                                         ui.showToast('Sync password saved!', 'success');
                                     ">
                                         💾 Save Password
@@ -2206,11 +2214,27 @@
                     <div class="card">
                         <div class="card__body" style="text-align: center; padding: var(--space-xl);">
                             <div style="font-size: 3rem; margin-bottom: var(--space-md);">⚙️</div>
-                            <h3>ShopFlow for Teachers</h3>
+                            <h3 id="about-app-name">ShopFlow for Teachers</h3>
                             <p class="text-secondary">Version 1.0</p>
+                            <p class="text-secondary" id="about-build-number" hidden></p>
                             <hr class="divider" style="margin: var(--space-lg) 0;">
                             <p class="text-sm">All data is stored locally in your browser.</p>
                             <div class="badge badge--success mt-md" style="margin-top:var(--space-md);">PIN Lock: Active</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Beta B01 (i576): Settings > Beta, only in the beta. B02 adds the would-send log here;
+                     B03 adds Copy in my data, Refresh and Load sample data. -->
+                <div id="settings-tab-beta" class="settings-content hidden">
+                    <div class="card">
+                        <div class="card__header">
+                            <h3>ShopFlow Beta</h3>
+                            <p class="text-secondary text-sm">This is the beta: a separate app that keeps its own data on this device.</p>
+                        </div>
+                        <div class="card__body">
+                            <p>Build: <strong id="beta-build-number"></strong></p>
+                            <p>Sending: <strong id="beta-sending-state"></strong></p>
                         </div>
                     </div>
                 </div>

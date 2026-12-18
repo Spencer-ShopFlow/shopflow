@@ -20,22 +20,78 @@ const MIME = {
     '.svg': 'image/svg+xml', '.md': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8'
 };
 
+// --- Beta B01 (i576): the build's settings (js/core/build.js) ---
+// The committed build.js holds the beta's settings. Pages under /shopflow/ get TODAY's values in their
+// place (identity 'today', no storage namespace, sending on: the app exactly as before the beta), unless
+// SHOPFLOW_BUILD=beta, which serves the file as it is there too (the old suite "with the settings on").
+// Pages under /shopflow-beta/ always get the file as it is. A build.js without the markers (code from
+// before B01) is served unchanged.
+export const BUILD = process.env.SHOPFLOW_BUILD === 'beta' ? 'beta' : 'today';
+const TODAY_SETTINGS = `const SHOPFLOW_BUILD_SETTINGS = {
+    identity: 'today',
+    storageNamespace: '',
+    sending: 'on',
+    buildNumber: ''
+};`;
+export function buildJsFor(text, build) {
+    if (build !== 'today') return text;
+    return text.replace(/(\/\* <build-settings> \*\/)[\s\S]*?(\/\* <\/build-settings> \*\/)/, (m, a, b) => `${a}\n${TODAY_SETTINGS}\n${b}`);
+}
+// The committed namespace (from build.js), e.g. 'ShopFlowBeta'; '' if the file is missing
+export function committedNamespace(root = ROOT) {
+    const f = path.join(root, 'js/core/build.js');
+    if (!fs.existsSync(f)) return '';
+    const m = /storageNamespace:\s*'([^']*)'/.exec(fs.readFileSync(f, 'utf8'));
+    return m ? m[1] : '';
+}
+// The Local Storage prefix a page at this address uses ('' for today's names)
+export function keyPrefixFor(base) {
+    const beta = /\/shopflow-beta\//.test(base) || BUILD === 'beta';
+    const ns = beta ? committedNamespace() : '';
+    return ns ? ns + ':' : '';
+}
+
 // --- Static server for the repo (served under /shopflow/, like GitHub Pages) ---
-export function startServer() {
+// B01: also under /shopflow-beta/ (the beta's address), so one local origin holds both, as
+// spencer-shopflow.github.io does. startSites() serves any folder at each path (the isolation test
+// puts the commit staging serves at /shopflow/); site.swCacheVersion, when set, replaces sw.js's
+// CACHE_VERSION as served (a bumped staging release).
+export function startSites(sites) {
     return new Promise(resolve => {
         const server = http.createServer((req, res) => {
             let urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-            if (!urlPath.startsWith('/shopflow/')) { res.writeHead(404); return res.end(); }
-            urlPath = urlPath.slice('/shopflow'.length);
+            const prefix = Object.keys(sites).find(p => urlPath.startsWith(p));
+            if (!prefix) { res.writeHead(404); return res.end(); }
+            const site = sites[prefix];
+            urlPath = urlPath.slice(prefix.length - 1);
             if (urlPath.endsWith('/')) urlPath += 'index.html';
-            const file = path.join(ROOT, urlPath);
-            if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+            const file = path.join(site.dir, urlPath);
+            if (!file.startsWith(site.dir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
                 res.writeHead(404); return res.end();
             }
-            res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+            const type = MIME[path.extname(file)] || 'application/octet-stream';
+            if (urlPath === '/js/core/build.js' && site.build === 'today') {
+                res.writeHead(200, { 'Content-Type': type });
+                return res.end(buildJsFor(fs.readFileSync(file, 'utf8'), 'today'));
+            }
+            if (urlPath === '/sw.js' && site.swCacheVersion) {
+                res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+                return res.end(fs.readFileSync(file, 'utf8').replace(/const CACHE_VERSION = '[^']*';/, `const CACHE_VERSION = '${site.swCacheVersion}';`));
+            }
+            res.writeHead(200, { 'Content-Type': type });
             fs.createReadStream(file).pipe(res);
         });
-        server.listen(0, '127.0.0.1', () => resolve({ server, base: `http://127.0.0.1:${server.address().port}/shopflow/` }));
+        server.listen(0, '127.0.0.1', () => {
+            const origin = `http://127.0.0.1:${server.address().port}`;
+            resolve({ server, origin, base: `${origin}/shopflow/`, betaBase: `${origin}/shopflow-beta/` });
+        });
+    });
+}
+
+export function startServer() {
+    return startSites({
+        '/shopflow/': { dir: ROOT, build: BUILD },
+        '/shopflow-beta/': { dir: ROOT, build: 'beta' }
     });
 }
 
@@ -114,7 +170,7 @@ async function dexieBody(url) {
     return body;
 }
 
-async function routeExternals(context, stub) {
+export async function routeExternals(context, stub) {
     await context.route('https://unpkg.com/dexie@*/**', async route => {
         const body = await dexieBody(route.request().url());
         if (body === null) return route.continue();
@@ -141,13 +197,14 @@ export function testTimeZone() { return process.env.SHOPFLOW_TEST_TZ || NEW_YORK
 export async function openApp(browser, base, { stub = new WebhookStub(), localStorageInit = {}, clockTime = null, initScript = null, timezoneId = null } = {}) {
     const context = await browser.newContext({ serviceWorkers: 'block', timezoneId: timezoneId || testTimeZone() });
     await routeExternals(context, stub);
-    await context.addInitScript(init => {
-        for (const [k, v] of Object.entries(init)) localStorage.setItem(k, v);
+    // B01: a beta page keeps its settings under its namespace, so the seeded keys go there too
+    await context.addInitScript(({ init, prefix }) => {
+        for (const [k, v] of Object.entries(init)) localStorage.setItem(prefix + k, v);
         // Tests never open real prompts; confirm() answers yes, prompt() answers "test-pass".
         window.confirm = () => true;
         window.prompt = () => 'test-pass-1234';
         window.alert = () => {};
-    }, localStorageInit);
+    }, { init: localStorageInit, prefix: keyPrefixFor(base) });
     if (initScript) await context.addInitScript(initScript);
     const page = await context.newPage();
     // Optional fixed wall-clock time (e.g. an evening in New York) for date tests

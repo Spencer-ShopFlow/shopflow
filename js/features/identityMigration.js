@@ -88,9 +88,9 @@ const identityMigration = {
     // content isn't on this device (or is older here) is listed in notHere: the re-seed would delete it.
     // Returns { ok, reason?, collisions: { table: [ids] }, notHere: { table: [their ids] } }. Changes nothing.
     reconcile: async function() {
-        const syncPassword = localStorage.getItem('drive-sync-password');
-        const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
-        const webhookToken = localStorage.getItem('webhook_token');
+        const syncPassword = appStorage.local.getItem('drive-sync-password');
+        const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
+        const webhookToken = appStorage.local.getItem('webhook_token');
         if (!syncPassword || !webhookUrl || !webhookToken) return { ok: false, reason: 'no sync password, webhook address or token on this device' };
         if (!navigator.onLine) return { ok: false, reason: 'this device is offline' };
         let result, data;
@@ -145,7 +145,7 @@ const identityMigration = {
     environmentRefusals: async function() {
         const out = [];
         if (await identity.uidMode()) out.push('This device has already been through the identity cutover (sync-epoch ' + (await localSyncEpoch()) + ').');
-        if (localStorage.getItem('drive-sync-enabled') === 'true') out.push('Turn Drive sync off first.');
+        if (appStorage.local.getItem('drive-sync-enabled') === 'true') out.push('Turn Drive sync off first.');
         if (syncThisDevice() === 'iPad') out.push('The cutover runs on the PC only.');
         const exp = await db.settings.get('last-manual-export');
         const t = exp && exp.value ? new Date(exp.value).getTime() : 0;
@@ -304,7 +304,7 @@ const identityMigration = {
 
     initCard: function() {
         const card = document.getElementById('identity-migration-card');
-        if (card) card.style.display = localStorage.getItem('identity-tool-enabled') === 'true' ? '' : 'none';
+        if (card) card.style.display = appStorage.local.getItem('identity-tool-enabled') === 'true' ? '' : 'none';
         const runBtn = document.getElementById('identity-migration-run-btn');
         if (runBtn) runBtn.style.display = syncThisDevice() === 'iPad' ? 'none' : '';
     },

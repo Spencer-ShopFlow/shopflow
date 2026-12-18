@@ -257,7 +257,7 @@ const hubSync = {
 
     // The card's 📤 Sync to Hub: the same sync as Full Edit's button, for a saved assignment
     syncFromCard: async function(activityId, btn) {
-        const webhook = localStorage.getItem('webhook_wildcat');
+        const webhook = appStorage.local.getItem('webhook_wildcat');
         if (!webhook) { ui.showToast('Webhook not configured', 'error'); return; }
         if (this._busy) return;
         this._busy = true;
@@ -266,7 +266,7 @@ const hubSync = {
         try {
             const activity = await db.activities.get(activityId);
             if (!activity) { ui.showToast('Activity not found', 'error'); return; }
-            const token = localStorage.getItem('webhook_token') || '';
+            const token = appStorage.local.getItem('webhook_token') || '';
             const payload = await this.buildPayload(activity, token, { classroomDetails: true });
             const response = await webhookFetch(webhook, { method: 'POST', body: JSON.stringify(payload) });
             const result = await response.json();

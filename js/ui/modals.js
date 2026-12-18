@@ -947,7 +947,7 @@ const modals = {
     },
 
     loadClassroomCourses: async function() {
-        const webhook = localStorage.getItem('webhook_wildcat');
+        const webhook = appStorage.local.getItem('webhook_wildcat');
         if (!webhook) {
             ui.showToast('No webhook URL configured — check Settings → Automations', 'error');
             return;
@@ -962,7 +962,7 @@ const modals = {
             const resp = await webhookFetch(webhook, {
                 method: 'POST',
                 body: JSON.stringify({
-                    token: localStorage.getItem('webhook_token') || '',
+                    token: appStorage.local.getItem('webhook_token') || '',
                     action: 'list_classroom_courses'
                 })
             });
@@ -1026,13 +1026,13 @@ const modals = {
         cwSelect.innerHTML = '<option value="">Loading assignments...</option>';
         cwSelect.disabled = true;
 
-        const webhook = localStorage.getItem('webhook_wildcat');
+        const webhook = appStorage.local.getItem('webhook_wildcat');
 
         try {
             const resp = await webhookFetch(webhook, {
                 method: 'POST',
                 body: JSON.stringify({
-                    token: localStorage.getItem('webhook_token') || '',
+                    token: appStorage.local.getItem('webhook_token') || '',
                     action: 'list_classroom_coursework',
                     courseId: courseId
                 })
@@ -1138,8 +1138,8 @@ const modals = {
         const title = document.getElementById('activity-name').value.trim();
         const maxPoints = parseInt(document.getElementById('activity-classroom-max-points').value) || 100;
         const endDate = document.getElementById('activity-end-date').value;
-        const webhook = localStorage.getItem('webhook_wildcat');
-        const token = localStorage.getItem('webhook_token') || '';
+        const webhook = appStorage.local.getItem('webhook_wildcat');
+        const token = appStorage.local.getItem('webhook_token') || '';
 
         if (!webhook) {
             ui.showToast('No webhook configured', 'error');
@@ -1363,8 +1363,8 @@ const modals = {
             const pendingCourseIds = Object.keys(pendingCreates);
             if (pendingCourseIds.length > 0) {
                 const storedForLinks = (formFor.mode === 'edit' && formFor.id) ? await db.activities.get(formFor.id) : null;
-                const webhook = localStorage.getItem('webhook_wildcat');
-                const token = localStorage.getItem('webhook_token') || '';
+                const webhook = appStorage.local.getItem('webhook_wildcat');
+                const token = appStorage.local.getItem('webhook_token') || '';
                 
                 if (webhook) {
                     const links = activityData.classroomLinks || {};
@@ -1771,8 +1771,8 @@ const modals = {
             const rows = document.createDocumentFragment();
 
             // Check if automations are enabled and webhook is configured
-            const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
-            const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
+            const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
 
             if (!automationsEnabled || !webhookUrl) {
                 const notice = document.createElement('p');
@@ -2124,7 +2124,7 @@ const modals = {
         const card = document.getElementById('end-class-hub-sync-card');
         const container = document.getElementById('end-class-hub-activities');
         
-        const webhook = localStorage.getItem('webhook_wildcat');
+        const webhook = appStorage.local.getItem('webhook_wildcat');
         const stepsSetting = await db.settings.get('end-class-steps');
         if (!webhook || stepsSetting?.value?.hubSync === false) {
             card.style.display = 'none';
@@ -2206,12 +2206,12 @@ const modals = {
             !confirm(`Send absence emails for ${checkedAbsent.length} student(s) now?`)) {
             ui.showToast('Absence emails not sent', 'info');
         } else if (checkedAbsent.length > 0) {
-            const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
-            const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
+            const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
 
             if (automationsEnabled && webhookUrl) {
                 const todayStr = getTodayString();
-                const teacherEmail = localStorage.getItem('teacher_email') || '';
+                const teacherEmail = appStorage.local.getItem('teacher_email') || '';
                 const absences = [];
 
                 for (const cb of checkedAbsent) {
@@ -2230,7 +2230,7 @@ const modals = {
                         body: JSON.stringify({
                             action: 'send_absence_summary',
                             absences: absences,
-                            token: localStorage.getItem('webhook_token') || ''
+                            token: appStorage.local.getItem('webhook_token') || ''
                         })
                     });
                     const result = await response.json();
@@ -2260,8 +2260,8 @@ const modals = {
         // Sync checked activities to Student Hub
         const hubCheckboxes = stepOn('hubSync') ? document.querySelectorAll('.hub-sync-checkbox:checked') : [];
         if (hubCheckboxes.length > 0) {
-            const webhook = localStorage.getItem('webhook_wildcat');
-            const token = localStorage.getItem('webhook_token') || '';
+            const webhook = appStorage.local.getItem('webhook_wildcat');
+            const token = appStorage.local.getItem('webhook_token') || '';
             
             if (webhook) {
                 let syncCount = 0;

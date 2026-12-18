@@ -274,6 +274,7 @@ const ACCOMMODATION_FLAGS = [
     { id: 'note-only', label: 'Note only', days: false }
 ];
 
+/* global appStorage */   // B01's storage helper: defined in the beta's builds only (the typeof check below)
 const accommodations = {
     KEY: 'device-accommodations',   // one list of { studentId, flag, days, setAt }
     DEFAULT_DAYS: 1,                // as i445's extension: one school day

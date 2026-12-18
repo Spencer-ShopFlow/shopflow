@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as smFixture from './fixtures/skillsMigrationFixture.mjs';
+import { b03Tests } from './b03-tests.mjs';
 
 // The Hub payload builder as Full Edit had it before hubSync.js (main, 1 Oct), for a byte comparison
 const OLD_HUB_BUILD = `async function (activityId, token, details) {
@@ -13742,21 +13743,21 @@ const tests = [
         }
     },
     {
-        name: 'beta B02 (i577) Drive (#260, #261, #263, #265): Sync Now downloads (allowed) and its upload is stopped and shown; Upload only is stopped and shown; the automatic push is stopped silently and logged; the look at the other copy reads',
+        name: 'beta B02 (i577) Drive (#260, #261, #263, #265): no pull on open and Sync Now opens Refresh (B03); Upload only is stopped and shown; the automatic push is stopped silently and logged; the look at the other copy reads',
         fn: async ({ browser, base }) => {
             const ls = { 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass' };
             const { page, errors, stub, context } = await b02Open(browser, base, { localStorageInit: ls });
             try {
-                for (let i = 0; i < 100 && stub.callsFor('load_from_drive').length === 0; i++) await page.waitForTimeout(100);
-                assert(stub.callsFor('load_from_drive').length >= 1, 'the pull on open (an allowed read) did not reach the webhook');
+                // B03 (i578, rows #32, #260): the beta has no pull on open, and Sync Now opens Refresh (Settings > Beta)
+                // instead of a download and upload; new data comes in only by Copy in or Refresh (tests/b03-tests.mjs)
+                await page.waitForTimeout(1000);
+                assert(stub.callsFor('load_from_drive').length === 0, 'the beta pulled on open');
                 await page.evaluate(() => router.navigate('settings'));
                 await b02Clear(page);
-                const before = stub.callsFor('load_from_drive').length;
-                const line = await page.evaluate(async () => { await driveSyncNow(); return (document.getElementById('drive-sync-now-result') || {}).textContent; });
-                assert(/Uploaded/.test(line), 'Sync Now\'s result: ' + line);
+                const line = await page.evaluate(async () => { await driveSyncNow(); return (document.getElementById('beta-copy-status') || {}).textContent; });
+                assert(/Refresh needs a copy from Drive first/.test(line), 'Sync Now\'s result: ' + line);
                 await page.waitForTimeout(300);
-                assert(stub.callsFor('load_from_drive').length === before + 1, 'Sync Now did not download first');
-                await b02Expect(page, stub, { items: [{ action: 'save_to_drive', kind: 'Drive', count: 1, has: ['encrypted sync file'] }] });
+                assert(stub.calls.length === 0 && !(await b02Sheet(page)), 'Sync Now reached the webhook or the sheet');
                 await b02Clear(page);
                 const up = await page.evaluate(() => { appStorage.local.setItem('drive-sync-enabled', 'false'); window.confirm = () => true; return driveSyncUploadOnly(); });
                 assert(up === 'uploaded', 'Upload only: ' + up);
@@ -13909,6 +13910,8 @@ const tests = [
             } finally { await today.context.close(); }
         }
     },
+    // Beta B03 (i578): copy in, refresh, sample data (tests/b03-tests.mjs)
+    ...b03Tests({ real }),
 ];
 
 // Beta B02 (i577): the beta with invented webhook settings (sending off), seeded with fake data

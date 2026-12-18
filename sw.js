@@ -53,6 +53,8 @@ const LOCAL_FILES = [
     './js/ui/guards.js',
     './js/features/identity.js',
     './js/features/driveSync.js',    
+    './js/features/betaSample.js',
+    './js/features/betaCopy.js',
     './js/features/skillsMigrationCrosswalk.js',
     './js/features/skillsMigration.js',
     './js/features/identityMigration.js',

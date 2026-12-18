@@ -106,7 +106,9 @@ const secureStorage = {
 // Keeps 14 snapshots (2 per day for 7 days), and at most MAX_TOTAL_CHARS of snapshot text (i297).
 // ============================================
 const autoBackup = {
-    MAX_BACKUPS: 14,
+    // B03: the beta keeps 6 (3 school days): its data is a practice copy she can copy in again, and
+    // the iPad now holds two copies of her data. The size cap below applies to the beta too.
+    MAX_BACKUPS: (typeof SHOPFLOW_BUILD !== 'undefined' && SHOPFLOW_BUILD.app.isBeta) ? 6 : 14,
     // i297: a second cap, on size, after the 7 Oct crash. Counted in characters of the snapshots'
     // JSON (about bytes). Measured on fake data sized like hers: a 20.8-million-character snapshot
     // is ~6.7 MB on disk in Chrome. 200 MB keeps 10 such snapshots (5 school days), and bounds what
@@ -1040,6 +1042,8 @@ window.addEventListener('online', () => {
     }
 });
 async function driveSyncNow() {
+    // B03 (map row #260): in the beta, Sync Now opens the Refresh sheet instead of a merge
+    if (betaCopy.isBeta()) return betaCopy.openRefresh();
     ui.showToast('Syncing...', 'info');
     const resultEl = document.getElementById('drive-sync-now-result');
     if (resultEl) resultEl.textContent = 'Syncing…';
@@ -1105,6 +1109,7 @@ const driveSyncPull = {
      * Applies silently if app is idle, queues it if a form is open.
      */
     checkOnLoad: async function(opts) {
+        if (betaCopy.isBeta()) return 'disabled';   // B03: no pull in the beta; new data comes only by Copy in or Refresh
         if (driveSync._restoring) return 'disabled';   // 3-18: paused during a restore
         const syncEnabled = appStorage.local.getItem('drive-sync-enabled') === 'true';
         const syncPassword = appStorage.local.getItem('drive-sync-password');

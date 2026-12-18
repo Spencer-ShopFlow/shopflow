@@ -15596,6 +15596,449 @@ const tests = [
             } finally { await context.close(); }
         }
     },
+    {
+        name: 'B29 K1a, K1b: Suggested groups in the next Wildcat step: one group per shared checkpoint (4, 3, 2), students who share nothing are in no group; WILDCAT_GROUP_MIN_SIZE 3 drops the group of 2',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base);
+            try {
+                const f = await b29Seed(page);
+                await b29OpenEndClass(page);
+                const g = await b29Groups(page);
+                assert(g && g.groups.length === 3, 'K1a: expected 3 groups: ' + JSON.stringify(g));
+                assert(JSON.stringify(g.groups.map(x => x.n)) === '[4,3,2]', 'K1a: counts ' + JSON.stringify(g.groups.map(x => x.count)));
+                assert(g.groups[0].what === 'Checkpoint 2 of 5, Fake Code Assignment' && g.groups[1].what === 'Checkpoint 3 of 5, Fake Code Assignment' && g.groups[2].what === 'Checkpoint 4 of 5, Fake Code Assignment', 'K1a: bottlenecks ' + JSON.stringify(g.groups.map(x => x.what)));
+                assert(g.groups[0].count === '4 students' && g.groups[2].count === '2 students', 'K1a: count words ' + JSON.stringify(g.groups.map(x => x.count)));
+                const all = g.groups.flatMap(x => x.names);
+                for (const n of f.unshared) assert(!all.includes(n), 'K1a: ' + n + ' shares nothing but is in a group');
+                assert(JSON.stringify(g.groups[1].names) === JSON.stringify(['Test Student 05', 'Test Student 06', 'Test Student 07']), 'K1a: group of 3 ' + JSON.stringify(g.groups[1].names));
+                assert(g.title === 'Suggested groups', 'K1a: title ' + g.title);
+                // K1b: the constant drives the minimum size
+                await page.evaluate(() => { WILDCAT_GROUP_MIN_SIZE = 3; });
+                await b29OpenEndClass(page);
+                const g3 = await b29Groups(page);
+                assert(g3 && JSON.stringify(g3.groups.map(x => x.n)) === '[4,3]', 'K1b: with 3, the group of 2 should go: ' + JSON.stringify(g3 && g3.groups.map(x => x.n)));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B29 K1c, K1d, K1e: nothing ticked on open; ticking a group adds its students to the pick ("n students picked" +3), unticking takes off only what it added; nothing is stored until the existing save; Complete without ticking and time passing never schedule anyone; no request leaves the app',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base, { clockTime: b29Local('2026-12-10T14:30:00') });
+            try {
+                await b29Seed(page);
+                const reqs = [];
+                page.on('request', r => reqs.push(r.url()));
+                await b29OpenEndClass(page);
+                const picked = () => page.evaluate(() => ({ line: (document.getElementById('end-class-wildcat-count') || {}).textContent || null, ticked: [...document.querySelectorAll('.wildcat-student-checkbox:checked')].map(c => c.value).sort() }));
+                const stored = () => page.evaluate(() => db.wildcatSchedule.count());
+                const ticks0 = await page.evaluate(() => [...document.querySelectorAll('.wildcat-group-checkbox')].filter(c => c.checked).length);
+                assert(ticks0 === 0, 'K1c: a group is ticked on open');
+                let p = await picked();
+                assert(p.line === '0 students picked' && p.ticked.length === 0, 'K1c: on open ' + JSON.stringify(p));
+                // She picks one student of the group of 3 by hand first: ticking the group adds the other 2 only... and one outside it
+                await page.evaluate(() => { const c = [...document.querySelectorAll('.wildcat-student-checkbox')].find(x => x.parentElement.textContent.includes('Test Student 12')); c.click(); });
+                p = await picked();
+                assert(p.line === '1 student picked', 'K1c: one by hand ' + JSON.stringify(p));
+                await page.locator('.wildcat-group').nth(1).locator('.wildcat-group-checkbox').click();
+                p = await picked();
+                assert(p.line === '4 students picked' && p.ticked.length === 4, 'K1c: after the tick, +3 ' + JSON.stringify(p));
+                assert(await stored() === 0, 'K1c: ticking stored a Wildcat row');
+                await page.locator('.wildcat-group').nth(1).locator('.wildcat-group-checkbox').click();
+                p = await picked();
+                assert(p.line === '1 student picked' && p.ticked.length === 1, 'K1c: after the untick, -3, the hand pick stays ' + JSON.stringify(p));
+                assert(await stored() === 0, 'K1c: unticking stored a Wildcat row');
+                // Tick again and save through the existing path: the group's students are scheduled by it
+                await page.locator('.wildcat-group').nth(1).locator('.wildcat-group-checkbox').click();
+                await page.evaluate(() => modals.saveWildcatAttendees());
+                assert(await stored() === 4, 'K1c: the existing save should store the 4 picked: ' + await stored());
+                assert(reqs.length === 0, 'K1e: requests during render, tick and untick: ' + reqs.join(' | '));
+                // K1d: a fresh open, Complete End of Class without ticking, time passing: nothing more is scheduled
+                await page.evaluate(() => db.wildcatSchedule.clear());
+                await b29OpenEndClass(page);
+                await page.evaluate(() => { const o = [...document.querySelectorAll('.wildcat-student-checkbox:checked')]; o.forEach(c => c.click()); });
+                await page.evaluate(() => modals.completeEndClass());
+                await page.clock.fastForward('02:00:00');
+                await b29OpenEndClass(page);
+                await page.clock.fastForward('30:00');
+                assert(await stored() === 0, 'K1d: a student was put on Wildcat without a tick and a save: ' + await stored());
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B29 K1f, K1g: archived, deleted and unenrolled students are in no group; a student absent today is in the group with "Absent today" and counted; a student behind on several checkpoints is in exactly one group, the first the rule names',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base);
+            try {
+                const f = await b29Seed(page, { extras: true });
+                await b29OpenEndClass(page);
+                const g = await b29Groups(page);
+                assert(g && JSON.stringify(g.groups.map(x => x.n)) === '[4,3,2]', 'K1f: counts ' + JSON.stringify(g && g.groups.map(x => x.n)));
+                const all = g.groups.flatMap(x => x.names);
+                for (const n of ['Test Student 16', 'Test Student 17', 'Test Student 18']) assert(!all.includes(n), 'K1f: ' + n + ' (archived, deleted or not enrolled) is in a group');
+                assert(g.groups[0].names.includes('Test Student 03') && JSON.stringify(g.groups[0].absent) === JSON.stringify(['Test Student 03']), 'K1f: absent today ' + JSON.stringify(g.groups[0]));
+                assert(g.groups[0].absentLabel === 'Absent today', 'K1f: label ' + g.groups[0].absentLabel);
+                // K1g: Test Student 12 now has only checkpoints 1 and 2: behind on 3, 4 and 5; the rule names 3 first
+                await page.evaluate(async ids => {
+                    const rows = await db.checkpointCompletions.where('studentId').equals(ids.s12).toArray();
+                    for (const r of rows) if (r.checkpointId === ids.cp[2] || r.checkpointId === ids.cp[3]) await db.checkpointCompletions.delete(r.id);
+                }, f);
+                await b29OpenEndClass(page);
+                const g2 = await b29Groups(page);
+                const hits = g2.groups.filter(x => x.names.includes('Test Student 12'));
+                assert(hits.length === 1 && hits[0].what === 'Checkpoint 3 of 5, Fake Code Assignment', 'K1g: one group, checkpoint 3: ' + JSON.stringify(hits));
+                assert(g2.groups.flatMap(x => x.names).filter(n => n === 'Test Student 12').length === 1, 'K1g: the name appears more than once');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: "B29 K2a, K2c, K2c2, K2f: This week's win on Friday: the larger tier jump of the period, one name; a rise inside a tier does not count, 69 to 71 does; no score before Monday counts as 50; the latest score this week is the one judged; archived and deleted students never win",
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base, { clockTime: b29Local('2026-12-11T14:00:00') });
+            try {
+                await b29Seed(page, { wins: true, extras: true });
+                await b29OpenEndClass(page);
+                const w = await b29Wins(page);
+                assert(w && w.title === "This week's win", "K2a: the card is missing on Friday: " + JSON.stringify(w));
+                assert(w.names.length === 1 && w.names[0] === 'Test Student 01', 'K2a: the larger jump (Test Student 01, 50 to 85) should win, one name: ' + JSON.stringify(w));
+                for (const n of ['Test Student 05', 'Test Student 08', 'Test Student 16', 'Test Student 17']) assert(!w.text.includes(n), 'K2a/K2f: ' + n + ' is on the card');
+                assert(/Fake Skill Measuring/.test(w.text) && /Proficient/.test(w.text), 'K2a: the skill and the line it reached: ' + w.text);
+                const r = await page.evaluate(() => {
+                    const L = REGRESSION_TIER_LINES;
+                    const at = (d, h) => new Date(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)), h || 10).toISOString();
+                    const rise = steps => endClassKeepers.weekRise(steps, '2026-12-07', '2026-12-11', L);
+                    return {
+                        lines: L.slice(),
+                        within: endClassKeepers.tierJump(71, 80, L), across: endClassKeepers.tierJump(69, 71, L),
+                        noPrior72: rise([{ at: at('2026-12-09'), score: 72 }]),
+                        noPrior60: rise([{ at: at('2026-12-09'), score: 60 }]),
+                        latest: rise([{ at: at('2026-12-08'), score: 65 }, { at: at('2026-12-10'), score: 72 }]),
+                        prior: rise([{ at: at('2026-12-04'), score: 69 }, { at: at('2026-12-10'), score: 71 }]),
+                        none: rise([{ at: at('2026-12-04'), score: 60 }])
+                    };
+                });
+                assert(JSON.stringify(r.lines) === '[70,85]', 'tier lines ' + JSON.stringify(r.lines));
+                assert(r.within === null && r.across === 70, 'K2c: ' + JSON.stringify(r));
+                assert(r.noPrior72 && r.noPrior72.prior === 50 && r.noPrior72.now === 72 && r.noPrior72.line === 70, 'K2c2: 50 to 72 ' + JSON.stringify(r.noPrior72));
+                assert(r.noPrior60 && r.noPrior60.line === null, 'K2c2: 50 to 60 crosses no line ' + JSON.stringify(r.noPrior60));
+                assert(r.latest && r.latest.now === 72 && r.latest.line === 70, 'K2c2: judged on the latest, 72 ' + JSON.stringify(r.latest));
+                assert(r.prior && r.prior.prior === 69 && r.prior.line === 70, 'K2c: 69 to 71 ' + JSON.stringify(r.prior));
+                assert(r.none === null, 'K2c2: no score this week, no rise ' + JSON.stringify(r.none));
+                // None qualifies: the card says so, with no name
+                await page.evaluate(() => db.skillObservations.clear());
+                await b29OpenEndClass(page);
+                const w0 = await b29Wins(page);
+                assert(w0 && w0.names.length === 0 && /No tier jump this week/.test(w0.text), 'K2: none qualifies ' + JSON.stringify(w0));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: "B29 K2b: This week's win is absent on Thursday and present on Friday when End Class opens; a no-school Friday moves it to Thursday; one card per period (clock pinned; New York and the run's zone)",
+        fn: async ({ browser, base }) => {
+            const at = async (when, ni) => {
+                const { context, page, errors } = await openApp(browser, base, { clockTime: b29Local(when) });
+                try {
+                    await b29Seed(page, { wins: true });
+                    if (ni) await page.evaluate(async d => { await db.settings.put({ key: 'non-instructional-days', value: [{ date: d, type: 'no-school', label: 'Fake day off' }] }); }, ni);
+                    await b29OpenEndClass(page);
+                    const out = await page.evaluate(() => ({ cards: document.querySelectorAll('#end-class-wins-card').length, wildcat: null }));
+                    // The Wildcat "period" has no card
+                    await page.evaluate(async () => { document.getElementById('end-class-period').value = 'wildcat'; await modals.loadEndClassTeams(); });
+                    out.wildcat = await page.evaluate(() => document.querySelectorAll('#end-class-wins-card').length);
+                    assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                    return out;
+                } finally { await context.close(); }
+            };
+            const thu = await at('2026-12-10T14:00:00');
+            const fri = await at('2026-12-11T14:00:00');
+            const thuOff = await at('2026-12-10T14:00:00', '2026-12-11');
+            assert(thu.cards === 0, 'K2b: a card on Thursday ' + JSON.stringify(thu));
+            assert(fri.cards === 1, 'K2b: Friday should show exactly one card ' + JSON.stringify(fri));
+            assert(thuOff.cards === 1, 'K2b: a no-school Friday should move it to Thursday ' + JSON.stringify(thuOff));
+            assert(fri.wildcat === 0, 'K2b: the Wildcat period has a card ' + JSON.stringify(fri));
+            const tz = await (async () => { const { context, page } = await openApp(browser, base, { clockTime: b29Local('2026-12-11T23:30:00') }); try { return await page.evaluate(() => getTodayString()); } finally { await context.close(); } })();
+            assert(tz === '2026-12-11', 'K2b: the pinned Friday evening is still Friday here: ' + tz);
+        }
+    },
+    {
+        name: "B29 K2d, K2e, K0: the win card is a card only (no button, link, mailto, share or copy; no request); in privacy mode the Suggested groups and the win card roots are absent (querySelector null), none of their words (Suggested groups, the Checkpoint n of m labels, Absent today, This week's win, the win line) is in the page text and they add no name to it; off again, both are back",
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base, { clockTime: b29Local('2026-12-11T14:00:00') });
+            try {
+                await b29Seed(page, { wins: true, extras: true });
+                const reqs = [];
+                page.on('request', r => reqs.push(r.url()));
+                await b29OpenEndClass(page);
+                const card = await page.evaluate(() => {
+                    const c = document.getElementById('end-class-wins-card');
+                    if (!c) return null;
+                    const before = document.querySelectorAll('.wildcat-student-checkbox:checked').length;
+                    c.querySelectorAll('*').forEach(el => el.click());
+                    c.click();
+                    return { controls: c.querySelectorAll('button, a, input, select, textarea, [role=button], [tabindex], [onclick]').length, mailto: /mailto:/i.test(c.innerHTML), words: /\b(send|email|share|copy|export)\b/i.test(c.textContent), picked: document.querySelectorAll('.wildcat-student-checkbox:checked').length - before };
+                });
+                assert(card && card.controls === 0 && !card.mailto && !card.words && card.picked === 0, 'K2d: the card has a control or a send word: ' + JSON.stringify(card));
+                assert(reqs.length === 0, 'K2d: requests: ' + reqs.join(' | '));
+                // K0 (fix 1): with Privacy mode off, both roots render; read the words K1 and K2 show, to look for below
+                const k12 = () => page.evaluate(() => {
+                    const g = document.querySelector('#end-class-wildcat-groups');
+                    const w = document.querySelector('#end-class-wins-card');
+                    return {
+                        groups: g !== null, wins: w !== null,
+                        nodes: document.querySelectorAll('.wildcat-groups, .wildcat-group, .wildcat-group-checkbox, .wins-card, .wins-card__what').length,
+                        labels: g ? [...g.querySelectorAll('.wildcat-group__what')].map(x => x.textContent.trim()) : [],
+                        absent: g ? g.querySelectorAll('.wildcat-group__absent').length : 0,
+                        winLine: w && w.querySelector('.wins-card__what') ? w.querySelector('.wins-card__what').textContent.trim() : ''
+                    };
+                });
+                const on = await k12();
+                assert(on.groups && on.wins && on.labels.length === 3 && on.labels.every(l => /^Checkpoint \d+ of \d+, /.test(l)) && on.absent === 1 && /Proficient/.test(on.winLine), 'K0: off, both render with their words ' + JSON.stringify(on));
+                const k0Words = ['Suggested groups', ...on.labels, 'Absent today', "This week's win", 'No tier jump this week', 'No shared sticking point', on.winLine];
+                // K0 / K2e: Privacy mode on
+                await page.evaluate(() => { appStorage.local.setItem('dashboard-privacy-mode', 'on'); });
+                await b29OpenEndClass(page);
+                const priv = await page.evaluate(words => {
+                    const body = document.body.innerText;
+                    const lists = ['end-class-wildcat-list', 'end-class-absent-list', 'end-class-borrowed-tools', 'end-class-teams-list'].map(id => (document.getElementById(id) || {}).innerText || '').join('\n');
+                    const names = [...new Set((body.match(/Test Student \d\d/g) || []))];
+                    const count = (t, n) => t.split(n).length - 1;
+                    return {
+                        groupsRoot: document.querySelector('#end-class-wildcat-groups'), winsRoot: document.querySelector('#end-class-wins-card'),
+                        nodes: document.querySelectorAll('.wildcat-groups, .wildcat-group, .wildcat-group-checkbox, .wins-card, .wins-card__what').length,
+                        words: words.filter(w => w && body.includes(w)),
+                        cpLabels: body.match(/Checkpoint \d+ of \d+/g) || [],
+                        extra: names.filter(n => count(body, n) > count(lists, n))
+                    };
+                }, k0Words);
+                // absent, not hidden: querySelector returns null for both roots and every K1/K2 part
+                assert(priv.groupsRoot === null && priv.winsRoot === null && priv.nodes === 0, 'K0/K2e: a K1 or K2 root is in the page in privacy mode ' + JSON.stringify(priv));
+                // none of K1's or K2's own words in the page text
+                assert(priv.words.length === 0 && priv.cpLabels.length === 0, 'K0: K1/K2 words on screen in privacy mode ' + JSON.stringify(priv));
+                // Test deviation from R4's "no seeded name in the page text": today's Wildcat pick list (and End Class's
+                // other lists) show names in privacy mode (META Q12.2: B14's job). K1 and K2 add none on top of them.
+                assert(!priv.extra.length, 'K0: a name shows more often than the End Class lists show it: ' + JSON.stringify(priv.extra));
+                // Privacy mode off again: both render again, with the same words
+                await page.evaluate(() => { appStorage.local.removeItem('dashboard-privacy-mode'); });
+                await b29OpenEndClass(page);
+                const off = await k12();
+                assert(off.groups && off.wins && JSON.stringify(off.labels) === JSON.stringify(on.labels) && off.absent === 1 && off.winLine === on.winLine, 'K0: off again, both render ' + JSON.stringify(off));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B29 fix 2: every student a Suggested group names is in the Wildcat pick list (it scrolls inside its own box); ticking the 2-student "Checkpoint 4 of 5" group ticks Test Student 08 and 09 and raises "n students picked" by 2; a student the pick list leaves out is in no group',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base);
+            try {
+                const f = await b29Seed(page, { pickGap: true });
+                await b29OpenEndClass(page);
+                const g = await b29Groups(page);
+                const four = g && g.groups.find(x => x.what === 'Checkpoint 4 of 5, Fake Code Assignment');
+                assert(four && JSON.stringify(four.names) === JSON.stringify(['Test Student 08', 'Test Student 09']), 'fix 2: the Checkpoint 4 group should be 08 and 09 only: ' + JSON.stringify(four));
+                assert(!g.groups.flatMap(x => x.names).includes('Test Student 19'), 'fix 2: Test Student 19 is not in the pick list but is in a group');
+                const box = await page.evaluate(ids => {
+                    const list = document.getElementById('end-class-wildcat-list');
+                    const values = [...list.querySelectorAll('.wildcat-student-checkbox')].map(c => c.value);
+                    const groupIds = [...document.querySelectorAll('.wildcat-group-checkbox')].flatMap(c => c.dataset.students.split(','));
+                    return { overflowY: getComputedStyle(list).overflowY, scrolls: list.scrollHeight > list.clientHeight, n: values.length,
+                        missing: groupIds.filter(id => !values.includes(id)), has19: values.includes(String(ids[19])) };
+                }, f.ids);
+                assert(box.missing.length === 0, 'fix 2: a grouped student is not in the pick list: ' + JSON.stringify(box));
+                assert(box.overflowY === 'auto' && box.scrolls && box.n === 15 && !box.has19, 'fix 2: the pick list holds the 15 students and scrolls inside its box: ' + JSON.stringify(box));
+                // 08 and 09 can be reached in the box: scrolled to, each sits inside the box's visible area
+                for (const n of [8, 9]) {
+                    const inBox = await page.evaluate(id => {
+                        const list = document.getElementById('end-class-wildcat-list');
+                        const c = list.querySelector(`.wildcat-student-checkbox[value="${id}"]`);
+                        c.scrollIntoView({ block: 'nearest' });
+                        const a = list.getBoundingClientRect(), b = c.getBoundingClientRect();
+                        return b.top >= a.top - 1 && b.bottom <= a.bottom + 1;
+                    }, f.ids[n]);
+                    assert(inBox, 'fix 2: Test Student 0' + n + ' cannot be scrolled into the pick list box');
+                }
+                const picked = () => page.evaluate(() => ({ line: document.getElementById('end-class-wildcat-count').textContent, ticked: [...document.querySelectorAll('.wildcat-student-checkbox:checked')].map(c => c.value) }));
+                // one hand pick first, so the count starts above 0
+                await page.evaluate(id => document.querySelector(`.wildcat-student-checkbox[value="${id}"]`).click(), f.ids[1]);
+                const before = await picked();
+                assert(before.line === '1 student picked', 'fix 2: before ' + JSON.stringify(before));
+                const idx = g.groups.indexOf(four);
+                await page.locator('.wildcat-group').nth(idx).locator('.wildcat-group-checkbox').click();
+                const after = await picked();
+                assert(after.line === '3 students picked' && after.ticked.length === before.ticked.length + 2, 'fix 2: the tick should raise the count by 2: ' + JSON.stringify(after));
+                assert(after.ticked.includes(String(f.ids[8])) && after.ticked.includes(String(f.ids[9])), 'fix 2: 08 and 09 should be ticked: ' + JSON.stringify(after));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: "B29 fix 3: This week's win tie-breaks: the largest rise first, then the more recent observation, then the lowest student uid (whatever order the students come in)",
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base);
+            try {
+                const r = await page.evaluate(() => {
+                    const L = REGRESSION_TIER_LINES;
+                    const at = (d, h) => new Date(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)), h).toISOString();
+                    const st = (uid, id) => ({ id, uid, firstName: 'Test', lastName: uid });
+                    const sk = { name: 'Fake Skill' };
+                    const pair = (student, score, when) => ({ student, skill: sk, steps: [{ at: when, score }] });
+                    const pick = pairs => endClassKeepers.pickWins(pairs, '2026-12-07', '2026-12-11', L).map(w => w.student.uid);
+                    const both = pairs => [pick(pairs), pick(pairs.slice().reverse())];
+                    return {
+                        // 1. the largest rise wins, even when the smaller rise is more recent and has the lower uid
+                        rise: both([pair(st('b29-uid-02', 2), 85, at('2026-12-08', 9)), pair(st('b29-uid-01', 1), 72, at('2026-12-11', 9))]),
+                        // 2. the same rise: the more recent observation wins, even against a lower uid
+                        recent: both([pair(st('b29-uid-01', 1), 85, at('2026-12-09', 9)), pair(st('b29-uid-02', 2), 85, at('2026-12-10', 13))]),
+                        // 3. the same rise at the same moment: the lowest uid wins
+                        uid: both([pair(st('b29-uid-07', 3), 85, at('2026-12-10', 9)), pair(st('b29-uid-03', 9), 85, at('2026-12-10', 9))]),
+                        perPeriod: endClassKeepers.pickWins([pair(st('b29-uid-04', 4), 85, at('2026-12-10', 9)), pair(st('b29-uid-05', 5), 85, at('2026-12-10', 9))], '2026-12-07', '2026-12-11', L).length
+                    };
+                });
+                assert(JSON.stringify(r.rise) === '[["b29-uid-02"],["b29-uid-02"]]', 'fix 3: the largest rise should win: ' + JSON.stringify(r.rise));
+                assert(JSON.stringify(r.recent) === '[["b29-uid-02"],["b29-uid-02"]]', 'fix 3: on a tied rise the more recent should win: ' + JSON.stringify(r.recent));
+                assert(JSON.stringify(r.uid) === '[["b29-uid-03"],["b29-uid-03"]]', 'fix 3: on a tied rise and time the lowest uid should win: ' + JSON.stringify(r.uid));
+                assert(r.perPeriod === 1, 'fix 3: one win per period ' + r.perPeriod);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B29 K3a, K3c, K3d, K3e: "Show cleanup board" shows counts only ("3", "2 of 6"), no student, team or tool name; a return lowers the tool count next time; "All clear" alone when nothing is out; one tool out shows both lines; no request; privacy mode is the same board',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base);
+            try {
+                const f = await b29BoardSeed(page);
+                const reqs = [];
+                page.on('request', r => reqs.push(r.url()));
+                await b29OpenEndClass(page);
+                const btn = await page.evaluate(() => { const b = document.getElementById('end-class-cleanup-btn'); return b && { text: b.textContent.trim(), primary: b.classList.contains('btn--primary'), h: b.getBoundingClientRect().height }; });
+                assert(btn && btn.text === 'Show cleanup board' && !btn.primary && btn.h >= 44, 'K3: the button ' + JSON.stringify(btn));
+                const board = async () => {
+                    await page.click('#end-class-cleanup-btn');
+                    await page.waitForSelector('#cleanup-board', { state: 'visible' });
+                    const b = await page.evaluate(() => ({ lines: (document.getElementById('cleanup-board-lines') || {}).innerText || '', body: document.body.innerText, endClassShown: !document.getElementById('modal-end-class').classList.contains('hidden') }));
+                    await page.click('#cleanup-board-close');
+                    await page.waitForSelector('#cleanup-board', { state: 'hidden' });
+                    return b;
+                };
+                let b = await board();
+                assert(/Tools still checked out: 3\b/.test(b.lines) && /Stations not clear: 2 of 6\b/.test(b.lines) && !/All clear/.test(b.lines), 'K3a: ' + b.lines);
+                for (const n of f.names) assert(!b.body.includes(n), 'K3a: the name ' + n + ' is on screen with the board');
+                assert(!b.endClassShown, 'K3a: End Class is still drawn under the board');
+                // Privacy mode: the same board
+                await page.evaluate(() => appStorage.local.setItem('dashboard-privacy-mode', 'on'));
+                const bp = await board();
+                assert(bp.lines === b.lines, 'K3: privacy mode changes the board: ' + bp.lines);
+                await page.evaluate(() => appStorage.local.removeItem('dashboard-privacy-mode'));
+                // K3c: one student's Returned (1 tool) lowers the count by one
+                await page.evaluate(async sid => { await modals.returnStudentTools(sid, '1'); }, f.oneToolStudent);
+                b = await board();
+                assert(/Tools still checked out: 2\b/.test(b.lines), 'K3c: ' + b.lines);
+                // K3d: nothing out, every station clear
+                await page.evaluate(async () => {
+                    const now = new Date().toISOString();
+                    for (const c of await db.checkouts.toArray()) await db.checkouts.update(c.id, { returnedAt: now });
+                    for (const s of await db.stationCheckouts.toArray()) await db.stationCheckouts.update(s.id, { status: 'good' });
+                    const marked = new Set((await db.stationCheckouts.toArray()).map(s => s.teamId));
+                    for (const t of await db.teams.toArray()) if (!marked.has(t.id)) await db.stationCheckouts.add({ date: getTodayString(), period: '1', teamId: t.id, status: 'good', notes: '', createdAt: now });
+                });
+                b = await board();
+                assert(b.lines.trim() === 'All clear', 'K3d: all clear ' + JSON.stringify(b.lines));
+                await page.evaluate(async () => { const c = (await db.checkouts.toArray())[0]; await db.checkouts.update(c.id, { returnedAt: null }); });
+                b = await board();
+                assert(/Tools still checked out: 1\b/.test(b.lines) && /Stations not clear: 0 of 6\b/.test(b.lines) && !/All clear/.test(b.lines), 'K3d: one tool out ' + b.lines);
+                assert(reqs.length === 0, 'K3e: requests ' + reqs.join(' | '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B29 K3b, K3f: the cleanup board never opens by itself (End Class open, 30 minutes on the clock, Complete End of Class, another period); Close and Escape return to End Class with its ticks unchanged',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base, { clockTime: b29Local('2026-12-10T14:30:00') });
+            try {
+                await b29Seed(page);
+                await b29OpenEndClass(page);
+                const shown = () => page.evaluate(() => { const b = document.getElementById('cleanup-board'); return !!(b && b.getClientRects().length); });
+                assert(await page.evaluate(() => !!document.getElementById('end-class-cleanup-btn')), 'K3b: no Show cleanup board button');
+                assert(!await shown(), 'K3b: the board is open on End Class open');
+                // K3f: ticks before the board
+                await page.locator('.wildcat-group').first().locator('.wildcat-group-checkbox').click();
+                const state = () => page.evaluate(() => ({ groups: [...document.querySelectorAll('.wildcat-group-checkbox')].map(c => c.checked), picks: [...document.querySelectorAll('.wildcat-student-checkbox')].map(c => c.checked), absent: [...document.querySelectorAll('.absent-email-checkbox')].map(c => c.checked), period: document.getElementById('end-class-period').value, line: document.getElementById('end-class-wildcat-count').textContent }));
+                const before = await state();
+                await page.click('#end-class-cleanup-btn');
+                await page.waitForSelector('#cleanup-board', { state: 'visible' });
+                await page.click('#cleanup-board-close');
+                await page.waitForSelector('#cleanup-board', { state: 'hidden' });
+                const after = await state();
+                assert(JSON.stringify(after) === JSON.stringify(before), 'K3f: Close changed End Class: ' + JSON.stringify({ before, after }));
+                assert(await page.evaluate(() => !document.getElementById('modal-end-class').classList.contains('hidden')), 'K3f: End Class is not back');
+                assert(await page.evaluate(() => document.activeElement && document.activeElement.id === 'end-class-cleanup-btn'), 'K3f: focus is not back on the button');
+                await page.click('#end-class-cleanup-btn');
+                await page.waitForSelector('#cleanup-board', { state: 'visible' });
+                await page.keyboard.press('Escape');
+                await page.waitForSelector('#cleanup-board', { state: 'hidden' });
+                assert(JSON.stringify(await state()) === JSON.stringify(before) && await page.evaluate(() => !document.getElementById('modal-end-class').classList.contains('hidden')), 'K3f: Escape did not return to End Class as it was');
+                // K3b: time passing, Complete End of Class, another period: never by itself
+                await page.clock.fastForward('30:00');
+                assert(!await shown(), 'K3b: open after 30 minutes');
+                await page.evaluate(async () => { document.getElementById('end-class-period').value = '2'; await modals.loadEndClassTeams(); });
+                assert(!await shown(), 'K3b: open after a period change');
+                await page.evaluate(() => modals.completeEndClass());
+                await page.clock.fastForward('02:00:00');
+                assert(!await shown(), 'K3b: open after Complete End of Class');
+                await page.evaluate(() => { state.currentPeriod = '1'; return pages.dashboard.render(); });
+                assert(!await shown(), 'K3b: open after the dashboard redraws');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B29 R4 look and words: the flex period name setting names the Suggested groups hint; the K1, K2 and K3 controls are labelled, at least 44 px, no emoji and no inline handler; one primary in End Class; End Class steps still work beside them',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await openApp(browser, base, { clockTime: b29Local('2026-12-11T14:00:00') });
+            try {
+                await b29Seed(page, { wins: true });
+                await page.evaluate(async () => { await db.settings.put({ key: 'flex-period-name', value: 'Fake Flex Time' }); state.flexPeriodName = 'Fake Flex Time'; document.querySelectorAll('[data-flex-label]').forEach(el => { el.textContent = state.flexPeriodName; }); });
+                await b29OpenEndClass(page);
+                const r = await page.evaluate(() => {
+                    const root = document.getElementById('end-class-wildcat-groups');
+                    const k = [root, document.getElementById('end-class-wins-card'), document.getElementById('end-class-cleanup-btn'), document.getElementById('end-class-wildcat-count')].filter(Boolean);
+                    const small = [], unlabelled = [];
+                    for (const el of root ? [...root.querySelectorAll('input, button, label'), document.getElementById('end-class-cleanup-btn')] : []) {
+                        const b = el.getBoundingClientRect();
+                        const box = el.tagName === 'INPUT' ? el.closest('label').getBoundingClientRect() : b;
+                        if (box.height < 44 || box.width < 44) small.push(el.className + ' ' + Math.round(box.width) + 'x' + Math.round(box.height));
+                        if (el.tagName !== 'LABEL' && !(el.getAttribute('aria-label') || (el.labels && el.labels.length) || el.textContent.trim())) unlabelled.push(el.className);
+                    }
+                    const html = k.map(e => e.outerHTML).join('');
+                    const modal = document.getElementById('modal-end-class');
+                    const primaries = [...modal.querySelectorAll('.btn--primary')].filter(b => b.getClientRects().length).length;
+                    return { hint: root ? root.textContent : '', small, unlabelled, emoji: /\p{Extended_Pictographic}/u.test(html), inline: /\son[a-z]+=/i.test(html), primaries };
+                });
+                assert(/Fake Flex Time/.test(r.hint) && !/Wildcat/.test(r.hint), 'flex name: ' + r.hint);
+                assert(!r.small.length, 'under 44 px: ' + r.small.join(', '));
+                assert(!r.unlabelled.length, 'unlabelled: ' + r.unlabelled.join(', '));
+                assert(!r.emoji && !r.inline, 'emoji or an inline handler in R4 markup: ' + JSON.stringify(r));
+                assert(r.primaries === 1, 'End Class should keep one primary (Complete End of Class): ' + r.primaries);
+                // The existing steps beside them: a station mark, a tool return, the hand pick and its save still work
+                const steps = await page.evaluate(async () => {
+                    const row = document.querySelector('#end-class-teams-list button');
+                    row.click();
+                    await new Promise(r => setTimeout(r, 300));
+                    const stations = await db.stationCheckouts.count();
+                    const c = document.querySelector('.wildcat-student-checkbox'); c.click();
+                    await modals.saveWildcatAttendees();
+                    return { stations, wildcat: await db.wildcatSchedule.count() };
+                });
+                assert(steps.stations === 1 && steps.wildcat === 1, 'End Class steps beside R4: ' + JSON.stringify(steps));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    }
 ];
 
 // Beta B02 (i577): the beta with invented webhook settings (sending off), seeded with fake data
@@ -15650,6 +16093,147 @@ async function b02Expect(page, stub, { items = null, anyOf = null, kind = null, 
     const log = await page.evaluate(() => betaSend.readLog());
     assert(log.length === sheet.items.length && log.every((r, i) => r.action === sheet.items[i].action && !r.automatic), 'log: ' + JSON.stringify(log.map(r => [r.action, r.automatic])));
     return sheet;
+}
+
+// ---- Beta B29 (i590): fake data for R4's keepers in End Class. Every name is invented ("Test Student nn",
+// @example.test). Period 1 holds the class; the assignment has 5 checkpoints, all due before today.
+//   Team X (01-04) ticked checkpoint 1 only, Z (05-07) 1-2, W (08-09) 1-3: behind as teams (the dashboard
+//   alert "Team is behind": another team reached 5) on checkpoints 2, 3 and 4.
+//   Team Y (10-12): 10 and 11 ticked 1-5, 12 ticked 1-4 (behind their team on 5, alone).
+//   Team U (13-15): 13 and 14 ticked 1-5, 15 nothing (behind their team on 1, alone).
+// extras: 16 archived (team X), 17 deleted (team Z), 18 enrolled in period 2 only (team W), and 03 absent
+//   today in period 1.
+// wins: the class is skills-graded; this week 01 first rated Proficient (50 to 85), 05 Developing (50 to
+//   70), 08 Proficient before Monday and again this week (no rise); with extras 16 and 17 rated Advanced.
+function b29Local(s) { return s; }
+async function b29Seed(page, opts = {}) {
+    return page.evaluate(async opts => {
+        const now = new Date().toISOString();
+        const today = getTodayString();
+        const year = await getActiveSchoolYear();
+        const classId = await db.classes.add({ name: 'Fake Engineering R4', color: '#3366cc', periods: [1], createdAt: now });
+        await db.settings.put({ key: 'period-year-map', value: { 1: classId } });
+        const S = {};
+        const add = async (n, extra = {}, period = '1') => {
+            const nn = String(n).padStart(2, '0');
+            const id = await db.students.add({ firstName: 'Test', lastName: 'Student ' + nn, email: `test.student${nn}@example.test`, classId, status: 'active', uid: 'b29-uid-' + nn, anonId: 'STU-B29-' + nn, createdAt: now, updatedAt: now, ...extra });
+            await db.enrollments.add({ studentId: id, period, schoolYear: year, createdAt: now });
+            S[n] = id;
+            return id;
+        };
+        for (let n = 1; n <= 15; n++) await add(n);
+        if (opts.extras) {
+            await add(16, { status: 'archived' });
+            await add(17, { deletedAt: now });
+            await add(18, {}, '2');
+        }
+        // B29 fix 2: 19's enrollment row holds the period as a number (1, not '1'): End Class's own pick list
+        // (strict '1') leaves 19 out, so K1 must too
+        if (opts.pickGap) await add(19, {}, 1);
+        const actId = await db.activities.add({ name: 'Fake Code Assignment', classId, startDate: addDaysToDateString(today, -20), endDate: addDaysToDateString(today, 10), status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
+        const cp = [];
+        for (let i = 1; i <= 5; i++) cp.push(await db.checkpoints.add({ activityId: actId, number: i, title: 'Fake CP ' + i, suggestedDate: addDaysToDateString(today, -12 + i), createdAt: now }));
+        const team = async (name, members) => {
+            const id = await db.teams.add({ name, classId, period: '1', createdAt: now });
+            for (const m of members) if (S[m]) await db.teamMembers.add({ teamId: id, studentId: S[m] });
+            return id;
+        };
+        await team('Fake Team X', [1, 2, 3, 4, 16]);
+        await team('Fake Team Z', [5, 6, 7, 17]);
+        await team('Fake Team W', [8, 9, 18, 19]);
+        await team('Fake Team Y', [10, 11, 12]);
+        await team('Fake Team U', [13, 14, 15]);
+        const tick = async (n, upTo) => { if (!S[n]) return; for (let i = 0; i < upTo; i++) await db.checkpointCompletions.add({ checkpointId: cp[i], studentId: S[n], completed: true, completedAt: now, createdAt: now }); };
+        for (const n of [1, 2, 3, 4, 16]) await tick(n, 1);
+        for (const n of [5, 6, 7, 17]) await tick(n, 2);
+        for (const n of [8, 9, 18, 19]) await tick(n, 3);
+        for (const n of [10, 11, 13, 14]) await tick(n, 5);
+        await tick(12, 4);
+        if (opts.extras) await db.attendance.add({ studentId: String(S[3]), date: today, period: '1', status: 'absent', createdAt: now });
+        if (opts.wins) {
+            await setClassMasteryMode(classId, 'weighted-average');
+            const skillId = await db.skills.add({ name: 'Fake Skill Measuring', category: 'Measurement', createdAt: now });
+            const p = today.split('-').map(Number);
+            const at = (dayOffset, h) => new Date(p[0], p[1] - 1, p[2] + dayOffset, h).toISOString();
+            const dow = new Date(p[0], p[1] - 1, p[2]).getDay();
+            const obs = async (n, rating, when) => { if (S[n]) await db.skillObservations.add({ studentId: S[n], skillId, activityId: actId, rating, createdAt: when, updatedAt: when }); };
+            await obs(1, 'Proficient', at(0, 9));
+            await obs(5, 'Developing', at(0, 10));
+            await obs(8, 'Proficient', at(-dow - 3, 9));
+            await obs(8, 'Proficient', at(0, 9));
+            await obs(16, 'Advanced', at(0, 9));
+            await obs(17, 'Advanced', at(0, 9));
+        }
+        return { classId, actId, cp, s12: S[12], ids: S, unshared: ['Test Student 12', 'Test Student 15'] };
+    }, opts);
+}
+// Six teams of one in period 1, four stations marked clear today, one "needs work", one not marked;
+// three tools out this period (two for one student, one for another)
+async function b29BoardSeed(page) {
+    return page.evaluate(async () => {
+        const now = new Date().toISOString();
+        const today = getTodayString();
+        const year = await getActiveSchoolYear();
+        const classId = await db.classes.add({ name: 'Fake Engineering R4', color: '#3366cc', periods: [1], createdAt: now });
+        await db.settings.put({ key: 'period-year-map', value: { 1: classId } });
+        const names = [];
+        const sids = [];
+        for (let n = 1; n <= 6; n++) {
+            const nn = String(n).padStart(2, '0');
+            const id = await db.students.add({ firstName: 'Test', lastName: 'Student ' + nn, email: `test.student${nn}@example.test`, classId, status: 'active', createdAt: now, updatedAt: now });
+            await db.enrollments.add({ studentId: id, period: '1', schoolYear: year, createdAt: now });
+            const teamId = await db.teams.add({ name: 'Fake Bench ' + nn, classId, period: '1', createdAt: now });
+            await db.teamMembers.add({ teamId, studentId: id });
+            if (n <= 4) await db.stationCheckouts.add({ date: today, period: '1', teamId, status: 'good', notes: '', createdAt: now });
+            if (n === 5) await db.stationCheckouts.add({ date: today, period: '1', teamId, status: 'needs-work', notes: '', createdAt: now });
+            names.push('Test Student ' + nn, 'Fake Bench ' + nn);
+            sids.push(id);
+        }
+        const item = async name => db.inventory.add({ name, category: 'tools', quantity: 5, threshold: 1, unit: 'each', location: 'Fake Shelf', createdAt: now, updatedAt: now });
+        const tools = ['Fake Drill', 'Fake Coping Saw', 'Fake Clamp'];
+        const ids = [];
+        for (const t of tools) ids.push(await item(t));
+        await db.checkouts.add({ itemId: ids[0], studentId: sids[0], period: '1', checkedOutAt: now, createdAt: now });
+        await db.checkouts.add({ itemId: ids[1], studentId: sids[0], period: '1', checkedOutAt: now, createdAt: now });
+        await db.checkouts.add({ itemId: ids[2], studentId: sids[1], period: '1', checkedOutAt: now, createdAt: now });
+        return { names: [...names, ...tools], oneToolStudent: sids[1] };
+    });
+}
+// Opens End Class for period 1 as the dashboard's button does (the app's current period)
+async function b29OpenEndClass(page, period = '1') {
+    await page.evaluate(async p => { modals.hideEndClassModal(); state.currentPeriod = p; await modals.showEndClass(); }, period);
+    // the dialog's opening animation (a scale) ends before anything is measured
+    await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null))));
+}
+async function b29Groups(page) {
+    return page.evaluate(() => {
+        const root = document.getElementById('end-class-wildcat-groups');
+        if (!root) return null;
+        const t = root.querySelector('.wildcat-groups__title');
+        return {
+            title: t ? t.textContent.trim() : null,
+            groups: [...root.querySelectorAll('.wildcat-group')].map(g => {
+                const names = [...g.querySelectorAll('.wildcat-group__name')];
+                const lab = g.querySelector('.wildcat-group__absent');
+                return {
+                    what: g.querySelector('.wildcat-group__what').textContent.trim(),
+                    count: g.querySelector('.wildcat-group__count').textContent.trim(),
+                    n: names.length,
+                    names: names.map(x => x.querySelector('.wildcat-group__who').textContent.trim()),
+                    absent: names.filter(x => x.querySelector('.wildcat-group__absent')).map(x => x.querySelector('.wildcat-group__who').textContent.trim()),
+                    absentLabel: lab ? lab.textContent.trim() : null
+                };
+            })
+        };
+    });
+}
+async function b29Wins(page) {
+    return page.evaluate(() => {
+        const c = document.getElementById('end-class-wins-card');
+        if (!c) return null;
+        const t = c.querySelector('.wins-card__title');
+        return { title: t ? t.textContent.trim() : null, names: [...c.querySelectorAll('.wins-card__name')].map(x => x.textContent.trim()), text: c.innerText };
+    });
 }
 
 

@@ -1165,8 +1165,8 @@ pages.studentDetail = {
                 <div class="accommodations__line">
                     <span class="accommodations__name" id="${name}-label">${escapeHtml(f.label)}</span>
                     <div class="filter-switch accommodations__switch" role="group" aria-labelledby="${name}-label">
-                        <button type="button" class="btn ${on ? 'btn--secondary' : 'btn--primary active'}" data-flag="${f.id}" data-on="0" aria-pressed="${on ? 'false' : 'true'}">Off</button>
-                        <button type="button" class="btn ${on ? 'btn--primary active' : 'btn--secondary'}" data-flag="${f.id}" data-on="1" aria-pressed="${on ? 'true' : 'false'}">On</button>
+                        <button type="button" class="btn btn--secondary${on ? '' : ' active'}" data-flag="${f.id}" data-on="0" aria-pressed="${on ? 'false' : 'true'}">Off</button>
+                        <button type="button" class="btn btn--secondary${on ? ' active' : ''}" data-flag="${f.id}" data-on="1" aria-pressed="${on ? 'true' : 'false'}">On</button>
                     </div>
                 </div>
                 ${days}

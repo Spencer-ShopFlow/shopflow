@@ -1730,6 +1730,8 @@
 .accommodations__name { font-weight: 600; }
 .accommodations__switch { display: inline-flex; gap: 4px; }
 .accommodations__switch > button { min-height: 44px; min-width: 64px; }
+/* The chosen option: a heavier outline and bold words, no fill (no red); the beta's filter switch gives it the accent pill */
+.accommodations__switch > button[aria-pressed="true"] { border: 2px solid var(--color-text-primary); font-weight: 700; }
 .accommodations__days { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .accommodations__days[hidden] { display: none; }
 .accommodations__days-input { min-height: 44px; width: 6em; }

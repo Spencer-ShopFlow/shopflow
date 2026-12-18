@@ -65,7 +65,7 @@ const router = {
         case 'activity-detail':  pages.activityDetail.render(state.selectedActivity); break;
         case 'activity-edit':    pages.activityEdit.render(state.editingActivityId); break;
         case 'checkpoint':       pages.checkpoint.render(); break;
-        case 'inventory':        pages.inventory.render(); break;
+        case 'inventory':        pages.inventory.enter(); break;   // B21: the menu opens H1
         case 'inventory-detail': pages.inventory.render(); break;
         case 'calendar':         pages.calendar.render(); break;
         case 'tasks':            pages.tasks.render(); break;

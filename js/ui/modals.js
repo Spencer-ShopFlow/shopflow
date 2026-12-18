@@ -2315,19 +2315,71 @@ const modals = {
     },  
 
     // Inventory modal functions
+    // Beta B21 (i588): the location is a Section (A to S) and a spot, saved as "A1" (or "A") in the same
+    // field as before. An old location that is not a section letter stays as stored until she picks one.
+    _wireInventorySheets: function() {
+        if (this._inventorySheetsWired) return;
+        this._inventorySheetsWired = true;
+        const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
+        on('inventory-delete-btn', 'click', () => {
+            const id = state.editingInventoryId;
+            if (id == null) return;
+            this.hideInventoryModal();
+            pages.inventory.deleteItem(id);
+        });
+        on('inventory-section', 'change', () => this._showOldLocation());
+        on('checkout-close-btn', 'click', () => this.hideCheckoutModal());
+        on('checkout-cancel-btn', 'click', () => this.hideCheckoutModal());
+        on('checkout-submit-btn', 'click', () => this.submitCheckout());
+        on('checkout-period', 'change', () => this.renderCheckoutRoster());
+        on('checkout-students-list', 'change', () => this.updateCheckoutCount());
+        const backBy = document.getElementById('checkout-backby');
+        if (backBy) backBy.addEventListener('change', () => this.applyBackBy());
+    },
+
+    _showOldLocation: function() {
+        const old = document.getElementById('inventory-location').value;
+        const note = document.getElementById('inventory-location-old');
+        const keep = old && !pages.inventory.sectionOf(old) && document.getElementById('inventory-section').value === '';
+        note.hidden = !keep;
+        note.textContent = keep ? `Stored location: ${old}. It stays until you pick a section.` : '';
+    },
+
+    _fillLocation: function(location) {
+        document.getElementById('inventory-location').value = location || '';
+        const s = pages.inventory.sectionOf(location);
+        document.getElementById('inventory-section').value = s ? s.letter : '';
+        document.getElementById('inventory-spot').value = s && s.spot ? s.spot.slice(1) : '';
+        this._showOldLocation();
+    },
+
+    // The location to save: "A1", "A", the old stored text (no section picked), or empty
+    _locationFromForm: function() {
+        const letter = document.getElementById('inventory-section').value;
+        const spotRaw = String(document.getElementById('inventory-spot').value || '').trim();
+        const old = document.getElementById('inventory-location').value;
+        if (!letter) return old && !pages.inventory.sectionOf(old) ? old : '';
+        const spot = /^\d+$/.test(spotRaw) && Number(spotRaw) > 0 ? String(Number(spotRaw)) : '';
+        return letter + spot;
+    },
+
     showAddInventoryItem: function() {
+        this._wireInventorySheets();
         state.editingInventoryId = null;
         this._openCreate('inventory');   // s360
         document.getElementById('inventory-modal-title').textContent = 'Add Inventory Item';
         document.getElementById('inventory-form').reset();
+        this._fillLocation('');
+        document.getElementById('inventory-delete-btn').hidden = true;
         ui.showModal('modal-inventory');
     },
 
     showEditInventoryItem: async function(itemId) {
+        this._wireInventorySheets();
         state.editingInventoryId = itemId;
         const openToken = this._beginEdit('inventory');   // s360
         document.getElementById('inventory-modal-title').textContent = 'Edit Inventory Item';
-        
+
         try {
             const item = await db.inventory.get(itemId);
             if (item) {
@@ -2335,9 +2387,10 @@ const modals = {
                 document.getElementById('inventory-category').value = item.category;
                 document.getElementById('inventory-quantity').value = item.quantity;
                 document.getElementById('inventory-threshold').value = item.threshold;
-                document.getElementById('inventory-location').value = item.location || '';
+                this._fillLocation(item.location || '');
                 document.getElementById('inventory-source').value = item.source || '';   // q12 (i458)
-                
+                document.getElementById('inventory-delete-btn').hidden = false;
+
                 this._finishEdit('inventory', openToken, item.id);   // s360: Save writes to this item only
                 ui.showModal('modal-inventory');
             }
@@ -2350,6 +2403,7 @@ const modals = {
     hideInventoryModal: function() {
         ui.hideModal('modal-inventory');
         document.getElementById('inventory-form').reset();
+        this._fillLocation('');
         state.editingInventoryId = null;
         this._closeForm('inventory');
     },
@@ -2359,14 +2413,14 @@ const modals = {
         const category = document.getElementById('inventory-category').value;
         const quantity = parseInt(document.getElementById('inventory-quantity').value);
         const threshold = parseInt(document.getElementById('inventory-threshold').value);
-        const location = document.getElementById('inventory-location').value.trim();
+        const location = this._locationFromForm().trim();
         const source = document.getElementById('inventory-source').value.trim();   // q12 (i458): optional
-        
+
         if (!name || !category || isNaN(quantity) || isNaN(threshold)) {
             ui.showToast('Please fill in all required fields', 'error');
             return;
         }
-        
+
         // s360: the item this form was opened for (or a new one), never a shared value read now
         const formFor = await this._formTarget('inventory', 'inventory', 'item');
         if (!formFor) return;
@@ -2386,7 +2440,7 @@ const modals = {
             } else {
                 itemData.createdAt = new Date().toISOString();
             }
-            
+
             if (formFor.mode === 'edit') {
                 await db.inventory.update(formFor.id, itemData);
                 ui.showToast('Item updated successfully', 'success');
@@ -2396,7 +2450,7 @@ const modals = {
                 ui.showToast('Item added successfully', 'success');
                 driveSync.markDirty();
             }
-            
+
             this.hideInventoryModal();
             pages.inventory.render();
         } catch (error) {
@@ -2405,191 +2459,232 @@ const modals = {
         }
     },
 
-    // Checkout modal functions
+    // ---- Check-out sheet (row #212, board H2) ----
+    // It opens on the period "now" (by the bell, as home does), with a way to switch period or to
+    // every student. Each student shows Certified (a certification record for this item), Has one
+    // out (an active check-out of this item) or Not certified. Ticking a student who is not
+    // certified shows one line asking "Check out anyway?" (row #24's confirm, in the sheet); Check
+    // out then goes through, Cancel saves nothing. Back by fills today's expected return date.
+    _checkout: null,   // { item, period, students: [{ id, name, status }], certified: Set, out: Set }
+
     showCheckoutModal: async function(itemId) {
+        this._wireInventorySheets();
         state.selectedInventoryItem = itemId;
-        
+
         try {
             const item = await db.inventory.get(itemId);
             if (!item) {
                 ui.showToast('Item not found', 'error');
                 return;
             }
-            
-            // Show modal
-            ui.showModal('modal-checkout');
-            
-            // Determine if this is a consumable material
             const isMaterial = item.category === 'materials';
-            
-            // Show/hide fields based on category
             document.getElementById('checkout-quantity-group').style.display = isMaterial ? 'block' : 'none';
             document.getElementById('checkout-duedate-group').style.display = isMaterial ? 'none' : 'block';
-            
-            // Update helper text
-            const studentHelper = document.getElementById('checkout-students-helper');
-            if (isMaterial) {
-                studentHelper.textContent = 'Select students receiving materials. Set quantity below.';
-            } else {
-                studentHelper.textContent = 'Select students. Each will check out one item.';
-            }
-            
-            // Populate item info
-            const infoDiv = document.getElementById('checkout-item-info');
-            infoDiv.innerHTML = `
-                <h4>${escapeHtml(item.name)}</h4>
-                <p>Category: ${item.category.charAt(0).toUpperCase() + item.category.slice(1)}</p>
-                <p>Total Quantity: ${item.quantity}</p>
-            `;
-            
-            // Load students with smart ordering
-            const allStudents = excludeDeleted(await db.students.toArray());
-            
-            // Get current period from header dropdown
-            const headerPeriodSelect = document.getElementById('period-select');
-            const currentPeriod = headerPeriodSelect ? headerPeriodSelect.value : null;
-            
-            // Get enrollments to determine which students are in the current period
+            document.getElementById('checkout-backby').hidden = isMaterial;
+            document.getElementById('checkout-students-helper').textContent = isMaterial
+                ? 'Tick each student who gets some. Set the quantity under Quantity, date and notes.'
+                : 'Tick each student who takes one.';
+            document.getElementById('checkout-item-info').innerHTML = `<strong>${escapeHtml(item.name)}</strong> · ${escapeHtml(pages.inventory.whereText(item) || pages.inventory.NO_SECTION)} · ${escapeHtml(pages.inventory.typeWord(item))}`;
+
+            // The periods: today's (as home lists them), the ones with enrollments, and every student
+            const periods = new Set((await homeView.dayPeriods()).map(([p]) => String(p)).filter(p => p !== 'wildcat'));
             const enrollments = await db.enrollments.toArray();
-            const studentsInCurrentPeriod = new Set();
-            
-            if (currentPeriod) {
-                enrollments.forEach(e => {
-                    if (String(e.period) === String(currentPeriod) && !enrollmentEnded(e)) {   // i430
-                        studentsInCurrentPeriod.add(e.studentId);
-                    }
-                });
-            }
-            
-            // Separate students into two groups
-            const currentPeriodStudents = allStudents.filter(s => studentsInCurrentPeriod.has(s.id));
-            const otherStudents = allStudents.filter(s => !studentsInCurrentPeriod.has(s.id));
-            
-            // Sort each group alphabetically
-            currentPeriodStudents.sort(sortByStudentName);
-            otherStudents.sort(sortByStudentName);
-            
-            // Render students list
-            const studentsList = document.getElementById('checkout-students-list');
-            studentsList.innerHTML = '';
-            
-            // Render current period students first (if any)
-            if (currentPeriodStudents.length > 0) {
-                const header = document.createElement('div');
-                header.style.cssText = 'padding: var(--space-sm) var(--space-base); background-color: var(--color-primary-light); font-weight: 600; color: var(--color-primary); border-bottom: 2px solid var(--color-primary); margin-bottom: var(--space-xs);';
-                header.textContent = currentPeriod === 'wildcat' ? 'Wildcat Students' : `Period ${currentPeriod} Students`;
-                studentsList.appendChild(header);
-                
-                currentPeriodStudents.forEach(student => {
-                    const div = document.createElement('div');
-                    div.style.cssText = 'padding: var(--space-xs); border-bottom: 1px solid var(--color-border);';
-                    div.innerHTML = `
-                        <label style="display: flex; align-items: center; cursor: pointer; user-select: none;">
-                            <input type="checkbox" class="checkout-student-checkbox" value="${student.id}" style="margin-right: var(--space-sm);">
-                            <span>${escapeHtml(displayName(student))}</span>
-                        </label>
-                    `;
-                    studentsList.appendChild(div);
-                });
-            }
-            
-            // Render other students
-            if (otherStudents.length > 0) {
-                const header = document.createElement('div');
-                header.style.cssText = 'padding: var(--space-sm) var(--space-base); background-color: var(--color-background-tertiary); font-weight: 600; color: var(--color-text-secondary); border-bottom: 1px solid var(--color-border); margin-top: var(--space-base); margin-bottom: var(--space-xs);';
-                header.textContent = 'Other Students';
-                studentsList.appendChild(header);
-                
-                otherStudents.forEach(student => {
-                    const div = document.createElement('div');
-                    div.style.cssText = 'padding: var(--space-xs); border-bottom: 1px solid var(--color-border);';
-                    div.innerHTML = `
-                        <label style="display: flex; align-items: center; cursor: pointer; user-select: none;">
-                            <input type="checkbox" class="checkout-student-checkbox" value="${student.id}" style="margin-right: var(--space-sm);">
-                            <span>${escapeHtml(displayName(student))}</span>
-                        </label>
-                    `;
-                    studentsList.appendChild(div);
-                });
-            }
-            
-            // Reset quantity field
+            enrollments.filter(e => !enrollmentEnded(e)).forEach(e => { if (e.period != null && e.period !== '') periods.add(String(e.period)); });
+            const now = await pages.inventory.nowPeriod();
+            if (now) periods.add(now);
+            const list = [...periods].sort((a, b) => (a === 'wildcat') - (b === 'wildcat') || Number(a) - Number(b) || a.localeCompare(b));
+            const sel = document.getElementById('checkout-period');
+            sel.innerHTML = list.map(p => `<option value="${escapeHtml(p)}">${p === 'wildcat' ? 'Wildcat' : 'Period ' + escapeHtml(p)}</option>`).join('') + '<option value="all">All students</option>';
+            sel.value = now && list.includes(now) ? now : (list[0] || 'all');
+
+            const certs = await db.certifications.filter(c => c.toolId === itemId).toArray();
+            const active = (await db.checkouts.toArray()).filter(c => c.itemId === itemId && !c.returnedAt);
+            this._checkout = { item, isMaterial, certified: new Set(certs.map(c => c.studentId)), out: new Set(active.map(c => c.studentId)), confirmed: false };
+
             document.getElementById('checkout-quantity').value = '1';
-            
-            // Load active checkouts
-            await this.loadActiveCheckouts(itemId);
-            
+            document.getElementById('checkout-due-date').value = '';
+            document.getElementById('checkout-notes').value = '';
+            document.querySelectorAll('input[name="checkout-backby"]').forEach(r => { r.checked = false; });
+            document.getElementById('checkout-more').open = false;
+            await this.renderCheckoutRoster();
+            await this.refreshBackByChoices();
+            ui.showModal('modal-checkout');
         } catch (error) {
             console.error('Error loading checkout modal:', error);
             ui.showToast('Failed to load checkout modal', 'error');
         }
     },
 
+    renderCheckoutRoster: async function() {
+        const c = this._checkout;
+        if (!c) return;
+        const period = document.getElementById('checkout-period').value;
+        const ticked = new Set([...document.querySelectorAll('.checkout-student-checkbox:checked')].map(cb => Number(cb.value)));
+        let students;
+        if (period === 'all') students = excludeDeleted(await db.students.toArray()).filter(s => (s.status || 'active') === 'active');
+        else {
+            const ids = new Set((await db.enrollments.toArray())
+                .filter(e => String(e.period) === String(period) && !enrollmentEnded(e)).map(e => e.studentId));   // i430
+            students = excludeDeleted(await db.students.toArray()).filter(s => ids.has(s.id));
+        }
+        students.sort(sortByStudentName);
+        c.period = period;
+        const label = period === 'all' ? 'all students' : period === 'wildcat' ? 'Wildcat roster' : `Period ${period} roster`;
+        document.getElementById('checkout-modal-title').textContent = `Check out · ${label.charAt(0).toUpperCase() + label.slice(1)}`;
+        const status = s => c.isMaterial ? null
+            : c.out.has(s.id) ? ['Has one out', 'badge--warning']
+            : c.certified.has(s.id) ? ['Certified', 'badge--info']
+            : ['Not certified', 'badge--error'];
+        const list = document.getElementById('checkout-students-list');
+        const helper = document.getElementById('checkout-students-helper');
+        if (helper) helper.classList.toggle('hidden', privacyMode.isOn());
+        if (privacyMode.isOn()) {
+            const n = k => students.filter(s => { const st = status(s); return st && st[0] === k; }).length;
+            const parts = [privacyMode.plural(students.length, 'student', 'students')];
+            if (!c.isMaterial) parts.push(`${n('Certified')} certified`, `${n('Has one out')} with one out`, `${n('Not certified')} not certified`);
+            list.innerHTML = `<p class="privacy-count">${escapeHtml(parts.join(' · '))}. Privacy mode is on: names are hidden, so ticks are too.</p>`;
+        } else if (!students.length) {
+            list.innerHTML = '<p class="inventory-empty">No students in this roster.</p>';
+        } else {
+            list.innerHTML = students.map(s => {
+                const st = status(s);
+                return `<label class="checkout-row">
+                    <input type="checkbox" class="checkout-student-checkbox" value="${Number(s.id)}"${ticked.has(s.id) ? ' checked' : ''}>
+                    <span class="checkout-row__name">${escapeHtml(displayName(s))}</span>
+                    ${st ? `<span class="badge ${st[1]} checkout-row__status">${st[0]}</span>` : ''}
+                </label>`;
+            }).join('');
+        }
+        this.updateCheckoutCount();
+    },
+
+    // The uncertified ticked students (tools and equipment only), and the one line that asks
+    _uncertifiedTicked: async function() {
+        const c = this._checkout;
+        if (!c || c.isMaterial) return [];
+        const ids = [...document.querySelectorAll('.checkout-student-checkbox:checked')].map(cb => Number(cb.value)).filter(id => !c.certified.has(id));
+        const out = [];
+        for (const id of ids) { const s = await db.students.get(id); if (s) out.push(s); }
+        return out;
+    },
+
+    updateCheckoutCount: async function() {
+        const n = document.querySelectorAll('.checkout-student-checkbox:checked').length;
+        const btn = document.getElementById('checkout-submit-btn');
+        btn.textContent = n ? `Check out ${n}` : 'Check out';
+        btn.disabled = !n;
+        const c = this._checkout;
+        const line = document.getElementById('checkout-cert-line');
+        const un = await this._uncertifiedTicked();
+        if (!un.length || !c) { line.hidden = true; line.textContent = ''; return; }
+        const tool = String(c.item.name || '').toLowerCase();
+        const who = privacyMode.isOn()
+            ? privacyMode.plural(un.length, 'student', 'students')
+            : un.length === 1 ? displayName(un[0]) : `${displayName(un[0])} and ${un.length - 1} more`;
+        line.textContent = `${who} ${un.length === 1 ? "isn't" : "aren't"} certified on ${tool}. Check out anyway?`;
+        line.hidden = false;
+    },
+
+    // End of class (today), Tomorrow (the next day), End of the contract (the period's active assignment's end date)
+    _contractEnd: async function() {
+        const c = this._checkout;
+        const period = c && c.period && c.period !== 'all' ? c.period : await pages.inventory.nowPeriod();
+        if (!period || period === 'wildcat') return null;
+        const act = await homeView.activeAssignment(await homeView.classFor(period));
+        return act && act.endDate ? act.endDate : null;
+    },
+
+    refreshBackByChoices: async function() {
+        const end = await this._contractEnd();
+        const r = document.querySelector('input[name="checkout-backby"][value="contract"]');
+        if (r) { r.disabled = !end; r.closest('label').classList.toggle('is-disabled', !end); }
+    },
+
+    applyBackBy: async function() {
+        const r = document.querySelector('input[name="checkout-backby"]:checked');
+        if (!r) return;
+        const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        let date = '';
+        if (r.value === 'end-class') date = getTodayString();
+        else if (r.value === 'tomorrow') { const d = new Date(); d.setDate(d.getDate() + 1); date = ymd(d); }
+        else if (r.value === 'contract') date = (await this._contractEnd()) || '';
+        document.getElementById('checkout-due-date').value = date;
+    },
+
     hideCheckoutModal: function() {
         ui.hideModal('modal-checkout');
-        
+
         // Clear checkboxes
         const checkboxes = document.querySelectorAll('.checkout-student-checkbox');
         checkboxes.forEach(cb => cb.checked = false);
-        
+
         // Clear form fields
         document.getElementById('checkout-due-date').value = '';
         document.getElementById('checkout-notes').value = '';
         document.getElementById('checkout-quantity').value = '1';
-        
+        document.querySelectorAll('input[name="checkout-backby"]').forEach(r => { r.checked = false; });
+        const line = document.getElementById('checkout-cert-line');
+        if (line) { line.hidden = true; line.textContent = ''; }
+
         state.selectedInventoryItem = null;
+        this._checkout = null;
     },
 
+    // Row #214, on the item page (H2): one row per check-out not yet returned, with since, the due chip and Check in
     loadActiveCheckouts: async function(itemId) {
         const container = document.getElementById('checkouts-container');
-        
+        if (!container) return;
+
         try {
             const checkouts = await db.checkouts
                 .where('itemId')
                 .equals(itemId)
                 .and(c => !c.returnedAt)
                 .toArray();
-            
+
             if (checkouts.length === 0) {
-                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No active checkouts</p>';
+                container.innerHTML = '<p class="inventory-empty">Nobody has one out.</p>';
                 return;
             }
-            
+
             const allStudents = excludeDeleted(await db.students.toArray());
-            
+            const priv = privacyMode.isOn();
+            const day = 24 * 60 * 60 * 1000;
+            const startOf = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+            const today = startOf(new Date());
+
             container.innerHTML = '';
+            if (priv) container.insertAdjacentHTML('beforeend', `<p class="privacy-count">${escapeHtml(privacyMode.plural(checkouts.length, 'student has', 'students have'))} one out.</p>`);
             for (const checkout of checkouts) {
                 const student = allStudents.find(s => s.id === checkout.studentId);
                 if (!student) continue;
-                
-                const checkedOutDate = new Date(checkout.checkedOutAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+                const since = new Date(checkout.checkedOutAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
                 // s730: the due date is a date ('YYYY-MM-DD'): overdue once that day ends, shown as that day
-                const isOverdue = checkout.dueDate && dueMoment(checkout.dueDate) < new Date();
-                
-                const div = document.createElement('div');
-                div.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs);';
-                div.innerHTML = `
-                    <div>
-                        <strong>${escapeHtml(displayName(student))}</strong>
-                        <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">
-                            Checked out ${checkedOutDate}
-                            ${checkout.dueDate ? ` • Due ${(parseDateString(checkout.dueDate) || new Date(checkout.dueDate)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}
-                        </p>
-                        ${checkout.notes ? `<p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">${escapeHtml(checkout.notes)}</p>` : ''}
-                    </div>
-                    <button class="btn btn--success" style="padding: var(--space-xs) var(--space-sm);" onclick="modals.checkIn(${checkout.id})">Check In</button>
-                `;
-                
-                if (isOverdue) {
-                    div.style.borderColor = 'var(--color-error)';
-                    div.style.backgroundColor = 'var(--warn-bg)';
+                let chip = '';
+                if (checkout.dueDate) {
+                    const due = parseDateString(checkout.dueDate) || new Date(checkout.dueDate);
+                    const late = Math.round((today - startOf(due)) / day);
+                    if (late > 0) chip = `<span class="badge badge--error inventory-due">${late} ${late === 1 ? 'day' : 'days'} late</span>`;
+                    else if (late === 0) chip = '<span class="badge badge--warning inventory-due">Due today</span>';
+                    else chip = `<span class="badge badge--info inventory-due">Due ${escapeHtml(due.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))}</span>`;
                 }
-                
+
+                const div = document.createElement('div');
+                div.className = 'inventory-holder';
+                div.innerHTML = `
+                    <span class="inventory-holder__main">
+                        <span class="inventory-holder__name">${priv ? 'A student' : escapeHtml(displayName(student))}</span>
+                        <span class="inventory-holder__since">since ${escapeHtml(since)}${checkout.notes && !priv ? ' · ' + escapeHtml(checkout.notes) : ''}</span>
+                    </span>
+                    ${chip}
+                    <button type="button" class="btn btn--secondary inventory-checkin" data-checkout-id="${Number(checkout.id)}">Check in</button>
+                `;
                 container.appendChild(div);
             }
         } catch (error) {
             console.error('Error loading checkouts:', error);
-            container.innerHTML = '<p style="color: var(--color-error);">Failed to load checkouts</p>';
+            container.innerHTML = '<p class="inventory-empty">Could not load who has them.</p>';
         }
     },
 
@@ -2597,42 +2692,34 @@ const modals = {
         const itemId = state.selectedInventoryItem;
         const item = await db.inventory.get(itemId);
         const isMaterial = item.category === 'materials';
-        
+
         const checkedBoxes = document.querySelectorAll('.checkout-student-checkbox:checked');
         const studentIds = Array.from(checkedBoxes).map(cb => parseInt(cb.value));
         const dueDate = document.getElementById('checkout-due-date').value;
         const notes = document.getElementById('checkout-notes').value.trim();
         const quantity = isMaterial ? parseInt(document.getElementById('checkout-quantity').value) : 1;
-        
-        // Get current period from header
+
+        // The roster's period (the sheet opens on the period now); "All students" records the pages' period, as before
+        const chosen = this._checkout && this._checkout.period;
         const headerPeriodSelect = document.getElementById('period-select');
-        const currentPeriod = headerPeriodSelect ? headerPeriodSelect.value : null;
-        
+        const currentPeriod = chosen && chosen !== 'all' ? chosen : (headerPeriodSelect ? headerPeriodSelect.value : null);
+
         if (studentIds.length === 0) {
             ui.showToast('Please select at least one student', 'error');
             return;
         }
-        
+
         if (isMaterial && (!quantity || quantity < 1)) {
             ui.showToast('Please enter a valid quantity', 'error');
             return;
         }
-        
-        // Check certifications for tools/equipment (not materials)
+
+        // Tools and equipment (not materials): a student who is not certified is asked about in the sheet's
+        // one line; if that line is not showing yet, show it and wait for a second Check out
         if (!isMaterial) {
-            const allCerts = await db.certifications.filter(c => c.toolId === itemId).toArray();
-            const certifiedIds = new Set(allCerts.map(c => c.studentId));
-            const uncertified = [];
-            for (const sid of studentIds) {
-                if (!certifiedIds.has(sid)) {
-                    const student = await db.students.get(sid);
-                    if (student) uncertified.push(displayName(student));
-                }
-            }
-            if (uncertified.length > 0) {
-                const proceed = confirm(`The following students are NOT certified on ${item.name}:\n\n${uncertified.join('\n')}\n\nCheck out anyway?`);
-                if (!proceed) return;
-            }
+            const un = await this._uncertifiedTicked();
+            const line = document.getElementById('checkout-cert-line');
+            if (un.length && line && line.hidden) { await this.updateCheckoutCount(); return; }
         }
 
         try {
@@ -2644,7 +2731,7 @@ const modals = {
                     ui.showToast(`Not enough materials. Need ${totalNeeded}, only ${item.quantity} available.`, 'error');
                     return;
                 }
-                
+
                 // 3-16: the stock change and the checkout rows are saved together, or not at all
                 await saveTogether(['inventory', 'checkouts'], async () => {
                 // Deduct from inventory immediately for materials (read again inside the transaction)
@@ -2653,7 +2740,7 @@ const modals = {
                 await db.inventory.update(itemId, {
                     quantity: stockNow.quantity - totalNeeded
                 });
-                
+
                 // Create checkout records (materials are marked as returned immediately)
                 for (const studentId of studentIds) {
                     await db.checkouts.add({
@@ -2669,20 +2756,20 @@ const modals = {
                     });
                 }
                 });
-                
+
                 ui.showToast(`${totalNeeded} units distributed to ${studentIds.length} student(s)`, 'success');
-                
+
             } else {
                 // Tools/Equipment - check availability
                 const allCheckoutsTemp = await db.checkouts.toArray();
                 const activeCheckouts = allCheckoutsTemp.filter(c => c.itemId === itemId && !c.returnedAt);
                 const available = item.quantity - activeCheckouts.length;
-                
+
                 if (available < studentIds.length) {
                     ui.showToast(`Only ${available} items available. You selected ${studentIds.length} students.`, 'error');
                     return;
                 }
-                
+
                 // Create checkout records for tools (one per student); 3-16: all of them, or none
                 await saveTogether(['checkouts'], async () => {
                 for (const studentId of studentIds) {
@@ -2691,7 +2778,7 @@ const modals = {
                         studentId: studentId,
                         quantity: 1,
                         checkedOutAt: new Date().toISOString(),
-                        period: currentPeriod, // NEW: Track period  
+                        period: currentPeriod, // NEW: Track period
                         dueDate: dueDate || null,
                         notes: notes,
                         returnedAt: null,
@@ -2699,22 +2786,15 @@ const modals = {
                     });
                 }
                 });
-                
+
                 ui.showToast(`${studentIds.length} item(s) checked out successfully`, 'success');
             }
-            
-            // Reload active checkouts
-            await this.loadActiveCheckouts(itemId);
-            
-            // Clear form
-            document.querySelectorAll('.checkout-student-checkbox').forEach(cb => cb.checked = false);
-            document.getElementById('checkout-due-date').value = '';
-            document.getElementById('checkout-notes').value = '';
-            document.getElementById('checkout-quantity').value = '1';
-            
-            // Refresh inventory page
+
+            this.hideCheckoutModal();
+
+            // Refresh the inventory page (the item page's counts and who has them)
             pages.inventory.render();
-            
+
         } catch (error) {
             console.error('Error checking out item:', error);
             ui.showToast('Failed to check out item', 'error');
@@ -2726,16 +2806,16 @@ const modals = {
             await db.checkouts.update(checkoutId, {
                 returnedAt: new Date().toISOString()
             });
-            
+
             ui.showToast('Item checked in successfully', 'success');
-            
+
             // Reload active checkouts
             const checkout = await db.checkouts.get(checkoutId);
             await this.loadActiveCheckouts(checkout.itemId);
-            
+
             // Refresh inventory page
             pages.inventory.render();
-            
+
         } catch (error) {
             console.error('Error checking in item:', error);
             ui.showToast('Failed to check in item', 'error');

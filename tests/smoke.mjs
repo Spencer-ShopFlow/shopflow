@@ -15611,7 +15611,7 @@ const tests = [
             stub.calls = [];
             await push(A.page);
             await pull(B.page); await B.page.waitForTimeout(300);
-            const bFlags = await B.page.evaluate(({ s0, s1 }) => [accommodations.flagsFor(s0), accommodations.flagsFor(s1), localStorage.getItem(accommodations.KEY)], { s0, s1 });
+            const bFlags = await B.page.evaluate(({ s0, s1 }) => [accommodations.flagsFor(s0), accommodations.flagsFor(s1), accommodations._area().getItem(accommodations.KEY)], { s0, s1 });
             const onBAfter = await hub(B.page);
             const pushed = JSON.stringify(stub.calls.map(c => c.body));
             const fileA = await A.page.evaluate(async () => JSON.stringify(await driveSync.buildSyncFile()));
@@ -15714,7 +15714,7 @@ const tests = [
             const r = await page.evaluate(async aid => {
                 const last = await backupDb.backups.orderBy('createdAt').last();
                 return {
-                    stored: localStorage.getItem(accommodations.KEY),
+                    stored: accommodations._area().getItem(accommodations.KEY),   // B01's name in the beta
                     file: JSON.stringify(await driveSync.buildSyncFile()),
                     snapshot: last ? JSON.stringify(last) : '',
                     widget: JSON.stringify(await hubSync.buildPayload(await db.activities.get(aid), 'test-token', {}))

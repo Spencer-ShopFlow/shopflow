@@ -118,6 +118,8 @@
 
     <!-- Core -->
     <script src="js/ui/icons.js"></script>
+    <script src="js/ui/blocks.js"></script>
+    <script src="js/ui/sendWords.js"></script>
     <script src="js/core/constants.js"></script>
     <script src="js/core/utils.js"></script>
     <script src="js/core/state.js"></script>
@@ -178,6 +180,7 @@
     <link rel="stylesheet" href="css/pages.css">
     <link rel="stylesheet" href="css/responsive.css">
     <link rel="stylesheet" href="css/utilities.css">
+    <link rel="stylesheet" href="css/blocks.css">
 </head>
 
 <body>
@@ -265,12 +268,15 @@
         <!-- HEADER                                   -->
         <!-- ======================================== -->
         <header class="header">
+            <!-- Beta B06 (i581): the menu button and where you are (js/ui/blocks.js) -->
+            <button type="button" class="header__menu-btn" id="header-menu-btn" aria-label="Menu" aria-controls="sidebar" aria-expanded="false"><span data-icon="menu"></span></button>
             <!-- App Name/Logo -->
             <div class="header__logo">
                 <h1>ShopFlow for Teachers</h1>
             </div>
             <!-- Beta B01 (i576): shown only in the beta (js/core/appIdentity.js); reads the sending setting -->
             <span id="beta-pill" class="badge badge--info beta-pill" role="status" hidden></span>
+            <span id="header-where" class="header__where" aria-live="polite"></span>
             
             <!-- Active School Year -->
             <div id="header-school-year" style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); white-space: nowrap; cursor: pointer;" onclick="router.navigate('settings')" title="Click to change school year in Settings"></div>
@@ -298,6 +304,9 @@
                 <div id="search-results" class="hidden card" style="position: absolute; top: 100%; left: 0; width: 100%; margin-top: var(--space-xs); z-index: 100;"></div>
             </div>
             
+            <!-- Beta B06 (i581, D2): the dashboard sync line's state, read-only (js/ui/blocks.js) -->
+            <span id="header-sync-pill" class="sync-pill" role="status" data-kind="off" aria-label=""></span>
+
             <!-- Profile/Settings -->
             <div class="header__profile">
                 <button class="btn--icon" id="settings-btn" onclick="router.navigate('settings')" aria-label="Settings">
@@ -495,22 +504,27 @@
                         <!-- R2: Attendance, stacked in the right column -->
                         <section class="dashboard__section dashboard__attendance-card">
                             <div class="attendance-band">
-                                <div class="attendance-band__stat">
-                                    <span class="attendance-band__number attendance-band__number--present" id="stats-present">0%</span>
-                                    <span class="attendance-band__label">present</span>
+                                <div class="attendance-band__stat stat-tile">
+                                    <span class="attendance-band__label stat-tile__label">Present</span>
+                                    <span class="attendance-band__number attendance-band__number--present stat-tile__number" id="stats-present">0%</span>
+                                    <span class="stat-tile__note">of today's taken periods</span>
                                 </div>
                                 <div class="attendance-band__divider"></div>
-                                <div class="attendance-band__stat">
-                                    <span class="attendance-band__number attendance-band__number--absent" id="stats-absent">0</span>
-                                    <span class="attendance-band__label">absent</span>
+                                <div class="attendance-band__stat stat-tile">
+                                    <span class="attendance-band__label stat-tile__label">Absent</span>
+                                    <span class="attendance-band__number attendance-band__number--absent stat-tile__number" id="stats-absent">0</span>
+                                    <span class="stat-tile__note">students today</span>
                                 </div>
                                 <div class="attendance-band__divider"></div>
                                 <div id="dashboard-absent-list" class="attendance-band__names">
                                     <span style="color: var(--color-text-tertiary); font-style: italic;">All students present!</span>
                                 </div>
                             </div>
-                            <div class="progress-bar" style="margin-top: var(--space-sm);">
-                                <div id="stats-progress" class="progress-bar__fill" style="width: 0%"></div>
+                            <div class="progress" style="margin-top: var(--space-sm);">
+                                <div class="progress-bar">
+                                    <div id="stats-progress" class="progress-bar__fill" style="width: 0%"></div>
+                                </div>
+                                <span class="progress__pct" id="stats-progress-pct">0%</span>
                             </div>
                         </section>
 
@@ -571,7 +585,7 @@
                     </div>
                 </header>
                 
-                <div class="activities-filters" style="margin-bottom: var(--space-lg); display: flex; gap: var(--space-sm);">
+                <div class="activities-filters filter-switch" style="margin-bottom: var(--space-lg);">
                     <button class="btn btn--primary student-filter-btn" data-filter="active" onclick="pages.students.setFilter('active')">Active this Period</button>
                     <button class="btn btn--secondary student-filter-btn" data-filter="all" onclick="pages.students.setFilter('all')">All</button>
                     <button class="btn btn--secondary student-filter-btn" data-filter="archived" onclick="pages.students.setFilter('archived')">Archived</button>    
@@ -637,7 +651,7 @@
                 <div id="sd-tab-notes" class="hidden">
                     <div style="display: flex; gap: 10px; margin-bottom: var(--space-md);">
                         <textarea id="note-input-student" class="form-control" placeholder="Add a note about this student..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);"></textarea>
-                        <button id="save-note-btn-student" class="btn btn--primary" style="align-self: flex-start;">Save Note</button>
+                        <button id="save-note-btn-student" class="btn btn--secondary" style="align-self: flex-start;">Save Note</button>
                     </div>
                     <div id="notes-list-student"></div>
                 </div>
@@ -713,8 +727,10 @@
             <!-- ==================================== -->
             <section id="page-team-detail" class="page team-detail hidden">
                 <header class="page-header">
-                    <button class="btn btn--secondary" onclick="router.navigate('teams')">← Back</button>
-                    <h2 class="page-title" id="team-detail-title">Team Name</h2>
+                    <div class="page-header__title-group">
+                        <button class="btn btn--secondary" onclick="router.navigate('teams')">← Back</button>
+                        <h2 class="page-title" id="team-detail-title">Team Name</h2>
+                    </div>
                     <button class="btn btn--secondary" id="edit-team-btn">Edit</button>
                 </header>
                 
@@ -743,7 +759,7 @@
                     <h3 class="mb-3"><span data-icon="note"></span>Team Notes</h3>
                     <div style="display: flex; gap: 10px; margin-bottom: var(--space-md);">
                         <textarea id="note-input-team" class="form-control" placeholder="Add a note about this group..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);"></textarea>
-                        <button id="save-note-btn-team" class="btn btn--primary" style="align-self: flex-start;">Save Note</button>
+                        <button id="save-note-btn-team" class="btn btn--secondary" style="align-self: flex-start;">Save Note</button>
                     </div>
                     <div id="notes-list-team">
                         </div>
@@ -763,7 +779,7 @@
                 
                 <!-- Segmented Toggle Filter -->
                 <div class="activities-filters" style="margin-bottom: var(--space-base);">
-                    <div style="display: inline-flex; border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden;">
+                    <div class="filter-switch">
                         <button class="activity-filter-btn active" data-filter="active" style="padding: 8px 20px; font-size: var(--font-size-body-small); font-weight: 500; border: none; cursor: pointer; background: var(--accent-soft); color: var(--accent-text); transition: background 0.2s, color 0.2s;">Active</button>
                         <button class="activity-filter-btn" data-filter="upcoming" style="padding: 8px 20px; font-size: var(--font-size-body-small); font-weight: 500; border: none; border-left: 1px solid var(--color-border); cursor: pointer; background: var(--color-background); color: var(--color-text); transition: background 0.2s, color 0.2s;">Upcoming</button>
                         <button class="activity-filter-btn" data-filter="past" style="padding: 8px 20px; font-size: var(--font-size-body-small); font-weight: 500; border: none; border-left: 1px solid var(--color-border); cursor: pointer; background: var(--color-background); color: var(--color-text); transition: background 0.2s, color 0.2s;">Past</button>
@@ -791,11 +807,15 @@
             <!-- ==================================== -->
             <section id="page-activity-detail" class="page activity-detail-page hidden">
                 <header class="page-header">
-                    <button class="btn btn--secondary" onclick="router.navigate('activities')">← Back to Assignments</button>
-                    <h2 class="page-title" id="activity-detail-title"></h2>
-                    <button class="btn btn--secondary" onclick="modals.showQuickEdit(state.selectedActivity)">Quick Edit</button>
-                    <button class="btn btn--primary" onclick="modals.openFullEdit(state.selectedActivity)">Full Edit</button>
-                    <button class="btn btn--secondary" id="check-form-submissions-btn" style="display: none;" onclick="pages.activityDetail.checkFormSubmissions()">Check Form Submissions</button>
+                    <div class="page-header__title-group">
+                        <button class="btn btn--secondary" onclick="router.navigate('activities')">← Back to Assignments</button>
+                        <h2 class="page-title" id="activity-detail-title"></h2>
+                    </div>
+                    <div class="page-header__actions">
+                        <button class="btn btn--secondary" onclick="modals.showQuickEdit(state.selectedActivity)">Quick Edit</button>
+                        <button class="btn btn--primary" onclick="modals.openFullEdit(state.selectedActivity)">Full Edit</button>
+                        <button class="btn btn--secondary" id="check-form-submissions-btn" style="display: none;" onclick="pages.activityDetail.checkFormSubmissions()">Check Form Submissions</button>
+                    </div>
                   </header>
 
                 <!-- Tabs -->
@@ -819,7 +839,7 @@
                         <div style="padding: var(--space-base); border: 1px solid var(--color-border); border-top: none; border-radius: 0 0 var(--radius-md) var(--radius-md);">
                             <div style="display: flex; gap: 10px; margin-bottom: var(--space-md);">
                                 <textarea id="note-input-activity" class="form-control" placeholder="Jot down thoughts on how this assignment went, things to fix next year..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);"></textarea>
-                                <button id="save-note-btn-activity" class="btn btn--primary" style="align-self: flex-start;">Save Note</button>
+                                <button id="save-note-btn-activity" class="btn btn--secondary" style="align-self: flex-start;">Save Note</button>
                             </div>
                             <div id="notes-list-activity"></div>
                         </div>
@@ -871,7 +891,7 @@
                             <button class="btn btn--secondary" onclick="pages.activityEdit.cancel()">← Cancel</button>
                         </div>
                         <div>
-                            <button class="btn btn--primary" onclick="pages.activityEdit.save()">Save Assignment</button>
+                            <button class="btn btn--secondary" onclick="pages.activityEdit.save()">Save Assignment</button>
                         </div>
                     </div>
 
@@ -1397,8 +1417,9 @@
                         </div>
                     </div>
 
-                    <!-- Bottom Save/Cancel bar -->
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-top: var(--space-lg); padding: var(--space-base) 0; border-top: 1px solid var(--color-border);">
+                    <!-- Bottom Save/Cancel bar: the save bar (B06): changes not saved yet, Cancel, Save -->
+                    <div class="save-bar">
+                        <span class="save-bar__status" aria-live="polite"></span>
                         <button class="btn btn--secondary" onclick="pages.activityEdit.cancel()">Cancel</button>
                         <button class="btn btn--primary" onclick="pages.activityEdit.save()">Save Assignment</button>
                     </div>
@@ -1427,7 +1448,7 @@
                     <h3>Select Assignment</h3>
                     
                     <!-- Activity Filter Tabs -->
-                    <div style="display: flex; gap: var(--space-sm); margin-top: var(--space-base); margin-bottom: var(--space-base);">
+                    <div class="filter-switch" style="margin-top: var(--space-base); margin-bottom: var(--space-base);">
                         <button class="btn btn--secondary checkpoint-activity-filter active" data-filter="active" onclick="pages.checkpoint.filterActivities('active')">Active</button>
                         <button class="btn btn--secondary checkpoint-activity-filter" data-filter="upcoming" onclick="pages.checkpoint.filterActivities('upcoming')">Upcoming</button>
                         <button class="btn btn--secondary checkpoint-activity-filter" data-filter="past" onclick="pages.checkpoint.filterActivities('past')">Past</button>
@@ -1520,12 +1541,14 @@
                 </header>
                 
                 <!-- Filters -->
-                <div style="display: flex; gap: var(--space-sm); margin-bottom: var(--space-lg); flex-wrap: wrap;">
+                <div style="display: flex; gap: var(--space-sm); margin-bottom: var(--space-lg); flex-wrap: wrap; align-items: center;">
+                    <div class="filter-switch">
                     <button class="btn btn--secondary inventory-filter-btn active" data-filter="all" onclick="pages.inventory.setFilter('all')">All Items</button>
                     <button class="btn btn--secondary inventory-filter-btn" data-filter="tools" onclick="pages.inventory.setFilter('tools')">Tools</button>
                     <button class="btn btn--secondary inventory-filter-btn" data-filter="materials" onclick="pages.inventory.setFilter('materials')">Materials</button>
                     <button class="btn btn--secondary inventory-filter-btn" data-filter="low-stock" onclick="pages.inventory.setFilter('low-stock')">Low Stock</button>
                     <button class="btn btn--secondary inventory-filter-btn" data-filter="checked-out" onclick="pages.inventory.setFilter('checked-out')">Checked Out</button>
+                    </div>
                     <!-- q12 (i458): read-only shopping list of low consumables, to copy or print -->
                     <button class="btn btn--secondary" id="inventory-shopping-list-btn" onclick="pages.inventory.showShoppingList()">Shopping list</button>
                 </div>
@@ -1551,7 +1574,7 @@
                     <div style="display: flex; gap: var(--space-sm);">
                         <button class="btn btn--secondary" onclick="pages.calendar.previousMonth()">← Prev</button>
                         <button class="btn btn--secondary" onclick="pages.calendar.nextMonth()">Next →</button>
-                        <button class="btn btn--primary" onclick="pages.calendar.goToToday()">Today</button>
+                        <button class="btn btn--secondary" onclick="pages.calendar.goToToday()">Today</button>
                         <button class="btn btn--primary" onclick="modals.showAddEvent()">+ Add Event</button>                    
                     </div>
                 </header>
@@ -1577,8 +1600,8 @@
                 </header>
                 
                 <!-- Filters -->
-                <div class="tasks-filters">
-                    <button class="btn btn--secondary" data-filter="all">All</button>
+                <div class="tasks-filters filter-switch">
+                    <button class="btn btn--secondary active" data-filter="all">All</button>
                     <button class="btn btn--secondary" data-filter="today">Today</button>
                     <button class="btn btn--secondary" data-filter="overdue">Overdue</button>
                     <button class="btn btn--secondary" data-filter="completed">Completed</button>
@@ -1690,7 +1713,7 @@
 
                             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-sm);">
                                 <h4>Non-Instructional Days</h4>
-                                <button class="btn btn--primary btn--sm" onclick="pages.settings.showAddNonInstructionalDay()">+ Add Day</button>
+                                <button class="btn btn--secondary btn--sm" onclick="pages.settings.showAddNonInstructionalDay()">+ Add Day</button>
                             </div>
                             <div id="non-instructional-days-list" style="border: 1px solid var(--color-border); border-radius: var(--radius-md); min-height: 100px; margin-bottom: var(--space-md);"></div>
 
@@ -2075,7 +2098,7 @@
                         <div class="card__body">
                             <textarea id="import-contract-json" rows="8" class="form-input" style="width: 100%; font-family: var(--font-family); font-size: var(--type-label-size);" placeholder="Paste contract guide JSON here..."></textarea>
                             <div style="display: flex; gap: var(--space-base); flex-wrap: wrap; margin-top: var(--space-base);">
-                                <button class="btn btn--primary" onclick="pages.settings.importContractGuide('paste')"><span data-icon="clipboard"></span>Import from Paste</button>
+                                <button class="btn btn--secondary" onclick="pages.settings.importContractGuide('paste')"><span data-icon="clipboard"></span>Import from Paste</button>
                                 <button class="btn btn--secondary" onclick="document.getElementById('import-contract-file').click()"><span data-icon="folder"></span>Import from File</button>
                                 <input type="file" id="import-contract-file" accept=".json" style="display: none;" onchange="pages.settings.importContractGuide('file', event)">
                             </div>
@@ -2407,7 +2430,8 @@
                             <textarea id="standard-description" class="form-input" rows="3" placeholder="Full standard text..."></textarea>
                         </div>
                     </div>
-                    <div class="modal__footer">
+                    <div class="modal__footer save-bar">
+                        <span class="save-bar__status" aria-live="polite"></span>
                         <button class="btn btn--secondary" onclick="pages.skills.hideStandardModal()">Cancel</button>
                         <button class="btn btn--danger" id="standard-delete-btn" style="display: none;" onclick="pages.skills.deleteStandard()">Delete</button>
                         <button class="btn btn--primary" onclick="pages.skills.saveStandard()">Save</button>
@@ -2443,7 +2467,8 @@
                             <textarea id="skill-description" class="form-input" rows="2" placeholder="Optional description..."></textarea>
                         </div>
                     </div>
-                    <div class="modal__footer">
+                    <div class="modal__footer save-bar">
+                        <span class="save-bar__status" aria-live="polite"></span>
                         <button class="btn btn--secondary" onclick="pages.skills.hideSkillModal()">Cancel</button>
                         <button class="btn btn--danger" id="skill-delete-btn" style="display: none;" onclick="pages.skills.deleteSkill()">Delete</button>
                         <button class="btn btn--primary" onclick="pages.skills.saveSkill()">Save</button>
@@ -2643,7 +2668,8 @@
                 </div>
                 </form>
             </div>
-            <div class="modal__footer">
+            <div class="modal__footer save-bar">
+                <span class="save-bar__status" aria-live="polite"></span>
                 <button class="btn btn--secondary" onclick="modals.hideStudentModal()">Cancel</button>
                 <button class="btn btn--primary" onclick="modals.saveStudent()">Save Student</button>
             </div>
@@ -2681,7 +2707,8 @@
                     </div>
                 </form>
             </div>
-            <div class="modal__footer">
+            <div class="modal__footer save-bar">
+                <span class="save-bar__status" aria-live="polite"></span>
                 <button class="btn btn--secondary" onclick="modals.hideTeamModal()">Cancel</button>
                 <button class="btn btn--primary" onclick="modals.saveTeam()">Save Team</button>
             </div>
@@ -2821,7 +2848,8 @@
                     <a href="#" onclick="const id = state._quickEditActivityId; modals.hideQuickEdit(); modals.openFullEdit(id); return false;">Open Full Editor →</a>
                 </p>
             </div>
-            <div class="modal__footer">
+            <div class="modal__footer save-bar">
+                <span class="save-bar__status" aria-live="polite"></span>
                 <button class="btn btn--secondary" onclick="modals.hideQuickEdit()">Cancel</button>
                 <button class="btn btn--primary" onclick="modals.saveQuickEdit()">Save</button>
             </div>
@@ -2879,7 +2907,8 @@
                     </div>
                 </form>
             </div>
-            <div class="modal__footer">
+            <div class="modal__footer save-bar">
+                <span class="save-bar__status" aria-live="polite"></span>
                 <button class="btn btn--secondary" onclick="modals.hideInventoryModal()">Cancel</button>
                 <button class="btn btn--primary" onclick="modals.saveInventoryItem()">Save Item</button>
             </div>
@@ -3052,7 +3081,7 @@
                     <div class="card__body">
                         <p style="margin-bottom: var(--space-base); color: var(--color-text-secondary);">Select students who need to attend the next <span data-flex-label>Wildcat</span> period.</p>
                         <div id="end-class-wildcat-list"></div>
-                        <button class="btn btn--primary" onclick="modals.saveWildcatAttendees()" style="margin-top: var(--space-base);">Save <span data-flex-label>Wildcat</span> List</button>
+                        <button class="btn btn--secondary" onclick="modals.saveWildcatAttendees()" style="margin-top: var(--space-base);">Save <span data-flex-label>Wildcat</span> List</button>
                     </div>
                 </div>
                 
@@ -3119,7 +3148,8 @@
                     </select>
                 </div>
             </div>
-            <div class="modal__footer">
+            <div class="modal__footer save-bar">
+                <span class="save-bar__status" aria-live="polite"></span>
                 <button class="btn btn--secondary" onclick="modals.hideAddTask()">Cancel</button>
                 <button class="btn btn--primary" onclick="modals.saveTask()">Add Task</button>
             </div>
@@ -3164,7 +3194,7 @@
                 <span id="ratings-export-status" role="status" style="margin-left: var(--space-sm); font-size: var(--font-size-body-small);"></span>
                 <pre id="ratings-export-out" style="display: none; white-space: pre-wrap; font-size: var(--font-size-caption); max-height: 300px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm); margin-top: var(--space-sm);"></pre>
                 <div id="ratings-export-actions" style="display: none; gap: var(--space-sm); flex-wrap: wrap; margin-top: var(--space-sm);">
-                    <button type="button" class="btn btn--primary" onclick="ratingsExport.download()"><span data-icon="download"></span>Save as CSV (with header)</button>
+                    <button type="button" class="btn btn--secondary" onclick="ratingsExport.download()"><span data-icon="download"></span>Save as CSV (with header)</button>
                     <button type="button" class="btn btn--secondary" onclick="ratingsExport.copy()"><span data-icon="clipboard"></span>Copy rows (no header) for pasting</button>
                 </div>
                 <p style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-top: var(--space-sm);">The CSV is saved as <code id="ratings-export-fname"></code> on this device only. It holds student names: keep it on this device, and delete it once it's in your sheet.</p>
@@ -3256,7 +3286,8 @@
                 </label>
                 <div id="progressbook-list" style="max-height: 55vh; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: var(--space-xs);"></div>
             </div>
-            <div class="modal__footer" style="display: flex; gap: var(--space-sm); justify-content: flex-end;">
+            <div class="modal__footer save-bar" style="display: flex; gap: var(--space-sm); justify-content: flex-end;">
+                <span class="save-bar__status" aria-live="polite"></span>
                 <button type="button" class="btn btn--secondary" onclick="pages.students.closeProgressbookNumbers()">Close</button>
                 <button type="button" class="btn btn--primary" id="progressbook-save-btn" onclick="pages.students.saveProgressbookNumbers()">Save numbers</button>
             </div>
@@ -3321,7 +3352,8 @@
                     </div>
                 </form>
             </div>
-            <div class="modal__footer">
+            <div class="modal__footer save-bar">
+                <span class="save-bar__status" aria-live="polite"></span>
                 <button class="btn btn--secondary" onclick="modals.hideEventModal()">Cancel</button>
                 <button class="btn btn--danger" id="delete-event-btn" style="display: none;" onclick="modals.deleteEvent()">Delete Event</button>
                 <button class="btn btn--primary" onclick="modals.saveEvent()">Save Event</button>
@@ -3367,7 +3399,8 @@
                     </div>
                 </form>
             </div>
-            <div class="modal__footer">
+            <div class="modal__footer save-bar">
+                <span class="save-bar__status" aria-live="polite"></span>
                 <button class="btn btn--secondary" onclick="pages.settings.hideNonInstructionalDayModal()">Cancel</button>
                 <button class="btn btn--danger" id="delete-non-instructional-btn" style="display: none;" onclick="pages.settings.deleteNonInstructionalDay()">Delete</button>
                 <button class="btn btn--primary" onclick="pages.settings.saveNonInstructionalDay()">Save</button>
@@ -3397,7 +3430,8 @@
                     <div id="class-period-checkboxes" style="display: flex; flex-wrap: wrap; gap: var(--space-sm);"></div>
                 </div>
             </div>
-            <div class="modal__footer">
+            <div class="modal__footer save-bar">
+                <span class="save-bar__status" aria-live="polite"></span>
                 <button class="btn btn--danger" id="delete-class-btn" style="display: none;" onclick="pages.settings.deleteClass()">Delete</button>
                 <button class="btn btn--secondary" onclick="pages.settings.hideClassModal()">Cancel</button>
                 <button class="btn btn--primary" onclick="pages.settings.saveClass()">Save</button>

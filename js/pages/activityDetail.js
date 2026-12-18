@@ -309,24 +309,28 @@ pages.activityDetail = {
             </div>
         `;
 
+        // B06: the overview as stat tiles (label, big number, one-line note)
+        const ungraded = Math.max(0, students.length - graded);
         statsContainer.innerHTML = `
-            <div class="card" style="padding: var(--space-base); text-align: center;">
-                <div style="font-size: var(--font-size-caption); color: var(--color-text-secondary);">TEAMS ON TRACK</div>
-                <div style="font-size: var(--font-size-h2); font-weight: bold; color: var(--color-success);">${teamsOnTrack + teamsAhead}</div>
-                <div style="font-size: var(--font-size-caption); color: var(--color-text-tertiary);">${teamsBehind} behind</div>
+            <div class="card stat-tile">
+                <div class="stat-tile__label">Teams on track</div>
+                <div class="stat-tile__number stat-tile__number--ok">${teamsOnTrack + teamsAhead}</div>
+                <div class="stat-tile__note">${teamsBehind} behind</div>
             </div>
-            <div class="card" style="padding: var(--space-base); text-align: center;">
-                <div style="font-size: var(--font-size-caption); color: var(--color-text-secondary);">STUDENTS ON TRACK</div>
-                <div style="font-size: var(--font-size-h2); font-weight: bold; color: var(--color-success);">${studentsOnTrack + studentsAhead}</div>
-                <div style="font-size: var(--font-size-caption); color: var(--color-text-tertiary);">${studentsBehind} behind</div>
+            <div class="card stat-tile">
+                <div class="stat-tile__label">Students on track</div>
+                <div class="stat-tile__number stat-tile__number--ok">${studentsOnTrack + studentsAhead}</div>
+                <div class="stat-tile__note">${studentsBehind} behind</div>
             </div>
-            <div class="card" style="padding: var(--space-base); text-align: center;">
-                <div style="font-size: var(--font-size-caption); color: var(--color-text-secondary);">GRADED</div>
-                <div style="font-size: var(--font-size-h2); font-weight: bold; color: var(--color-info);">${graded}/${students.length}</div>
+            <div class="card stat-tile">
+                <div class="stat-tile__label">Graded</div>
+                <div class="stat-tile__number">${graded}/${students.length}</div>
+                <div class="stat-tile__note">${ungraded} not graded yet</div>
             </div>
-            <div class="card" style="padding: var(--space-base); text-align: center;">
-                <div style="font-size: var(--font-size-caption); color: var(--color-text-secondary);">EXPECTED CHECKPOINT</div>
-                <div style="font-size: var(--font-size-h2); font-weight: bold;">${highestExpected || '—'}/${checkpoints.length}</div>
+            <div class="card stat-tile">
+                <div class="stat-tile__label">Expected checkpoint</div>
+                <div class="stat-tile__number">${highestExpected || '—'}/${checkpoints.length}</div>
+                <div class="stat-tile__note">${highestExpected ? 'reached by a team, date passed' : 'none due yet'}</div>
             </div>
         `;
 
@@ -1584,7 +1588,8 @@ pages.activityDetail = {
                 if (result.errors && result.errors.length > 0) {
                     msg += '\n\nIssues:\n• ' + result.errors.join('\n• ');
                 }
-                ui.showToast(msg, result.errors && result.errors.length > 0 ? 'warning' : 'success');
+                const notPushed = typeof result.total === 'number' ? result.total : grades.length;
+                sendWords.toast(msg, result.errors && result.errors.length > 0 ? 'warning' : 'success', `Classroom not updated (${sendWords.count(notPushed, 'score', 'scores')} not pushed)`);
 
                 await db.notes.add({
                     entityType: 'classroom-push-log',
@@ -1838,9 +1843,10 @@ pages.activityDetail = {
                 }
 
                 let msg = `Sent feedback to ${result.sent} student(s)`;
-                if (skippedAlreadySent.length > 0) msg += ` (${skippedAlreadySent.length} already sent)`;
-                if (skippedNoEmail.length > 0) msg += ` (${skippedNoEmail.length} no email)`;
-                ui.showToast(msg, 'success');
+                let offMsg = `feedback to ${typeof result.sent === 'number' ? result.sent : feedbacks.length} student(s) not sent`;
+                if (skippedAlreadySent.length > 0) { msg += ` (${skippedAlreadySent.length} already sent)`; offMsg += ` (${skippedAlreadySent.length} already sent before)`; }
+                if (skippedNoEmail.length > 0) { msg += ` (${skippedNoEmail.length} no email)`; offMsg += ` (${skippedNoEmail.length} no email)`; }
+                sendWords.toast(msg, 'success', offMsg);
 
                 // Re-render using cached student list
                 const reloadActivity = await db.activities.get(activity.id);
@@ -1955,8 +1961,8 @@ pages.activityDetail = {
             if (result.status === 'success') {
                 await db.notes.add(formImport.feedbackLog(activity, studentId));
 
-                ui.showToast('Feedback sent to ' + displayName(student), 'success');
-                if (btn) { btn.textContent = '✓ Sent'; btn.disabled = true; }
+                sendWords.toast('Feedback sent to ' + displayName(student), 'success', 'feedback to ' + displayName(student) + ' not sent');
+                if (btn) { btn.textContent = sendWords.text('✓ Sent', 'Not sent'); btn.disabled = true; }
             } else {
                 console.error('Feedback email error:', result);
                 ui.showToast('Failed to send feedback — check console', 'error');

@@ -1164,7 +1164,7 @@ const modals = {
             const result = await resp.json();
 
             if (result.status === 'success') {
-                ui.showToast('✓ Updated in Classroom: ' + result.title + ' (' + result.maxPoints + ' pts)', 'success');
+                sendWords.toast('✓ Updated in Classroom: ' + result.title + ' (' + result.maxPoints + ' pts)', 'success', 'Classroom not updated');
             } else {
                 ui.showToast('Update failed: ' + (result.message || 'Unknown error'), 'error');
             }
@@ -1396,7 +1396,7 @@ const modals = {
 
                             if (result.status === 'success') {
                                 links[courseId] = result.courseworkId;
-                                ui.showToast('✓ Created "' + result.title + '" in Classroom (' + result.maxPoints + ' pts)' + hubSync.leftNote(linksLeft), 'success');
+                                sendWords.toast('✓ Created "' + result.title + '" in Classroom (' + result.maxPoints + ' pts)' + hubSync.leftNote(linksLeft), 'success', 'not created in Classroom');
                             } else {
                                 ui.showToast('Classroom create failed: ' + (result.message || 'Unknown error'), 'error');
                             }
@@ -2246,7 +2246,7 @@ const modals = {
                                 createdAt: new Date().toISOString()
                             });
                         }
-                        ui.showToast(`Sent ${absences.length} absence notification(s)`, 'success');
+                        sendWords.toast(`Sent ${absences.length} absence notification(s)`, 'success', `${sendWords.count(absences.length, 'absence notice', 'absence notices')} not sent`);
                     } else {
                         console.error('Absence email error:', result);
                         ui.showToast('Failed to send absence emails — check console', 'error');
@@ -2300,7 +2300,7 @@ const modals = {
                 }
                 
                 if (syncCount > 0) {
-                    ui.showToast(`Synced ${syncCount} activit${syncCount === 1 ? 'y' : 'ies'} to Student Hub`, 'success');
+                    sendWords.toast(`Synced ${syncCount} activit${syncCount === 1 ? 'y' : 'ies'} to Student Hub`, 'success', `the Student Hub not updated (${sendWords.count(syncCount, 'assignment', 'assignments')})`);
                 }
                 if (syncErrors > 0) {
                     ui.showToast(`${syncErrors} activit${syncErrors === 1 ? 'y' : 'ies'} failed to sync`, 'error');

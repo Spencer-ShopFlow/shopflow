@@ -180,6 +180,8 @@ pages.dashboard = {
             if (progressBar) {
                 progressBar.style.width = `${percentPresent}%`;
             }
+            const progressPct = document.getElementById('stats-progress-pct');   // B06: the percent beside the bar
+            if (progressPct) progressPct.textContent = `${percentPresent}%`;
             
         } catch (error) {
         console.error('Dashboard Stats Error:', error);
@@ -960,10 +962,11 @@ sendRosterNotifications: async function() {
                 recorded = false;
             }
             const note = pages.dashboard.rosterResultText(result);
-            if (recorded) ui.showToast(note.text, note.ok ? 'success' : 'warning', note.ok ? 5000 : 10000);
+            if (sendWords.off()) ui.showToast(pages.dashboard.rosterOffText(result), 'info', 10000);   // B06: sending is off in the beta
+            else if (recorded) ui.showToast(note.text, note.ok ? 'success' : 'warning', note.ok ? 5000 : 10000);
             else ui.showToast(note.text + ' But this device could not note who was emailed. Check Sent mail before pressing Notify Teachers again today.', 'warning', 10000);
-            btn.textContent = 'Sent';
-            btn.style.background = 'var(--color-success)';
+            btn.textContent = sendWords.text('Sent', 'Not sent');
+            if (!sendWords.off()) btn.style.background = 'var(--color-success)';
             setTimeout(() => {
                 btn.disabled = false;
                 btn.textContent = 'Notify teachers';
@@ -997,6 +1000,15 @@ rosterResultText: function(r) {
     if (refused > 0) parts.push(`${refused} refused (no email or wrong domain)`);
     if (n(r.failed) > 0) parts.push(`${n(r.failed)} failed`);
     return { text: (refused > 0 || n(r.failed) > 0 ? '' : '✓ ') + 'Wildcat emails: ' + parts.join(', ') + '.', ok: refused === 0 && n(r.failed) === 0 };
+},
+
+// B06 (fix 17): the same counts when sending is off: what would have gone, never "sent"
+rosterOffText: function(r) {
+    const n = v => (typeof v === 'number' && v > 0 ? v : 0);
+    const teacher = n(r.teacherSent !== undefined ? r.teacherSent : r.sent);
+    const parts = [`${teacher} teacher email${teacher === 1 ? '' : 's'}`];
+    if (typeof r.studentSent === 'number') parts.push(`${n(r.studentSent)} student email${n(r.studentSent) === 1 ? '' : 's'}`);
+    return `Sending is off: Wildcat emails not sent (${parts.join(', ')} would have gone).`;
 },
 
 resolveStationIssue: async function(checkoutId) {
@@ -1371,10 +1383,10 @@ loadActiveAssignments: async function() {
             }
             unaffiliatedProgress.sort((a, b) => sortByStudentName(a.student, b.student));
 
-            // Day progress bar color — use warning if past 75%, error if past 90%
-            let dayBarColor = 'var(--color-info)';
-            if (dayPercent > 90) dayBarColor = 'var(--color-error)';
-            else if (dayPercent > 75) dayBarColor = 'var(--color-warning)';
+            // Day progress bar color — accent; caution past 75%, warn past 90% (B06: the progress block)
+            let dayBarClass = '';
+            if (dayPercent > 90) dayBarClass = ' progress-bar__fill--warn';
+            else if (dayPercent > 75) dayBarClass = ' progress-bar__fill--caution';
 
             const activityId = activity.id;
 
@@ -1388,11 +1400,12 @@ loadActiveAssignments: async function() {
                             <strong style="font-size: var(--font-size-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(activity.name)}</strong>
                             <span style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); white-space: nowrap;">${className}</span>
                         </div>
-                        <div style="display: flex; align-items: center; gap: var(--space-sm); margin-top: 4px;">
-                            <div style="flex: 1; height: 6px; background: var(--color-background-secondary); border-radius: var(--radius-sm); overflow: hidden;">
-                                <div style="width: ${dayPercent}%; height: 100%; background: ${dayBarColor}; border-radius: var(--radius-sm); transition: width 0.3s;"></div>
+                        <div class="progress" style="margin-top: 4px;">
+                            <div class="progress-bar">
+                                <div class="progress-bar__fill${dayBarClass}" style="width: ${dayPercent}%; transition: width 0.3s;"></div>
                             </div>
-                            <span style="font-size: var(--type-label-size); color: var(--color-text-tertiary); white-space: nowrap;">${dayLabel}</span>
+                            <span class="progress__pct">${Math.round(dayPercent)}%</span>
+                            <span class="progress__note">${dayLabel}</span>
                         </div>
                     </div>
                 </div>

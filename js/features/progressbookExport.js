@@ -124,7 +124,7 @@ const progressbookExport = {
             </table></div>
             <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap; margin-top: var(--space-sm);">
                 <button type="button" class="btn btn--primary" onclick="progressbookExport.download('technical')">${icon('download')}${this.CATEGORIES.technical.label} CSV (${counted('technical')})</button>
-                <button type="button" class="btn btn--primary" onclick="progressbookExport.download('professional')">${icon('download')}${this.CATEGORIES.professional.label} CSV (${counted('professional')})</button>
+                <button type="button" class="btn btn--secondary" onclick="progressbookExport.download('professional')">${icon('download')}${this.CATEGORIES.professional.label} CSV (${counted('professional')})</button>
             </div>`;
     },
 

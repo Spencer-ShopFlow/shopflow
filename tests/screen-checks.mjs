@@ -43,6 +43,9 @@ for (const [label, width, height] of SIZES) {
             const MAIN = /^(Take attendance|Save & next team|Complete End of Class|Finish class|[BDPA])$/;
             for (const el of document.querySelectorAll(sel)) {
                 if (!vis(el) || !inView(el) || el.closest('.modal-backdrop.hidden, [hidden]')) continue;
+                // One rule with the sizes test (B06, fix 15): a label[for] is measured with its control, not
+                // on its own: a tick box with its label (below), a text field, select or text box by itself
+                if (el.matches('label[for]') && !el.matches('button, [role], [onclick]')) continue;
                 let b = el.getBoundingClientRect();
                 // A tick box counts with its label
                 if (el.matches('input[type=checkbox], input[type=radio]')) { const l = el.closest('label') || (el.id && document.querySelector(`label[for="${el.id}"]`)); if (l) b = l.getBoundingClientRect(); }

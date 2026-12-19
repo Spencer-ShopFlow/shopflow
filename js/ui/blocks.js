@@ -1,11 +1,11 @@
 // ============================================
 // Building blocks (Beta B06, item i581): the header's menu button and "where you are" label.
-// Look only: the menu button opens today's menu (the same as the sidebar toggle), and the label
-// names the page that is showing. No inline handlers.
+// The label names the page that is showing. No inline handlers. (Beta B10: the menu button opens the
+// menu sheet, wired in js/ui/menu.js.)
 // ============================================
 const headerBlocks = {
     PLACES: {
-        'dashboard': 'Dashboard', 'students': 'Students', 'student-detail': 'Students · Student',
+        'dashboard': 'Home', 'students': 'Students', 'student-detail': 'Students · Student',
         'attendance': 'Attendance', 'teams': 'Teams', 'team-detail': 'Teams · Team',
         'activities': 'Assignments', 'activity-detail': 'Assignments · Assignment', 'activity-edit': 'Assignments · Full Edit',
         'checkpoint': 'Checkpoints', 'inventory': 'Inventory', 'calendar': 'Calendar', 'tasks': 'Tasks',
@@ -19,14 +19,6 @@ const headerBlocks = {
         label.textContent = this.PLACES[id] || '';
     },
     init: function() {
-        const btn = document.getElementById('header-menu-btn');
-        if (btn) btn.addEventListener('click', () => {
-            const sidebar = document.getElementById('sidebar');
-            const overlay = document.getElementById('sidebar-overlay');
-            sidebar.classList.toggle('sidebar--open');
-            overlay.classList.toggle('sidebar-overlay--visible');
-            btn.setAttribute('aria-expanded', sidebar.classList.contains('sidebar--open') ? 'true' : 'false');
-        });
         const watch = new MutationObserver(() => { this.update(); if (typeof syncPill !== 'undefined') syncPill.render(); });
         document.querySelectorAll('.page').forEach(p => watch.observe(p, { attributes: true, attributeFilter: ['class'] }));
         this.update();
@@ -54,9 +46,22 @@ const syncPill = {
         }
         const text = document.createElement('span');
         text.className = 'sync-pill__text';
-        // The pill is short: "· tap to retry" belongs to the dashboard line, which is the control
-        text.textContent = st.text.replace(/ · tap to retry$/, '');
+        // Beta B10 v2 (fix 2): short words that read whole at 820 px; the full words are its label and title
+        text.textContent = this.shortText(st);
         pill.appendChild(text);
+        // Beta B10 v2 (fix 8): one sync display only. Home's sync line is folded into this pill, so after a
+        // failure the pill is the retry the line was (a button by role, tap or Enter); otherwise a display.
+        const retry = st.kind === 'failed';
+        if (retry) { pill.setAttribute('role', 'button'); pill.tabIndex = 0; } else { pill.setAttribute('role', 'status'); pill.removeAttribute('tabindex'); }
+    },
+    shortText: function(st) {
+        if (st.kind === 'off') return 'Sync off';
+        if (st.kind === 'failed') return st.text.replace(/^Last synced /, 'Synced ').replace(/ · tap to retry$/, ' · Retry');
+        return st.text.replace(/ from (iPad|PC)$/, '');
+    },
+    retry: function() {
+        if (typeof pages === 'undefined' || !pages.dashboard || pages.dashboard.syncLineState().kind !== 'failed') return;
+        pages.dashboard.syncLineRetry();
     },
     init: function() {
         if (typeof pages !== 'undefined' && pages.dashboard && typeof pages.dashboard.renderSyncLine === 'function' && !pages.dashboard.renderSyncLine.__pill) {
@@ -65,6 +70,11 @@ const syncPill = {
             pages.dashboard.renderSyncLine.__pill = true;
         }
         window.addEventListener('storage', () => this.render());
+        const pill = document.getElementById('header-sync-pill');
+        if (pill) {
+            pill.addEventListener('click', () => this.retry());
+            pill.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && pill.getAttribute('role') === 'button') { e.preventDefault(); this.retry(); } });
+        }
         setInterval(() => this.render(), 30000);
         this.render();
     }

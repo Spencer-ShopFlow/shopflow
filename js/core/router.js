@@ -32,21 +32,18 @@ const router = {
             pageElement.classList.remove('hidden');
         }
         
-        // Update active nav item
-        document.querySelectorAll('.sidebar__nav-item').forEach(item => {
-            item.classList.remove('sidebar__nav-item--active');
-        });
-        // Map detail pages to their parent sidebar item
-        const sidebarPage = {
+        // Beta B10: the menu marks the page that is showing (detail pages mark their parent)
+        const menuPage = {
             'student-detail': 'students',
             'team-detail': 'teams',
             'activity-detail': 'activities',
             'activity-edit': 'activities',
         }[page] || page;
-        const activeNavItem = document.querySelector(`[data-page="${sidebarPage}"]`)?.parentElement;
-        if (activeNavItem) {
-            activeNavItem.classList.add('sidebar__nav-item--active');
-        }
+        document.querySelectorAll('#app-menu [data-page]').forEach(item => {
+            if (item.dataset.page === menuPage) item.setAttribute('aria-current', 'page');
+            else item.removeAttribute('aria-current');
+        });
+        if (typeof menuSheet !== 'undefined') menuSheet.close();
         
         // Render page content
         this.renderPage(page);

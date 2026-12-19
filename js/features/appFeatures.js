@@ -119,48 +119,58 @@ const globalSearch = {
             let html = '';
 
             if (students.length > 0) {
+                html += '<div class="search-group" data-group="students">';   // Beta B10: the menu's chips narrow by group
                 html += `<div style="padding: var(--space-sm) var(--space-base); font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); background: var(--color-background-secondary);">Students (${students.length})</div>`;
                 students.forEach(s => {
                     html += `<div class="search-result-item" onclick="globalSearch.close(); viewStudent(${s.id})" style="padding: var(--space-sm) var(--space-base); cursor: pointer; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--color-border);">
                         <span>${escapeHtml(displayName(s))}</span>
                     </div>`;
                 });
+                html += '</div>';
             }
 
             if (teams.length > 0) {
+                html += '<div class="search-group" data-group="teams">';   // Beta B10: the menu's chips narrow by group
                 html += `<div style="padding: var(--space-sm) var(--space-base); font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); background: var(--color-background-secondary);">Groups (${teams.length})</div>`;
                 teams.forEach(t => {
                     html += `<div class="search-result-item" onclick="globalSearch.close(); router.navigate('team-detail', ${t.id});" style="padding: var(--space-sm) var(--space-base); cursor: pointer; border-bottom: 1px solid var(--color-border);">
                         <span>${escapeHtml(t.name)}</span>
                     </div>`;
                 });
+                html += '</div>';
             }
 
             if (activities.length > 0) {
+                html += '<div class="search-group" data-group="assignments">';   // Beta B10: the menu's chips narrow by group
                 html += `<div style="padding: var(--space-sm) var(--space-base); font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); background: var(--color-background-secondary);">Assignments (${activities.length})</div>`;
                 activities.forEach(a => {
                     html += `<div class="search-result-item" onclick="globalSearch.close(); state.selectedActivity = ${a.id}; router.navigate('activity-detail'); pages.activityDetail.render(${a.id});" style="padding: var(--space-sm) var(--space-base); cursor: pointer; border-bottom: 1px solid var(--color-border);">
                         <span>${escapeHtml(a.name)}</span>
                     </div>`;
                 });
+                html += '</div>';
             }
 
             if (inventoryItems.length > 0) {
+                html += '<div class="search-group" data-group="inventory">';   // Beta B10: the menu's chips narrow by group
                 html += `<div style="padding: var(--space-sm) var(--space-base); font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); background: var(--color-background-secondary);">Inventory (${inventoryItems.length})</div>`;
                 inventoryItems.forEach(i => {
                     html += `<div class="search-result-item" onclick="globalSearch.close(); router.navigate('inventory');" style="padding: var(--space-sm) var(--space-base); cursor: pointer; border-bottom: 1px solid var(--color-border);">
                         <span>${escapeHtml(i.name)}</span>
                     </div>`;
                 });
+                html += '</div>';
             }
 
             if (tasks.length > 0) {
+                html += '<div class="search-group" data-group="tasks">';   // Beta B10: the menu's chips narrow by group
                 html += `<div style="padding: var(--space-sm) var(--space-base); font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); background: var(--color-background-secondary);">Tasks (${tasks.length})</div>`;
                 tasks.forEach(t => {
                     html += `<div class="search-result-item" onclick="globalSearch.close(); router.navigate('tasks'); pages.tasks.render();" style="padding: var(--space-sm) var(--space-base); cursor: pointer; border-bottom: 1px solid var(--color-border);">
                         <span>${escapeHtml(t.description.substring(0, 60))}${t.description.length > 60 ? '...' : ''}</span>
                     </div>`;
                 });
+                html += '</div>';
             }
 
             resultsDiv.innerHTML = html;

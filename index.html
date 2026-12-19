@@ -2630,7 +2630,8 @@
                 <p id="team-builder-summary" role="status" style="margin-top: var(--space-sm);"></p>
                 <div id="team-builder-teams"></div>
             </div>
-            <div class="modal__footer">
+            <div class="modal__footer save-bar">
+                <span class="save-bar__status" aria-live="polite"></span>
                 <button class="btn btn--secondary" onclick="teamBuilder.close()">Cancel</button>
                 <button class="btn btn--primary" id="team-builder-save" onclick="teamBuilder.save()" disabled>Save these teams</button>
             </div>

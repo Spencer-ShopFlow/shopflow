@@ -15478,6 +15478,60 @@ const tests = [
             assert(real(a.errors).length === 0 && real(b.errors).length === 0, 'page errors');
             await a.context.close(); await b.context.close();
         }
+    },
+    {
+        name: 'beta B07F (i628): the Suggest teams sheet ends in B06\'s save bar (status, then Cancel, then Save these teams); with B06\'s helper in the tree a move counts as a change and Save still writes the same teams, then clears it',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-10T15:00:00Z' });
+            try {
+                const ids = await seedFakeData(page);
+                await page.evaluate(async ({ classId }) => {
+                    const now = new Date().toISOString();
+                    const year = await getActiveSchoolYear();
+                    for (const f of ['Iris', 'Owen', 'Zara', 'Eli', 'Nora', 'Theo', 'Lena', 'Jude']) {
+                        const id = await db.students.add({ firstName: f, lastName: 'Mockley', name: f + ' Mockley', email: f.toLowerCase() + '.mockley@example.test', classId, status: 'active', createdAt: now, updatedAt: now });
+                        await db.enrollments.add({ studentId: id, period: '1', schoolYear: year, createdAt: now });
+                    }
+                    document.getElementById('period-select').value = '1';
+                    router.navigate('teams');
+                    await pages.teams.render();
+                    await teamBuilder.open();
+                    teamBuilder.runSuggest();
+                }, { classId: ids.classId });
+                const bar = () => page.evaluate(() => {
+                    const f = document.querySelector('#modal-team-builder .modal__footer');
+                    const st = f && f.querySelector('.save-bar__status');
+                    return { bar: !!(f && f.classList.contains('save-bar')), first: f && f.firstElementChild === st, live: st && st.getAttribute('aria-live'), status: st ? st.textContent.trim() : null,
+                        btns: f ? [...f.querySelectorAll('button')].filter(x => x.getClientRects().length).map(x => x.textContent.trim()) : [], helper: typeof saveBar !== 'undefined' };
+                });
+                let b = await bar();
+                assert(b.bar && b.first && b.live === 'polite' && b.status === '' && b.btns.join('|') === 'Cancel|Save these teams', 'team builder save bar, clean: ' + JSON.stringify(b));
+                // She moves one student by the keyboard on the move control: a trusted change event, as a tap
+                // gives (Playwright's selectOption sends untrusted events, which the guard rightly ignores)
+                const planned = await page.evaluate(() => teamBuilder.state.teams.map(t => t.slice()));
+                const mover = await page.$('#modal-team-builder .team-builder__move');
+                const from = await mover.evaluate(s => s.value);
+                await mover.focus();
+                await page.keyboard.press(from === '0' ? 'ArrowDown' : 'ArrowUp');
+                await page.waitForTimeout(150);
+                b = await bar();
+                if (b.helper) assert(b.status === '1 change not saved yet', 'one move is one change: ' + JSON.stringify(b));
+                const teams = await page.evaluate(() => teamBuilder.state.teams.map(t => t.slice().map(String).sort()));
+                assert(JSON.stringify(teams) !== JSON.stringify(planned.map(t => t.map(String).sort())), 'the move did not move anyone');
+                // Save writes those teams, as before, and closes the sheet clean
+                await page.click('#team-builder-save');
+                await page.waitForFunction(() => document.getElementById('modal-team-builder').classList.contains('hidden'), null, { timeout: 8000 });
+                const saved = await page.evaluate(async () => {
+                    const live = (await db.teams.toArray()).filter(t => String(t.period) === '1' && !t.deletedAt).sort((a, b) => a.name.localeCompare(b.name));
+                    const mem = await db.teamMembers.toArray();
+                    return live.map(t => mem.filter(m => m.teamId === t.id && !m.deletedAt && !m.removedAt).map(m => String(m.studentId)).sort()).filter(t => t.length);
+                });
+                assert(JSON.stringify(saved.slice().sort()) === JSON.stringify(teams.filter(t => t.length).slice().sort()), 'Save did not write the moved teams: ' + JSON.stringify({ saved, teams }));
+                b = await bar();
+                assert(b.status === '', 'the save bar still counts after Save: ' + JSON.stringify(b));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
     }
 ];
 

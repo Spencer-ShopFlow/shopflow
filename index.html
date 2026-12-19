@@ -126,6 +126,7 @@
     <script src="js/core/state.js"></script>
     <script src="js/core/db.js"></script>
     <script src="js/core/webhook.js"></script>
+    <script src="js/core/betaSend.js"></script>
 
     <!-- UI -->
     <script src="js/ui/toasts.js"></script>
@@ -135,6 +136,8 @@
     <!-- Features -->
     <script src="js/features/identity.js"></script>
     <script src="js/features/driveSync.js"></script>
+    <script src="js/features/betaSample.js"></script>
+    <script src="js/features/betaCopy.js"></script>
     <script src="js/features/skillsMigrationCrosswalk.js"></script>
     <script src="js/features/skillsMigration.js"></script>
     <script src="js/features/identityMigration.js"></script>
@@ -153,6 +156,7 @@
     <script src="js/features/ratingsExport.js"></script>
     <script src="js/features/behindList.js"></script>
     <script src="js/features/dashKeepers.js"></script>
+    <script src="js/features/endClassKeepers.js"></script>
 
     <!-- Pages -->
     <script src="js/pages/dashboard.js"></script>
@@ -1950,6 +1954,7 @@
                                         <span data-icon="save"></span>Save Password
                                     </button>
                                 </div>
+                                <p id="drive-sync-beta-off" class="text-sm" style="margin: 0 0 var(--space-sm); font-weight: 600;" hidden>Auto-Sync stays off in the beta: it never uploads. Sync Now opens Refresh (Settings &gt; Beta).</p>
                                 <p id="drive-sync-auto-off" class="text-sm" role="status" style="display: none; margin: 0 0 var(--space-sm); font-weight: 600; color: var(--color-warning);"></p>
                                 <p id="drive-sync-now-result" class="text-sm" role="status" aria-live="polite" style="margin: 0 0 var(--space-sm); font-weight: 600;"></p>
                                 <!-- Skills migration (P16 N6, N4): "Sync paused" line, and Upload only while sync is off -->
@@ -2263,6 +2268,68 @@
                         <div class="card__body">
                             <p>Build: <strong id="beta-build-number"></strong></p>
                             <p>Sending: <strong id="beta-sending-state"></strong></p>
+                        </div>
+                    </div>
+                    <!-- Beta B02 (i577): the would-send log, this device only (js/core/betaSend.js) -->
+                    <div class="card" id="beta-would-send-card">
+                        <div class="card__header">
+                            <h3>What would have been sent</h3>
+                            <p class="text-secondary text-sm">The last 50 sends the beta stopped, newest first. Tap one to see what it held. Kept on this device only.</p>
+                        </div>
+                        <div class="card__body" id="beta-would-send-log"></div>
+                    </div>
+
+                    <!-- B03 (i578): copy in, refresh, sample data, storage. Shown only in the beta. -->
+                    <div id="beta-copy-card" class="card" style="margin-top: var(--space-md);" hidden>
+                        <div class="card__header">
+                            <h3>Your data in the beta</h3>
+                            <p class="text-secondary text-sm">The beta works on a copy of your data. It never writes your live app's files, and nothing you do here reaches your live app.</p>
+                        </div>
+                        <div class="card__body">
+                            <p id="beta-copied-from" style="font-weight: 600;"></p>
+                            <p id="beta-copy-status" class="text-sm" role="status" aria-live="polite" style="font-weight: 600;"></p>
+                            <pre id="beta-copy-counts" class="text-sm" style="white-space: pre-wrap; margin: 0;"></pre>
+
+                            <h4 style="margin-top: var(--space-md);">Copy in my data (from Drive)</h4>
+                            <p class="text-sm">First press Sync Now in your live app. Then pick which device's file to copy and press Copy in my data.</p>
+                            <p class="text-sm text-secondary">The first time, type the webhook address, token and sync phrase from your live app's Settings on this device. They are kept only in the beta, on this device: <span id="beta-copy-secrets-saved"></span></p>
+                            <div style="display: grid; gap: var(--space-sm); max-width: 520px;">
+                                <input type="url" id="beta-copy-url" placeholder="Webhook address (https://…)" autocomplete="off">
+                                <input type="password" id="beta-copy-token" placeholder="Webhook token" autocomplete="off">
+                                <input type="password" id="beta-copy-phrase" placeholder="Sync phrase" autocomplete="off">
+                                <label class="text-sm">Copy from
+                                    <select id="beta-copy-file" onchange="this.dataset.touched = '1'">
+                                        <option value="PC">PC file</option>
+                                        <option value="iPad">iPad file</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <div style="display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-sm);">
+                                <button id="beta-copy-btn" class="btn btn--primary btn--sm" onclick="betaCopy.copyIn(document.getElementById('beta-copy-file').value)">Copy in my data</button>
+                                <button id="beta-refresh-btn" class="btn btn--secondary btn--sm" onclick="betaCopy.openRefresh()">Refresh my copy</button>
+                            </div>
+                            <div id="beta-refresh-sheet" class="card" style="margin-top: var(--space-sm); padding: var(--space-sm); border: 2px solid var(--color-warning);" hidden>
+                                <p id="beta-refresh-text" style="font-weight: 600;"></p>
+                                <p class="text-sm">Anything you did in the beta is practice and is thrown away. The beta on your other device keeps its own copy. <span id="beta-refresh-count" hidden></span></p>
+                                <div style="display: flex; gap: var(--space-sm);">
+                                    <button id="beta-refresh-go" class="btn btn--primary btn--sm" onclick="betaCopy.confirmRefresh()">Refresh</button>
+                                    <button id="beta-refresh-cancel" class="btn btn--secondary btn--sm" onclick="betaCopy.cancelRefresh()">Cancel</button>
+                                </div>
+                            </div>
+
+                            <h4 style="margin-top: var(--space-md);">Import a backup file (if Drive does not work)</h4>
+                            <p class="text-sm">In your live app use Backup &amp; Export, then pick that file here. The file holds names: keep it on this device and delete it after use.</p>
+                            <div style="display: flex; flex-wrap: wrap; gap: var(--space-sm); align-items: center;">
+                                <input type="password" id="beta-file-password" placeholder="The file's password" autocomplete="off">
+                                <input type="file" id="beta-file-input" accept=".json,application/json" onchange="betaCopy.importFile(event)">
+                            </div>
+
+                            <h4 style="margin-top: var(--space-md);">Sample data</h4>
+                            <p class="text-sm">Made-up classes and students, for a device without your copy.</p>
+                            <button id="beta-sample-btn" class="btn btn--secondary btn--sm" onclick="betaCopy.loadSample()">Load sample data</button>
+
+                            <h4 style="margin-top: var(--space-md);">Storage on this device</h4>
+                            <p id="beta-storage" class="text-sm"></p>
                         </div>
                     </div>
                 </div>
@@ -2992,7 +3059,7 @@
             </div>
             <div class="modal__body">
                 <!-- Period Selection -->
-                <div class="form-group" style="margin-bottom: var(--space-lg);">
+                <div class="form-group" id="end-class-period-row" style="margin-bottom: var(--space-lg);">
                     <label class="form-label" for="end-class-period">Current Period:</label>
                     <select id="end-class-period" class="form-select" data-no-dirty onchange="modals.loadEndClassTeams()">
                         <option value="">Select Period...</option>
@@ -3006,6 +3073,10 @@
                         <option value="8">Period 8</option>
                         <option value="wildcat" data-flex-label>Wildcat</option>
                     </select>
+                </div>
+                <!-- B29 (R4 K3): the cleanup board, counts only, opened by this button and nothing else -->
+                <div class="end-class-board-row" id="end-class-board-row">
+                    <button type="button" id="end-class-cleanup-btn" class="btn btn--secondary">Show cleanup board</button>
                 </div>
                 
                 <!-- Step 1: Team Station Checkout -->
@@ -3063,6 +3134,7 @@
                     <div class="card__body">
                         <p style="margin-bottom: var(--space-base); color: var(--color-text-secondary);">Select students who need to attend the next <span data-flex-label>Wildcat</span> period.</p>
                         <div id="end-class-wildcat-list"></div>
+                        <p id="end-class-wildcat-count" class="wildcat-count" aria-live="polite">0 students picked</p>
                         <button class="btn btn--secondary" onclick="modals.saveWildcatAttendees()" style="margin-top: var(--space-base);">Save <span data-flex-label>Wildcat</span> List</button>
                     </div>
                 </div>
@@ -3082,6 +3154,15 @@
                 <button class="btn btn--secondary" onclick="modals.hideEndClassModal()">Close</button>
                 <button class="btn btn--primary" onclick="modals.completeEndClass()">✓ Complete End of Class</button>
             </div>
+        </div>
+    </div>
+
+    <!-- B29 (R4 K3): the cleanup board, full screen for the projector: counts only, no names -->
+    <div id="cleanup-board" class="cleanup-board hidden" role="dialog" aria-modal="true" aria-labelledby="cleanup-board-title">
+        <div class="cleanup-board__panel">
+            <h2 id="cleanup-board-title" class="cleanup-board__title">Cleanup</h2>
+            <div id="cleanup-board-lines" class="cleanup-board__lines" aria-live="polite"></div>
+            <button type="button" id="cleanup-board-close" class="btn btn--secondary">Close</button>
         </div>
     </div>
 
@@ -3470,6 +3551,23 @@
     <!-- ============================================ -->
     <div id="toast-container" class="toast-container" aria-live="polite" role="status">
         <!-- Toasts will be dynamically inserted here -->
+    </div>
+
+    <!-- Beta B02 (i577): what a stopped send would have sent (js/core/betaSend.js). Last in the page, so it
+         sits above any sheet that is open when a send is stopped (End of Class). -->
+    <div id="modal-beta-would-send" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="beta-would-send-title">
+        <div class="modal" style="max-width: 560px;">
+            <div class="modal__header">
+                <h3 class="modal__title" id="beta-would-send-title">Sending is off in the beta</h3>
+            </div>
+            <div class="modal__body">
+                <p class="text-secondary text-sm">Nothing left this app. This is what would have gone:</p>
+                <div id="beta-would-send-items"></div>
+            </div>
+            <div class="modal__footer">
+                <button type="button" class="btn btn--primary" id="beta-would-send-ok" onclick="betaSend.closeSheet()">OK</button>
+            </div>
+        </div>
     </div>
                
 </body>

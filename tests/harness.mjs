@@ -170,7 +170,42 @@ async function dexieBody(url) {
     return body;
 }
 
+// --- Beta B02 (i577): the network watch, over every test ---
+// Records every request any page makes. A page with sending off (under /shopflow-beta/, or under /shopflow/
+// in a SHOPFLOW_BUILD=beta run) may reach the webhook only with an allow-listed read, and no other Google
+// host that could send. Anything else is a violation, and run() fails that test, whatever it asserts.
+export const BETA_ALLOWED_ACTIONS = new Set(['load_from_drive', 'check_form_submissions', 'list_classroom_courses',
+    'list_classroom_coursework', 'list_classroom_topics', 'list_classroom_students']);
+export const networkWatch = { requests: [], violations: [], reset() { this.requests = []; this.violations = []; } };
+export function sendingOffAt(pageUrl) {
+    let p = '';
+    try { p = new URL(pageUrl).pathname; } catch { return false; }
+    if (p.startsWith('/shopflow-beta/')) return true;
+    return p.startsWith('/shopflow/') && BUILD === 'beta';
+}
+const WEBHOOK_HOST = /^script\.google(usercontent)?\.com$/;
+const GOOGLE_SEND_HOST = /(^|\.)(google\.com|googleapis\.com|googleusercontent\.com|forms\.gle)$/;
+const GOOGLE_READ_ONLY_HOST = /^(fonts\.googleapis\.com|fonts\.gstatic\.com)$/;
+// For a test that builds its own context without routeExternals
+export function watchContext(context) { context.on('request', watchRequest); }
+function watchRequest(req) {
+    let host = '';
+    try { host = new URL(req.url()).hostname; } catch { return; }
+    let pageUrl = '';
+    try { pageUrl = req.frame().url(); } catch { pageUrl = ''; }
+    const off = sendingOffAt(pageUrl);
+    if (WEBHOOK_HOST.test(host)) {
+        let action = '';
+        try { action = (JSON.parse(req.postData() || '{}') || {}).action || ''; } catch { action = '(unparsed)'; }
+        networkWatch.requests.push({ action, sendingOff: off, page: pageUrl });
+        if (off && !BETA_ALLOWED_ACTIONS.has(action)) networkWatch.violations.push(`webhook action "${action}" left a sending-off page (${pageUrl})`);
+    } else if (off && GOOGLE_SEND_HOST.test(host) && !GOOGLE_READ_ONLY_HOST.test(host)) {
+        networkWatch.violations.push(`a request to ${host} left a sending-off page (${pageUrl})`);
+    }
+}
+
 export async function routeExternals(context, stub) {
+    context.on('request', watchRequest);
     await context.route('https://unpkg.com/dexie@*/**', async route => {
         const body = await dexieBody(route.request().url());
         if (body === null) return route.continue();
@@ -285,8 +320,10 @@ export async function run(tests) {
         if (only.length && !only.some(o => t.name.includes(o))) continue;
         if (t.skip) { skipped++; console.log(`SKIP  ${t.name} — ${t.skip}`); continue; }
         const started = Date.now();
+        networkWatch.reset();
         try {
             await t.fn({ browser, base });
+            if (networkWatch.violations.length) throw new Error('network watch (B02): ' + [...new Set(networkWatch.violations)].slice(0, 5).join('; '));
             passed++; console.log(`PASS  ${t.name} (${Date.now() - started} ms)`);
         } catch (e) {
             failed++; console.log(`FAIL  ${t.name}\n      ${String(e && e.stack || e).split('\n').slice(0, 4).join('\n      ')}`);

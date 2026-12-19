@@ -4,7 +4,7 @@
 // Update CACHE_VERSION when deploying changes.
 // ============================================
 
-const CACHE_VERSION = 'esb-v138';
+const CACHE_VERSION = 'esb-v140';
 
 // Beta B01 (i576): the build's settings and the storage-name helper. Every cache this worker
 // opens, matches or deletes is this build's own (the beta's names start with its namespace),
@@ -46,6 +46,7 @@ const LOCAL_FILES = [
     './js/core/state.js',
     './js/core/db.js',
     './js/core/webhook.js',
+    './js/core/betaSend.js',
     './js/core/router.js',
     './js/ui/toasts.js',
     './js/ui/modals.js',
@@ -53,6 +54,8 @@ const LOCAL_FILES = [
     './js/ui/guards.js',
     './js/features/identity.js',
     './js/features/driveSync.js',    
+    './js/features/betaSample.js',
+    './js/features/betaCopy.js',
     './js/features/skillsMigrationCrosswalk.js',
     './js/features/skillsMigration.js',
     './js/features/identityMigration.js',
@@ -71,6 +74,7 @@ const LOCAL_FILES = [
     './js/features/ratingsExport.js',
     './js/features/behindList.js',
     './js/features/dashKeepers.js',
+    './js/features/endClassKeepers.js',
     './js/pages/dashboard.js',
     './js/pages/home.js',
     './js/pages/students.js',
@@ -109,6 +113,10 @@ self.addEventListener('install', event => {
                         .catch(err => console.warn(`SW: Failed to cache local file ${url}`, err))
                 )
             );
+            // B2W (i615): the bare folder (the scope, e.g. /shopflow-beta/, the manifest's start_url) is
+            // index.html too, so a home-screen launch with no network still opens
+            const index = await cache.match('./index.html');
+            if (index) await cache.put(self.registration.scope, index);
         }).then(() => self.skipWaiting())
     );
 });
@@ -174,8 +182,29 @@ self.addEventListener('fetch', event => {
         return;
     }
 
-    // For local files — network first, update cache in background
     const requestUrl = new URL(event.request.url);
+
+    // B2W (i615): a navigation to the bare folder (the scope): network first, keeping its copy fresh;
+    // offline, the copy stored at install (index.html)
+    const scopeUrl = new URL(self.registration.scope);
+    if (event.request.mode === 'navigate' && requestUrl.origin === scopeUrl.origin && requestUrl.pathname === scopeUrl.pathname) {
+        event.respondWith(
+            fetch(event.request)
+                .then(response => {
+                    if (response && response.ok && !response.redirected) {
+                        const respClone = response.clone();
+                        appStorage.caches.open(CACHE_VERSION)
+                            .then(cache => cache.put(scopeUrl.href, respClone));
+                    }
+                    return response;
+                })
+                .catch(async () => (await appStorage.caches.match(scopeUrl.href))
+                    || appStorage.caches.match(new URL('index.html', scopeUrl).href))
+        );
+        return;
+    }
+
+    // For local files — network first, update cache in background
     if (LOCAL_FILES.some(f => requestUrl.pathname.endsWith(f.replace('./', '')))) {
         const reqClone = event.request.clone();
         event.respondWith(

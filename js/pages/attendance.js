@@ -403,6 +403,7 @@ pages.attendance = {
                 body: JSON.stringify(Object.assign({}, body, { token: appStorage.local.getItem('webhook_token') || '' }))
             });
             const result = await response.json();
+            if (betaSend.stopped(result)) return 'stopped';   // B2W (i615): nothing queued or sent
             return result && result.status !== 'error';
         } catch (err) {
             console.error('Wildcat webhook call failed:', body.action, err);
@@ -557,6 +558,7 @@ pages.attendance = {
             let queueFailed = 0, sendUnsure = 0, cancelFailed = 0;
             for (const call of emailCalls) {
                 const ok = await call.promise;
+                if (ok === 'stopped') continue;   // B2W (i615): a stopped send stores no "queued" or "sent"
                 let notified;
                 if (call.action === 'queue_absence') { notified = ok ? 'queued' : null; if (!ok) queueFailed++; }
                 else if (call.action === 'send_immediate') { notified = 'sent'; if (!ok) sendUnsure++; }

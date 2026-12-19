@@ -15035,19 +15035,33 @@ const tests = [
                 assert(head.oneLine && /^Wednesday,? December 16, 2026 (· )?Normal schedule$/.test(head.text), 'head: ' + JSON.stringify(head));
                 assert(head.gap >= 0 && head.gap <= 32 && !head.syncLine && head.pill, 'Now card under the head, one sync display: ' + JSON.stringify(head));
                 assert(head.rowInCard && head.chips[0] === 'P1 · now', 'period row in the Now card: ' + JSON.stringify(head.chips));
-                // The pill carries the line's retry: after a failure it is a button that retries; otherwise a display
-                const retry = await page.evaluate(async () => {
+                // Beta B10 v3 (fix 3): in the beta, B1F's rule (B03 #32/#260) holds Auto-Sync off even when stored on,
+                // so after an attempted or failed sync the pill still reads "Sync off": a status, not a retry button.
+                const pillProbe = async p => p.evaluate(async () => {
                     let n = 0; const keep = window.driveSyncNow; window.driveSyncNow = async () => { n++; };
                     appStorage.local.setItem('drive-sync-paused', 'fake pause'); pages.dashboard.renderSyncLine();
                     const pill = document.getElementById('header-sync-pill');
-                    const out = { role: pill.getAttribute('role'), text: pill.textContent.trim(), label: pill.getAttribute('aria-label') };
-                    pill.click(); await new Promise(r => setTimeout(r, 200)); out.n = n;
+                    const out = { role: pill.getAttribute('role'), text: pill.textContent.trim(), label: pill.getAttribute('aria-label'), buttons: pill.querySelectorAll('button').length + (pill.tagName === 'BUTTON' ? 1 : 0) };
+                    pill.click(); pill.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await new Promise(r => setTimeout(r, 200)); out.n = n;
                     appStorage.local.removeItem('drive-sync-paused'); pages.dashboard.renderSyncLine();
                     out.after = pill.getAttribute('role'); pill.click(); await new Promise(r => setTimeout(r, 100)); out.n2 = n;
                     window.driveSyncNow = keep;
                     return out;
                 });
-                assert(retry.role === 'button' && retry.n === 1 && /tap to retry$/.test(retry.label) && /Retry$/.test(retry.text) && retry.after === 'status' && retry.n2 === 1, 'pill retry: ' + JSON.stringify(retry));
+                const offPill = await pillProbe(page);
+                assert(offPill.role === 'status' && offPill.text === 'Sync off' && offPill.label === 'Sync is off on this device' && offPill.buttons === 0 && offPill.n === 0 && offPill.after === 'status' && offPill.n2 === 0, 'beta pill after a failed sync (Auto-Sync held off): ' + JSON.stringify(offPill));
+                // Beta B10 v3 (fix 4): the retry stays, but only in the non-beta build (/shopflow/), where Auto-Sync can be on:
+                // after a failure the pill is a button that retries (tap or Enter); after recovery it is a display again.
+                // Skipped by name in the SHOPFLOW_BUILD=beta run, where /shopflow/ serves the beta too (no non-beta build to open).
+                if (process.env.SHOPFLOW_BUILD === 'beta') console.log('      skip (named): non-beta pill retry, SHOPFLOW_BUILD=beta serves no non-beta build');
+                else {
+                    const live = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: b10Time(NEW_YORK, '08:20').toISOString(), localStorageInit: { 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-16T13:05:00.000Z' } });
+                    try {
+                        const retry = await pillProbe(live.page);
+                        assert(retry.role === 'button' && retry.n === 2 && /tap to retry$/.test(retry.label) && /Retry$/.test(retry.text) && retry.after === 'status' && retry.n2 === 2, 'non-beta pill retry (the tap and Enter each retry once; none after recovery): ' + JSON.stringify(retry));
+                        assert(real(live.errors).length === 0, 'non-beta page errors: ' + real(live.errors).join(' | '));
+                    } finally { await live.context.close(); }
+                }
                 // The date still opens Settings > Calendar (#6)
                 await page.click('#dashboard-date');
                 await page.waitForTimeout(300);
@@ -16550,21 +16564,27 @@ const tests = [
                 await b29OpenEndClass(page);
                 const priv = await page.evaluate(words => {
                     const body = document.body.innerText;
+                    // Beta B10 v3 (fix 5, META's Privacy ruling A, Dec 18): K1's and K2's words are looked for where B29 mounts
+                    // its own roots (groupsRoot before #end-class-wildcat-list, winsRoot after #end-class-board-row: both inside
+                    // the End Class sheet), not in the whole page: home's count-only "Absent today" tile may show in Privacy mode.
+                    const sheet = document.getElementById('modal-end-class');
+                    const k0Text = sheet ? sheet.innerText : body;
                     const lists = ['end-class-wildcat-list', 'end-class-absent-list', 'end-class-borrowed-tools', 'end-class-teams-list'].map(id => (document.getElementById(id) || {}).innerText || '').join('\n');
                     const names = [...new Set((body.match(/Test Student \d\d/g) || []))];
                     const count = (t, n) => t.split(n).length - 1;
                     return {
                         groupsRoot: document.querySelector('#end-class-wildcat-groups'), winsRoot: document.querySelector('#end-class-wins-card'),
                         nodes: document.querySelectorAll('.wildcat-groups, .wildcat-group, .wildcat-group-checkbox, .wins-card, .wins-card__what').length,
-                        words: words.filter(w => w && body.includes(w)),
-                        cpLabels: body.match(/Checkpoint \d+ of \d+/g) || [],
+                        sheet: !!sheet,
+                        words: words.filter(w => w && k0Text.includes(w)),
+                        cpLabels: k0Text.match(/Checkpoint \d+ of \d+/g) || [],
                         extra: names.filter(n => count(body, n) > count(lists, n))
                     };
                 }, k0Words);
                 // absent, not hidden: querySelector returns null for both roots and every K1/K2 part
                 assert(priv.groupsRoot === null && priv.winsRoot === null && priv.nodes === 0, 'K0/K2e: a K1 or K2 root is in the page in privacy mode ' + JSON.stringify(priv));
                 // none of K1's or K2's own words in the page text
-                assert(priv.words.length === 0 && priv.cpLabels.length === 0, 'K0: K1/K2 words on screen in privacy mode ' + JSON.stringify(priv));
+                assert(priv.sheet && priv.words.length === 0 && priv.cpLabels.length === 0, 'K0: K1/K2 words in the End Class sheet in privacy mode ' + JSON.stringify(priv));
                 // Test deviation from R4's "no seeded name in the page text": today's Wildcat pick list (and End Class's
                 // other lists) show names in privacy mode (META Q12.2: B14's job). K1 and K2 add none on top of them.
                 assert(!priv.extra.length, 'K0: a name shows more often than the End Class lists show it: ' + JSON.stringify(priv.extra));
@@ -17153,6 +17173,58 @@ const tests = [
                 } finally { await context.close(); }
             }
             assert(results.length >= 1 && results[0].startsWith('beta ShopFlow Beta'), 'opened: ' + JSON.stringify(results));
+        }
+    },
+    {
+        name: 'beta B10 (i586) v3 Privacy mode (META ruling A, Dec 18): the Absent today tile shows a count only; the tile, its tap targets and anything they open show no student name (and with Privacy mode off the absent name is there, so the check can see names)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '09:00' });
+            try {
+                await b10Seed(page);   // one student absent today in period 1 (invented names)
+                const probe = () => page.evaluate(async () => {
+                    const studs = (await db.students.toArray()).filter(s => !s.deletedAt);
+                    const names = [...new Set(studs.flatMap(s => [displayName(s), s.name, s.firstName, s.lastName, [s.firstName, s.lastName].join(' ')]).filter(n => n && n.trim().length > 2).map(n => n.trim()))];
+                    const tile = document.getElementById('home-tile-absent');
+                    const attrs = el => [el, ...el.querySelectorAll('*')].flatMap(e => [...e.attributes].map(a => a.value)).join(' \n ');
+                    const hits = (text) => names.filter(n => text.includes(n));
+                    const visibleSheets = () => [...document.querySelectorAll('.modal, [role=dialog], .sheet')].filter(e => e.getClientRects().length && !e.classList.contains('hidden')).map(e => e.id || e.className);
+                    const before = { route: location.hash, sheets: visibleSheets(), pages: [...document.querySelectorAll('[id^=page-]')].filter(e => !e.classList.contains('hidden')).map(e => e.id) };
+                    const out = {
+                        shown: tile.getClientRects().length > 0, text: tile.innerText.replace(/\s+/g, ' ').trim(),
+                        textHits: hits(tile.innerText + ' ' + tile.textContent), attrHits: hits(attrs(tile)), number: document.getElementById('stats-absent').textContent.trim(),
+                        targets: [], opened: []
+                    };
+                    // The tile itself and every tap target inside it: tap each; whatever opens (a sheet, a page) must show no name
+                    const targets = [tile, ...tile.querySelectorAll('button, a, input, select, textarea, [role=button], [role=link], [onclick], [tabindex]')];
+                    for (const t of targets) {
+                        if (t !== tile) out.targets.push(t.tagName.toLowerCase() + (t.id ? '#' + t.id : ''));
+                        t.click();
+                        await new Promise(r => setTimeout(r, 300));
+                        const sheets = visibleSheets().filter(x => !before.sheets.includes(x));
+                        const pagesNow = [...document.querySelectorAll('[id^=page-]')].filter(e => !e.classList.contains('hidden')).map(e => e.id);
+                        const newPages = pagesNow.filter(x => !before.pages.includes(x));
+                        for (const id of [...sheets, ...newPages]) {
+                            const el = document.getElementById(id) || document.querySelector('.' + String(id).split(' ')[0]);
+                            out.opened.push({ id, hits: el ? hits(el.innerText + ' ' + attrs(el)) : ['(not found)'] });
+                        }
+                        if (location.hash !== before.route || newPages.length) { router.navigate('dashboard'); await new Promise(r => setTimeout(r, 200)); }
+                        sheets.forEach(id => { try { ui.hideModal(id); } catch (e) { /* not a ui modal */ } });
+                    }
+                    return out;
+                });
+                // Off first: the absent student's name is on the tile, so a name on screen is something this test sees
+                await b10Home(page);
+                const off = await probe();
+                assert(off.shown && off.number === '1' && off.textHits.length >= 1, 'Privacy off: the tile should name the absent student ' + JSON.stringify(off));
+                // Privacy mode on: a bare count, no name anywhere in the tile, its targets or what they open
+                await page.evaluate(() => privacyMode.set(true));
+                await b10Home(page);
+                const on = await probe();
+                assert(on.shown && /^Absent today 1\b/.test(on.text) && on.number === '1' && /1 student absent/.test(on.text), 'Privacy on: the count-only tile ' + JSON.stringify(on));
+                assert(on.textHits.length === 0 && on.attrHits.length === 0, 'Privacy on: a student name in the Absent today tile ' + JSON.stringify(on));
+                assert(on.opened.every(o => o.hits.length === 0), 'Privacy on: a student name in what the tile opens ' + JSON.stringify(on.opened));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
         }
     }
 ];

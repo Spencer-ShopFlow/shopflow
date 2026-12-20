@@ -14492,6 +14492,8 @@ const tests = [
                     await page.clock.runFor(35 * 60 * 1000);
                     await page.waitForFunction(() => document.getElementById('page-dashboard').dataset.home === 'c2' && document.getElementById('page-dashboard').dataset.homePeriod === '2', null, { timeout: 5000 });
                     await page.evaluate(() => ui.hideModal('modal-behind-period'));
+                    // Beta B11: wait until C2 has drawn its line (it is written after the screen switch, once the bell is read)
+                    await page.waitForFunction(() => /no class right now/.test(document.getElementById('home-c2-line').textContent), null, { timeout: 5000 }).catch(() => {});
                     s = await b10Screen(page);
                     assert(s.screen === 'c2' && /^Planning · Period 2$/.test(s.eyebrow), `${zone} 8:55 (planning): ` + JSON.stringify(s));
                     // Beta B11 (B10 review b): "Next up Period 3 · Test Engineering 2" is said once, on the Next up card, not again on this line

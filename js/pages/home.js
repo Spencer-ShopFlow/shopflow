@@ -552,10 +552,10 @@ const homeView = {
     },
 
     renderCheckIns: async function(period) {
-        const body = this.section('home-checkins');
-        if (!body) return;
         let rows = [];
         try { rows = await this.checkInSource(period); } catch (e) { console.error('Check-in list:', e); }
+        const body = this.section('home-checkins');   // cleared after the read, so overlapping renders don't both append
+        if (!body) return;
         const priv = privacyMode.isOn();
         if (!rows.length) { this.empty(body, 'Nobody needs a check-in.'); return; }
         if (priv) { this.empty(body, `${privacyMode.plural(rows.length, 'student', 'students')} to check in with`); return; }
@@ -628,8 +628,11 @@ const homeView = {
     },
 
     renderTodaysClasses: async function(times, hm) {
-        const body = this.section('home-classes');
-        if (!body) return;
+        // B11: the rows are built off the page and put in at the end in one step, so two renders that overlap
+        // (the minute tick and an alert pass) cannot both append their rows
+        const live = document.querySelector('#home-classes .home-card__body');
+        if (!live) return;
+        const body = document.createDocumentFragment();
         const today = this.today();
         const att = (await db.attendance.where('date').equals(today).toArray()).filter(r => !r.deletedAt);
         const nextIdx = times.findIndex(([, t]) => t.start && t.start > hm);
@@ -679,6 +682,8 @@ const homeView = {
             body.appendChild(row);
         }
         if (!any) this.empty(body, priv ? 'No classes today.' : 'No class periods set up yet. Add classes in Settings, then link them to periods.');
+        live.textContent = '';
+        live.appendChild(body);
     },
 
     // M-8: the Morning list card waits on the Executive project. Built as drawn, fed by one adapter that

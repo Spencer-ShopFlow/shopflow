@@ -230,6 +230,22 @@ function dueMoment(value) {
     return parseDateString(value);
 }
 
+// i445 (q22): one student's due date for one assignment: their own extension (submission.dueDate,
+// 'YYYY-MM-DD', set on the Grading tab) when there is one, else the assignment's (endDate). Every
+// per-student late or missing check reads it; per-assignment checks keep reading endDate.
+function dueDateFor(activity, submission) {
+    const own = submission && !submission.deletedAt && submission.dueDate ? String(submission.dueDate).slice(0, 10) : null;
+    if (own && DATE_ONLY_RE.test(own)) return own;
+    return activity && activity.endDate ? String(activity.endDate).slice(0, 10) : null;
+}
+
+// i445: the first school day after dateStr (s730's calendar), for the extension's default date
+function nextSchoolDateAfter(dateStr, nonInstructionalDays) {
+    let d = addDaysToDateString(dateStr, 1);
+    for (let i = 0; d && i < 60 && !isSchoolDate(d, nonInstructionalDays); i++) d = addDaysToDateString(d, 1);
+    return d;
+}
+
 // The ISO (UTC) moment of a wall-clock date and time on the device: localDateTimeToISO('2027-03-15', '06:00')
 // is 10:00 UTC (daylight time) where a hard-coded -05:00 gave 11:00 UTC, 7 AM. Also takes one
 // datetime-local value ('2027-03-15T06:00'). null when unreadable.
@@ -926,7 +942,7 @@ function renderTaskCard(task, options = {}) {
                     completedAt: new Date().toISOString(),
                     updatedAt: new Date().toISOString()
                 }).then(() => {
-                    logAction('task-complete', 'task', task.id, task.description);
+                    logAction('task-complete', 'task', task.id, `Completed task ${task.id}`);
                     if (typeof driveSync !== 'undefined') driveSync.markDirty();
                     ui.showUndoToast('Task completed!', () => {
                         db.tasks.update(task.id, {

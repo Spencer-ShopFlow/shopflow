@@ -121,21 +121,23 @@ const behindList = {
 
             // 1. Missing graded work
             const missing = [];
+            // i445: each student's own due date (dueDateFor: an extension, else endDate) decides late and how late
             const graded = acts.filter(a => this.isGradedActivity(a) && a.endDate && (!d.yearStart || a.endDate >= d.yearStart))
-                .map(a => ({ a, late: this.schoolDaysLate(a.endDate, today, niDays) }))
-                .filter(x => x.late > 0 && this.inWindow(x.a, x.late))
-                .sort((x, y) => S(x.a.endDate).localeCompare(S(y.a.endDate)) || S(x.a.name).localeCompare(S(y.a.name)));
+                .sort((x, y) => S(x.endDate).localeCompare(S(y.endDate)) || S(x.name).localeCompare(S(y.name)));
             for (const s of roster) {
                 if (away.has(S(s.id))) continue;
-                for (const { a, late } of graded) {
+                for (const a of graded) {
                     const sub = subBy.get(S(a.id) + '|' + S(s.id));
+                    const due = dueDateFor(a, sub);
+                    const late = this.schoolDaysLate(due, today, niDays);
+                    if (!(late > 0 && this.inWindow(a, late))) continue;
                     let reason = null;
                     // The app can't see Classroom turn-ins, so the words say what it knows: no turn-in
                     // recorded here. A Classroom-only assignment (links, no Form) says Classroom wasn't checked.
                     if (!turnedIn(sub)) reason = 'no turn-in recorded' + (this.hasClassroomLinks(a) && !this.hasForm(a) ? ' (Classroom not checked)' : '');
                     else if (this.hasForm(a) && sub.status !== 'graded' && !sub.formResponses) reason = 'no form response';
                     if (!reason) continue;
-                    missing.push({ studentId: s.id, name: name(s), activityId: a.id, activityName: a.name || 'Assignment', dueDate: a.endDate, daysLate: late, reason });
+                    missing.push({ studentId: s.id, name: name(s), activityId: a.id, activityName: a.name || 'Assignment', dueDate: due, daysLate: late, reason, extended: due !== S(a.endDate).slice(0, 10) });
                 }
             }
 

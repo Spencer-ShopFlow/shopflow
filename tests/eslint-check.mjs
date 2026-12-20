@@ -49,7 +49,7 @@ inlineScripts.forEach(s => collectTopLevel(s.code));
 const config = {
     languageOptions: {
         ecmaVersion: 'latest', sourceType: 'script',
-        // Dexie is loaded from unpkg in index.html
+        // Dexie is loaded from vendor/dexie-4.0.8.js in index.html (I609; vendor/ is not linted)
         globals: { ...globals.browser, Dexie: 'readonly', ...appGlobals }
     },
     // vars: "local" because every top-level name is shared across the app's scripts

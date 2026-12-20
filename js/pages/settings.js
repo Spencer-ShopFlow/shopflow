@@ -3,6 +3,7 @@
 // ----------------------------------------
 pages.settings = {
     render: async function() {
+        this.initShell();   // Beta B23: the grouped menu's wiring, before any list draws
         // Load classes
         await this.renderClasses();
         // Load period mappings
@@ -26,37 +27,355 @@ pages.settings = {
         // Sprint 15: Load flex period name + end class steps
         await this.loadFlexPeriodName();
         await this.loadEndClassSteps();
+        // Beta B23: the grouped menu and the last section used (a narrow screen shows the menu as a list first)
+        this.initShell();
+        this.showBetaGroup();
+        const key = this.currentSection && this.sectionAvailable(this.currentSection) ? this.currentSection : this.sectionToOpen();
+        this.openSection(key, { force: true, fromRender: true });
+        const layout = document.getElementById('settings-layout');
+        if (layout && this.isNarrow() && !this._keepSection) layout.dataset.view = 'menu';
+        this._keepSection = false;
     },
 
-    setTab: function(tabId, btn) {
-        // Hide all tab content
-        document.querySelectorAll('.settings-content').forEach(content => {
-            content.classList.add('hidden');
+    // ---- Beta B23 (i605, board J1): the grouped menu and its sections ----
+    // Every menu item opens one section. A section pulls today's controls in by id (its data-parts), so every
+    // element, id and handler stays the same; the old tab names still open the section that now holds them.
+    // The last section opened is remembered on this device (appStorage 'settings-section'); no stored field.
+    SECTIONS: ['calendar', 'bells', 'courses', 'teachers', 'skills', 'standards', 'certs', 'endclass', 'emails', 'autotasks',
+        'drive', 'hub', 'classroom', 'backups', 'imports', 'deleted', 'pin', 'prefs', 'about', 'beta'],
+    // Today's ten tabs (and Beta) -> the section that holds their controls now
+    TAB_SECTION: { classes: 'courses', schedule: 'bells', calendar: 'calendar', periods: 'courses', email: 'emails',
+        data: 'backups', pin: 'pin', deleted: 'deleted', about: 'about', preferences: 'prefs', beta: 'beta' },
+    NARROW: '(max-width: 900px)',
+    currentSection: null,
+    _shellReady: false,
+    initShell: function() {
+        if (this._shellReady) return;
+        const layout = document.getElementById('settings-layout');
+        if (!layout) return;
+        this._shellReady = true;
+        // Pull today's controls into their sections (moved, not copied: same elements, ids and handlers)
+        layout.querySelectorAll('[data-parts]').forEach(slot => {
+            slot.dataset.parts.split(',').map(s => s.trim()).filter(Boolean).forEach(sel => {
+                const el = document.querySelector(sel);
+                if (!el) { console.warn('Settings: nothing to move for ' + sel); return; }
+                if (el.classList.contains('settings-content')) el.classList.remove('settings-content', 'hidden');
+                slot.appendChild(el);
+            });
         });
-
-        // Show the selected tab content
-        const target = document.getElementById(`settings-tab-${tabId}`);
-        if (target) target.classList.remove('hidden');
-
-        // Update button styles
-        const tabButtons = btn.parentElement.querySelectorAll('.tab-btn');
-        tabButtons.forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-
-        // Auto-render deleted items when that tab is opened
-        if (tabId === 'deleted') this.renderDeletedItems();
-        if (tabId === 'calendar') this.populateArchiveYearDropdown();
-        if (tabId === 'data') { this.renderDataCheck(); this.renderActivityLog(); skillsMigration.initCard(); identityMigration.initCard(); }
-        if (tabId === 'data') releaseCheck.render();   // i304
-        if (tabId === 'email' && typeof homeView !== 'undefined') homeView.loadBehindSwitch();   // Beta B10 (Decisions v2 answer 3)
-        if (tabId === 'beta') betaCopy.renderPanel();   // B03: copy in, refresh, sample data, storage
-        if (tabId === 'preferences') {
-            this.loadDefaultPeriod();
-            this.loadBackupReminderDays();
-            this.loadQuickActions();
-            this.loadFlexPeriodName();
-            this.loadEndClassSteps();
+        const menu = document.getElementById('settings-menu');
+        menu.addEventListener('click', e => {
+            const b = e.target.closest('.settings-menu__item');
+            if (b && !b.hidden) this.openSection(b.dataset.section);
+        });
+        document.getElementById('settings-back').addEventListener('click', () => this.showMenu());
+        const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
+        on('settings-add-course', () => this.showAddClassModal());
+        on('settings-periods-save', () => this.savePeriodMappingsFromBar());
+        on('settings-periods-cancel', () => this.loadPeriodMappings());
+        on('archive-class-btn', () => this.archiveOrRestoreFromForm());
+        on('settings-teacher-add', () => this.addTeacherFromSettings());
+        on('settings-skill-categories', () => pages.skills.showCategoryManager());
+        on('settings-skill-add', () => pages.skills.showAddSkillModal());
+        on('settings-standard-add', () => pages.skills.showAddStandardModal());
+        on('settings-certify', () => pages.skills.showCertifyModal());
+        // Course rows: one delegated listener (no inline handlers)
+        const list = document.getElementById('classes-list');
+        list.addEventListener('click', e => {
+            const b = e.target.closest('button[data-act]');
+            if (!b) return;
+            const id = Number(b.dataset.classId);
+            if (b.dataset.act === 'edit') this.showEditClassModal(id);
+            if (b.dataset.act === 'progressbook') progressbookExport.open(id);
+        });
+        list.addEventListener('change', e => {
+            const t = e.target;
+            if (t.matches('input.class-skills-grading-toggle')) this.toggleSkillsGrading(Number(t.dataset.classId), t.checked);
+        });
+        // The period pickers: the save bar counts changes; Save is today's Save Mappings
+        const grid = document.getElementById('period-mapping-grid');
+        grid.addEventListener('change', e => { if (e.target.matches('select')) this._markSection('periods', e.target.id); });
+        document.getElementById('settings-teacher-list').addEventListener('click', e => {
+            const b = e.target.closest('button[data-act]');
+            if (!b) return;
+            const id = Number(b.dataset.teacherId);
+            if (b.dataset.act === 'delete') this.deleteTeacherFromSettings(id);
+            if (b.dataset.act === 'move') {
+                const sel = document.getElementById('settings-teacher-reassign-' + id);
+                modals.confirmDeleteTeacher(id, sel ? sel.value : '');
+            }
+            if (b.dataset.act === 'cancel') this.renderTeachers();
+        });
+        document.getElementById('settings-skill-list').addEventListener('click', e => {
+            const b = e.target.closest('button[data-act]');
+            if (!b) return;
+            if (b.dataset.act === 'edit') pages.skills.showEditSkillModal(Number(b.dataset.skillId));
+            if (b.dataset.act === 'restore') pages.skills.restoreSkill(Number(b.dataset.skillId));
+        });
+        document.getElementById('settings-standard-list').addEventListener('click', e => {
+            const b = e.target.closest('button[data-act="edit"]');
+            if (b) pages.skills.showEditStandardModal(Number(b.dataset.standardId));
+        });
+        // The Skills page's own code saves; when it redraws its lists, Program's lists redraw too
+        const after = (name, fn) => {
+            const orig = pages.skills[name];
+            if (typeof orig !== 'function' || orig.__b23) return;
+            const self = this;
+            const wrapped = async function(...args) { const r = await orig.apply(this, args); try { await fn.call(self); } catch (err) { console.error(err); } return r; };
+            wrapped.__b23 = true;
+            pages.skills[name] = wrapped;
+        };
+        after('renderLibrary', function() { if (this.currentSection === 'skills') return this.renderSkillList(); });
+        after('renderStandards', function() { if (this.currentSection === 'standards') return this.renderStandardList(); });
+        after('renderCertifications', function() { if (this.currentSection === 'certs') return this.renderCertList(); });
+        // The teachers dialog (the student form's way in) and this section show the same list
+        const origList = modals.renderTeacherList;
+        if (typeof origList === 'function' && !origList.__b23) {
+            const self = this;
+            modals.renderTeacherList = async function(...args) { const r = await origList.apply(this, args); if (self.currentSection === 'teachers') await self.renderTeachers(); return r; };
+            modals.renderTeacherList.__b23 = true;
         }
+        // Leaving Settings, or opening another section, with unsaved changes asks first (row #28)
+        if (typeof guards !== 'undefined' && !guards.confirmLeave.__b23) {
+            const orig = guards.confirmLeave;
+            const self = this;
+            guards.confirmLeave = function() {
+                const cur = document.querySelector('.page:not(.hidden)');
+                if (cur && cur.id === 'page-settings' && !self.confirmLeaveSection()) return false;
+                return orig.apply(this, arguments);
+            };
+            guards.confirmLeave.__b23 = true;
+        }
+        this.showBetaGroup();
+    },
+    showBetaGroup: function() {
+        const btn = document.getElementById('settings-tab-btn-beta');
+        const group = btn && btn.closest('.settings-menu__group');
+        if (group) group.hidden = btn.hidden;
+    },
+    isNarrow: function() { return !!(window.matchMedia && window.matchMedia(this.NARROW).matches); },
+    _dirty: new Set(),
+    _markSection: function(key) {
+        this._dirty.add(key);
+        const card = document.querySelector(`[data-settings-save="${key}"]`);
+        if (!card) return;
+        card.querySelectorAll('.save-bar__status').forEach(st => { st.textContent = 'Changes not saved yet'; });
+        card.querySelectorAll('.save-bar .btn').forEach(b => { b.hidden = false; });
+    },
+    _cleanSection: function(key) {
+        this._dirty.delete(key);
+        const card = document.querySelector(`[data-settings-save="${key}"]`);
+        if (!card) return;
+        card.querySelectorAll('.save-bar__status').forEach(st => { st.textContent = ''; });
+        card.querySelectorAll('.save-bar .btn').forEach(b => { b.hidden = true; });
+    },
+    confirmLeaveSection: function() {
+        if (this._dirty.size === 0) return true;
+        if (!confirm('Leave without saving? What you changed here will be lost.')) return false;
+        [...this._dirty].forEach(k => this._cleanSection(k));
+        if (this.currentSection === 'courses') this.loadPeriodMappings();
+        return true;
+    },
+    sectionToOpen: function() {
+        let key = null;
+        try { key = appStorage.local.getItem('settings-section'); } catch (e) { key = null; }
+        return this.SECTIONS.includes(key) && this.sectionAvailable(key) ? key : 'courses';
+    },
+    sectionAvailable: function(key) {
+        const b = document.querySelector(`.settings-menu__item[data-section="${key}"]`);
+        return !!b && !b.hidden;
+    },
+    // Opens one section (and, on a narrow screen, shows it with Back in place of the menu)
+    openSection: function(key, opts) {
+        this.initShell();
+        if (!this.SECTIONS.includes(key)) return false;
+        if (this.currentSection && this.currentSection !== key && !(opts && opts.force) && !this.confirmLeaveSection()) return false;
+        this.currentSection = key;
+        document.querySelectorAll('#settings-pane .settings-section').forEach(s => { s.hidden = s.dataset.section !== key; });
+        document.querySelectorAll('#settings-menu .settings-menu__item').forEach(b => {
+            const open = b.dataset.section === key;
+            b.classList.toggle('is-open', open);
+            if (open) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+        });
+        const layout = document.getElementById('settings-layout');
+        if (layout) layout.dataset.view = 'section';
+        try { appStorage.local.setItem('settings-section', key); } catch (e) { /* this device only */ }
+        this.loadSection(key, !!(opts && opts.fromRender));
+        return true;
+    },
+    showMenu: function() {
+        if (!this.confirmLeaveSection()) return;
+        const layout = document.getElementById('settings-layout');
+        if (layout) layout.dataset.view = 'menu';
+    },
+    // What each section loads when it opens (today's tab hooks, plus the new sections' lists). Settings' own
+    // render has just drawn the courses, periods, flex name, end class steps and automations: not twice.
+    loadSection: function(key, fromRender) {
+        if (key === 'calendar') this.populateArchiveYearDropdown();
+        if (key === 'courses' && !fromRender) { this.renderClasses(); this.loadPeriodMappings(); }
+        if (key === 'bells' && !fromRender) this.loadFlexPeriodName();
+        if (key === 'teachers') this.renderTeachers();
+        if (key === 'skills') this.renderSkillList();
+        if (key === 'standards') this.renderStandardList();
+        if (key === 'certs') this.renderCertList();
+        if (key === 'endclass' && !fromRender) this.loadEndClassSteps();
+        if ((key === 'emails' || key === 'autotasks' || key === 'hub') && !fromRender) this.loadWebhooks();
+        if (key === 'autotasks' && typeof homeView !== 'undefined') homeView.loadBehindSwitch();   // Beta B10 (Decisions v2 answer 3)
+        if (key === 'deleted') this.renderDeletedItems();
+        if (key === 'backups') { this.renderDataCheck(); this.renderActivityLog(); skillsMigration.initCard(); identityMigration.initCard(); releaseCheck.render(); }
+        if (key === 'beta') betaCopy.renderPanel();   // B03: copy in, refresh, sample data, storage
+        if (key === 'prefs') { this.loadDefaultPeriod(); this.loadBackupReminderDays(); this.loadQuickActions(); }
+    },
+    // Today's tab names still work (other code and old links call setTab): each opens the section that holds it
+    setTab: function(tabId, btn) {
+        const key = this.TAB_SECTION[tabId] || tabId;
+        return this.openSection(key);
+    },
+
+    // ---- Courses and periods (J1) ----
+    // Enrolled students this school year in the course's periods (the attendance rule: not ended, not deleted)
+    courseStudentCounts: async function(classes) {
+        const year = await getActiveSchoolYear();
+        const today = getTodayString();
+        const live = new Set(excludeDeleted(await db.students.toArray()).filter(s => s.status !== 'archived').map(s => s.id));
+        const enr = (await db.enrollments.toArray()).filter(e => (!e.schoolYear || e.schoolYear === year) && !enrollmentEnded(e, today) && live.has(e.studentId));
+        const out = {};
+        classes.forEach(c => {
+            const periods = (c.periods || []).map(String);
+            out[c.id] = new Set(enr.filter(e => periods.includes(String(e.period))).map(e => e.studentId)).size;
+        });
+        return out;
+    },
+    periodWords: function(periods) {
+        const list = (periods || []).map(p => p === 'wildcat' ? state.flexPeriodName : 'P' + p);
+        return list.length ? list.join(', ') : 'No periods';
+    },
+    savePeriodMappingsFromBar: async function() {
+        await this.savePeriodMappings();
+        this._cleanSection('periods');
+    },
+    archiveOrRestoreFromForm: async function() {
+        const id = state.editingClassId;
+        if (!id) return;
+        const cls = await db.classes.get(id);
+        if (!cls) return;
+        const before = cls.status;
+        if (cls.status === 'archived') await this.restoreClass(id);
+        else await this.archiveClass(id);
+        const now = await db.classes.get(id);
+        if (now && now.status !== before) this.hideClassModal();
+    },
+
+    // ---- Teachers (row #76, Decisions v2): the same records as the Manage Teachers dialog ----
+    renderTeachers: async function() {
+        const box = document.getElementById('settings-teacher-list');
+        if (!box) return;
+        const teachers = await db.teachers.orderBy('lastName').toArray();
+        if (teachers.length === 0) { box.innerHTML = '<p class="settings-empty">No teachers added yet.</p>'; return; }
+        box.innerHTML = teachers.map(t => `
+            <div class="settings-row" id="settings-teacher-row-${t.id}">
+                <div class="settings-row__main"><span class="settings-row__name">${escapeHtml(t.lastName)}</span>
+                    <span class="settings-row__meta">${escapeHtml(t.email)}</span></div>
+                <button type="button" class="btn btn--secondary" data-act="delete" data-teacher-id="${t.id}" aria-label="Delete ${escapeHtml(t.lastName)}">Delete</button>
+            </div>`).join('');
+    },
+    addTeacherFromSettings: async function() {
+        const name = document.getElementById('settings-teacher-name');
+        const email = document.getElementById('settings-teacher-email');
+        const n = name.value.trim(), m = email.value.trim();
+        if (!n || !m) { ui.showToast('Please provide both a name and an email', 'error'); return; }
+        try {
+            await db.teachers.add({ lastName: n, email: m });   // the dialog's record, field for field
+            driveSync.markDirty();
+            ui.showToast('Teacher added!', 'success');
+            name.value = ''; email.value = '';
+            await this.renderTeachers();
+        } catch (error) {
+            console.error('Error saving teacher:', error);
+            ui.showToast('Failed to save teacher', 'error');
+        }
+    },
+    deleteTeacherFromSettings: async function(id) {
+        const teacher = await db.teachers.get(id);
+        if (!teacher) return;
+        const affected = await modals.studentsWithWildcatTeacher(teacher.email);
+        if (affected.length === 0) {
+            if (!confirm('Are you sure you want to delete this teacher?')) return;
+            await modals.confirmDeleteTeacher(id, null);
+            return this.renderTeachers();
+        }
+        // Today's move-then-delete: who takes their students over (counts only, never names)
+        const others = (await db.teachers.orderBy('lastName').toArray()).filter(t => t.id !== id);
+        const row = document.getElementById('settings-teacher-row-' + id);
+        if (!row) return;
+        row.querySelectorAll('.settings-teacher-move').forEach(p => p.remove());
+        const panel = document.createElement('div');
+        panel.className = 'settings-teacher-move';
+        panel.innerHTML = `
+            <label class="form-label" for="settings-teacher-reassign-${id}">${affected.length} student(s) have this teacher as their <span data-flex-label>${escapeHtml(state.flexPeriodName)}</span> teacher. Move them to:</label>
+            <select id="settings-teacher-reassign-${id}" class="form-select">
+                ${others.map(t => `<option value="${t.id}">${escapeHtml(t.lastName)} — ${escapeHtml(t.email)}</option>`).join('')}
+                <option value="">Nobody for now (their no-show emails won't send until you choose)</option>
+            </select>
+            <span class="settings-row__actions">
+                <button type="button" class="btn btn--secondary" data-act="cancel" data-teacher-id="${id}">Cancel</button>
+                <button type="button" class="btn btn--secondary" data-act="move" data-teacher-id="${id}">Move and delete</button>
+            </span>`;
+        row.appendChild(panel);
+    },
+
+    // ---- Program: a second way in; the Skills page's code opens and saves every form ----
+    renderSkillList: async function() {
+        const box = document.getElementById('settings-skill-list');
+        if (!box) return;
+        const all = await db.skills.toArray();
+        const shown = all.filter(s => !isSkillHidden(s)).sort((a, b) => (a.category || '').localeCompare(b.category || '') || (a.name || '').localeCompare(b.name || ''));
+        const retired = all.filter(s => s.retiredAt && !s.deletedAt).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        let html = shown.length ? '' : '<p class="settings-empty">No skills yet. Add skill makes the first one.</p>';
+        let cat = null;
+        shown.forEach(s => {
+            if ((s.category || 'Other') !== cat) { cat = s.category || 'Other'; html += `<h5 class="settings-rows__group">${escapeHtml(cat)}</h5>`; }
+            html += `<div class="settings-row">
+                <div class="settings-row__main"><span class="settings-row__name">${escapeHtml(s.name)}</span>${s.description ? `<span class="settings-row__meta">${escapeHtml(s.description)}</span>` : ''}</div>
+                <button type="button" class="btn btn--secondary" data-act="edit" data-skill-id="${s.id}" aria-label="Edit ${escapeHtml(s.name)}">Edit</button>
+            </div>`;
+        });
+        if (retired.length) {
+            html += `<h5 class="settings-rows__group">Retired skills (${retired.length})</h5>` + retired.map(s => `<div class="settings-row">
+                <div class="settings-row__main"><span class="settings-row__name">${escapeHtml(s.name)}</span>${s.retiredNote ? `<span class="settings-row__meta">${escapeHtml(s.retiredNote)}</span>` : ''}</div>
+                <button type="button" class="btn btn--secondary" data-act="restore" data-skill-id="${s.id}" aria-label="Restore ${escapeHtml(s.name)}">Restore</button>
+            </div>`).join('');
+        }
+        box.innerHTML = html;
+    },
+    renderStandardList: async function() {
+        const box = document.getElementById('settings-standard-list');
+        if (!box) return;
+        const standards = await db.standards.toArray();
+        const links = await db.activityStandards.toArray();
+        box.innerHTML = standards.length ? standards.map(st => {
+            const n = links.filter(l => l.standardId === st.id).length;
+            return `<div class="settings-row">
+                <div class="settings-row__main"><span class="settings-row__name">${escapeHtml(st.code || '')} ${escapeHtml(st.name || '')}</span>
+                    <span class="settings-row__meta">${escapeHtml(st.category || 'Custom')} · ${n === 1 ? '1 assignment' : n + ' assignments'}</span></div>
+                <button type="button" class="btn btn--secondary" data-act="edit" data-standard-id="${st.id}" aria-label="Edit ${escapeHtml(st.code || st.name || 'standard')}">Edit</button>
+            </div>`;
+        }).join('') : '<p class="settings-empty">No standards yet. Add standard makes the first one.</p>';
+    },
+    // Counts only (no student names, so Privacy mode needs nothing more); Certify students opens today's sheet
+    renderCertList: async function() {
+        const box = document.getElementById('settings-cert-list');
+        if (!box) return;
+        const items = excludeDeleted(await db.inventory.toArray()).filter(i => i.category === 'tools' || i.category === 'electronics' || i.category === 'safety');
+        const certs = await db.certifications.toArray();
+        const live = new Set(excludeDeleted(await db.students.toArray()).map(s => s.id));
+        box.innerHTML = items.length ? items.map(item => {
+            const n = new Set(certs.filter(c => c.toolId === item.id && live.has(c.studentId)).map(c => c.studentId)).size;
+            return `<div class="settings-row">
+                <div class="settings-row__main"><span class="settings-row__name">${escapeHtml(item.name)}</span>
+                    <span class="settings-row__meta">${n === 1 ? '1 student certified' : n + ' students certified'}</span></div>
+            </div>`;
+        }).join('') : '<p class="settings-empty">No tools or equipment in Inventory yet (categories Tools, Electronics or Safety Equipment).</p>';
     },
 
     loadDefaultPeriod: async function() {
@@ -672,12 +991,13 @@ pages.settings = {
         try {
             const classes = await db.classes.toArray();
             if (classes.length === 0) {
-                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic; padding: var(--space-lg);">No classes added yet.</p>';
+                container.innerHTML = '<p class="settings-empty">No courses added yet.</p>';
                 return;
             }
 
             const active = classes.filter(c => c.status !== 'archived');
             const archived = classes.filter(c => c.status === 'archived');
+            const counts = await this.courseStudentCounts(classes);   // Beta B23: "P7 · 26 students"
 
             container.innerHTML = '';
             // 3-01: each active class shows its "Skills grading" switch
@@ -686,14 +1006,14 @@ pages.settings = {
             // B27 (i589): each class's two Form-question settings (spec §3: mcq.minQuestions, mcq.levelCap)
             const mcq = {};
             for (const cls of active) mcq[cls.id] = (await masteryEngine.configFor(cls.id)).mcq;
-            active.forEach(cls => this.renderClassCard(cls, container, false, modes[cls.id], mcq[cls.id]));
+            active.forEach(cls => this.renderClassCard(cls, container, false, modes[cls.id], mcq[cls.id], counts[cls.id]));
 
             if (archived.length > 0) {
-                const archivedHeader = document.createElement('div');
-                archivedHeader.style.cssText = 'margin-top: var(--space-lg); margin-bottom: var(--space-sm); padding-top: var(--space-md); border-top: 1px solid var(--color-border);';
-                archivedHeader.innerHTML = '<p style="color: var(--color-text-tertiary); font-size: var(--font-size-sm); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;">Archived</p>';
+                const archivedHeader = document.createElement('h5');
+                archivedHeader.className = 'settings-rows__group';
+                archivedHeader.textContent = 'Archived';
                 container.appendChild(archivedHeader);
-                archived.forEach(cls => this.renderClassCard(cls, container, true));
+                archived.forEach(cls => this.renderClassCard(cls, container, true, null, null, counts[cls.id]));
             }
 
         } catch (error) {
@@ -701,41 +1021,36 @@ pages.settings = {
         }
     },
 
-    renderClassCard: function(cls, container, isArchived, masteryMode, mcq) {
-        const periods = (cls.periods || []).map(p =>
-            `<span class="badge" style="background-color: var(--surface-2); color: var(--ink); border-left: 4px solid ${isArchived ? 'var(--ink-3)' : courseShade(cls)};">
-                ${p === 'wildcat' ? 'Wildcat' : 'P' + p}
-            </span>`
-        ).join('');
-
-        const card = document.createElement('div');
-        card.className = 'card';
-        card.style.cssText = `display: flex; align-items: center; gap: var(--space-base); padding: var(--space-base); margin-bottom: var(--space-sm); ${isArchived ? 'opacity: 0.6;' : ''}`;
-        card.innerHTML = `
-            <div style="width: 32px; height: 32px; border-radius: 50%; background-color: ${isArchived ? 'var(--surface-2)' : courseShade(cls)}; flex-shrink: 0;" data-course-shade="${isArchived ? '' : courseShade(cls)}"></div>
-            <div style="flex: 1;">
-                <div style="font-weight: 600; margin-bottom: var(--space-xs);">
-                    ${escapeHtml(cls.name)}
-                    ${isArchived ? '<span class="badge badge--secondary" style="margin-left: var(--space-xs);">Archived</span>' : ''}
-                </div>
-                <div style="display: flex; gap: var(--space-xs); flex-wrap: wrap;">${periods}</div>
-                ${!isArchived ? `<label style="display: flex; align-items: center; gap: var(--space-xs); margin-top: var(--space-xs); font-size: var(--font-size-body-small); cursor: pointer;">
-                    <input type="checkbox" class="class-skills-grading-toggle" data-class-id="${cls.id}" ${isSkillsGradedMode(masteryMode) ? 'checked' : ''}
-                        onchange="pages.settings.toggleSkillsGrading(${cls.id}, this.checked)">
-                    Skills grading <span style="color: var(--color-text-tertiary);">(grading tab shows skill observations and Professional Practice)</span>
-                </label>` : ''}
-                ${!isArchived ? this.mcqSettingsHtml(cls, masteryMode, mcq) : ''}
+    // Beta B23 (J1): one row per course: its shade, its name, "P7 · 26 students", Skills grading, Progressbook
+    // export (while graded by skills, as today; B16 and B18 give it its homes) and Edit. Archive / Restore is in
+    // the course's form. Wired by one delegated listener (settingsShell), so no inline handlers.
+    renderClassCard: function(cls, container, isArchived, masteryMode, mcq, count) {
+        const id = escapeHtml(String(cls.id));
+        const shade = isArchived ? 'var(--ink-3)' : courseShade(cls);
+        const n = Number(count) || 0;
+        const graded = !isArchived && isSkillsGradedMode(masteryMode);
+        const row = document.createElement('div');
+        row.className = 'settings-row settings-course' + (isArchived ? ' is-archived' : '');
+        row.dataset.classId = String(cls.id);
+        row.innerHTML = `
+            <span class="settings-course__shade" style="background-color: ${shade};" data-course-shade="${isArchived ? '' : shade}" aria-hidden="true"></span>
+            <div class="settings-row__main">
+                <span class="settings-row__name">${escapeHtml(cls.name)}${isArchived ? ' <span class="settings-chip">Archived</span>' : ''}</span>
+                <span class="settings-row__meta">${escapeHtml(this.periodWords(cls.periods))} · ${n === 1 ? '1 student' : n + ' students'}</span>
             </div>
-            <div style="display: flex; gap: var(--space-xs);">
-                ${!isArchived && isSkillsGradedMode(masteryMode) ? `<button class="btn btn--secondary" onclick="progressbookExport.open(${cls.id})">${icon('upload')}Progressbook</button>` : ''}
-                ${!isArchived ? `<button class="btn btn--secondary" onclick="pages.settings.showEditClassModal(${cls.id})">Edit</button>` : ''}
-                ${!isArchived ? `<button class="btn btn--secondary" onclick="pages.settings.archiveClass(${cls.id})">Archive</button>` : ''}
-                ${isArchived ? `<button class="btn btn--secondary" onclick="pages.settings.restoreClass(${cls.id})">Restore</button>` : ''}
-            </div>
+            ${!isArchived ? `<label class="settings-switch">
+                <input type="checkbox" role="switch" class="class-skills-grading-toggle" data-class-id="${id}" ${graded ? 'checked' : ''}>
+                <span>Skills grading</span>
+            </label>` : ''}
+            <span class="settings-row__actions">
+                ${graded ? `<button type="button" class="btn btn--secondary" data-act="progressbook" data-class-id="${id}" aria-label="Progressbook export for ${escapeHtml(cls.name)}">Progressbook export</button>` : ''}
+                <button type="button" class="btn btn--secondary" data-act="edit" data-class-id="${id}" aria-label="Edit ${escapeHtml(cls.name)}">Edit</button>
+            </span>
+            ${!isArchived ? this.mcqSettingsHtml(cls, masteryMode, mcq) : ''}
         `;
-        container.appendChild(card);
+        container.appendChild(row);
         // B27: the Form-question settings are wired here (no inline handlers)
-        const mcqBox = card.querySelector('.class-mcq-settings');
+        const mcqBox = row.querySelector('.class-mcq-settings');
         if (mcqBox) mcqBox.addEventListener('change', e => {
             if (e.target.matches('input.class-mcq-min')) this.saveMcqSetting(cls.id, { minQuestions: e.target.value });
             else if (e.target.matches('select.class-mcq-cap')) this.saveMcqSetting(cls.id, { levelCap: e.target.value });
@@ -822,6 +1137,8 @@ pages.settings = {
         courseShadeOptions.fill();
         document.getElementById('class-color').value = courseShadeOptions.value('--accent');
         document.getElementById('delete-class-btn').style.display = 'none';
+        const archiveBtn = document.getElementById('archive-class-btn');
+        if (archiveBtn) archiveBtn.hidden = true;   // Beta B23: a new course has nothing to archive
         await this.renderClassPeriodCheckboxes([]);
         ui.showModal('modal-class');
     },
@@ -835,6 +1152,9 @@ pages.settings = {
         document.getElementById('class-name').value = cls.name;
         courseShadeOptions.fill();
         document.getElementById('class-color').value = cls.color;
+        // Beta B23 (row #245): Archive / Restore sit in the course's form, behind today's confirm
+        const archiveBtn = document.getElementById('archive-class-btn');
+        if (archiveBtn) { archiveBtn.hidden = false; archiveBtn.textContent = cls.status === 'archived' ? 'Restore' : 'Archive'; }
         await this.renderClassPeriodCheckboxes(cls.periods || []);
         modals._finishEdit('class', openToken, cls.id);   // s360: Save writes to this class only
         ui.showModal('modal-class');
@@ -1061,6 +1381,12 @@ pages.settings = {
         if (thumb) thumb.style.transform = enabled ? 'translateX(22px)' : 'translateX(0)';
         if (label) label.textContent = enabled ? 'On' : 'Off';
         if (section) section.style.display = enabled ? 'block' : 'none';
+        // Beta B23: the pieces now in Emails, Automatic tasks and Student Hub follow the same switch
+        const notice = document.getElementById('automations-ferpa-notice');
+        if (notice) notice.style.display = enabled ? 'block' : 'none';
+        const times = document.getElementById('auto-check-times-block');
+        if (times) times.style.display = enabled ? 'block' : 'none';
+        ['auto-check-times-off', 'webhook-config-off'].forEach(id => { const el = document.getElementById(id); if (el) el.hidden = enabled; });
     },
 
     // Save a specific webhook URL

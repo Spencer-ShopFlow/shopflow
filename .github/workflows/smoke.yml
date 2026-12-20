@@ -9,9 +9,16 @@ permissions:
   contents: read
 
 jobs:
+  # Beta B10 v2 (fix 15): the smoke suite runs as two jobs, split by test name (SMOKE_SHARD, tests/harness.mjs),
+  # so each stays well inside the 15-minute limit. The static checks and ESLint run once, in shard 1.
   smoke:
+    name: smoke (${{ matrix.shard }} of 2)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,11 +30,13 @@ jobs:
           npm install
           npx playwright install --with-deps chromium
       - name: Smoke tests (fake data only)
+        env:
+          SMOKE_SHARD: ${{ matrix.shard }}/2
         run: node tests/smoke.mjs
       # The two checks below run even if the smoke tests fail, so a PR shows every problem at once
       - name: Static checks
-        if: ${{ !cancelled() && hashFiles('tests/static-checks.mjs') != '' }}
+        if: ${{ !cancelled() && matrix.shard == 1 && hashFiles('tests/static-checks.mjs') != '' }}
         run: node tests/static-checks.mjs
       - name: ESLint check (no undefined names)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         run: node tests/eslint-check.mjs --verbose

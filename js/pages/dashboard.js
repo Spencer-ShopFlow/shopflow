@@ -63,16 +63,14 @@ pages.dashboard = {
         const dayElement = document.getElementById('dashboard-day');
         if (dayElement) dayElement.textContent = today.toLocaleDateString('en-US', { weekday: 'long' });
         this.renderSyncLine();
+        // Beta B10 (i586): home follows the bell (C1 in a class period, else C2); see js/pages/home.js
         this.loadNowCard();
 
         // i419 (b102): a failed automatic backup stays visible here, even if the PIN screen covered its toast
         this.renderBackupFailure();
 
-        // Sprint 13.3: Render quick action buttons
-        await this.renderQuickActions();
-
-        // Onboarding: Show setup progress card if setup is incomplete
-        await this.renderSetupCard();
+        // Beta B10: the quick actions are the Now card's buttons (home.js, rows #37/#288); the Getting started
+        // card (row #41) is dropped, her yes (Dec 16): the setup steps are in Settings
 
         try {
             // Get today's date string in LOCAL timezone, not UTC
@@ -145,6 +143,12 @@ pages.dashboard = {
             const absentRecords = enrolledAttendance.filter(r => r.status === 'absent');
             const uniqueAbsentStudentIds = new Set(absentRecords.map(r => r.studentId));
             document.getElementById('stats-absent').textContent = uniqueAbsentStudentIds.size;
+            // Beta B10 v2 (fix 6): the Absent today tile's one-line note: not taken yet, or the periods taken
+            const absentNote = document.getElementById('home-absent-note');
+            if (absentNote) {
+                const n = periodsWithAttendance.size;
+                absentNote.textContent = n ? `${n} period${n === 1 ? '' : 's'} taken · ${percentPresent}% present` : 'not taken yet';
+            }
 
             // Display absent students (deduplicated by student ID)
             const absentListContainer = document.getElementById('dashboard-absent-list');
@@ -173,7 +177,7 @@ pages.dashboard = {
                     absentListContainer.appendChild(nameTag);
                 }
             } else {
-                absentListContainer.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic; padding: var(--space-md);">All students present!</p>';
+                absentListContainer.innerHTML = '';   // Beta B10 v2 (fix 6): the tile's number and note say it
             }
 
             const progressBar = document.getElementById('stats-progress');
@@ -194,7 +198,7 @@ pages.dashboard = {
         this.loadWildcatRoster();
         this.loadWildcatTasks();
     });
-    autoTasks.generate().then(() => this.loadTasks());
+    autoTasks.generate();   // Beta B10: tasks leave home (row #46); they are on the Tasks page
     this.loadActiveAssignments();
     this.loadBehindList();
     this.startAutoCheckTimer();
@@ -419,6 +423,9 @@ doPullRefresh: async function() {
 
 updateHeaderPeriod: function() {
     const headerPeriod = document.getElementById('period-select');
+    // Beta B10: a period she chose on home holds (the pages' filter with it) until Back to now
+    const chosen = typeof homeView !== 'undefined' ? homeView.manualChoice() : null;
+    if (chosen && chosen.kind === 'period') return;
     // If we have a detected period, set the header dropdown to match it
     if (headerPeriod && state.currentPeriod) {
         headerPeriod.value = state.currentPeriod;
@@ -1051,7 +1058,8 @@ changeSchedule: async function() {
 },
 
 updateCurrentPeriod: async function() {
-    const indicator = document.getElementById('current-period-indicator');
+    // Beta B10: the old "Now: Period n" badge gave way to home's period row; a stand-in keeps the code below
+    const indicator = document.getElementById('current-period-indicator') || {};
 
     // Get the currently selected schedule from the dropdown
     const scheduleSelector = document.getElementById('schedule-selector');
@@ -1075,6 +1083,7 @@ updateCurrentPeriod: async function() {
         if (!activeSchedule) {
             indicator.textContent = 'No schedule set';
             indicator.className = 'badge badge--secondary';
+            if (typeof homeView !== 'undefined') { homeView.setLive(null); this.loadNowCard(); }
             return;
         }
         periodTimes = activeSchedule.periods;
@@ -1083,6 +1092,7 @@ updateCurrentPeriod: async function() {
     if (!periodTimes) {
         indicator.textContent = 'No schedule set';
         indicator.className = 'badge badge--secondary';
+        if (typeof homeView !== 'undefined') { homeView.setLive(null); this.loadNowCard(); }
         return;
     }
 
@@ -1125,6 +1135,7 @@ updateCurrentPeriod: async function() {
         
         // Set state (ensure it's lowercase 'wildcat' or the period number)
         state.currentPeriod = finalPeriod.toLowerCase(); 
+        if (typeof homeView !== 'undefined') homeView.setLive(state.currentPeriod);
         this.updateHeaderPeriod();
         // i335: the first time a class period is seen as current today, its behind pop-up
         this.maybeShowBehindPopup(state.currentPeriod);
@@ -1132,6 +1143,7 @@ updateCurrentPeriod: async function() {
         indicator.textContent = 'Between Periods';
         indicator.className = 'badge badge--secondary';
         state.currentPeriod = null;
+        if (typeof homeView !== 'undefined') homeView.setLive(null);
     }
     this.loadNowCard();
 },
@@ -1268,7 +1280,7 @@ loadActiveAssignments: async function() {
         if (activeActivities.length === 0) {
             const totalActivities = allActivities.length;
             if (totalActivities === 0) {
-                container.innerHTML = '<p style="color: var(--color-text-secondary); padding: var(--space-sm);">No assignments yet. <a href="#" onclick="router.navigate(\'activities\'); return false;" style="color: var(--color-primary); text-decoration: underline;">Go to Assignments</a> in the sidebar to create your first one.</p>';
+                container.innerHTML = '<p style="color: var(--color-text-secondary); padding: var(--space-sm);">No assignments yet. <a href="#" onclick="router.navigate(\'activities\'); return false;" style="color: var(--color-primary); text-decoration: underline;">Go to Assignments</a> in the menu to create your first one.</p>';
             } else {
                 container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No active assignments right now.</p>';
             }
@@ -1383,10 +1395,8 @@ loadActiveAssignments: async function() {
             }
             unaffiliatedProgress.sort((a, b) => sortByStudentName(a.student, b.student));
 
-            // Day progress bar color — accent; caution past 75%, warn past 90% (B06: the progress block)
-            let dayBarClass = '';
-            if (dayPercent > 90) dayBarClass = ' progress-bar__fill--warn';
-            else if (dayPercent > 75) dayBarClass = ' progress-bar__fill--caution';
+            // Beta B10 v2 (fix 7): the day bar fills in the course shade (B05's mapping; the accent where no course)
+            const dayBarShade = courseShade(cls);
 
             const activityId = activity.id;
 
@@ -1402,7 +1412,7 @@ loadActiveAssignments: async function() {
                         </div>
                         <div class="progress" style="margin-top: 4px;">
                             <div class="progress-bar">
-                                <div class="progress-bar__fill${dayBarClass}" style="width: ${dayPercent}%; transition: width 0.3s;"></div>
+                                <div class="progress-bar__fill home-course-fill" style="width: ${dayPercent}%; background: ${dayBarShade}; transition: width 0.3s;"></div>
                             </div>
                             <span class="progress__pct">${Math.round(dayPercent)}%</span>
                             <span class="progress__note">${dayLabel}</span>
@@ -1510,6 +1520,7 @@ toggleTeamExpand: function(activityId, teamId) {
 
 loadTasks: async function() {
     const container = document.getElementById('dashboard-tasks-list');
+    if (!container) return;   // Beta B10: tasks left home (row #46); the Tasks page lists them
     
     try {
         const allTasks = await db.tasks.toArray();
@@ -1890,19 +1901,13 @@ loadAlerts: async function() {
     }
 },
 
-// s910: the alert count on the sidebar's Dashboard link (a count only, no names). Hidden at 0.
+// s910: the alert count (a count only, no names), on the menu's Now entry since Beta B10. Hidden at 0.
 updateNavBadge: function(count) {
-    const link = document.querySelector('.sidebar__nav a[data-page="dashboard"]');
-    if (!link) return;
-    let badge = link.querySelector('.nav-badge');
-    if (!badge) {
-        badge = document.createElement('b');
-        badge.className = 'nav-badge';
-        badge.id = 'nav-dashboard-badge';
-        link.appendChild(badge);
-    }
+    // Beta B10: the sidebar's Dashboard link is gone; the same badge (same id) sits on the menu's Now entry
+    const badge = document.getElementById('nav-dashboard-badge');
+    if (!badge) return;
     const n = Number(count) || 0;
-    badge.textContent = n > 99 ? '99+' : String(n);
+    badge.textContent = String(n);   // B10 task 4.5: no "99+" badges
     badge.hidden = n === 0;
     badge.setAttribute('aria-label', `${n} alert${n === 1 ? '' : 's'}`);
 },
@@ -1971,58 +1976,13 @@ syncLineRetry: async function() {
     this.renderSyncLine();
 },
 
-// ---- R2: the Now card and the day's period ruler ----
+// ---- Beta B10 (i586): the Now card is part of home (C1), drawn by homeView with the period row ----
 loadNowCard: async function() {
-    const card = document.getElementById('dashboard-now-card');
-    if (!card) return;
+    if (typeof homeView === 'undefined') return;
     try {
-        const scheduleSelector = document.getElementById('schedule-selector');
-        const scheduleName = scheduleSelector ? scheduleSelector.value : 'normal';
-        const bell = await db.settings.get('bell-schedules');
-        const times = (bell && bell.value && bell.value[scheduleName]) || {};
-        const now = new Date();
-        const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-        const current = state.currentPeriod ? String(state.currentPeriod) : null;
-        const flex = state.flexPeriodName || 'Wildcat';
-        const label = p => (p === 'wildcat' ? flex : `P${p}`);
-        const periods = Object.entries(times).filter(([p, t]) => p !== 'activePeriods' && t && t.start && t.end);
-        const ruler = periods.map(([p, t]) => {
-            const st = String(p) === current ? 'now' : (hm > t.end ? 'done' : 'ahead');
-            return `<div class="ruler__seg ruler__seg--${st}" data-period="${escapeHtml(p)}" data-state="${st}"><span class="ruler__bar"></span><span class="ruler__label">${escapeHtml(label(p))}${st === 'now' ? ' · now' : ''}</span></div>`;
-        }).join('');
-
-        let red = 'Between periods';
-        let hero = 'No class right now';
-        let line = '';
-        if (current) {
-            red = current === 'wildcat' ? `Now · ${flex}` : `Now · Period ${current}`;
-            const mapRow = await db.settings.get('period-year-map');
-            const classId = mapRow && mapRow.value ? mapRow.value[current] : null;
-            const cls = classId != null ? await db.classes.get(Number(classId)) : null;
-            hero = cls ? cls.name : (current === 'wildcat' ? flex : `Period ${current}`);
-            if (cls) {
-                const today = getTodayString();
-                const act = excludeDeleted(await db.activities.toArray())
-                    .filter(a => String(a.classId) === String(cls.id) && a.startDate && a.endDate && a.startDate <= today && today <= a.endDate)
-                    .sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)))[0];
-                if (act) {
-                    const pos = getSchoolDayPosition(today, act.startDate, act.endDate, await getActiveNonInstructionalDays());
-                    line = [act.contractCode, act.name, pos ? `Day ${pos.currentDay} of ${pos.totalDays}` : ''].filter(Boolean).join(' · ');
-                }
-            }
-        }
-        card.innerHTML = `
-            <p class="now-card__label">${escapeHtml(red)}</p>
-            <h2 class="now-card__hero">${escapeHtml(hero)}</h2>
-            ${line ? `<p class="now-card__line">${escapeHtml(line)}</p>` : ''}
-            <div class="now-card__actions">
-                <button type="button" class="btn btn--primary" onclick="router.navigate('attendance')">Take attendance</button>
-                <button type="button" class="btn btn--secondary" onclick="state.updateCurrentPage('checkpoint')">Checkpoints</button>
-                <button type="button" class="btn btn--secondary" onclick="modals.showEndClass()">End class</button>
-            </div>
-            ${ruler ? `<div class="ruler now-card__ruler" style="grid-template-columns: repeat(${periods.length}, 1fr);" aria-label="Today's periods">${ruler}</div>` : ''}`;
+        await homeView.render();
     } catch (error) {
-        console.error('Error loading the Now card:', error);
+        console.error('Error drawing home:', error);
     }
 },
 
@@ -2168,6 +2128,9 @@ toggleBehindNames: function() {
 // the flex period, and not while the PIN screen or another window is open (tried again next minute).
 maybeShowBehindPopup: async function(period) {
     if (!period || period === 'wildcat' || this._behindPopupBusy) return;
+    // Beta B10: Settings > Automations "Behind pop-up at the start of a period" (on unless she turned it off)
+    const sw = await db.settings.get('behind-popup-enabled');
+    if (sw && sw.value === false) return;
     const today = getTodayString();
     if (behindList.popupShown(today, period)) return;
     const lock = document.getElementById('pin-lock-screen');
@@ -2216,49 +2179,7 @@ hideBehindPopup: function() {
 },
 
 loadTodaysEvents: async function() {
-    const container = document.getElementById('dashboard-events-list');
-    
-    try {
-        const today = new Date();
-        const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-        
-        // Get events for today
-        const allEvents = await db.events.toArray();
-        const todaysEvents = allEvents.filter(e => e.date === todayString);
-        
-        if (todaysEvents.length === 0) {
-            container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic; padding: var(--space-md);">No events scheduled for today.</p>';
-            return;
-        }
-        
-        // Display events
-        container.innerHTML = '';
-        todaysEvents.forEach(event => {
-            const categoryColors = {
-                'field-trip': 'var(--color-info)',
-                'assembly': 'var(--color-warning)',
-                'testing': 'var(--color-error)',
-                'no-school': 'var(--color-text-tertiary)',
-                'holiday': 'var(--color-success)',
-                'general': 'var(--color-primary)',
-                'other': 'var(--color-text-secondary)'
-            };
-            
-            const color = categoryColors[event.category] || 'var(--color-primary)';
-            
-            const div = document.createElement('div');
-            div.style.cssText = `padding: var(--space-sm); border-left: 4px solid ${color}; background: color-mix(in srgb, var(--surface-0) 2%, transparent); border-radius: var(--radius-sm); margin-bottom: var(--space-xs); cursor: pointer;`;
-            div.onclick = () => modals.showEditEvent(event.id);
-            div.innerHTML = `
-                <div style="font-weight: 600;">${escapeHtml(event.title)}</div>
-                ${escapeHtml(event.description) && !privacyMode.isOn() ? `<div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs);">${escapeHtml(event.description)}</div>` : ''}
-            `;
-            container.appendChild(div);
-        });
-        
-    } catch (error) {
-        console.error('Error loading today\'s events:', error);
-        container.innerHTML = '<p style="color: var(--color-error);">Failed to load events</p>';
-    }
+    // Beta B10 (Decisions v2 answer 2): today's events are home's "Today" strip (row #49)
+    if (typeof homeView !== 'undefined') await homeView.renderToday();
 },
 };

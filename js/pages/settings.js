@@ -48,6 +48,7 @@ pages.settings = {
         if (tabId === 'calendar') this.populateArchiveYearDropdown();
         if (tabId === 'data') { this.renderDataCheck(); this.renderActivityLog(); skillsMigration.initCard(); identityMigration.initCard(); }
         if (tabId === 'data') releaseCheck.render();   // i304
+        if (tabId === 'email' && typeof homeView !== 'undefined') homeView.loadBehindSwitch();   // Beta B10 (Decisions v2 answer 3)
         if (tabId === 'beta') betaCopy.renderPanel();   // B03: copy in, refresh, sample data, storage
         if (tabId === 'preferences') {
             this.loadDefaultPeriod();

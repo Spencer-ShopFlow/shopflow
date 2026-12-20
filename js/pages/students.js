@@ -1799,8 +1799,8 @@ pages.studentDetail = {
             <div class="sk5__cards">
                 ${card('technical')}
                 ${card('professional')}
-                <div class="sk5-card sk5-card--ink" id="sk5-card-fastest">
-                    <div class="sk5-card__label sk5-card__label--pink">Fastest way up</div>
+                <div class="sk5-card sk5-card--accent" id="sk5-card-fastest">
+                    <div class="sk5-card__label sk5-card__label--accent">Fastest way up</div>
                     ${fastHtml}
                 </div>
             </div>

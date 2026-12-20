@@ -1,0 +1,157 @@
+/* ==========================================================================
+   Beta B23 (i605, board J1): Settings as one grouped menu and sections.
+   Tokens only (css/tokens.css). Wide: the menu beside the open section.
+   iPad portrait and narrower (900px and under): the menu is a list page; an
+   item opens its section with Back. Every tap target is 44px or more.
+   ========================================================================== */
+.settings-page { max-width: 1200px; }
+
+.settings-layout {
+    display: grid;
+    grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+    gap: var(--space-5);
+    align-items: start;
+}
+
+/* ---- The grouped menu ---- */
+.settings-menu {
+    background: var(--surface-1);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    padding: var(--space-3);
+    position: sticky;
+    top: var(--space-3);
+}
+.settings-menu__group + .settings-menu__group { margin-top: var(--space-3); }
+.settings-menu__heading {
+    margin: 0;
+    padding: var(--space-2) var(--space-3) var(--space-1);
+    font-size: var(--type-eyebrow-size);
+    line-height: var(--type-eyebrow-line);
+    font-weight: var(--type-eyebrow-weight);
+    letter-spacing: var(--type-eyebrow-tracking);
+    text-transform: uppercase;
+    color: var(--ink-2);
+}
+.settings-menu__list { list-style: none; margin: 0; padding: 0; }
+.settings-menu__item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: var(--touch-min);
+    padding: var(--space-2) var(--space-3);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    font-size: var(--type-body-size);
+    line-height: var(--type-body-line);
+    text-align: left;
+    cursor: pointer;
+}
+.settings-menu__item:hover { background: var(--surface-2); }
+.settings-menu__item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.settings-menu__item.is-open,
+.settings-menu__item.is-open:hover { background: var(--accent-soft); color: var(--accent-text); font-weight: var(--type-body-strong-weight); }
+
+/* ---- The open section ---- */
+.settings-pane { min-width: 0; }
+.settings-back { display: none; margin-bottom: var(--space-3); }
+.settings-section__title {
+    margin: 0;
+    font-size: var(--type-section-size);
+    line-height: var(--type-section-line);
+    font-weight: var(--type-section-weight);
+    color: var(--ink);
+}
+.settings-section__lead {
+    margin: var(--space-1) 0 var(--space-4);
+    color: var(--ink-2);
+    font-size: var(--type-body-size);
+    line-height: var(--type-body-line);
+    max-width: 70ch;
+}
+.settings-section__body > * + *,
+.settings-section > .card + .card,
+.settings-section__body + .card { margin-top: var(--space-4); }
+.settings-section .card { background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.settings-card__head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.settings-card__title { margin: 0; font-size: var(--type-body-strong-size); line-height: var(--type-body-strong-line); font-weight: var(--type-body-strong-weight); color: var(--ink); }
+.settings-card__actions { display: inline-flex; gap: var(--space-2); flex-wrap: wrap; }
+.settings-card__note { margin: 0 0 var(--space-3); color: var(--ink-2); font-size: var(--type-body-size); }
+.settings-card__note[hidden] { display: none; }
+.settings-empty { margin: 0; padding: var(--space-3) 0; color: var(--ink-2); }
+
+/* Rows divided by line */
+.settings-rows > .settings-row + .settings-row { border-top: 1px solid var(--line); }
+.settings-rows__group {
+    margin: var(--space-4) 0 var(--space-1);
+    font-size: var(--type-eyebrow-size);
+    line-height: var(--type-eyebrow-line);
+    font-weight: var(--type-eyebrow-weight);
+    letter-spacing: var(--type-eyebrow-tracking);
+    text-transform: uppercase;
+    color: var(--ink-2);
+}
+.settings-rows__group:first-child { margin-top: 0; }
+.settings-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3);
+    min-height: var(--touch-min);
+    padding: var(--space-2) 0;
+}
+.settings-row__main { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; }
+.settings-row__name { color: var(--ink); font-weight: var(--type-body-strong-weight); overflow-wrap: anywhere; }
+.settings-row__meta { color: var(--ink-2); font-size: var(--type-label-size); line-height: var(--type-label-line); overflow-wrap: anywhere; }
+.settings-row__actions { display: inline-flex; gap: var(--space-2); flex-wrap: wrap; }
+.settings-chip {
+    display: inline-block;
+    margin-left: var(--space-1);
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    color: var(--ink-2);
+    font-size: var(--type-chip-size);
+    line-height: var(--type-chip-line);
+    font-weight: var(--type-chip-weight);
+    vertical-align: middle;
+}
+.settings-course__shade { width: 12px; align-self: stretch; min-height: 32px; border-radius: var(--radius-sm); flex-shrink: 0; }
+.settings-course.is-archived .settings-row__name { color: var(--ink-2); }
+.settings-course .class-mcq-settings { flex-basis: 100%; padding-left: calc(12px + var(--space-3)); color: var(--ink-2); }
+
+/* A real switch: a labelled checkbox with role="switch", reachable by Tab */
+.settings-switch { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch-min); padding: 0 var(--space-1); cursor: pointer; color: var(--ink); }
+.settings-switch input { width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
+
+/* Periods: one picker per period */
+.settings-period-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--space-3); }
+.settings-period-grid .form-select { min-height: var(--touch-min); width: 100%; }
+.settings-section .save-bar .btn[hidden] { display: none; }
+
+/* Teachers */
+.settings-teacher-add { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
+.settings-teacher-add .form-group { flex: 1 1 200px; margin: 0; }
+.settings-teacher-add .form-input { min-height: var(--touch-min); }
+.settings-teacher-move { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-md); background: var(--caution-bg); color: var(--ink); }
+.settings-teacher-move .form-label { color: var(--ink); }
+.settings-teacher-move .form-select { min-height: var(--touch-min); }
+
+/* Today's controls inside the new shell: every tap target at least 44px */
+.settings-section .btn,
+.settings-section .btn--sm,
+.settings-section .form-input,
+.settings-section .form-select { min-height: var(--touch-min); }
+.settings-section .btn--sm { padding-left: var(--space-3); padding-right: var(--space-3); }
+
+/* ---- iPad portrait and narrower: a list page, then the section with Back ---- */
+@media (max-width: 900px) {
+    .settings-layout { grid-template-columns: minmax(0, 1fr); }
+    .settings-menu { position: static; }
+    .settings-layout[data-view="menu"] .settings-pane { display: none; }
+    .settings-layout[data-view="section"] .settings-menu { display: none; }
+    .settings-back { display: inline-flex; }
+}

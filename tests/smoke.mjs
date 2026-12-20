@@ -20278,8 +20278,457 @@ const tests = [
             } finally { await context.close(); }
         }
 
+    },
+    // ---- Beta B23 (i605, board J1): Settings as one grouped menu; School, Program, Automations ----
+    {
+        name: 'beta B23 (i605) test 1: the grouped menu: six groups with every item, plus Beta; each item opens its section; the interim pages hold today\'s controls; at 820 px the menu is a list with Back; every control of today\'s tabs is in a section',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                await b23Settings(page);
+                const menu = await page.evaluate(() => [...document.querySelectorAll('#settings-menu .settings-menu__group')].filter(g => !g.hidden)
+                    .map(g => g.querySelector('.settings-menu__heading').textContent.trim() + ': ' + [...g.querySelectorAll('.settings-menu__item')].filter(b => !b.hidden).map(b => b.textContent.trim()).join(' · ')));
+                const want = ['School: School year and calendar · Bell schedules · Courses and periods · Teachers', 'Program: Skill library · Standards · Certifications',
+                    'Automations: End class steps · Emails · Automatic tasks', 'Connections: Google Drive sync · Student Hub and widget · Google Classroom',
+                    'Safety and data: Backups and data check · Imports · Deleted items · PIN lock', 'You: Look and preferences · About', 'Beta: Beta'];
+                assert(JSON.stringify(menu) === JSON.stringify(want), 'menu: ' + JSON.stringify(menu));
+                assert(await page.evaluate(() => document.getElementById('settings-menu').getAttribute('aria-label')) === 'Settings sections', 'menu label');
+                // Each item opens its section, whose heading is the item's words; the open item is marked
+                const keys = await page.evaluate(() => [...document.querySelectorAll('#settings-menu .settings-menu__item')].map(b => b.dataset.section));
+                const inSection = { calendar: '#school-year-start', bells: '#num-periods', courses: '#classes-list', teachers: '#settings-teacher-list', skills: '#settings-skill-list',
+                    standards: '#settings-standard-list', certs: '#settings-cert-list', endclass: '#setting-end-class-steps', emails: '#automations-enabled-toggle', autotasks: '#behind-popup-toggle',
+                    drive: '#drive-sync-toggle', hub: '#webhook-token', classroom: '.settings-section__lead', backups: '#data-check-card', imports: '#import-contract-json', deleted: '#settings-tab-deleted',
+                    pin: '#settings-pin-current', prefs: '#setting-default-period', about: '#about-app-name', beta: '#beta-would-send-card' };
+                for (const k of keys) {
+                    await page.click(`#settings-menu .settings-menu__item[data-section="${k}"]`);
+                    await page.waitForTimeout(150);
+                    const r = await page.evaluate(({ k, sel }) => {
+                        const sec = document.getElementById('settings-section-' + k);
+                        const shown = [...document.querySelectorAll('#settings-pane .settings-section')].filter(s => !s.hidden).map(s => s.dataset.section);
+                        const btn = document.querySelector(`.settings-menu__item[data-section="${k}"]`);
+                        return { shown, title: sec.querySelector('.settings-section__title').textContent.trim(), item: btn.textContent.trim(), cur: btn.getAttribute('aria-current'),
+                            has: !!sec.querySelector(sel), interim: sec.dataset.interim || '', itemInterim: btn.dataset.interim || '' };
+                    }, { k, sel: inSection[k] });
+                    assert(r.shown.length === 1 && r.shown[0] === k, k + ' shows ' + r.shown);
+                    assert(r.title === r.item && r.cur === 'page', k + ': ' + JSON.stringify(r));
+                    assert(r.has, k + ': its controls (' + inSection[k] + ') are not in the section');
+                    const b24 = ['drive', 'hub', 'classroom', 'backups', 'imports', 'deleted', 'pin', 'prefs', 'about'].includes(k);
+                    assert(b24 ? (r.interim === 'B24' && r.itemInterim === 'B24') : (!r.interim && !r.itemInterim), k + ' interim marks: ' + JSON.stringify(r));
+                }
+                // Every element with an id in today's Settings page now sits in a section (the FERPA sheet stays a sheet)
+                const loose = await page.evaluate(() => [...document.querySelectorAll('#page-settings [id]')]
+                    .filter(el => !el.closest('#settings-layout') && !el.closest('#modal-ferpa-agreement') && !['settings-tab-email', 'settings-tab-data'].includes(el.id)).map(el => el.id));
+                assert(loose.length === 0, 'outside every section: ' + loose.join(', '));
+                // The last section opened comes back the next time Settings opens
+                await page.evaluate(() => { pages.settings.openSection('teachers'); router.navigate('dashboard'); });
+                await b23Settings(page);
+                assert(await page.evaluate(() => pages.settings.currentSection) === 'teachers', 'last section not remembered');
+                // iPad portrait: a list page; an item opens its section with Back; no sideways scroll
+                await page.setViewportSize({ width: 820, height: 1180 });
+                await page.evaluate(() => router.navigate('dashboard'));
+                await b23Settings(page);
+                const vis = sel => page.evaluate(s => { const el = document.querySelector(s); return !!(el && el.getClientRects().length); }, sel);
+                assert(await vis('#settings-menu') && !(await vis('#settings-pane')), 'narrow: the menu first');
+                await page.click('#settings-menu .settings-menu__item[data-section="bells"]');
+                assert(!(await vis('#settings-menu')) && await vis('#settings-section-bells') && await vis('#settings-back'), 'narrow: the section with Back');
+                assert(await page.evaluate(() => document.scrollingElement.scrollWidth <= document.scrollingElement.clientWidth), 'narrow: sideways scroll');
+                await page.click('#settings-back');
+                assert(await vis('#settings-menu') && !(await vis('#settings-pane')), 'Back shows the menu');
+                // Today's tab names still open the section holding their controls
+                const tabs = await page.evaluate(() => Object.entries({ classes: 'courses', schedule: 'bells', calendar: 'calendar', periods: 'courses', email: 'emails', data: 'backups', pin: 'pin', deleted: 'deleted', about: 'about', preferences: 'prefs', beta: 'beta' })
+                    .filter(([t, k]) => { pages.settings.setTab(t); return pages.settings.currentSection !== k; }).map(([t]) => t));
+                assert(tabs.length === 0, 'old tab names: ' + tabs);
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 2: Courses and periods: rows with periods and student counts; Add course, Edit, Archive / Restore and Skills grading save today\'s fields; Progressbook export opens today\'s dialog; the period pickers save as Save Mappings, with the save bar',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await b23Seed(page);
+                await b23Section(page, 'courses');
+                const rows = await page.evaluate(() => [...document.querySelectorAll('#classes-list .settings-course')].map(r => r.querySelector('.settings-row__name').textContent.trim() + ' | ' + r.querySelector('.settings-row__meta').textContent.trim()));
+                assert(rows.includes('Test Engineering 1 | P1 · 4 students') && rows.includes('Fake Engineering 3 | P3, P4 · 2 students'), 'rows: ' + JSON.stringify(rows));
+                // Add course: today's class form in its sheet; Save writes today's fields
+                await page.click('#settings-add-course');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => !document.getElementById('modal-class').classList.contains('hidden')), 'Add course: no class form');
+                await page.fill('#class-name', 'Fake Engineering 2');
+                await page.evaluate(() => { document.querySelector('#class-period-checkboxes input[value="5"]').checked = true; });
+                await page.evaluate(() => pages.settings.saveClass());
+                await page.waitForTimeout(300);
+                const added = await page.evaluate(() => db.classes.where('name').equals('Fake Engineering 2').first());
+                assert(added && JSON.stringify(added.periods) === '["5"]' && added.status === 'active' && /^#[0-9a-f]{6}$/i.test(added.color) && added.createdAt, 'added: ' + JSON.stringify(added));
+                // Edit: the same form for that course; Archive asks first (Cancel changes nothing), then archives; Restore
+                await page.click(`#classes-list button[data-act="edit"][data-class-id="${added.id}"]`);
+                await page.waitForTimeout(200);
+                assert(await page.evaluate(() => document.getElementById('class-name').value) === 'Fake Engineering 2', 'Edit opened another course');
+                assert(await page.evaluate(() => document.getElementById('archive-class-btn').textContent.trim()) === 'Archive', 'no Archive in the form');
+                await b23Confirm(page, false);
+                await page.click('#archive-class-btn');
+                await page.waitForTimeout(200);
+                assert((await page.evaluate(id => db.classes.get(id), added.id)).status === 'active', 'Cancel archived it');
+                await b23Confirm(page, true);
+                await page.click('#archive-class-btn');
+                await page.waitForTimeout(300);
+                assert((await page.evaluate(id => db.classes.get(id), added.id)).status === 'archived', 'not archived');
+                assert((await page.evaluate(() => window.__confirms)).some(m => /^Archive this class\?/.test(m)), 'today\'s confirm not asked');
+                await page.click(`#classes-list button[data-act="edit"][data-class-id="${added.id}"]`);
+                await page.waitForTimeout(200);
+                assert(await page.evaluate(() => document.getElementById('archive-class-btn').textContent.trim()) === 'Restore', 'no Restore for an archived course');
+                await page.click('#archive-class-btn');
+                await page.waitForTimeout(300);
+                assert((await page.evaluate(id => db.classes.get(id), added.id)).status === 'active', 'not restored');
+                // Skills grading: today's mode; then Progressbook export shows on the row and opens today's dialog
+                await page.click(`#classes-list .class-skills-grading-toggle[data-class-id="${ids.classId}"]`);
+                await page.waitForTimeout(400);
+                assert(await page.evaluate(id => getClassMasteryMode(id), ids.classId) === 'weighted-average', 'Skills grading did not save today\'s mode');
+                const sw = await page.evaluate(id => { const t = document.querySelector(`.class-skills-grading-toggle[data-class-id="${id}"]`); return { role: t.getAttribute('role'), label: t.closest('label').textContent.trim() }; }, ids.classId);
+                assert(sw.role === 'switch' && sw.label === 'Skills grading', 'switch: ' + JSON.stringify(sw));
+                await page.evaluate(() => pages.settings.renderClasses());
+                await page.waitForTimeout(300);
+                await page.click(`#classes-list button[data-act="progressbook"][data-class-id="${ids.classId}"]`);
+                await page.waitForTimeout(500);
+                assert(await page.evaluate(() => !document.getElementById('modal-progressbook-export').classList.contains('hidden')), 'Progressbook export did not open its dialog');
+                await page.evaluate(() => ui.hideModal('modal-progressbook-export'));
+                // Periods: the save bar appears on a change; Save writes today's period-year-map
+                assert(await page.evaluate(() => document.getElementById('settings-periods-save').hidden), 'Save shows with no changes');
+                await page.selectOption('#period-2-mapping', String(ids.e3));
+                const bar = await page.evaluate(() => ({ st: document.querySelector('#settings-periods-card .save-bar__status').textContent, save: !document.getElementById('settings-periods-save').hidden }));
+                assert(bar.save && bar.st === 'Changes not saved yet', 'save bar: ' + JSON.stringify(bar));
+                await page.click('#settings-periods-save');
+                await page.waitForTimeout(300);
+                const map = await page.evaluate(() => db.settings.get('period-year-map'));
+                assert(JSON.stringify(map.value) === JSON.stringify({ 1: String(ids.classId), 2: String(ids.e3), 3: String(ids.e3), 4: String(ids.e3) }), 'map: ' + JSON.stringify(map.value));
+                assert(await page.evaluate(() => document.getElementById('settings-periods-save').hidden), 'save bar stays after Save');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 3: School year and calendar: the year saves as today; + Add Day opens today\'s day form; a snow day offers the shift only as Add Day does; quiet grading days and the active year; Archive Year asks first and Cancel changes nothing; the date line opens this section',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await b23Seed(page);
+                await b23Section(page, 'calendar');
+                await page.fill('#school-year-start', '2026-08-20');
+                await page.fill('#school-year-end', '2027-05-28');
+                await page.click('#settings-section-calendar button:has-text("Save School Calendar")');
+                await page.waitForTimeout(300);
+                assert(JSON.stringify((await page.evaluate(() => db.settings.get('school-year'))).value) === '{"start":"2026-08-20","end":"2027-05-28"}', 'school year not saved');
+                await page.click('#settings-section-calendar button:has-text("+ Add Day")');
+                assert(await page.evaluate(() => !document.getElementById('modal-non-instructional-day').classList.contains('hidden') && document.getElementById('non-instructional-modal-title').textContent === 'Add Non-Instructional Day'), 'Add Day: no day form');
+                await page.evaluate(() => ui.hideModal('modal-non-instructional-day'));
+                // Quiet grading days and the active year: today's controls, in this section
+                const q = await page.evaluate(() => ['#quiet-grading-start', '#quiet-grading-add-btn', '#active-school-year-select', '#archive-year-select'].filter(s => !document.querySelector('#settings-section-calendar ' + s)));
+                assert(q.length === 0, 'missing: ' + q);
+                // Archive Year: Cancel changes nothing
+                const before = await page.evaluate(() => db.students.toArray().then(a => a.map(s => s.status).join()));
+                await b23Confirm(page, false);
+                await page.evaluate(() => { const s = document.getElementById('archive-year-select'); if (!s.options.length) s.add(new Option('2025-2026', '2025-2026')); s.value = s.options[0].value; });
+                await page.click('#settings-section-calendar button:has-text("Archive Year")');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => db.students.toArray().then(a => a.map(s => s.status).join())) === before, 'Archive Year changed students after Cancel');
+                assert((await page.evaluate(() => window.__confirms)).length >= 1, 'Archive Year did not ask');
+                // The header's date line opens this section (row #6)
+                await page.evaluate(() => { pages.settings.openSection('teachers'); router.navigate('dashboard'); });
+                await page.waitForTimeout(300);
+                await page.evaluate(() => homeView.openCalendarSettings());
+                await page.waitForTimeout(800);
+                assert(await page.evaluate(() => pages.settings.currentSection === 'calendar' && !document.getElementById('settings-section-calendar').hidden && !document.getElementById('page-settings').classList.contains('hidden')), 'the date line did not open School year and calendar');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+                void ids;
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 4: Bell schedules and the flex period name: the schedule controls sit in Bell schedules; a changed flex name saves today\'s setting and shows everywhere the app shows it',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                await b23Seed(page);
+                await b23Section(page, 'bells');
+                const has = await page.evaluate(() => ['#num-periods', '#toggle-schedule-edit-btn', '.schedule-tab[data-schedule="early-dismissal"]', '#bell-schedule-inputs', '#setting-flex-period-name'].filter(s => !document.querySelector('#settings-section-bells ' + s)));
+                assert(has.length === 0, 'missing in Bell schedules: ' + has);
+                await page.fill('#setting-flex-period-name', 'Fake Flex');
+                await page.click('#settings-flex-card button:has-text("Save")');
+                await page.waitForTimeout(300);
+                const r = await page.evaluate(() => ({ db: db.settings.get('flex-period-name').then(x => x && x.value), state: state.flexPeriodName,
+                    labels: [...new Set([...document.querySelectorAll('[data-flex-label]')].map(e => e.textContent))] }));
+                assert(await page.evaluate(() => db.settings.get('flex-period-name').then(x => x.value)) === 'Fake Flex', 'flex name not saved');
+                assert(r.state === 'Fake Flex' && r.labels.length === 1 && r.labels[0] === 'Fake Flex', 'flex labels: ' + JSON.stringify(r));
+                // End class steps show the new name
+                await b23Section(page, 'endclass');
+                assert(await page.evaluate(() => document.getElementById('setting-end-class-steps').textContent.includes('Fake Flex Period Scheduling')), 'End class steps: old flex name');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 5: Teachers: add, delete, and move-then-delete write the same records as today\'s dialog; the student form\'s Manage Teachers still works and shows the same list',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await b23Seed(page);
+                await b23Section(page, 'teachers');
+                await page.fill('#settings-teacher-name', 'Fakeman');
+                await page.fill('#settings-teacher-email', 'fakeman@example.test');
+                await page.click('#settings-teacher-add');
+                await page.waitForTimeout(300);
+                const t = await page.evaluate(() => db.teachers.where('email').equals('fakeman@example.test').first());
+                assert(t && t.lastName === 'Fakeman' && Object.keys(t).filter(k => !['id', 'uid', 'createdAt', 'updatedAt'].includes(k)).sort().join() === 'email,lastName', 'teacher row: ' + JSON.stringify(t));
+                assert(await page.evaluate(() => document.getElementById('settings-teacher-list').textContent.includes('Fakeman')), 'not listed');
+                // The dialog (the student form's way in) lists it too
+                await page.evaluate(() => modals.showTeacherManager());
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => document.getElementById('teacher-list').textContent.includes('Fakeman')), 'dialog does not list it');
+                await page.evaluate(() => modals.hideTeacherManager());
+                // Delete a teacher with students: today's move-then-delete
+                await page.click(`#settings-teacher-list button[data-act="delete"][data-teacher-id="${ids.teacherOld}"]`);
+                await page.waitForTimeout(300);
+                const panel = await page.evaluate(() => document.querySelector('.settings-teacher-move').textContent.replace(/\s+/g, ' ').trim());
+                assert(/^4 student\(s\) have this teacher as their Wildcat teacher\. Move them to:/.test(panel), 'panel: ' + panel);
+                await page.selectOption(`#settings-teacher-reassign-${ids.teacherOld}`, String(t.id));
+                await page.click(`#settings-teacher-list button[data-act="move"][data-teacher-id="${ids.teacherOld}"]`);
+                await page.waitForTimeout(400);
+                const st = await page.evaluate(() => db.students.toArray().then(a => [...new Set(a.filter(s => s.wildcatTeacherEmail !== undefined).map(s => s.wildcatTeacher + '/' + s.wildcatTeacherEmail))]));
+                assert(JSON.stringify(st) === JSON.stringify(['Fakeman/fakeman@example.test']), 'students: ' + JSON.stringify(st));
+                assert(!(await page.evaluate(id => db.teachers.get(id), ids.teacherOld)), 'old teacher not deleted');
+                // Delete a teacher with no students: today's confirm
+                await b23Confirm(page, false);
+                const spare = await page.evaluate(() => db.teachers.add({ lastName: 'Spare', email: 'spare@example.test' }));
+                await page.evaluate(() => pages.settings.renderTeachers());
+                await page.click(`#settings-teacher-list button[data-act="delete"][data-teacher-id="${spare}"]`);
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(id => db.teachers.get(id), spare), 'deleted after Cancel');
+                await b23Confirm(page, true);
+                await page.click(`#settings-teacher-list button[data-act="delete"][data-teacher-id="${spare}"]`);
+                await page.waitForTimeout(300);
+                assert(!(await page.evaluate(id => db.teachers.get(id), spare)), 'not deleted');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 6: Program: Skill library, Standards and Certifications open the Skills page\'s own forms (the same records); the Skills page and its tabs still work; the interim Skills entry stays in the menu',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await b23Seed(page);
+                await b23Section(page, 'skills');
+                assert(await page.evaluate(() => document.getElementById('settings-skill-list').textContent.includes('Fake Measuring')), 'skill not listed');
+                await page.click('#settings-skill-add');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => !document.getElementById('modal-skill').classList.contains('hidden')), 'Add skill: no skill form');
+                await page.fill('#skill-name', 'Fake Sawing');
+                await page.evaluate(() => pages.skills.saveSkill());
+                await page.waitForTimeout(400);
+                assert(await page.evaluate(() => db.skills.where('name').equals('Fake Sawing').count()) === 1, 'skill not saved');
+                assert(await page.evaluate(() => document.getElementById('settings-skill-list').textContent.includes('Fake Sawing')), 'list not redrawn');
+                await page.click(`#settings-skill-list button[data-act="edit"][data-skill-id="${ids.skillId}"]`);
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => document.getElementById('skill-name').value) === 'Fake Measuring', 'Edit opened another skill');
+                await page.evaluate(() => pages.skills.hideSkillModal());
+                await page.click('#settings-skill-categories');
+                await page.waitForTimeout(300);
+                await page.evaluate(() => document.querySelectorAll('.modal-backdrop:not(.hidden)').forEach(m => ui.hideModal(m.id)));
+                // Restore a retired skill
+                await page.evaluate(id => db.skills.update(id, { retiredAt: '2026-12-01T00:00:00.000Z', retiredNote: 'fake' }), ids.skillId);
+                await page.evaluate(() => pages.settings.renderSkillList());
+                await page.click(`#settings-skill-list button[data-act="restore"][data-skill-id="${ids.skillId}"]`);
+                await page.waitForTimeout(400);
+                assert(!(await page.evaluate(id => db.skills.get(id), ids.skillId)).retiredAt, 'not restored');
+                // Standards
+                await b23Section(page, 'standards');
+                await page.click('#settings-standard-add');
+                assert(await page.evaluate(() => !document.getElementById('modal-standard').classList.contains('hidden')), 'Add standard: no form');
+                await page.evaluate(() => ui.hideModal('modal-standard'));
+                // Certifications: counts only; Certify students opens today's sheet
+                await b23Section(page, 'certs');
+                assert(await page.evaluate(() => document.getElementById('settings-cert-list').textContent.replace(/\s+/g, ' ').includes('Fake Coping Saw 1 student certified')), 'cert counts');
+                await page.click('#settings-certify');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => !document.getElementById('modal-certify').classList.contains('hidden')), 'Certify students: no sheet');
+                await page.evaluate(() => ui.hideModal('modal-certify'));
+                // The Skills page still works, and its interim menu entry stays (B16 removes it)
+                await page.evaluate(() => { router.navigate('skills'); pages.skills.setTab('standards'); });
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => !document.getElementById('skills-tab-standards').classList.contains('hidden')), 'Skills page tabs');
+                assert(await page.evaluate(() => !!document.querySelector('.menu-sheet__item[data-page="skills"][data-interim="B16"]')), 'interim Skills entry gone');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 7: Automations: End class steps save today\'s key; the email switch shows the FERPA notice and Cancel leaves it off; the Behind pop-up switch keeps B10\'s key; the form-check times save',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                await b23Seed(page);
+                await b23Section(page, 'endclass');
+                await page.click('#setting-end-class-steps label:has-text("PC Restart Reminder") input');
+                await page.waitForTimeout(300);
+                assert((await page.evaluate(() => db.settings.get('end-class-steps'))).value.pcRestart === false, 'end-class-steps not saved');
+                await b23Section(page, 'emails');
+                await page.click('#automations-master label');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => !document.getElementById('modal-ferpa-agreement').classList.contains('hidden')), 'no FERPA notice');
+                await page.click('#modal-ferpa-agreement button:has-text("Cancel")');
+                await page.waitForTimeout(200);
+                assert(await page.evaluate(() => appStorage.local.getItem('automations-enabled') !== 'true' && !document.getElementById('automations-enabled-toggle').checked), 'Cancel turned it on');
+                await b23Section(page, 'autotasks');
+                assert(await page.evaluate(() => !!document.querySelector('#settings-section-autotasks #behind-popup-toggle') && !document.querySelector('#settings-section-emails #behind-popup-toggle')), 'Behind switch not in Automatic tasks');
+                await page.click('label[for="behind-popup-toggle"]');
+                await page.waitForTimeout(300);
+                assert((await page.evaluate(() => db.settings.get('behind-popup-enabled'))).value === false, 'Behind switch key');
+                // Emails on (I Agree), then the times show and save as today
+                await b23Section(page, 'emails');
+                await page.click('#automations-master label');
+                await page.click('#modal-ferpa-agreement button:has-text("I Agree")');
+                await page.waitForTimeout(200);
+                assert(await page.evaluate(() => getComputedStyle(document.getElementById('automations-ferpa-notice')).display !== 'none'), 'the ON notice is hidden');
+                await b23Section(page, 'autotasks');
+                await page.fill('#auto-check-time-1', '07:30');
+                await page.fill('#auto-check-time-2', '14:45');
+                await page.click('#auto-check-times-block button:has-text("Save Times")');
+                assert(await page.evaluate(() => appStorage.local.getItem('auto-check-time-1') + ' ' + appStorage.local.getItem('auto-check-time-2')) === '07:30 14:45', 'times not saved');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 8: the webhook addresses and the token moved unchanged to Connections > Student Hub and widget (same ids); saving works as today; the token never shows as text',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base, { 'automations-enabled': 'true', 'ferpa-webhook-acknowledged': 'true' });
+            try {
+                await b23Seed(page);
+                await b23Section(page, 'hub');
+                const ids = await page.evaluate(() => ['webhook-wildcat', 'webhook-token', 'webhook-absent', 'webhook-widget-base'].filter(id => !document.querySelector('#settings-section-hub #' + id)));
+                assert(ids.length === 0, 'not in Student Hub and widget: ' + ids);
+                await page.fill('#webhook-token', 'fake-secret-b23');
+                await page.click('#webhook-config-section button[onclick*="\'token\'"]');
+                assert(await page.evaluate(() => appStorage.local.getItem('webhook_token')) === 'fake-secret-b23', 'token not saved as today');
+                assert(await page.evaluate(() => document.getElementById('webhook-token').type) === 'password', 'token field shows its value');
+                assert(!(await page.evaluate(() => document.body.innerText.includes('fake-secret-b23'))), 'token shown as text');
+                const exp = await page.evaluate(() => pages.settings.buildExportData().then(d => JSON.stringify(d)));
+                assert(!exp.includes('fake-secret-b23'), 'token in Export JSON');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 9: nothing new is sent: a snow day added from the new section offers today\'s shift; the shift\'s Classroom and Hub updates and the skill title offer go only through the choke point (would-send in the beta)',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors, stub } = await b23Open(browser, base);
+            try {
+                await b23Seed(page);
+                await b23Section(page, 'calendar');
+                const calls0 = stub.calls.length;
+                await page.click('#settings-section-calendar button:has-text("+ Add Day")');
+                const day = await page.evaluate(() => { let d = getTodayString(); for (let i = 0; i < 10; i++) { d = addDaysToDateString(d, 1); if (isSchoolDate(d, [])) return d; } return d; });
+                await page.fill('#non-instructional-name', 'Fake Snow Day');
+                await page.selectOption('#non-instructional-type', 'no-school');
+                await page.fill('#non-instructional-start', day);
+                await page.evaluate(() => pages.settings.saveNonInstructionalDay());
+                await page.waitForTimeout(600);
+                const nis = (await page.evaluate(() => db.settings.get('non-instructional-days'))).value;
+                assert(nis.some(d => d.name === 'Fake Snow Day' && d.start === day), 'day not saved');
+                assert(stub.calls.length === calls0, 'the webhook was called: ' + stub.calls.slice(calls0).map(c => c.action));
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 10: unsaved changes: a changed section shows its save bar; opening another section or leaving Settings asks first; Cancel keeps the changes',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await b23Seed(page);
+                await b23Section(page, 'courses');
+                await page.selectOption('#period-2-mapping', String(ids.e3));
+                await b23Confirm(page, false);
+                await page.click('#settings-menu .settings-menu__item[data-section="teachers"]');
+                await page.waitForTimeout(200);
+                let r = await page.evaluate(() => ({ cur: pages.settings.currentSection, v: document.getElementById('period-2-mapping').value, asked: window.__confirms.slice() }));
+                assert(r.cur === 'courses' && r.v === String(ids.e3) && r.asked.some(m => /^Leave without saving\?/.test(m)), 'other section: ' + JSON.stringify(r));
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(200);
+                assert(await page.evaluate(() => !document.getElementById('page-settings').classList.contains('hidden')), 'left Settings after Cancel');
+                await b23Confirm(page, true);
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => document.getElementById('page-settings').classList.contains('hidden')), 'did not leave after yes');
+                const map = await page.evaluate(() => db.settings.get('period-year-map'));
+                assert(!map.value[2], 'the unsaved change was saved');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 11: Privacy mode: no student names in any Settings section or the Teachers move panel; counts stay',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await b23Seed(page);
+                await page.evaluate(() => privacyMode.set(true));
+                await b23Settings(page);
+                const NAMES = ['Ada', 'Tester', 'Liam', 'Brien', 'Maya', 'Sample', 'Noah', 'Fixture', 'Iris', 'Omar'];
+                const found = [];
+                for (const k of ['calendar', 'bells', 'courses', 'teachers', 'skills', 'standards', 'certs', 'endclass', 'emails', 'autotasks']) {
+                    await b23Section(page, k);
+                    if (k === 'teachers') { await page.click(`#settings-teacher-list button[data-act="delete"][data-teacher-id="${ids.teacherOld}"]`); await page.waitForTimeout(300); }
+                    const text = await page.evaluate(() => document.getElementById('settings-layout').innerText);
+                    NAMES.forEach(n => { if (new RegExp('\\b' + n + '\\b').test(text)) found.push(k + ': ' + n); });
+                }
+                assert(found.length === 0, 'names with Privacy on: ' + found.join(', '));
+                await b23Section(page, 'courses');
+                assert(await page.evaluate(() => document.getElementById('classes-list').innerText.includes('4 students')), 'counts gone');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
     }
 ];
+
+// Beta B23 (i605): the beta, its Settings, and a little invented data (a second course in P3 and P4 with two
+// students, a teacher for everyone, one skill, one tool with one certification). Every name is invented.
+async function b23Open(browser, base, ls = {}) {
+    return openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { localStorageInit: ls });
+}
+async function b23Settings(page) {
+    await page.evaluate(() => router.navigate('settings'));
+    await page.waitForFunction(() => pages.settings._shellReady && pages.settings.currentSection);
+    await page.waitForTimeout(300);
+}
+async function b23Section(page, key) {
+    if (await page.evaluate(() => document.getElementById('page-settings').classList.contains('hidden'))) await b23Settings(page);
+    await page.evaluate(k => pages.settings.openSection(k, { force: true }), key);
+    await page.waitForTimeout(400);
+}
+async function b23Confirm(page, answer) {
+    await page.evaluate(a => { window.__confirms = window.__confirms || []; window.confirm = m => { window.__confirms.push(String(m)); return a; }; }, answer);
+}
+async function b23Seed(page) {
+    const ids = await seedFakeData(page);
+    const more = await page.evaluate(async ids => {
+        const now = new Date().toISOString();
+        const year = await getActiveSchoolYear();
+        const e3 = await db.classes.add({ name: 'Fake Engineering 3', color: '#cc3366', periods: ['3', '4'], status: 'active', createdAt: now });
+        await db.settings.put({ key: 'period-year-map', value: { 1: String(ids.classId), 3: String(e3), 4: String(e3) } });
+        for (const [f, l, p] of [['Iris', 'Example', '3'], ['Omar', 'Example', '4']]) {
+            const sid = await db.students.add({ firstName: f, lastName: l, name: `${f} ${l}`, classId: e3, status: 'active', createdAt: now, updatedAt: now });
+            await db.enrollments.add({ studentId: sid, period: p, schoolYear: year, createdAt: now });
+        }
+        const teacherOld = await db.teachers.add({ lastName: 'Teacher', email: 'teacher@example.test' });
+        const skillId = await db.skills.add({ name: 'Fake Measuring', category: 'Fake Tools', createdAt: now });
+        const tool = await db.inventory.add({ name: 'Fake Coping Saw', category: 'tools', quantity: 3, createdAt: now, updatedAt: now });
+        await db.certifications.add({ studentId: ids.studentIds[0], toolId: tool, certifiedAt: now });
+        return { e3, teacherOld, skillId, tool };
+    }, ids);
+    return { ...ids, ...more };
+}
 
 // Beta B02 (i577): the beta with invented webhook settings (sending off), seeded with fake data
 const B02_LS = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_absent: 'https://script.google.com/macros/s/TEST/exec',

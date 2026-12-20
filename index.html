@@ -185,6 +185,7 @@
     <link rel="stylesheet" href="css/utilities.css">
     <link rel="stylesheet" href="css/blocks.css">
     <link rel="stylesheet" href="css/home.css">
+    <link rel="stylesheet" href="css/settings.css">
 </head>
 
 <body>
@@ -1621,35 +1622,256 @@
                     <h2 class="page-title">Settings</h2>
                 </header>
 
-                <div class="tabs" style="display: flex; gap: var(--space-xs); margin-bottom: var(--space-lg); border-bottom: 1px solid var(--color-border); padding-bottom: var(--space-xs); flex-wrap: wrap;">
-                    <button class="tab-btn active" onclick="pages.settings.setTab('classes', this)">Classes</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('schedule', this)">Bell Schedule</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('calendar', this)">Calendar</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('periods', this)">Periods</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('email', this)">Automations</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('data', this)">Data</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('pin', this)">PIN Lock</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('deleted', this)">Deleted Items</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('about', this)">About</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('preferences', this)">Preferences</button>
-                    <!-- Beta B01 (i576): only in the beta (js/core/appIdentity.js shows it and wires the tap) -->
-                    <button type="button" class="tab-btn" id="settings-tab-btn-beta" hidden>Beta</button>
-                </div>
+                <!-- Beta B23 (i605, board J1): one grouped menu in place of the 10 tabs. Each item opens one section:
+                     a heading, one line on what it is for, cards. The sections pull today's controls in by id
+                     (data-parts, js/pages/settings.js settingsShell), so every element, id and handler is the same.
+                     Connections, Safety and data, and You are interim pages (data-interim="B24") until B24 rebuilds them. -->
+                <div class="settings-layout" id="settings-layout" data-view="menu">
+                    <nav class="settings-menu" id="settings-menu" aria-label="Settings sections">
+                        <div class="settings-menu__group" data-group="school">
+                            <h3 class="settings-menu__heading" id="settings-group-school">School</h3>
+                            <ul class="settings-menu__list" aria-labelledby="settings-group-school">
+                                <li><button type="button" class="settings-menu__item" data-section="calendar">School year and calendar</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="bells">Bell schedules</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="courses">Courses and periods</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="teachers">Teachers</button></li>
+                            </ul>
+                        </div>
+                        <div class="settings-menu__group" data-group="program">
+                            <h3 class="settings-menu__heading" id="settings-group-program">Program</h3>
+                            <ul class="settings-menu__list" aria-labelledby="settings-group-program">
+                                <li><button type="button" class="settings-menu__item" data-section="skills">Skill library</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="standards">Standards</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="certs">Certifications</button></li>
+                            </ul>
+                        </div>
+                        <div class="settings-menu__group" data-group="automations">
+                            <h3 class="settings-menu__heading" id="settings-group-automations">Automations</h3>
+                            <ul class="settings-menu__list" aria-labelledby="settings-group-automations">
+                                <li><button type="button" class="settings-menu__item" data-section="endclass">End class steps</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="emails">Emails</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="autotasks">Automatic tasks</button></li>
+                            </ul>
+                        </div>
+                        <div class="settings-menu__group" data-group="connections">
+                            <h3 class="settings-menu__heading" id="settings-group-connections">Connections</h3>
+                            <ul class="settings-menu__list" aria-labelledby="settings-group-connections">
+                                <li><button type="button" class="settings-menu__item" data-section="drive" data-interim="B24">Google Drive sync</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="hub" data-interim="B24">Student Hub and widget</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="classroom" data-interim="B24">Google Classroom</button></li>
+                            </ul>
+                        </div>
+                        <div class="settings-menu__group" data-group="safety">
+                            <h3 class="settings-menu__heading" id="settings-group-safety">Safety and data</h3>
+                            <ul class="settings-menu__list" aria-labelledby="settings-group-safety">
+                                <li><button type="button" class="settings-menu__item" data-section="backups" data-interim="B24">Backups and data check</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="imports" data-interim="B24">Imports</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="deleted" data-interim="B24">Deleted items</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="pin" data-interim="B24">PIN lock</button></li>
+                            </ul>
+                        </div>
+                        <div class="settings-menu__group" data-group="you">
+                            <h3 class="settings-menu__heading" id="settings-group-you">You</h3>
+                            <ul class="settings-menu__list" aria-labelledby="settings-group-you">
+                                <li><button type="button" class="settings-menu__item" data-section="prefs" data-interim="B24">Look and preferences</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="about" data-interim="B24">About</button></li>
+                            </ul>
+                        </div>
+                        <!-- Beta B01 (i576): only in the beta (js/core/appIdentity.js shows the item and wires the tap) -->
+                        <div class="settings-menu__group" data-group="beta" hidden>
+                            <h3 class="settings-menu__heading" id="settings-group-beta">Beta</h3>
+                            <ul class="settings-menu__list" aria-labelledby="settings-group-beta">
+                                <li><button type="button" class="settings-menu__item" id="settings-tab-btn-beta" data-section="beta" hidden>Beta</button></li>
+                            </ul>
+                        </div>
+                    </nav>
 
-                <div id="settings-tab-classes" class="settings-content">
-                    <div class="card">
-                        <div class="card__header" style="display: flex; justify-content: space-between; align-items: center;">
-                            <div>
-                                <h3>Classes</h3>
-                                <p class="text-secondary text-sm">Define your classes. Students, teams, and assignments are linked to classes.</p>
+                    <div class="settings-pane" id="settings-pane">
+                        <button type="button" class="btn btn--secondary settings-back" id="settings-back">Back to Settings</button>
+
+                        <!-- School -->
+                        <section class="settings-section" id="settings-section-calendar" data-section="calendar" aria-labelledby="settings-h-calendar" hidden>
+                            <h3 class="settings-section__title" id="settings-h-calendar">School year and calendar</h3>
+                            <p class="settings-section__lead">The school year, the days with no school, and your quiet grading days. School-day counts across the app use these.</p>
+                            <div class="settings-section__body" data-parts="#settings-tab-calendar"></div>
+                        </section>
+                        <section class="settings-section" id="settings-section-bells" data-section="bells" aria-labelledby="settings-h-bells" hidden>
+                            <h3 class="settings-section__title" id="settings-h-bells">Bell schedules</h3>
+                            <p class="settings-section__lead">When each period starts and ends on each kind of day. The app uses these times to know which period is on now.</p>
+                            <div class="settings-section__body" data-parts="#settings-tab-schedule"></div>
+                            <div class="card settings-card" id="settings-flex-card">
+                                <div class="card__header"><h4 class="settings-card__title">Flex period name</h4></div>
+                                <div class="card__body" data-parts="#setting-flex-period-group"></div>
                             </div>
-                            <button class="btn btn--primary" onclick="pages.settings.showAddClassModal()">+ Add Class</button>
-                        </div>
-                        <div class="card__body">
-                            <div id="classes-list">
-                                <p style="color: var(--color-text-tertiary); font-style: italic; padding: var(--space-lg);">No classes added yet.</p>
+                        </section>
+                        <section class="settings-section" id="settings-section-courses" data-section="courses" aria-labelledby="settings-h-courses" hidden>
+                            <h3 class="settings-section__title" id="settings-h-courses">Courses and periods</h3>
+                            <p class="settings-section__lead">Which course meets when, and its color. The home screen and every course page use this.</p>
+                            <div class="card settings-card" id="settings-courses-card">
+                                <div class="card__header settings-card__head">
+                                    <h4 class="settings-card__title">Courses</h4>
+                                    <button type="button" class="btn btn--secondary" id="settings-add-course">Add course</button>
+                                </div>
+                                <div class="card__body">
+                                    <div id="classes-list" class="settings-rows">
+                                        <p class="settings-empty">No courses added yet.</p>
+                                    </div>
+                                </div>
                             </div>
-                        </div>
+                            <div class="card settings-card" id="settings-periods-card" data-settings-save="periods">
+                                <div class="card__header"><h4 class="settings-card__title">Periods · Normal schedule</h4></div>
+                                <div class="card__body">
+                                    <p class="settings-card__note">The course that meets in each period. "None" means no class that period. Your app keeps one list for every kind of day.</p>
+                                    <div id="period-mapping-grid" class="settings-period-grid">
+                                        <!-- Populated dynamically -->
+                                    </div>
+                                    <div class="save-bar">
+                                        <span class="save-bar__status" aria-live="polite"></span>
+                                        <button type="button" class="btn btn--secondary" id="settings-periods-cancel" hidden>Cancel</button>
+                                        <button type="button" class="btn btn--primary" id="settings-periods-save" hidden>Save mappings</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="settings-section" id="settings-section-teachers" data-section="teachers" aria-labelledby="settings-h-teachers" hidden>
+                            <h3 class="settings-section__title" id="settings-h-teachers">Teachers</h3>
+                            <p class="settings-section__lead">The <span data-flex-label>Wildcat</span> teachers your students can have. No-show emails go to the student's teacher here.</p>
+                            <div class="card settings-card">
+                                <div class="card__header"><h4 class="settings-card__title">Add a teacher</h4></div>
+                                <div class="card__body settings-teacher-add">
+                                    <div class="form-group">
+                                        <label class="form-label" for="settings-teacher-name">Last name</label>
+                                        <input type="text" id="settings-teacher-name" class="form-input" autocomplete="off">
+                                    </div>
+                                    <div class="form-group">
+                                        <label class="form-label" for="settings-teacher-email">Email</label>
+                                        <input type="email" id="settings-teacher-email" class="form-input" autocomplete="off">
+                                    </div>
+                                    <button type="button" class="btn btn--secondary" id="settings-teacher-add">Add teacher</button>
+                                </div>
+                            </div>
+                            <div class="card settings-card">
+                                <div class="card__header"><h4 class="settings-card__title">Teachers</h4></div>
+                                <div class="card__body"><div id="settings-teacher-list" class="settings-rows"></div></div>
+                            </div>
+                        </section>
+
+                        <!-- Program: a second way in to the Skills page's own code (the Skills page and its tabs stay until B16) -->
+                        <section class="settings-section" id="settings-section-skills" data-section="skills" aria-labelledby="settings-h-skills" hidden>
+                            <h3 class="settings-section__title" id="settings-h-skills">Skill library</h3>
+                            <p class="settings-section__lead">The skills you rate across your courses, in their categories. Assignments and the skills grid use this list.</p>
+                            <div class="card settings-card">
+                                <div class="card__header settings-card__head">
+                                    <h4 class="settings-card__title">Skills</h4>
+                                    <span class="settings-card__actions">
+                                        <button type="button" class="btn btn--secondary" id="settings-skill-categories">Manage categories</button>
+                                        <button type="button" class="btn btn--secondary" id="settings-skill-add">Add skill</button>
+                                    </span>
+                                </div>
+                                <div class="card__body"><div id="settings-skill-list" class="settings-rows"></div></div>
+                            </div>
+                        </section>
+                        <section class="settings-section" id="settings-section-standards" data-section="standards" aria-labelledby="settings-h-standards" hidden>
+                            <h3 class="settings-section__title" id="settings-h-standards">Standards</h3>
+                            <p class="settings-section__lead">The standards (state, NGSS or your own) you link to assignments.</p>
+                            <div class="card settings-card">
+                                <div class="card__header settings-card__head">
+                                    <h4 class="settings-card__title">Standards</h4>
+                                    <button type="button" class="btn btn--secondary" id="settings-standard-add">Add standard</button>
+                                </div>
+                                <div class="card__body"><div id="settings-standard-list" class="settings-rows"></div></div>
+                            </div>
+                        </section>
+                        <section class="settings-section" id="settings-section-certs" data-section="certs" aria-labelledby="settings-h-certs" hidden>
+                            <h3 class="settings-section__title" id="settings-h-certs">Certifications</h3>
+                            <p class="settings-section__lead">Which tools and machines students are certified on. Check-outs and the shop use this.</p>
+                            <div class="card settings-card">
+                                <div class="card__header settings-card__head">
+                                    <h4 class="settings-card__title">Certifications by tool</h4>
+                                    <button type="button" class="btn btn--secondary" id="settings-certify">Certify students</button>
+                                </div>
+                                <div class="card__body"><div id="settings-cert-list" class="settings-rows"></div></div>
+                            </div>
+                        </section>
+
+                        <!-- Automations -->
+                        <section class="settings-section" id="settings-section-endclass" data-section="endclass" aria-labelledby="settings-h-endclass" hidden>
+                            <h3 class="settings-section__title" id="settings-h-endclass">End class steps</h3>
+                            <p class="settings-section__lead">The steps End class shows you at the end of a period. Turn off the ones you don't use.</p>
+                            <div class="card settings-card"><div class="card__body" data-parts="#setting-end-class-group"></div></div>
+                        </section>
+                        <section class="settings-section" id="settings-section-emails" data-section="emails" aria-labelledby="settings-h-emails" hidden>
+                            <h3 class="settings-section__title" id="settings-h-emails">Emails</h3>
+                            <p class="settings-section__lead">Emails the app sends for you through your Google script: absence summaries and <span data-flex-label>Wildcat</span> no-show emails. In the beta they are only recorded under Settings, Beta, and never sent.</p>
+                            <div class="card settings-card"><div class="card__body" data-parts="#automations-master, #automations-ferpa-notice"></div></div>
+                        </section>
+                        <section class="settings-section" id="settings-section-autotasks" data-section="autotasks" aria-labelledby="settings-h-autotasks" hidden>
+                            <h3 class="settings-section__title" id="settings-h-autotasks">Automatic tasks</h3>
+                            <p class="settings-section__lead">Things the app does for you on its own: the Behind pop-up and the form checks. Absence follow-ups, grading needed, low stock and tools not back are made by the app with no settings; quiet grading days are under School year and calendar.</p>
+                            <div class="settings-section__body" data-parts="#behind-popup-setting"></div>
+                            <div class="card settings-card">
+                                <div class="card__body">
+                                    <p class="settings-card__note" id="auto-check-times-off">Form checks run only while Emails are on (Settings, Automations, Emails).</p>
+                                    <div data-parts="#auto-check-times-block"></div>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- Interim pages (B24 rebuilds them): today's controls, unchanged -->
+                        <section class="settings-section" id="settings-section-drive" data-section="drive" data-interim="B24" aria-labelledby="settings-h-drive" hidden>
+                            <h3 class="settings-section__title" id="settings-h-drive">Google Drive sync</h3>
+                            <p class="settings-section__lead">Keeps this device and your other one in step through an encrypted file in your Google Drive.</p>
+                            <div class="settings-section__body" data-parts="#settings-card-drive-sync"></div>
+                        </section>
+                        <section class="settings-section" id="settings-section-hub" data-section="hub" data-interim="B24" aria-labelledby="settings-h-hub" hidden>
+                            <h3 class="settings-section__title" id="settings-h-hub">Student Hub and widget</h3>
+                            <p class="settings-section__lead">The addresses of your Google scripts and their token. The app uses them for emails, the Student Hub and the widget.</p>
+                            <div class="card settings-card">
+                                <div class="card__body">
+                                    <p class="settings-card__note" id="webhook-config-off">These show while Emails are on (Settings, Automations, Emails).</p>
+                                    <div data-parts="#webhook-config-section"></div>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="settings-section" id="settings-section-classroom" data-section="classroom" data-interim="B24" aria-labelledby="settings-h-classroom" hidden>
+                            <h3 class="settings-section__title" id="settings-h-classroom">Google Classroom</h3>
+                            <p class="settings-section__lead">Your app has no Classroom settings yet: each assignment links to Classroom from its own page, through your Google script.</p>
+                        </section>
+                        <section class="settings-section" id="settings-section-backups" data-section="backups" data-interim="B24" aria-labelledby="settings-h-backups" hidden>
+                            <h3 class="settings-section__title" id="settings-h-backups">Backups and data check</h3>
+                            <p class="settings-section__lead">Backups, exports, the data check and the tools that keep your data safe.</p>
+                            <div class="settings-section__body" data-parts="#data-check-card, #release-check-card, #skills-migration-card, #identity-migration-card, #settings-card-backup-export, #settings-card-auto-backups, #settings-card-activity-log, #settings-card-danger, #settings-card-debug"></div>
+                        </section>
+                        <section class="settings-section" id="settings-section-imports" data-section="imports" data-interim="B24" aria-labelledby="settings-h-imports" hidden>
+                            <h3 class="settings-section__title" id="settings-h-imports">Imports</h3>
+                            <p class="settings-section__lead">Bring in skills, equipment, standards and contract guides from files.</p>
+                            <div class="settings-section__body" data-parts="#settings-card-import-reference, #settings-card-import-contract"></div>
+                        </section>
+                        <section class="settings-section" id="settings-section-deleted" data-section="deleted" data-interim="B24" aria-labelledby="settings-h-deleted" hidden>
+                            <h3 class="settings-section__title" id="settings-h-deleted">Deleted items</h3>
+                            <p class="settings-section__lead">Things you deleted, kept here so you can bring them back.</p>
+                            <div class="settings-section__body" data-parts="#settings-tab-deleted"></div>
+                        </section>
+                        <section class="settings-section" id="settings-section-pin" data-section="pin" data-interim="B24" aria-labelledby="settings-h-pin" hidden>
+                            <h3 class="settings-section__title" id="settings-h-pin">PIN lock</h3>
+                            <p class="settings-section__lead">The PIN that locks the app on this device.</p>
+                            <div class="settings-section__body" data-parts="#settings-tab-pin"></div>
+                        </section>
+                        <section class="settings-section" id="settings-section-prefs" data-section="prefs" data-interim="B24" aria-labelledby="settings-h-prefs" hidden>
+                            <h3 class="settings-section__title" id="settings-h-prefs">Look and preferences</h3>
+                            <p class="settings-section__lead">How the app behaves for you: the default period, backup reminders and the home screen's quick actions.</p>
+                            <div class="settings-section__body" data-parts="#settings-tab-preferences"></div>
+                        </section>
+                        <section class="settings-section" id="settings-section-about" data-section="about" data-interim="B24" aria-labelledby="settings-h-about" hidden>
+                            <h3 class="settings-section__title" id="settings-h-about">About</h3>
+                            <p class="settings-section__lead">This app's name and build.</p>
+                            <div class="settings-section__body" data-parts="#settings-tab-about"></div>
+                        </section>
+                        <section class="settings-section" id="settings-section-beta" data-section="beta" aria-labelledby="settings-h-beta" hidden>
+                            <h3 class="settings-section__title" id="settings-h-beta">Beta</h3>
+                            <p class="settings-section__lead">Your copy of the data in the beta, what would have been sent, and the build number.</p>
+                            <div class="settings-section__body" data-parts="#settings-tab-beta"></div>
+                        </section>
                     </div>
                 </div>
 
@@ -1702,11 +1924,11 @@
                         <div class="card__body">
                             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-base); margin-bottom: var(--space-lg);">
                                 <div class="form-group">
-                                    <label class="form-label">School Year Start:</label>
+                                    <label class="form-label" for="school-year-start">School Year Start:</label>
                                     <input type="date" id="school-year-start" class="form-input">
                                 </div>
                                 <div class="form-group">
-                                    <label class="form-label">School Year End:</label>
+                                    <label class="form-label" for="school-year-end">School Year End:</label>
                                     <input type="date" id="school-year-end" class="form-input">
                                 </div>
                             </div>
@@ -1752,31 +1974,16 @@
                                 <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-bottom: var(--space-base);">Archive a completed school year. Students with no enrollments in the current active year will be marked as archived. Their data is preserved — you can restore them from the Students page (Archived filter).</p>
                                 <div style="display: flex; gap: var(--space-sm); align-items: center;">
                                     <select id="archive-year-select" class="form-select" style="max-width: 200px;"></select>
-                                    <button class="btn btn--danger" onclick="pages.settings.archiveSchoolYear()">Archive Year</button>
+                                    <button class="btn btn--secondary" onclick="pages.settings.archiveSchoolYear()">Archive Year</button>
                                 </div>
                             </div>
                           </div>
                     </div>
                 </div>
 
-                <div id="settings-tab-periods" class="settings-content hidden">
-                    <div class="card">
-                        <div class="card__header">
-                            <h3>Period to Class Mapping</h3>
-                            <p class="text-secondary text-sm">Maps each period to a class. Used for auto-filtering throughout the app.</p>
-                        </div>
-                        <div class="card__body">
-                            <div id="period-mapping-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-base);">
-                                <!-- Populated dynamically -->
-                            </div>
-                            <button class="btn btn--primary" style="margin-top: var(--space-md);" onclick="pages.settings.savePeriodMappings()">Save Mappings</button>
-                        </div>
-                    </div>
-                </div>
-
                 <div id="settings-tab-email" class="settings-content hidden">
                     <!-- Beta B10 (i586, Decisions v2 answer 3): the Behind pop-up (row #44) can be turned off; on by default.
-                         B23 moves this switch to the new Settings > Automations. -->
+                         B23: shown in Settings > Automations > Automatic tasks (same id, same stored key). -->
                     <div class="card" id="behind-popup-setting" style="margin-bottom: var(--space-lg);">
                         <div class="card__body">
                             <label class="setting-switch" for="behind-popup-toggle">
@@ -1793,8 +2000,8 @@
                         </div>
                         <div class="card__body">
 
-                            <!-- Master On/Off Toggle -->
-                            <div style="display: flex; align-items: center; justify-content: space-between; padding: var(--space-base); background: var(--color-background-secondary); border-radius: var(--radius-md); margin-bottom: var(--space-lg); border: 1px solid var(--color-border);">
+                            <!-- Master On/Off Toggle (B23: moved to Settings > Automations > Emails) -->
+                            <div id="automations-master" style="display: flex; align-items: center; justify-content: space-between; padding: var(--space-base); background: var(--color-background-secondary); border-radius: var(--radius-md); margin-bottom: var(--space-lg); border: 1px solid var(--color-border);">
                                 <div>
                                     <strong>Enable Email Automations</strong>
                                     <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs);">When enabled, student data will be sent to your configured webhooks.</p>
@@ -1813,8 +2020,8 @@
                             <!-- Webhook config — hidden until enabled -->
                             <div id="webhook-config-section" style="display: none;">
 
-                                <!-- FERPA Notice -->
-                                <div style="background: var(--surface-1); border: 1px solid var(--caution); border-radius: var(--radius-md); padding: var(--space-base); margin-bottom: var(--space-lg);">
+                                <!-- FERPA Notice (B23: shown in Settings > Automations > Emails while automations are on) -->
+                                <div id="automations-ferpa-notice" style="background: var(--surface-1); border: 1px solid var(--caution); border-radius: var(--radius-md); padding: var(--space-base); margin-bottom: var(--space-lg);">
                                     <strong style="color: var(--warn);"><span data-icon="alert"></span>FERPA Notice — Automations Enabled</strong>
                                     <p style="color: var(--warn); font-size: var(--font-size-body-small); margin-top: var(--space-xs);">
                                         Email automations are <strong>ON</strong>. When <span data-flex-label>Wildcat</span> attendance is saved, student name and email will be transmitted to your Google Apps Script webhook URL. This data leaves this device and is processed by your Google account. You have agreed to this. To stop data transmission, turn off Email Automations above.
@@ -1851,8 +2058,8 @@
                                         <button class="btn btn--primary" onclick="pages.settings.saveWebhook('widget-base')">Save</button>
                                     </div>
                                 </div>
-                                <!-- Scheduled Form Submission Checks -->
-                                <div style="margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--color-border);">
+                                <!-- Scheduled Form Submission Checks (B23: Settings > Automations > Automatic tasks) -->
+                                <div id="auto-check-times-block" style="margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--color-border);">
                                     <strong>Scheduled Form Submission Checks</strong>
                                     <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs); margin-bottom: var(--space-base);">
                                         Automatically check all linked Google Forms for new submissions at these times (app must be open).
@@ -1917,7 +2124,7 @@
 
                 <div id="settings-tab-data" class="settings-content hidden">
                     <!-- Google Drive Auto-Sync (Sprint 8) -->
-                    <div class="card mb-md" style="margin-bottom:var(--space-md);">
+                    <div class="card mb-md" id="settings-card-drive-sync" style="margin-bottom:var(--space-md);">
                         <div class="card__header">
                             <h3><span data-icon="refresh"></span>Google Drive Sync</h3>
                             <p class="text-secondary text-sm">Automatically sync data between PC and iPad via Google Drive. Data is encrypted before upload.</p>
@@ -2054,7 +2261,7 @@
                             <pre id="identity-migration-output" role="status" aria-live="polite" style="white-space: pre-wrap; font-size: var(--font-size-caption); max-height: 420px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm); margin: 0;"></pre>
                         </div>
                     </div>
-                    <div class="card mb-md" style="margin-bottom:var(--space-md);">
+                    <div class="card mb-md" id="settings-card-backup-export" style="margin-bottom:var(--space-md);">
                         <div class="card__header"><h3>Backup & Export</h3></div>
                         <div class="card__body">
                             <div style="display: flex; gap: var(--space-base); flex-wrap: wrap;">
@@ -2082,7 +2289,7 @@
                         </div>
                     </div>
                     <!-- Import Reference Data -->
-                    <div class="card mb-md" style="margin-bottom:var(--space-md);">
+                    <div class="card mb-md" id="settings-card-import-reference" style="margin-bottom:var(--space-md);">
                         <div class="card__header">
                             <h3>Import Reference Data</h3>
                             <p class="text-secondary text-sm">Import skills, equipment, and standards from JSON files. Existing records with the same name/code are skipped.</p>
@@ -2101,7 +2308,7 @@
                         </div>
                     </div>
                     <!-- Import Contract Guide -->
-                    <div class="card mb-md" style="margin-bottom:var(--space-md);">
+                    <div class="card mb-md" id="settings-card-import-contract" style="margin-bottom:var(--space-md);">
                         <div class="card__header">
                             <h3>Import Contract Guide</h3>
                             <p class="text-secondary text-sm">Import a contract guide JSON to create or update an activity with checkpoints, skills, certifications, and standards. If a matching activity exists (by contractCode), it will be updated.</p>
@@ -2116,7 +2323,7 @@
                             <div id="import-contract-warnings" role="status" style="margin-top: var(--space-base); font-size: var(--font-size-body-small);"></div>
                         </div>
                     </div>
-                    <div class="card mb-md" style="margin-bottom:var(--space-md);">
+                    <div class="card mb-md" id="settings-card-auto-backups" style="margin-bottom:var(--space-md);">
                         <div class="card__header">
                             <h3>Auto-Backups</h3>
                             <p class="text-secondary text-sm">Snapshots saved automatically at noon and 4pm each school day. Last 14 kept (one week).</p>
@@ -2127,7 +2334,7 @@
                             </div>
                         </div>
                     </div>
-                    <div class="card mb-md" style="margin-bottom:var(--space-md);">
+                    <div class="card mb-md" id="settings-card-activity-log" style="margin-bottom:var(--space-md);">
                         <div class="card__header">
                             <h3>Activity Log</h3>
                             <p class="text-secondary text-sm">Last 100 actions taken in the app.</p>
@@ -2138,14 +2345,14 @@
                             </div>
                         </div>
                     </div>
-                    <div class="card border-error">
+                    <div class="card border-error" id="settings-card-danger">
                         <div class="card__header"><h3 style="color:var(--color-error)">Danger Zone</h3></div>
                         <div class="card__body">
                             <button class="btn btn--danger" onclick="pages.settings.clearTodayAttendance()">Clear Today's Attendance</button>
                         </div>
                     </div>
 
-                    <div class="card hidden" style="margin-top: var(--space-md);">
+                    <div class="card hidden" id="settings-card-debug" style="margin-top: var(--space-md);">
                         <div class="card__header"><h3>Debug Info</h3></div>
                         <div class="card__body">
                             <button class="btn btn--secondary" onclick="
@@ -2218,18 +2425,18 @@
                                 <p class="form-helper">How often to remind you to export a backup. "Never" disables the reminder.</p>
                             </div>
 
-                            <!-- Flex Period Name (Sprint 15) -->
-                            <div class="form-group" style="margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--color-border); max-width: 300px;">
+                            <!-- Flex Period Name (Sprint 15; B23: Settings > School > Bell schedules) -->
+                            <div class="form-group" id="setting-flex-period-group" style="margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--color-border); max-width: 300px;">
                                 <label class="form-label" for="setting-flex-period-name">Flex Period Name</label>
                                 <div style="display: flex; gap: var(--space-sm);">
                                     <input type="text" id="setting-flex-period-name" class="form-input" placeholder="Wildcat" value="Wildcat" style="flex: 1;">
-                                    <button class="btn btn--primary" onclick="pages.settings.saveFlexPeriodName()">Save</button>
+                                    <button class="btn btn--secondary" onclick="pages.settings.saveFlexPeriodName()">Save</button>
                                 </div>
                                 <p class="form-helper">Your school's name for the flex/intervention period (e.g., "Wildcat", "WIN Time", "Advisory", "Flex").</p>
                             </div>
 
-                            <!-- End of Class Steps (Sprint 15) -->
-                            <div class="form-group" style="margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--color-border); max-width: 400px;">
+                            <!-- End of Class Steps (Sprint 15; B23: Settings > Automations > End class steps) -->
+                            <div class="form-group" id="setting-end-class-group" style="margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--color-border); max-width: 400px;">
                                 <label class="form-label">End of Class Checklist Steps</label>
                                 <p class="form-helper" style="margin-bottom: var(--space-sm);">Toggle which steps appear in the End of Class modal.</p>
                                 <div id="setting-end-class-steps" style="display: flex; flex-direction: column; gap: var(--space-xs);">
@@ -3537,6 +3744,8 @@
             <div class="modal__footer save-bar">
                 <span class="save-bar__status" aria-live="polite"></span>
                 <button class="btn btn--danger" id="delete-class-btn" style="display: none;" onclick="pages.settings.deleteClass()">Delete</button>
+                <!-- Beta B23 (row 245): Archive or Restore, behind today's confirm -->
+                <button type="button" class="btn btn--secondary" id="archive-class-btn" hidden>Archive</button>
                 <button class="btn btn--secondary" onclick="pages.settings.hideClassModal()">Cancel</button>
                 <button class="btn btn--primary" onclick="pages.settings.saveClass()">Save</button>
             </div>

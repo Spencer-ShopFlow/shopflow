@@ -146,8 +146,8 @@ const behindList = {
 
     pushMissingPlan: async function(why, opts) {
         try {
-            const url = localStorage.getItem('webhook_wildcat');
-            if (localStorage.getItem('automations-enabled') !== 'true' || !url) return 'off';
+            const url = appStorage.local.getItem('webhook_wildcat');
+            if (appStorage.local.getItem('automations-enabled') !== 'true' || !url) return 'off';
             const [classes, students, activities, submissions] = await Promise.all([
                 db.classes.toArray(), db.students.toArray(), db.activities.toArray(), db.submissions.toArray()
             ]);
@@ -156,7 +156,7 @@ const behindList = {
             const nE = plan.classes.reduce((n, c) => n + c.assignments.reduce((m, a) => m + a.excusedEmails.length, 0), 0);
             let answer = 'lost';
             try {
-                const body = JSON.stringify({ action: 'queue_missing_plan', token: localStorage.getItem('webhook_token') || '', ...plan });
+                const body = JSON.stringify({ action: 'queue_missing_plan', token: appStorage.local.getItem('webhook_token') || '', ...plan });
                 // keepalive only on a page-hide flush, and only under the browser's 64 KB keepalive limit
                 const keepalive = !!(opts && opts.keepalive) && body.length < 60000;
                 // betaAutomatic (B08, for the beta's send-blocker B02): every plan push is started by the app, not a
@@ -173,8 +173,8 @@ const behindList = {
             let logIt = true;
             if (answer === 'not stored') {
                 const today = getTodayString();
-                if (localStorage.getItem('missing-plan-not-stored-day') === today) logIt = false;
-                else localStorage.setItem('missing-plan-not-stored-day', today);
+                if (appStorage.local.getItem('missing-plan-not-stored-day') === today) logIt = false;
+                else appStorage.local.setItem('missing-plan-not-stored-day', today);
             }
             if (logIt) await logAction('sync', 'missingWorkPlan', null, `Missing-work plan (${why}): ${plan.classes.length} classes, ${nA} assignments, ${nE} excused; ${answer}`);
             return answer;

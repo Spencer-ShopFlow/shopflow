@@ -516,7 +516,7 @@ export function b03Tests({ real }) {
                     // #36: a failed automatic backup shows on the dashboard
                     await page.evaluate(() => { appStorage.local.setItem('auto-backup-last-failure', JSON.stringify({ at: new Date().toISOString(), message: 'fake failure' })); pages.dashboard.renderBackupFailure(); });
                     // #262: the sync paused message shows on the sync card and in the Data check
-                    await page.evaluate(() => { router.navigate('settings'); pages.settings.setTab('data', [...document.querySelectorAll('#page-settings .tab-btn')].find(b => b.textContent === 'Data')); driveSync.setSyncPaused('Sync paused: fake message.'); });
+                    await page.evaluate(() => { router.navigate('settings'); pages.settings.openSection('drive', { force: true }); driveSync.setSyncPaused('Sync paused: fake message.'); });
                     assert(await page.isVisible('#drive-sync-paused'), 'the sync paused line is hidden');
                     await page.evaluate(() => driveSync.setSyncPaused(null));
                     // #266: Release Check renders

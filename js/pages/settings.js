@@ -3,6 +3,7 @@
 // ----------------------------------------
 pages.settings = {
     render: async function() {
+        this.initShell();   // Beta B23: the grouped menu's wiring, before any list draws
         // Load classes
         await this.renderClasses();
         // Load period mappings
@@ -30,7 +31,7 @@ pages.settings = {
         this.initShell();
         this.showBetaGroup();
         const key = this.currentSection && this.sectionAvailable(this.currentSection) ? this.currentSection : this.sectionToOpen();
-        this.openSection(key, { force: true });
+        this.openSection(key, { force: true, fromRender: true });
         const layout = document.getElementById('settings-layout');
         if (layout && this.isNarrow() && !this._keepSection) layout.dataset.view = 'menu';
         this._keepSection = false;
@@ -199,7 +200,7 @@ pages.settings = {
         const layout = document.getElementById('settings-layout');
         if (layout) layout.dataset.view = 'section';
         try { appStorage.local.setItem('settings-section', key); } catch (e) { /* this device only */ }
-        this.loadSection(key);
+        this.loadSection(key, !!(opts && opts.fromRender));
         return true;
     },
     showMenu: function() {
@@ -207,17 +208,18 @@ pages.settings = {
         const layout = document.getElementById('settings-layout');
         if (layout) layout.dataset.view = 'menu';
     },
-    // What each section loads when it opens (today's tab hooks, plus the new sections' lists)
-    loadSection: function(key) {
+    // What each section loads when it opens (today's tab hooks, plus the new sections' lists). Settings' own
+    // render has just drawn the courses, periods, flex name, end class steps and automations: not twice.
+    loadSection: function(key, fromRender) {
         if (key === 'calendar') this.populateArchiveYearDropdown();
-        if (key === 'courses') { this.renderClasses(); this.loadPeriodMappings(); }
-        if (key === 'bells') this.loadFlexPeriodName();
+        if (key === 'courses' && !fromRender) { this.renderClasses(); this.loadPeriodMappings(); }
+        if (key === 'bells' && !fromRender) this.loadFlexPeriodName();
         if (key === 'teachers') this.renderTeachers();
         if (key === 'skills') this.renderSkillList();
         if (key === 'standards') this.renderStandardList();
         if (key === 'certs') this.renderCertList();
-        if (key === 'endclass') this.loadEndClassSteps();
-        if (key === 'emails' || key === 'autotasks' || key === 'hub') this.loadWebhooks();
+        if (key === 'endclass' && !fromRender) this.loadEndClassSteps();
+        if ((key === 'emails' || key === 'autotasks' || key === 'hub') && !fromRender) this.loadWebhooks();
         if (key === 'autotasks' && typeof homeView !== 'undefined') homeView.loadBehindSwitch();   // Beta B10 (Decisions v2 answer 3)
         if (key === 'deleted') this.renderDeletedItems();
         if (key === 'backups') { this.renderDataCheck(); this.renderActivityLog(); skillsMigration.initCard(); identityMigration.initCard(); releaseCheck.render(); }

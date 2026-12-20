@@ -572,7 +572,7 @@ const tests = [
             await page.evaluate(async id => { await db.students.update(id, { deletedAt: new Date().toISOString() }); }, obrien);
             await page.evaluate(() => router.navigate('settings'));
             await page.waitForTimeout(300);
-            await page.click('button.tab-btn:has-text("Deleted Items")');
+            await b23Go(page, 'deleted');
             await page.waitForTimeout(500);
             const buttons = await page.$$(`#settings-tab-deleted button:has-text("Permanently Delete")`);
             assert(buttons.length >= 1, 'no Permanently Delete button shown');
@@ -1833,7 +1833,7 @@ const tests = [
             await page.evaluate(async () => { await db.classes.add({ name: 'Old Fake Class', color: '#999', periods: [], status: 'archived', createdAt: new Date().toISOString() }); });
             await page.evaluate(() => router.navigate('settings'));
             await page.waitForTimeout(500);
-            const badges = await page.$$eval('#settings-tab-classes .badge', els => els.filter(e => /Archived/.test(e.textContent)).length);
+            const badges = await page.$$eval('#classes-list .settings-chip', els => els.filter(e => /Archived/.test(e.textContent)).length);
             assert(badges === 1, `${badges} Archived badge(s) shown, expected 1`);
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
@@ -2497,7 +2497,7 @@ const tests = [
             const { page, errors, context } = await openApp(browser, base);
             await page.evaluate(() => router.navigate('settings'));
             await page.waitForTimeout(300);
-            await page.click('button.tab-btn:has-text("Automations")');
+            await b23Go(page, 'emails');
             await page.waitForTimeout(300);
             const text = await page.textContent('#page-settings');
             assert(!/Scheduled Grade Push/.test(text), 'Settings still shows "Scheduled Grade Push to Classroom"');
@@ -2528,7 +2528,7 @@ const tests = [
             // Soft-delete one fake student so the "deleted" column has something to show
             await page.evaluate(async () => { const s = await db.students.toCollection().first(); await db.students.update(s.id, { deletedAt: new Date().toISOString() }); });
             await page.evaluate(() => router.navigate('settings'));
-            await page.click('button.tab-btn:has-text("Data")');
+            await b23Go(page, 'backups');
             await page.waitForSelector('#data-check-body table');
 
             const shown = await page.$$eval('#data-check-body tr[data-table]', trs => Object.fromEntries(trs.map(tr => [tr.dataset.table, Number(tr.querySelector('.data-check-total').textContent)])));
@@ -3766,7 +3766,7 @@ const tests = [
                 window.downloadCSV = (content, filename) => files.push({ content, filename });
                 router.navigate('settings');
                 await pages.settings.renderClasses();
-                const button = !!document.querySelector(`button[onclick="progressbookExport.open(${classId})"]`);
+                const button = !!document.querySelector(`#classes-list button[data-act="progressbook"][data-class-id="${classId}"]`);
                 await progressbookExport.open(classId);
                 const out = {
                     button,
@@ -4026,7 +4026,7 @@ const tests = [
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
             await seedFakeData(page);
-            const openData = async () => { await page.evaluate(() => router.navigate('settings')); await page.waitForTimeout(300); await page.click('button.tab-btn:has-text("Data")'); await page.waitForTimeout(400); };
+            const openData = async () => { await page.evaluate(() => router.navigate('settings')); await page.waitForTimeout(300); await b23Go(page, 'drive'); await page.waitForTimeout(400); };
             await openData();
             const state = () => page.evaluate(() => ({
                 stored: localStorage.getItem('drive-sync-paused'),
@@ -5207,7 +5207,7 @@ const tests = [
             const callsBefore = stub.calls.length;
             await page.evaluate(() => { router.navigate('settings'); clearTimeout(driveSync._timer); driveSync._dirty = false; window.__seq = driveSync._changeSeq; });
             await page.waitForTimeout(300);
-            await page.click('button.tab-btn:has-text("Data")');   // Settings → Data
+            await b23Go(page, 'backups');   // Settings → Data
             await page.click('#ratings-export-btn');
             await page.waitForSelector('#modal-ratings-export:not(.hidden)');
             const make = async (o) => {
@@ -6636,7 +6636,7 @@ const tests = [
             assert(await dump() === idbAtTap, 'IndexedDB changed across the recording');
 
             await page.evaluate(() => router.navigate('settings'));
-            await page.click('button.tab-btn:has-text("Data")');
+            await b23Go(page, 'backups');
             await page.waitForSelector('#release-check-body table');
             const card = await page.evaluate(() => ({
                 summary: document.getElementById('release-check-summary').textContent,
@@ -6667,7 +6667,7 @@ const tests = [
             };
             await page.evaluate(r => localStorage.setItem('release-check', JSON.stringify(r)), record);
             await page.evaluate(() => router.navigate('settings'));
-            await page.click('button.tab-btn:has-text("Data")');
+            await b23Go(page, 'backups');
             await page.waitForSelector('#release-check-body table');
             const got = await page.evaluate(() => ({
                 summary: document.getElementById('release-check-summary').textContent,
@@ -6708,7 +6708,7 @@ const tests = [
             const { page, errors, context } = await openApp(browser, base);
             await seedFakeData(page);
             await page.evaluate(() => router.navigate('settings'));
-            await page.click('button.tab-btn:has-text("Data")');
+            await b23Go(page, 'backups');
             await page.waitForSelector('#release-check-body p');
             assert(await page.textContent('#release-check-body') === 'Nothing recorded yet. The next update records the counts by itself, or tap Record now.', 'empty state');
             assert(await page.textContent('#release-check-record-btn') === 'Record now', 'button words');
@@ -6735,7 +6735,7 @@ const tests = [
             const after = await page.evaluate(() => JSON.parse(localStorage.getItem('release-check')));
             assert(after.pendingAfter === false && after.after.counts.students === 5, 'after counts on the next start: ' + JSON.stringify(after.after));
             await page.evaluate(() => router.navigate('settings'));
-            await page.click('button.tab-btn:has-text("Data")');
+            await b23Go(page, 'backups');
             await page.waitForSelector('#release-check-body table');
             assert(await page.textContent('#release-check-body th:nth-child(3)') === 'After', 'After column after the restart');
             await page.click('#release-check-record-btn');
@@ -6762,7 +6762,7 @@ const tests = [
             // Opening Settings opens the auto-backups database (autoBackup.renderList) when start-up
             // hasn't yet (it depends on the time of day), so the reading is taken once Data is open
             await page.evaluate(() => router.navigate('settings'));
-            await page.click('button.tab-btn:has-text("Data")');
+            await b23Go(page, 'backups');
             await page.waitForFunction(() => { const b = document.getElementById('release-check-body'); return b && !/Loading/.test(b.textContent); });
             const before = await state();
             await page.click('#release-check-record-btn');
@@ -8806,23 +8806,20 @@ const tests = [
             const { page, errors, context } = await openApp(browser, base);
             await seedFakeData(page);
             await page.evaluate(() => router.navigate('settings'));
-            await page.click('button.tab-btn:has-text("Data")');
-            await page.waitForSelector('#settings-tab-data:not(.hidden)');
-            const order = await page.evaluate(() => [...document.querySelectorAll('#settings-tab-data > .card')]
+            // Beta B23: Google Drive sync is its own section (Connections), listed before Backups and data check
+            await b23Go(page, 'drive');
+            const order = await page.evaluate(() => [...document.querySelectorAll('#settings-section-drive .card')]
                 .map(c => (c.querySelector('.card__header h3') || {}).textContent || '').map(t => t.trim()));
             assert(order[0] === 'Google Drive Sync', 'first card is not Google Drive Sync: ' + JSON.stringify(order));
-            assert(order.filter(t => t === 'Google Drive Sync').length === 1, 'Google Drive Sync card appears more than once: ' + JSON.stringify(order));
+            assert(await page.evaluate(() => document.querySelectorAll('#settings-card-drive-sync').length) === 1, 'Google Drive Sync card appears more than once');
             // Same section, moved whole: its controls live inside the first card and are visible
             const inside = await page.evaluate(() => {
-                const first = document.querySelector('#settings-tab-data > .card');
+                const first = document.querySelector('#settings-section-drive .card');
                 return ['drive-sync-toggle', 'drive-sync-password-input', 'drive-upload-only-btn', 'drive-sync-last-push', 'drive-sync-last-pull'].every(id => first.contains(document.getElementById(id)));
             });
-            assert(inside, 'the Drive sync controls are not inside the first Data card');
-            const top = await page.evaluate(() => {
-                const r = id => document.getElementById(id).getBoundingClientRect().top;
-                return { drive: r('drive-sync-toggle'), check: r('data-check-card') };
-            });
-            assert(top.drive < top.check, 'Drive sync is not above Data check on screen: ' + JSON.stringify(top));
+            assert(inside, 'the Drive sync controls are not inside the first card');
+            const items = await page.evaluate(() => [...document.querySelectorAll('#settings-menu .settings-menu__item')].map(b => b.dataset.section));
+            assert(items.indexOf('drive') >= 0 && items.indexOf('drive') < items.indexOf('backups'), 'Drive sync is not listed above Backups and data check: ' + items.join());
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -11899,7 +11896,7 @@ const tests = [
             // She marks Mon 14 to Tue 15 Dec as grading days in Settings (Calendar tab)
             await page.evaluate(() => router.navigate('settings'));
             await page.waitForTimeout(500);
-            await page.click('#page-settings .tab-btn:has-text("Calendar")');
+            await b23Go(page, 'calendar');
             await page.waitForSelector('#quiet-grading-start', { state: 'visible', timeout: 5000 });
             await page.fill('#quiet-grading-start', '2026-12-14');
             await page.fill('#quiet-grading-end', '2026-12-15');
@@ -13787,9 +13784,9 @@ const tests = [
                     await page.waitForTimeout(400);
                     await check(p);
                 }
-                const tabs = await page.evaluate(() => [...document.querySelectorAll('#page-settings .tab-btn')].filter(b => !b.hidden).map(b => b.textContent.trim()));
+                const tabs = await page.evaluate(() => [...document.querySelectorAll('#settings-menu .settings-menu__item')].filter(b => !b.hidden).map(b => b.textContent.trim()));
                 for (const t of tabs) {
-                    await page.evaluate(t => [...document.querySelectorAll('#page-settings .tab-btn')].find(b => b.textContent.trim() === t).click(), t);
+                    await page.evaluate(t => [...document.querySelectorAll('#settings-menu .settings-menu__item')].find(b => b.textContent.trim() === t).click(), t);
                     await page.waitForTimeout(300);
                     await check('settings/' + t);
                 }
@@ -14663,7 +14660,7 @@ const tests = [
                 // #6: the date line opens Settings > Calendar; #9 the gear opens Settings
                 await page.click('#dashboard-date');
                 await page.waitForTimeout(300);
-                assert(await page.evaluate(() => !document.getElementById('page-settings').classList.contains('hidden') && !!document.querySelector('#page-settings .tab-btn.active') && document.querySelector('#page-settings .tab-btn.active').textContent.trim() === 'Calendar'), 'the date line did not open Settings > Calendar');
+                assert(await page.evaluate(() => !document.getElementById('page-settings').classList.contains('hidden') && pages.settings.currentSection === 'calendar' && !document.getElementById('settings-section-calendar').hidden), 'the date line did not open Settings > Calendar');
                 await b10Home(page);
                 await page.click('#settings-btn');
                 await page.waitForTimeout(300);
@@ -14677,8 +14674,8 @@ const tests = [
                 // #43: Show names on C2's Behind list
                 const names = await page.evaluate(async () => { const before = document.getElementById('dashboard-behind-list').textContent; document.getElementById('behind-names-btn').click(); await new Promise(r => setTimeout(r, 300)); return { before, after: document.getElementById('dashboard-behind-list').textContent }; });
                 assert(names.before !== names.after, 'Show names changed nothing');
-                // #44 and Decisions v2 answer 3: the Behind pop-up has an on/off switch in Settings > Automations (on by default)
-                await page.evaluate(() => { router.navigate('settings'); pages.settings.setTab('email', [...document.querySelectorAll('#page-settings .tab-btn')].find(b => (b.getAttribute('onclick') || '').includes("'email'"))); });
+                // #44 and Decisions v2 answer 3: the Behind pop-up has an on/off switch in Settings > Automations (on by default; B23: Automatic tasks)
+                await page.evaluate(() => { router.navigate('settings'); pages.settings.openSection('autotasks', { force: true }); });
                 await page.waitForTimeout(400);
                 assert(await page.evaluate(() => document.getElementById('behind-popup-toggle').checked && document.getElementById('behind-popup-toggle').getClientRects().length > 0), 'the switch is not on by default');
                 await page.click('label[for="behind-popup-toggle"], #behind-popup-setting label.setting-switch');
@@ -20697,6 +20694,11 @@ const tests = [
 async function b23Open(browser, base, ls = {}) {
     return openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { localStorageInit: ls });
 }
+// Opens one Settings section, as tapping its menu item does (older tests opened today's tabs)
+async function b23Go(page, key) {
+    await page.evaluate(k => { if (document.getElementById('page-settings').classList.contains('hidden')) router.navigate('settings'); pages.settings.openSection(k, { force: true }); }, key);
+    await page.waitForTimeout(400);
+}
 async function b23Settings(page) {
     await page.evaluate(() => router.navigate('settings'));
     await page.waitForFunction(() => pages.settings._shellReady && pages.settings.currentSection);
@@ -21472,14 +21474,14 @@ const B06_SHEETS = [
     { id: 'modal-progressbook', row: '#63', page: 'students', tap: 'button[onclick="pages.students.openProgressbookNumbers()"]' },
     { id: 'modal-export-options', row: '#25', noOwn: true, page: 'students', tap: 'button[onclick^="exportManager.prompt((ferpa) => pages.students.exportToCSV"]' },
     { id: 'modal-roster-import', row: '#61', page: 'students', file: ['#csv-file-input', 'roster'] },
-    { id: 'modal-class', row: '#240', page: 'settings', tab: 'classes', tap: 'button[onclick="pages.settings.showAddClassModal()"]' },
+    { id: 'modal-class', row: '#240', page: 'settings', tab: 'classes', tap: '#settings-add-course' },
     { id: 'modal-non-instructional-day', row: '#249', page: 'settings', tab: 'calendar', tap: 'button[onclick="pages.settings.showAddNonInstructionalDay()"]' },
     { id: 'modal-snow-day-ripple', row: '#250', page: 'settings', tab: 'calendar', call: 'ripple' },
     { id: 'modal-ferpa-agreement', row: '#255', page: 'settings', tab: 'email', tap: '#automations-enabled-toggle' },
     { id: 'modal-ratings-export', row: '#273', noOwn: true, page: 'settings', tab: 'data', tap: '#ratings-export-btn' },
     { id: 'modal-equipment-update', row: '#276', page: 'settings', tab: 'data', file: ['#update-equipment-file', 'equipment'] },
     { id: 'modal-import-preview', row: '#270', page: 'settings', tab: 'data', file: ['#import-file-input', 'json'] },
-    { id: 'modal-progressbook-export', row: '#243', noOwn: true, page: 'settings', tab: 'classes', skills: true, tap: 'button[onclick^="progressbookExport.open("]', call: 'progressbook' },
+    { id: 'modal-progressbook-export', row: '#243', noOwn: true, page: 'settings', tab: 'classes', skills: true, tap: '#classes-list button[data-act="progressbook"]', call: 'progressbook' },
     { id: 'modal-skill', row: '#230', page: 'skills', tap: 'button[onclick="pages.skills.showAddSkillModal()"]' },
     { id: 'modal-bulk-skill', row: '#234', page: 'skills', tap: 'button[onclick="pages.skills.showBulkUpdateModal()"]' },
     { id: 'modal-certify', row: '#235', page: 'skills', tap: 'button[onclick="pages.skills.showCertifyModal()"]' },

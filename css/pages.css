@@ -1723,3 +1723,24 @@
 #page-checkpoint .checkpoint__skill-btn--suggested { outline: 2px dashed var(--line-strong); outline-offset: 2px; }
 #page-checkpoint .cp-suggested { font-size: var(--type-label-size); font-weight: 600; color: var(--ink); }
 #page-checkpoint .cp-suggested:empty { display: none; }
+/* i445 (q22): a student's own due date on the Grading tab (teacher-only): words, 44 px controls */
+.extension { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin-top: var(--space-xs); }
+.extension__due { font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-primary); }
+.extension__btn { min-height: 44px; }
+.extension__form { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.extension__form[hidden] { display: none; }
+.extension__date { min-height: 44px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+/* B28 (i446): the Accommodations card on the student page (her screen only; absent in Privacy mode). No colours of its own */
+.accommodations { margin-bottom: var(--space-lg); }
+.accommodations__where { margin: 4px 0 8px; }
+.accommodations__row { padding: 8px 0; }
+.accommodations__line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.accommodations__name { font-weight: 600; }
+.accommodations__switch { display: inline-flex; gap: 4px; }
+.accommodations__switch > button { min-height: 44px; min-width: 64px; }
+/* The chosen option: a heavier outline and bold words, no fill (no red); the beta's filter switch gives it the accent pill */
+.accommodations__switch > button[aria-pressed="true"] { border: 2px solid var(--color-text-primary); font-weight: 700; }
+.accommodations__days { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.accommodations__days[hidden] { display: none; }
+.accommodations__days-input { min-height: 44px; width: 6em; }
+.accommodations__status:empty { display: none; }

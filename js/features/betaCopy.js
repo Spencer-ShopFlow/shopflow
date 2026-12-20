@@ -271,7 +271,7 @@ const betaCopy = {
         }
         const n = await this.changesSince();
         document.getElementById('beta-refresh-text').textContent =
-            `This replaces everything in the beta, including the ${n} change${n === 1 ? '' : 's'} you made here.`;
+            `This replaces everything in the beta, including the ${n} change${n === 1 ? '' : 's'} you made here. Accommodation flags saved on this device stay.`;
         document.getElementById('beta-refresh-count').textContent = String(n);
         sheet.hidden = false;
         this.showBetaTab();

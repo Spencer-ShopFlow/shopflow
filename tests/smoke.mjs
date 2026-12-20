@@ -20300,7 +20300,7 @@ const tests = [
                     await modals.completeEndClass();
                 }, aid);
                 await page.waitForTimeout(300);
-                await b02Expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub', count: 1 }] });
+                await b02Expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub', count: 1 }], autoPlans: 1 });   // B08F: B08's End Class plan push
                 assert(await stored(page, aid) === null, 'End Class stored a sync time: ' + await stored(page, aid));
                 // The snow-day ripple's Hub sync, on an assignment whose time came with the copy of her live app
                 const onHub = await page.evaluate(async classId => {
@@ -20372,7 +20372,7 @@ const tests = [
                     return (await db.activities.get(x)).classroomLinks || null;
                 }, aid);
                 await page.waitForTimeout(300);
-                await b02Expect(page, stub, { items: [{ action: 'create_classroom_coursework', kind: 'Classroom', count: 1, has: ['FAKE-COURSE-Q'] }] });
+                await b02Expect(page, stub, { items: [{ action: 'create_classroom_coursework', kind: 'Classroom', count: 1, has: ['FAKE-COURSE-Q'] }], autoPlans: 1 });   // B08F: B08 also pushes the missing-work plan here (one automatic record)
                 assert(quick === null, 'the quick form stored a link to a coursework that was never made: ' + JSON.stringify(quick));
                 // Classroom create from Full Edit (deferred until Save)
                 await page.evaluate(() => betaSend.closeSheet());
@@ -20399,7 +20399,7 @@ const tests = [
                     await modals.completeEndClass();
                 });
                 await page.waitForTimeout(300);
-                await b02Expect(page, stub, { items: [{ action: 'send_absence_summary', kind: 'email', count: 2 }] });
+                await b02Expect(page, stub, { items: [{ action: 'send_absence_summary', kind: 'email', count: 2 }], autoPlans: 1 });   // B08F: B08 also pushes the missing-work plan here (one automatic record)
                 const notes = () => page.evaluate(() => db.notes.toArray().then(a => a.map(n => n.entityType)));
                 assert(!(await notes()).includes('email-log'), 'an absence notice was noted as sent: ' + JSON.stringify(await notes()));
                 // Feedback: one student, then Send All

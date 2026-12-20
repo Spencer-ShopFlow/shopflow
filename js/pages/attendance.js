@@ -329,9 +329,11 @@ pages.attendance = {
         if (go === 'students') router.navigate('students');
         else if (go === 'period') ui.showModal('modal-attendance-period');
         else if (go === 'import' || go === 'periods') {
+            // Settings > Data or Settings > Classes (today's links looked for a [data-tab] that no tab has)
             router.navigate('settings');
             const tabName = go === 'import' ? 'data' : 'classes';
-            setTimeout(() => { const tab = document.querySelector(`[data-tab='${tabName}']`); if (tab) tab.click(); }, 100);
+            const tab = [...document.querySelectorAll('#page-settings .tabs .tab-btn')].find(b => (b.getAttribute('onclick') || '').includes(`'${tabName}'`));
+            if (tab) pages.settings.setTab(tabName, tab);
         }
     },
 

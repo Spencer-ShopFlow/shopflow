@@ -17816,6 +17816,45 @@ const tests = [
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
+    },
+    {
+        name: 'beta B12 (i597) test 13: empty states (row #97): no periods set up, no period chosen, no students, nobody in the period: one plain line and a button to the page that fixes it',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const read = () => page.evaluate(() => ({ text: (document.querySelector('#attendance-student-list .att-empty__text') || {}).textContent, buttons: [...document.querySelectorAll('#attendance-student-list .att-empty button')].map(b => b.textContent) }));
+                const tab = () => page.evaluate(() => ({ settings: !document.getElementById('page-settings').classList.contains('hidden'), tab: (document.querySelector('#page-settings .tab-btn.active') || {}).textContent }));
+                await page.evaluate(() => router.navigate('attendance'));
+                await page.waitForTimeout(400);
+                let r = await read();
+                assert(r.text === 'No class periods are set up yet.' && JSON.stringify(r.buttons) === JSON.stringify(['Set up periods']), 'no periods: ' + JSON.stringify(r));
+                await page.click('#attendance-student-list .att-empty button');
+                await page.waitForTimeout(300);
+                let t = await tab();
+                assert(t.settings && t.tab === 'Classes', 'Set up periods: ' + JSON.stringify(t));
+                await page.evaluate(async () => { const c = await db.classes.add({ name: 'Fake Class', periods: [1], createdAt: new Date().toISOString() }); await db.settings.put({ key: 'period-year-map', value: { 1: c } }); router.navigate('attendance'); });
+                await page.waitForTimeout(400);
+                r = await read();
+                assert(r.text === 'Choose a class period to take attendance.' && JSON.stringify(r.buttons) === JSON.stringify(['Choose a period']), 'no period chosen: ' + JSON.stringify(r));
+                await page.click('#attendance-student-list .att-empty button');
+                await page.waitForTimeout(200);
+                assert(await page.isVisible('#modal-attendance-period'), 'Choose a period did not open the period sheet');
+                await page.evaluate(async () => { ui.hideModal('modal-attendance-period'); const s = document.getElementById('attendance-period'); s.value = '1'; await pages.attendance.render(); });
+                r = await read();
+                assert(r.text === 'No students added yet.' && JSON.stringify(r.buttons) === JSON.stringify(['Go to Students', 'Import a CSV (Settings, Data)']), 'no students: ' + JSON.stringify(r));
+                await (await page.$$('#attendance-student-list .att-empty button'))[1].click();
+                await page.waitForTimeout(300);
+                t = await tab();
+                assert(t.settings && t.tab === 'Data', 'Import a CSV: ' + JSON.stringify(t));
+                await page.evaluate(async () => { await db.students.add({ firstName: 'Fake', lastName: 'Person', status: 'active', createdAt: new Date().toISOString() }); router.navigate('attendance'); await new Promise(res => setTimeout(res, 300)); const s = document.getElementById('attendance-period'); s.value = '1'; await pages.attendance.render(); });
+                r = await read();
+                assert(r.text === 'No students in Period 1 yet.' && JSON.stringify(r.buttons) === JSON.stringify(['Go to Students']), 'nobody in the period: ' + JSON.stringify(r));
+                await page.click('#attendance-student-list .att-empty button');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => !document.getElementById('page-students').classList.contains('hidden')), 'Go to Students did not open Students');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
     }
 ];
 

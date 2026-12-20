@@ -40,14 +40,14 @@ const notesManager = {
             notes.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
             
             if (notes.length === 0) {
-                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic; font-size: 0.9em;">No notes yet. Add one above!</p>';
+                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic; font-size: var(--type-label-size);">No notes yet. Add one above!</p>';
                 return;
             }
 
             container.innerHTML = notes.map(note => `
-                <div class="note-card" style="background: var(--color-background-alt); padding: 12px; border-radius: 6px; margin-bottom: 10px; border-left: 3px solid var(--color-primary);">
-                    <p style="margin-bottom: 8px; white-space: pre-wrap; font-size: 0.95em; color: var(--color-text-primary);">${escapeHtml(note.content)}</p>
-                    <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.8em; color: var(--color-text-tertiary);">
+                <div class="note-card" style="background: var(--color-background-alt); padding: 12px; border-radius: var(--radius-sm); margin-bottom: 10px; border-left: 3px solid var(--color-primary);">
+                    <p style="margin-bottom: 8px; white-space: pre-wrap; font-size: var(--type-label-size); color: var(--color-text-primary);">${escapeHtml(note.content)}</p>
+                    <div style="display: flex; justify-content: space-between; align-items: center; font-size: var(--type-label-size); color: var(--color-text-tertiary);">
                         <span>${new Date(note.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span>
                         <button onclick="notesManager.deleteNote(${note.id}, '${escapeHtml(entityType)}', ${escapeHtml(entityId)}, '${escapeHtml(containerId)}')" style="background: none; border: none; color: var(--color-error); cursor: pointer; padding: 4px;">Delete</button>
                     </div>
@@ -119,48 +119,58 @@ const globalSearch = {
             let html = '';
 
             if (students.length > 0) {
+                html += '<div class="search-group" data-group="students">';   // Beta B10: the menu's chips narrow by group
                 html += `<div style="padding: var(--space-sm) var(--space-base); font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); background: var(--color-background-secondary);">Students (${students.length})</div>`;
                 students.forEach(s => {
                     html += `<div class="search-result-item" onclick="globalSearch.close(); viewStudent(${s.id})" style="padding: var(--space-sm) var(--space-base); cursor: pointer; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--color-border);">
                         <span>${escapeHtml(displayName(s))}</span>
                     </div>`;
                 });
+                html += '</div>';
             }
 
             if (teams.length > 0) {
+                html += '<div class="search-group" data-group="teams">';   // Beta B10: the menu's chips narrow by group
                 html += `<div style="padding: var(--space-sm) var(--space-base); font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); background: var(--color-background-secondary);">Groups (${teams.length})</div>`;
                 teams.forEach(t => {
                     html += `<div class="search-result-item" onclick="globalSearch.close(); router.navigate('team-detail', ${t.id});" style="padding: var(--space-sm) var(--space-base); cursor: pointer; border-bottom: 1px solid var(--color-border);">
                         <span>${escapeHtml(t.name)}</span>
                     </div>`;
                 });
+                html += '</div>';
             }
 
             if (activities.length > 0) {
+                html += '<div class="search-group" data-group="assignments">';   // Beta B10: the menu's chips narrow by group
                 html += `<div style="padding: var(--space-sm) var(--space-base); font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); background: var(--color-background-secondary);">Assignments (${activities.length})</div>`;
                 activities.forEach(a => {
                     html += `<div class="search-result-item" onclick="globalSearch.close(); state.selectedActivity = ${a.id}; router.navigate('activity-detail'); pages.activityDetail.render(${a.id});" style="padding: var(--space-sm) var(--space-base); cursor: pointer; border-bottom: 1px solid var(--color-border);">
                         <span>${escapeHtml(a.name)}</span>
                     </div>`;
                 });
+                html += '</div>';
             }
 
             if (inventoryItems.length > 0) {
+                html += '<div class="search-group" data-group="inventory">';   // Beta B10: the menu's chips narrow by group
                 html += `<div style="padding: var(--space-sm) var(--space-base); font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); background: var(--color-background-secondary);">Inventory (${inventoryItems.length})</div>`;
                 inventoryItems.forEach(i => {
                     html += `<div class="search-result-item" onclick="globalSearch.close(); router.navigate('inventory');" style="padding: var(--space-sm) var(--space-base); cursor: pointer; border-bottom: 1px solid var(--color-border);">
                         <span>${escapeHtml(i.name)}</span>
                     </div>`;
                 });
+                html += '</div>';
             }
 
             if (tasks.length > 0) {
+                html += '<div class="search-group" data-group="tasks">';   // Beta B10: the menu's chips narrow by group
                 html += `<div style="padding: var(--space-sm) var(--space-base); font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); background: var(--color-background-secondary);">Tasks (${tasks.length})</div>`;
                 tasks.forEach(t => {
                     html += `<div class="search-result-item" onclick="globalSearch.close(); router.navigate('tasks'); pages.tasks.render();" style="padding: var(--space-sm) var(--space-base); cursor: pointer; border-bottom: 1px solid var(--color-border);">
                         <span>${escapeHtml(t.description.substring(0, 60))}${t.description.length > 60 ? '...' : ''}</span>
                     </div>`;
                 });
+                html += '</div>';
             }
 
             resultsDiv.innerHTML = html;
@@ -388,6 +398,6 @@ async function initializePeriodYearMap() {
             key: 'period-year-map', 
             value: {}
         });
-        console.log('✅ Period-year mapping initialized (empty — configure in Settings → Periods)');
+        console.log('✓ Period-year mapping initialized (empty — configure in Settings → Periods)');
     }
 }

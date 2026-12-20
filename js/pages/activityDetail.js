@@ -133,8 +133,8 @@ pages.activityDetail = {
             return;
         }
 
-        const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
-        const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
+        const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
+        const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
         if (!automationsEnabled || !webhookUrl) {
             ui.showToast('Email automations must be enabled in Settings', 'error');
             return;
@@ -144,7 +144,7 @@ pages.activityDetail = {
             ui.showToast('Checking form submissions...', 'info');
             // One import for both Check Submissions buttons (plan row 3-02)
             const c = await formImport.importForActivity(activity, webhookUrl);
-            let msg = `✅ ${c.changed} submission(s) updated from form responses`;
+            let msg = `✓ ${c.changed} submission(s) updated from form responses`;
             if (c['new-attempt']) msg += ` (${c['new-attempt']} new attempt(s) on graded work)`;
             if (c.autoGraded) msg += ` · ${c.autoGraded} auto-graded`;
             if (c.unmatched > 0) msg += ` (${c.unmatched} unmatched emails)`;
@@ -206,7 +206,7 @@ pages.activityDetail = {
             <p><strong>Checkpoints:</strong> ${checkpoints.length}</p>
             <p><strong>Students:</strong> ${students.length}</p>
             ${activity.description ? `<p style="grid-column: 1 / -1; margin-top: var(--space-xs);"><strong>Description:</strong> ${escapeHtml(activity.description)}</p>` : ''}
-            ${stepPacket.hasSteps(activity) ? `<p style="grid-column: 1 / -1; margin-top: var(--space-xs);"><button type="button" class="btn btn--secondary" id="activity-print-step-packet" onclick="stepPacket.open(${activity.id})">🖨️ Print step packet</button></p>` : ''}
+            ${stepPacket.hasSteps(activity) ? `<p style="grid-column: 1 / -1; margin-top: var(--space-xs);"><button type="button" class="btn btn--secondary" id="activity-print-step-packet" onclick="stepPacket.open(${activity.id})">${icon('printer')}Print step packet</button></p>` : ''}
         </div>`;
 
         // --- Stats Cards ---
@@ -287,21 +287,21 @@ pages.activityDetail = {
         const hasClassroomLink = activity.classroomLinks && Object.keys(activity.classroomLinks).length > 0;
 
         const pipelineSteps = [
-            { icon: '📋', label: 'Form', status: hasForm ? 'done' : 'na', detail: hasForm ? 'Linked' : 'No form' },
-            { icon: '📥', label: 'Imported', status: imported > 0 ? 'done' : (hasForm ? 'pending' : 'na'), detail: imported > 0 ? imported + ' responses' : (hasForm ? 'Not yet' : '—') },
-            { icon: '📝', label: 'Graded', status: graded > 0 ? (graded >= students.length ? 'done' : 'partial') : 'pending', detail: graded + '/' + students.length },
-            { icon: '✉', label: 'Feedback', status: feedbackSent ? 'done' : (withFeedback > 0 ? 'partial' : 'pending'), detail: feedbackSent ? feedbackSentCount + ' sent' : (withFeedback > 0 ? withFeedback + ' written' : 'None') },
-            { icon: '🎓', label: 'Classroom', status: classroomPushed ? 'done' : (hasClassroomLink ? 'pending' : 'na'), detail: classroomPushed ? classroomPushedCount + ' pushed' : (hasClassroomLink ? 'Ready' : 'Not linked') }
+            { icon: icon('clipboard'), label: 'Form', status: hasForm ? 'done' : 'na', detail: hasForm ? 'Linked' : 'No form' },
+            { icon: icon('download'), label: 'Imported', status: imported > 0 ? 'done' : (hasForm ? 'pending' : 'na'), detail: imported > 0 ? imported + ' responses' : (hasForm ? 'Not yet' : '—') },
+            { icon: icon('note'), label: 'Graded', status: graded > 0 ? (graded >= students.length ? 'done' : 'partial') : 'pending', detail: graded + '/' + students.length },
+            { icon: icon('send'), label: 'Feedback', status: feedbackSent ? 'done' : (withFeedback > 0 ? 'partial' : 'pending'), detail: feedbackSent ? feedbackSentCount + ' sent' : (withFeedback > 0 ? withFeedback + ' written' : 'None') },
+            { icon: icon('cap'), label: 'Classroom', status: classroomPushed ? 'done' : (hasClassroomLink ? 'pending' : 'na'), detail: classroomPushed ? classroomPushedCount + ' pushed' : (hasClassroomLink ? 'Ready' : 'Not linked') }
         ];
 
         const statusColors = { done: 'var(--color-success)', partial: 'var(--color-warning)', pending: 'var(--color-text-tertiary)', na: 'var(--color-text-tertiary)' };
-        const statusBg = { done: 'rgba(var(--color-success-rgb, 34,197,94), 0.1)', partial: 'rgba(var(--color-warning-rgb, 234,179,8), 0.1)', pending: 'transparent', na: 'transparent' };
+        const statusBg = { done: 'var(--ok-bg)', partial: 'var(--caution-bg)', pending: 'transparent', na: 'transparent' };
 
         pipelineContainer.innerHTML = `
             <div style="display: flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; padding: var(--space-sm) var(--space-base); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md);">
                 <span style="font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); margin-right: var(--space-xs);">Pipeline:</span>
                 ${pipelineSteps.map((step, i) => `
-                    <span style="display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 12px; font-size: var(--font-size-caption); background: ${step.status === 'done' ? 'rgba(34,197,94,0.1)' : (step.status === 'partial' ? 'rgba(234,179,8,0.1)' : 'transparent')}; color: ${statusColors[step.status]}; ${step.status === 'na' ? 'opacity: 0.5;' : ''}">
+                    <span style="display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: var(--radius-md); font-size: var(--font-size-caption); background: ${step.status === 'done' ? 'var(--ok-bg)' : (step.status === 'partial' ? 'var(--caution-bg)' : 'transparent')}; color: ${statusColors[step.status]}; ${step.status === 'na' ? 'opacity: 0.5;' : ''}">
                         ${step.icon} ${step.label}: ${step.detail}
                     </span>
                     ${i < pipelineSteps.length - 1 ? '<span style="color: var(--color-text-tertiary);">→</span>' : ''}
@@ -309,24 +309,28 @@ pages.activityDetail = {
             </div>
         `;
 
+        // B06: the overview as stat tiles (label, big number, one-line note)
+        const ungraded = Math.max(0, students.length - graded);
         statsContainer.innerHTML = `
-            <div class="card" style="padding: var(--space-base); text-align: center;">
-                <div style="font-size: var(--font-size-caption); color: var(--color-text-secondary);">TEAMS ON TRACK</div>
-                <div style="font-size: var(--font-size-h2); font-weight: bold; color: var(--color-success);">${teamsOnTrack + teamsAhead}</div>
-                <div style="font-size: var(--font-size-caption); color: var(--color-text-tertiary);">${teamsBehind} behind</div>
+            <div class="card stat-tile">
+                <div class="stat-tile__label">Teams on track</div>
+                <div class="stat-tile__number stat-tile__number--ok">${teamsOnTrack + teamsAhead}</div>
+                <div class="stat-tile__note">${teamsBehind} behind</div>
             </div>
-            <div class="card" style="padding: var(--space-base); text-align: center;">
-                <div style="font-size: var(--font-size-caption); color: var(--color-text-secondary);">STUDENTS ON TRACK</div>
-                <div style="font-size: var(--font-size-h2); font-weight: bold; color: var(--color-success);">${studentsOnTrack + studentsAhead}</div>
-                <div style="font-size: var(--font-size-caption); color: var(--color-text-tertiary);">${studentsBehind} behind</div>
+            <div class="card stat-tile">
+                <div class="stat-tile__label">Students on track</div>
+                <div class="stat-tile__number stat-tile__number--ok">${studentsOnTrack + studentsAhead}</div>
+                <div class="stat-tile__note">${studentsBehind} behind</div>
             </div>
-            <div class="card" style="padding: var(--space-base); text-align: center;">
-                <div style="font-size: var(--font-size-caption); color: var(--color-text-secondary);">GRADED</div>
-                <div style="font-size: var(--font-size-h2); font-weight: bold; color: var(--color-info);">${graded}/${students.length}</div>
+            <div class="card stat-tile">
+                <div class="stat-tile__label">Graded</div>
+                <div class="stat-tile__number">${graded}/${students.length}</div>
+                <div class="stat-tile__note">${ungraded} not graded yet</div>
             </div>
-            <div class="card" style="padding: var(--space-base); text-align: center;">
-                <div style="font-size: var(--font-size-caption); color: var(--color-text-secondary);">EXPECTED CHECKPOINT</div>
-                <div style="font-size: var(--font-size-h2); font-weight: bold;">${highestExpected || '—'}/${checkpoints.length}</div>
+            <div class="card stat-tile">
+                <div class="stat-tile__label">Expected checkpoint</div>
+                <div class="stat-tile__number">${highestExpected || '—'}/${checkpoints.length}</div>
+                <div class="stat-tile__note">${highestExpected ? 'reached by a team, date passed' : 'none due yet'}</div>
             </div>
         `;
 
@@ -344,8 +348,8 @@ pages.activityDetail = {
                     <td style="text-align: center; padding: var(--space-xs);">${cp.suggestedDate || '—'}</td>
                     <td style="text-align: center; padding: var(--space-xs);">
                         <div style="display: flex; align-items: center; gap: var(--space-xs); justify-content: center;">
-                            <div style="flex: 1; max-width: 80px; height: 8px; background: var(--color-border); border-radius: 4px; overflow: hidden;">
-                                <div style="width: ${pct}%; height: 100%; background: ${pct === 100 ? 'var(--color-success)' : 'var(--color-info)'}; border-radius: 4px;"></div>
+                            <div style="flex: 1; max-width: 80px; height: 8px; background: var(--color-border); border-radius: var(--radius-sm); overflow: hidden;">
+                                <div style="width: ${pct}%; height: 100%; background: ${pct === 100 ? 'var(--color-success)' : 'var(--color-info)'}; border-radius: var(--radius-sm);"></div>
                             </div>
                             <span>${completed}/${students.length}</span>
                         </div>
@@ -403,7 +407,7 @@ pages.activityDetail = {
         // i369: these cards say where each team stands today ("Schedule now"); the "By date" line counts when
         // each finished checkpoint was ticked against its target date (design v4, §4A)
         let statusHtml = '<div style="display: flex; gap: var(--space-base); flex-wrap: wrap; margin-bottom: var(--space-base);">';
-        if (ahead.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid #3b82f6;"><strong style="color: #3b82f6;">Schedule now: Ahead (${ahead.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${ahead.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
+        if (ahead.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid var(--accent);"><strong style="color: var(--accent-text);">Schedule now: Ahead (${ahead.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${ahead.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
         if (onTrack.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid var(--color-success);"><strong style="color: var(--color-success);">Schedule now: On Track (${onTrack.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${onTrack.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
         if (behind.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid var(--color-error);"><strong style="color: var(--color-error);">Schedule now: Behind (${behind.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${behind.map(t => escapeHtml(t.name)).join(', ')}</div></div>`;
         statusHtml += '</div>';
@@ -447,7 +451,7 @@ pages.activityDetail = {
         });
 
         let statusHtml = '<div style="display: flex; gap: var(--space-base); flex-wrap: wrap; margin-bottom: var(--space-base);">';
-        if (ahead.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid #3b82f6;"><strong style="color: #3b82f6;">Ahead (${ahead.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${ahead.map(n => escapeHtml(n)).join(', ')}</div></div>`;
+        if (ahead.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid var(--accent);"><strong style="color: var(--accent-text);">Ahead (${ahead.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${ahead.map(n => escapeHtml(n)).join(', ')}</div></div>`;
         if (onTrack.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid var(--color-success);"><strong style="color: var(--color-success);">On Track (${onTrack.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${onTrack.map(n => escapeHtml(n)).join(', ')}</div></div>`;
         if (behind.length > 0) statusHtml += `<div class="card" style="flex: 1; min-width: 200px; padding: var(--space-sm); border-left: 4px solid var(--color-error);"><strong style="color: var(--color-error);">Behind (${behind.length})</strong><div style="font-size: var(--font-size-body-small); margin-top: 4px;">${behind.map(n => escapeHtml(n)).join(', ')}</div></div>`;
         statusHtml += '</div>';
@@ -500,7 +504,7 @@ pages.activityDetail = {
             
             // Determine status (ahead, on track, behind)
             let status = 'on-track';
-            let statusSymbol = '🟡';
+            let statusSymbol = icon('clock');
             let statusText = 'On Track';
             let statusClass = 'activity-detail__alert--warning';
             
@@ -510,12 +514,12 @@ pages.activityDetail = {
                 
                 if (today > suggestedDate) {
                     status = 'behind';
-                    statusSymbol = '🔴';
+                    statusSymbol = icon('alert');
                     statusText = 'Behind Schedule';
                     statusClass = 'activity-detail__alert--error';
                 } else if (completedCount > currentCheckpoint.number - 1) {
                     status = 'ahead';
-                    statusSymbol = '🔵';
+                    statusSymbol = icon('bolt');
                     statusText = 'Ahead of Schedule';
                     statusClass = 'activity-detail__alert--success';
                 }
@@ -523,7 +527,7 @@ pages.activityDetail = {
             
             const currentCpText = currentCheckpoint 
                 ? `Working on CP ${currentCheckpoint.number}: ${currentCheckpoint.title}`
-                : '✅ All Checkpoints Complete';
+                : '✓ All Checkpoints Complete';
 
             // i369: one "By date" result per checkpoint the team has ticked (members' saved results)
             const byDateRows = [];
@@ -547,7 +551,7 @@ pages.activityDetail = {
             card.innerHTML = `
                 <div class="card__body">
                     <div style="display: flex; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-sm);">
-                        <span style="font-size: 24px;">${escapeHtml(statusSymbol)}</span>
+                        <span style="font-size: var(--type-big-number-size);">${statusSymbol}</span>
                         <div>
                             <strong>${escapeHtml(team.name)}</strong>
                             <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Schedule now: ${statusText}</p>
@@ -589,9 +593,9 @@ pages.activityDetail = {
                 if (completion && completion.completedAt) {
                     const date = new Date(completion.completedAt);
                     const formatted = date.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' });
-                    html += `<td class="complete">✅<br><small>${formatted}</small></td>`;
+                    html += `<td class="complete">${icon('check')}<br><small>${formatted}</small></td>`;
                 } else {
-                    html += `<td class="incomplete">❌</td>`;
+                    html += `<td class="incomplete">${icon('x')}</td>`;
                 }
             });
             html += '</tr>';
@@ -701,8 +705,8 @@ pages.activityDetail = {
 
         // Query which students already received feedback today (for per-student send buttons)
         const todayStr = getTodayString();
-        const automationsOn = localStorage.getItem('automations-enabled') === 'true';
-        const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
+        const automationsOn = appStorage.local.getItem('automations-enabled') === 'true';
+        const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
         const showSendBtns = automationsOn && !!webhookUrl;
         let sentToday = new Set();
         if (showSendBtns) sentToday = await formImport.feedbackSentToday(activity);   // this activity, local date (BUG8)
@@ -729,11 +733,14 @@ pages.activityDetail = {
             this.renderCompleteIncompleteGrading(container, activity, students, submissionMap, showSendBtns, sentToday, { isMasteryMode, checkpoints, allCompletions });
         }
         
+        // s840 (spec §7): the Form's conclusion-question scores, as suggested skill ratings she reviews and saves
+        if (isMasteryMode) await this.renderConclusionProposals(container, activity, students, submissionMap);
+
         // Show/hide Send All Feedback button
         const feedbackBtn = document.getElementById('send-feedback-btn');
         if (feedbackBtn) {
-            const automationsOn = localStorage.getItem('automations-enabled') === 'true';
-            const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
+            const automationsOn = appStorage.local.getItem('automations-enabled') === 'true';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
             const hasFeedback = [...submissionMap.values()].some(s => s?.feedback && s.feedback.trim() !== '');
             feedbackBtn.style.display = (automationsOn && webhookUrl && hasFeedback) ? '' : 'none';
         }
@@ -750,8 +757,8 @@ pages.activityDetail = {
         if (classroomBtn) {
             const actForBtn = await db.activities.get(state.selectedActivity);
             const hasClassroomLink = actForBtn && actForBtn.classroomLinks && Object.keys(actForBtn.classroomLinks).length > 0;
-            const automationsOn = localStorage.getItem('automations-enabled') === 'true';
-            const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
+            const automationsOn = appStorage.local.getItem('automations-enabled') === 'true';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
             classroomBtn.style.display = (hasClassroomLink && automationsOn && webhookUrl) ? '' : 'none';
         }
 
@@ -766,7 +773,7 @@ pages.activityDetail = {
     },
 
     renderCompleteIncompleteGrading: function(container, activity, students, submissionMap, showSendBtns, sentToday, pp) {
-        let html = '<div style="margin-bottom: var(--space-sm); text-align: right;"><button class="btn btn--secondary" style="font-size: 12px; padding: 4px 12px;" onclick="(function(btn){ var rows=btn.closest(\'div\').parentElement.querySelectorAll(\'.fb-collapse-row\'); var hide=rows[0]&&rows[0].style.display!==\'none\'; rows.forEach(function(r){r.style.display=hide?\'none\':\'table-row\';}); btn.textContent=hide?\'Expand Feedback\':\'Collapse Feedback\';})(this)">Collapse Feedback</button></div>';
+        let html = '<div style="margin-bottom: var(--space-sm); text-align: right;"><button class="btn btn--secondary" style="font-size: var(--type-label-size); padding: 4px 12px;" onclick="(function(btn){ var rows=btn.closest(\'div\').parentElement.querySelectorAll(\'.fb-collapse-row\'); var hide=rows[0]&&rows[0].style.display!==\'none\'; rows.forEach(function(r){r.style.display=hide?\'none\':\'table-row\';}); btn.textContent=hide?\'Expand Feedback\':\'Collapse Feedback\';})(this)">Collapse Feedback</button></div>';
         html += '<table style="width: 100%; border-collapse: collapse;">';
         html += '<thead><tr><th style="text-align: left; padding: var(--space-sm); border-bottom: 2px solid var(--color-border);">Student</th>';
         html += '<th style="text-align: center; padding: var(--space-sm); border-bottom: 2px solid var(--color-border);">Status</th></tr></thead><tbody>';
@@ -781,10 +788,10 @@ pages.activityDetail = {
                 'graded': 'var(--color-success)'
             };
             const bgColors = {
-                'not-started': 'rgba(220, 38, 38, 0.06)',
-                'in-progress': 'rgba(234, 179, 8, 0.08)',
-                'submitted': 'rgba(22, 163, 74, 0.06)',
-                'graded': 'rgba(59, 130, 246, 0.06)'
+                'not-started': 'var(--warn)',
+                'in-progress': 'var(--caution)',
+                'submitted': 'var(--ok)',
+                'graded': 'var(--accent)'
             };
 
             html += `<tr style="background: ${bgColors[status] || ''};">
@@ -797,7 +804,7 @@ pages.activityDetail = {
                         <option value="graded" ${status === 'graded' ? 'selected' : ''}>Complete</option>
                     </select>
                     ${this.extensionHtml(activity, student, sub)}
-                    ${(() => { const attemptCount = (sub?.attempts?.length || 0) + 1; return attemptCount > 1 ? `<div style="margin-top: var(--space-xs); font-size: var(--font-size-body-small); color: var(--color-text-secondary);"><strong>Attempt ${attemptCount} of ${attemptCount}</strong> <button class="btn btn--secondary" style="padding: 2px 8px; font-size: 11px; margin-left: var(--space-sm);" onclick="pages.activityDetail.showAttemptHistory(${activity.id}, ${student.id}, event)">View History</button></div>` : ''; })()}
+                    ${(() => { const attemptCount = (sub?.attempts?.length || 0) + 1; return attemptCount > 1 ? `<div style="margin-top: var(--space-xs); font-size: var(--font-size-body-small); color: var(--color-text-secondary);"><strong>Attempt ${attemptCount} of ${attemptCount}</strong> <button class="btn btn--secondary" style="padding: 2px 8px; font-size: var(--type-label-size); margin-left: var(--space-sm);" onclick="pages.activityDetail.showAttemptHistory(${activity.id}, ${student.id}, event)">View History</button></div>` : ''; })()}
                 </td>
             </tr>`;
 
@@ -817,9 +824,9 @@ pages.activityDetail = {
                         style="width: 100%; min-height: 50px; padding: var(--space-xs); border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: var(--font-size-body-small); font-family: inherit; resize: vertical; box-sizing: border-box;"
                     >${escapeHtml(sub?.feedback || '')}</textarea>
                     ${showSendBtns ? `<div style="text-align: right; margin-top: 4px;">
-                        <button id="send-fb-${student.id}" class="btn btn--secondary" style="font-size: 11px; padding: 2px 10px;"
+                        <button id="send-fb-${student.id}" class="btn btn--secondary" style="font-size: var(--type-label-size); padding: 2px 10px;"
                             onclick="pages.activityDetail.sendStudentFeedback(${activity.id}, ${student.id})"
-                            ${sentTodayCI ? 'disabled' : (!hasFbCI ? 'disabled' : '')}>${sentTodayCI ? '✓ Sent' : '✉ Send'}</button>
+                            ${sentTodayCI ? 'disabled' : (!hasFbCI ? 'disabled' : '')}>${sentTodayCI ? '✓ Sent' : '' + icon('send') + 'Send'}</button>
                     </div>` : ''}
                     </td>
             </tr>`;
@@ -831,7 +838,7 @@ pages.activityDetail = {
                     <td colspan="2" style="padding: 0 var(--space-sm) var(--space-sm); border-bottom: 1px solid var(--color-border);">
                         <details>
                             <summary style="cursor: pointer; font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); user-select: none;">
-                                📋 Form Responses${fr.totalScore != null ? ` — Score: ${fr.totalScore}${fr.totalPossible ? '/' + fr.totalPossible : ''}` : ''}
+                                ${icon('clipboard')}Form Responses${fr.totalScore != null ? ` — Score: ${fr.totalScore}${fr.totalPossible ? '/' + fr.totalPossible : ''}` : ''}
                             </summary>
                             <div style="margin-top: var(--space-xs); font-size: var(--font-size-body-small);">
                                 ${fr.answers.map((a, idx) => `
@@ -856,7 +863,7 @@ pages.activityDetail = {
 
     renderPointsGrading: function(container, activity, students, submissionMap, showSendBtns, sentToday, pp) {
         const maxPoints = activity.defaultPoints || 100;
-        let html = '<div style="margin-bottom: var(--space-sm); text-align: right;"><button class="btn btn--secondary" style="font-size: 12px; padding: 4px 12px;" onclick="(function(btn){ var rows=btn.closest(\'div\').parentElement.querySelectorAll(\'.fb-collapse-row\'); var hide=rows[0]&&rows[0].style.display!==\'none\'; rows.forEach(function(r){r.style.display=hide?\'none\':\'table-row\';}); btn.textContent=hide?\'Expand Feedback\':\'Collapse Feedback\';})(this)">Collapse Feedback</button></div>';
+        let html = '<div style="margin-bottom: var(--space-sm); text-align: right;"><button class="btn btn--secondary" style="font-size: var(--type-label-size); padding: 4px 12px;" onclick="(function(btn){ var rows=btn.closest(\'div\').parentElement.querySelectorAll(\'.fb-collapse-row\'); var hide=rows[0]&&rows[0].style.display!==\'none\'; rows.forEach(function(r){r.style.display=hide?\'none\':\'table-row\';}); btn.textContent=hide?\'Expand Feedback\':\'Collapse Feedback\';})(this)">Collapse Feedback</button></div>';
         html += '<table style="width: 100%; border-collapse: collapse;">';
         html += `<thead><tr>
             <th style="text-align: left; padding: var(--space-sm); border-bottom: 2px solid var(--color-border);">Student</th>
@@ -869,7 +876,7 @@ pages.activityDetail = {
             const status = sub?.status || 'not-started';
             const score = sub?.score ?? '';
             const pct = score !== '' ? Math.round((score / maxPoints) * 100) : null;
-            const statusBgColors = { 'not-started': 'rgba(220, 38, 38, 0.06)', 'in-progress': 'rgba(234, 179, 8, 0.08)', 'submitted': 'rgba(22, 163, 74, 0.06)', 'graded': 'rgba(59, 130, 246, 0.06)' };
+            const statusBgColors = { 'not-started': 'var(--warn-bg)', 'in-progress': 'var(--caution-bg)', 'submitted': 'var(--ok-bg)', 'graded': 'var(--accent-soft)' };
             const bgColor = statusBgColors[status] || '';
 
             html += `<tr style="background: ${bgColor};">
@@ -888,7 +895,7 @@ pages.activityDetail = {
                         <option value="graded" ${status === 'graded' ? 'selected' : ''}>Graded</option>
                     </select>
                     ${this.extensionHtml(activity, student, sub)}
-                    ${(() => { const attemptCount = (sub?.attempts?.length || 0) + 1; return attemptCount > 1 ? `<div style="margin-top: var(--space-xs); font-size: var(--font-size-body-small); color: var(--color-text-secondary);"><strong>Attempt ${attemptCount} of ${attemptCount}</strong> <button class="btn btn--secondary" style="padding: 2px 8px; font-size: 11px; margin-left: var(--space-sm);" onclick="pages.activityDetail.showAttemptHistory(${activity.id}, ${student.id}, event)">View History</button></div>` : ''; })()}
+                    ${(() => { const attemptCount = (sub?.attempts?.length || 0) + 1; return attemptCount > 1 ? `<div style="margin-top: var(--space-xs); font-size: var(--font-size-body-small); color: var(--color-text-secondary);"><strong>Attempt ${attemptCount} of ${attemptCount}</strong> <button class="btn btn--secondary" style="padding: 2px 8px; font-size: var(--type-label-size); margin-left: var(--space-sm);" onclick="pages.activityDetail.showAttemptHistory(${activity.id}, ${student.id}, event)">View History</button></div>` : ''; })()}
                 </td>
             </tr>`;
 
@@ -908,9 +915,9 @@ pages.activityDetail = {
                         style="width: 100%; min-height: 50px; padding: var(--space-xs); border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: var(--font-size-body-small); font-family: inherit; resize: vertical; box-sizing: border-box;"
                     >${escapeHtml(sub?.feedback || '')}</textarea>
                     ${showSendBtns ? `<div style="text-align: right; margin-top: 4px;">
-                        <button id="send-fb-${student.id}" class="btn btn--secondary" style="font-size: 11px; padding: 2px 10px;"
+                        <button id="send-fb-${student.id}" class="btn btn--secondary" style="font-size: var(--type-label-size); padding: 2px 10px;"
                             onclick="pages.activityDetail.sendStudentFeedback(${activity.id}, ${student.id})"
-                            ${sentTodayPts ? 'disabled' : (!hasFbPts ? 'disabled' : '')}>${sentTodayPts ? '✓ Sent' : '✉ Send'}</button>
+                            ${sentTodayPts ? 'disabled' : (!hasFbPts ? 'disabled' : '')}>${sentTodayPts ? '✓ Sent' : '' + icon('send') + 'Send'}</button>
                     </div>` : ''}
                     </td>
             </tr>`;
@@ -922,7 +929,7 @@ pages.activityDetail = {
                     <td colspan="3" style="padding: 0 var(--space-sm) var(--space-sm); border-bottom: 1px solid var(--color-border);">
                         <details>
                             <summary style="cursor: pointer; font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); user-select: none;">
-                                📋 Form Responses${fr.totalScore != null ? ` — Score: ${fr.totalScore}${fr.totalPossible ? '/' + fr.totalPossible : ''}` : ''}
+                                ${icon('clipboard')}Form Responses${fr.totalScore != null ? ` — Score: ${fr.totalScore}${fr.totalPossible ? '/' + fr.totalPossible : ''}` : ''}
                             </summary>
                             <div style="margin-top: var(--space-xs); font-size: var(--font-size-body-small);">
                                 ${fr.answers.map((a, idx) => `
@@ -956,12 +963,12 @@ pages.activityDetail = {
 
         const hasMappings = criteria.some(c => c.formQuestionFrom != null);
         const mappingStatus = hasMappings
-            ? `<span style="color: var(--color-success);">✅ Configured</span>`
-            : (formQuestionCount > 0 ? `<span style="color: var(--color-warning);">⚠️ Not configured</span>` : `<span style="color: var(--color-text-tertiary);">No form data yet — check submissions first</span>`);
+            ? `<span style="color: var(--color-success);">${icon('check')}Configured</span>`
+            : (formQuestionCount > 0 ? `<span style="color: var(--color-warning);">${icon('alert')}Not configured</span>` : `<span style="color: var(--color-text-tertiary);">No form data yet — check submissions first</span>`);
 
         let mappingHtml = `<div style="border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-base); margin-bottom: var(--space-lg); background: var(--color-background-secondary);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-sm);">
-                <strong style="font-size: var(--font-size-body-small);">📊 Form → Rubric Mapping</strong>
+                <strong style="font-size: var(--font-size-body-small);">${icon('chart')}Form → Rubric Mapping</strong>
                 ${mappingStatus}
             </div>`;
 
@@ -1032,8 +1039,8 @@ pages.activityDetail = {
 
             const hasMappings = criteria.some(c => c.formQuestionFrom != null);
             const mappingStatus = hasMappings
-                ? `<span style="color: var(--color-success);">✅ Configured</span>`
-                : (formQuestionCount > 0 ? `<span style="color: var(--color-warning);">⚠️ Not configured</span>` : `<span style="color: var(--color-text-tertiary);">No form data yet — check submissions first</span>`);
+                ? `<span style="color: var(--color-success);">${icon('check')}Configured</span>`
+                : (formQuestionCount > 0 ? `<span style="color: var(--color-warning);">${icon('alert')}Not configured</span>` : `<span style="color: var(--color-text-tertiary);">No form data yet — check submissions first</span>`);
 
             let mappingHtml = `<div style="border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-base); margin-bottom: var(--space-lg); background: var(--color-background-secondary);">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-sm);">
@@ -1090,8 +1097,8 @@ pages.activityDetail = {
             const rubricScores = sub?.rubricScores || {};
             const studentSkillScores = sub?.skillScores || {};
 
-            const statusColors = { 'not-started': 'rgba(220, 38, 38, 0.06)', 'in-progress': 'rgba(234, 179, 8, 0.08)', 'submitted': 'rgba(22, 163, 74, 0.06)', 'graded': 'rgba(59, 130, 246, 0.06)' };
-            const statusBorders = { 'not-started': '#dc2626', 'in-progress': '#eab308', 'submitted': '#16a34a', 'graded': '#3b82f6' };
+            const statusColors = { 'not-started': 'var(--warn)', 'in-progress': 'var(--caution)', 'submitted': 'var(--ok)', 'graded': 'var(--accent)' };
+            const statusBorders = { 'not-started': 'var(--warn)', 'in-progress': 'var(--caution)', 'submitted': 'var(--ok)', 'graded': 'var(--accent)' };
             const currentStatus = sub?.status || 'not-started';
 
             html += `<details data-student-id="${student.id}" style="border: 1px solid ${statusBorders[currentStatus] || 'var(--color-border)'}; border-left: 4px solid ${statusBorders[currentStatus] || 'var(--color-border)'}; border-radius: var(--radius-md); margin-bottom: var(--space-sm); background: ${statusColors[currentStatus] || ''};">
@@ -1123,7 +1130,7 @@ pages.activityDetail = {
                         const isSelected = selected === level;
                         html += `<td style="text-align: center; padding: 4px; border-bottom: 1px solid var(--color-border);">
                             <button onclick="pages.activityDetail.saveRubricScoreAt(${activity.id}, ${student.id}, ${ci}, ${li})"
-                                style="width: 32px; height: 32px; border-radius: var(--radius-circle); border: 2px solid ${isSelected ? 'var(--color-primary)' : 'var(--color-border)'}; background: ${isSelected ? 'var(--color-primary)' : 'var(--color-background)'}; color: ${isSelected ? 'white' : 'var(--color-text-tertiary)'}; cursor: pointer; font-size: 12px; font-weight: 600;">
+                                style="width: 32px; height: 32px; border-radius: var(--radius-circle); border: 2px solid ${isSelected ? 'var(--color-primary)' : 'var(--color-border)'}; background: ${isSelected ? 'var(--color-primary)' : 'var(--color-background)'}; color: ${isSelected ? 'var(--accent-ink)' : 'var(--color-text-tertiary)'}; cursor: pointer; font-size: var(--type-label-size); font-weight: 600;">
                                 ${isSelected ? '✓' : ''}
                             </button>
                         </td>`;
@@ -1136,13 +1143,14 @@ pages.activityDetail = {
             // --- Skill Assessment / Mastery Observations ---
             if (linkedSkills.length > 0 && isMasteryMode) {
                 // ====== MASTERY MODE: Skill Observations ======
-                const levelColors = { 'Beginning': 'var(--color-error)', 'Developing': 'var(--color-info)', 'Proficient': 'var(--color-success)', 'Advanced': '#f59e0b' };
+                const levelColors = LEVEL_FILL;
                 const levelAbbrev = { 'Beginning': 'B', 'Developing': 'D', 'Proficient': 'P', 'Advanced': 'A' };
                 const evidenceLabels = { 'checkpoint_conversation': 'Checkpoint', 'portfolio': 'Portfolio', 'video': 'Video', 'work_product': 'Work Product', 'migrated': 'Migrated', 'professional-practice': 'Professional Practice' };
                 const skillsAssessed = activity.skillsAssessed || [];
 
                 html += `<div class="mastery-obs-section" style="margin-top: var(--space-sm); padding-top: var(--space-sm); border-top: 2px dashed var(--color-border);">
                     <div style="font-weight: 600; font-size: var(--font-size-body-small); color: var(--color-info); margin-bottom: var(--space-sm);">Skill Observations</div>`;
+                evidenceLabels['conclusion-questions'] = 'Form questions';   // s840
 
                 linkedSkills.forEach(skill => {
                     const currentLevel = skillLevelsMap.get(student.id + '-' + skill.id);
@@ -1159,13 +1167,13 @@ pages.activityDetail = {
 
                     // Category badge
                     const categoryBadge = skill.category
-                        ? `<span style="font-size: 10px; background: var(--color-background-secondary); color: var(--color-text-tertiary); padding: 1px 6px; border-radius: var(--radius-sm); margin-left: 6px;">${escapeHtml(skill.category)}</span>`
+                        ? `<span style="font-size: var(--type-label-size); background: var(--color-background-secondary); color: var(--color-text-tertiary); padding: 1px 6px; border-radius: var(--radius-sm); margin-left: 6px;">${escapeHtml(skill.category)}</span>`
                         : '';
 
                     // Current rating badge
                     const ratingBadge = currentRating
-                        ? `<span class="mastery-badge" style="background: ${levelColors[currentRating]}; color: white; padding: 2px 8px; border-radius: var(--radius-sm); font-size: 11px; font-weight: 600;">${escapeHtml(currentRating)}</span>`
-                        : `<span style="font-size: 11px; color: var(--color-text-tertiary); font-style: italic;">Not yet rated</span>`;
+                        ? `<span class="mastery-badge" style="background: ${levelColors[currentRating]}; color: ${LEVEL_TEXT[currentRating]}; padding: 2px 8px; border-radius: var(--radius-sm); font-size: var(--type-label-size); font-weight: 600;">${escapeHtml(currentRating)}</span>`
+                        : `<span style="font-size: var(--type-label-size); color: var(--color-text-tertiary); font-style: italic;">Not yet rated</span>`;
 
                     html += `<div class="mastery-obs-skill" style="border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm); margin-bottom: var(--space-sm); background: var(--color-background);">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-xs);">
@@ -1179,22 +1187,22 @@ pages.activityDetail = {
                         : (checkpoints || []).map(cp => ({ cp, levels: checkpointLevelLines(cp, skill.id) })).filter(g => g.levels);
                     if (cpLineGroups.length > 0) {
                         html += `<details class="mastery-obs-cp-lines" style="margin-bottom: var(--space-xs);">
-                            <summary style="cursor: pointer; font-size: 11px; color: var(--color-text-tertiary); user-select: none;">📖 Level Descriptors</summary>
-                            <div style="font-size: 11px; color: var(--color-text-secondary); padding: var(--space-xs); background: var(--color-background-secondary); border-radius: var(--radius-sm); margin-top: 4px;">
+                            <summary style="cursor: pointer; font-size: var(--type-label-size); color: var(--color-text-tertiary); user-select: none;">${icon('book')}Level Descriptors</summary>
+                            <div style="font-size: var(--type-label-size); color: var(--color-text-secondary); padding: var(--space-xs); background: var(--color-background-secondary); border-radius: var(--radius-sm); margin-top: 4px;">
                                 ${cpLineGroups.map(({ cp, levels }) => `<div class="mastery-obs-cp-group" style="margin-bottom: 6px;">
                                     <div style="font-weight: 600; margin-bottom: 2px;">Checkpoint ${escapeHtml(String(cp.number != null ? cp.number : ''))}: ${escapeHtml(cp.title || '')}</div>
                                     ${LEVEL_LINE_ORDER.filter(lvl => levels[lvl] != null && String(levels[lvl]).trim() !== '').map(lvl =>
-                                        `<div style="margin-bottom: 4px;"><span style="font-weight: 600; color: ${levelColors[lvl] || 'inherit'};">${escapeHtml(lvl)}:</span> ${escapeHtml(levels[lvl])}</div>`
+                                        `<div style="margin-bottom: 4px;"><span style="font-weight: 600; color: var(--ink);">${escapeHtml(lvl)}:</span> ${escapeHtml(levels[lvl])}</div>`
                                     ).join('')}
                                 </div>`).join('')}
                             </div>
                         </details>`;
                     } else if (descriptorEntry && descriptorEntry.levels) {
                         html += `<details style="margin-bottom: var(--space-xs);">
-                            <summary style="cursor: pointer; font-size: 11px; color: var(--color-text-tertiary); user-select: none;">📖 Level Descriptors</summary>
-                            <div style="font-size: 11px; color: var(--color-text-secondary); padding: var(--space-xs); background: var(--color-background-secondary); border-radius: var(--radius-sm); margin-top: 4px;">
+                            <summary style="cursor: pointer; font-size: var(--type-label-size); color: var(--color-text-tertiary); user-select: none;">${icon('book')}Level Descriptors</summary>
+                            <div style="font-size: var(--type-label-size); color: var(--color-text-secondary); padding: var(--space-xs); background: var(--color-background-secondary); border-radius: var(--radius-sm); margin-top: 4px;">
                                 ${Object.entries(descriptorEntry.levels).map(([lvl, desc]) =>
-                                    `<div style="margin-bottom: 4px;"><span style="font-weight: 600; color: ${levelColors[lvl] || 'inherit'};">${escapeHtml(lvl)}:</span> ${escapeHtml(desc)}</div>`
+                                    `<div style="margin-bottom: 4px;"><span style="font-weight: 600; color: var(--ink);">${escapeHtml(lvl)}:</span> ${escapeHtml(desc)}</div>`
                                 ).join('')}
                             </div>
                         </details>`;
@@ -1205,36 +1213,36 @@ pages.activityDetail = {
                         <div style="display: flex; gap: 4px;">`;
                     ['Beginning', 'Developing', 'Proficient', 'Advanced'].forEach(level => {
                         html += `<button class="mastery-rating-btn" id="obs-btn-${student.id}-${skill.id}-${level}"
-                            onclick="document.querySelectorAll('.mastery-rating-btn[data-obs-group=\\'${student.id}-${skill.id}\\']').forEach(b=>{b.classList.remove('selected');b.style.background='var(--color-background)';b.style.color='var(--color-text-tertiary)';b.style.borderColor='var(--color-border)';});this.classList.add('selected');this.style.background='${levelColors[level]}';this.style.color='white';this.style.borderColor='${levelColors[level]}';this.dataset.selectedLevel='${level}';"
+                            onclick="document.querySelectorAll('.mastery-rating-btn[data-obs-group=\\'${student.id}-${skill.id}\\']').forEach(b=>{b.classList.remove('selected');b.style.background='var(--color-background)';b.style.color='var(--color-text-tertiary)';b.style.borderColor='var(--color-border)';});this.classList.add('selected');this.style.background='${levelColors[level]}';this.style.color='${LEVEL_TEXT[level]}';this.style.borderColor='${levelColors[level]}';this.dataset.selectedLevel='${level}';"
                             data-obs-group="${student.id}-${skill.id}"
-                            style="width: 36px; height: 32px; border-radius: var(--radius-sm); border: 2px solid var(--color-border); background: var(--color-background); color: var(--color-text-tertiary); cursor: pointer; font-size: 12px; font-weight: 700;"
+                            style="width: 36px; height: 32px; border-radius: var(--radius-sm); border: 2px solid var(--color-border); background: var(--color-background); color: var(--color-text-tertiary); cursor: pointer; font-size: var(--type-label-size); font-weight: 700;"
                             title="${level}">${levelAbbrev[level]}</button>`;
                     });
                     html += `</div>
-                        <select id="obs-evidence-${student.id}-${skill.id}" style="padding: 4px 6px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: 11px; flex-shrink: 0;">
+                        <select id="obs-evidence-${student.id}-${skill.id}" style="padding: 4px 6px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: var(--type-label-size); flex-shrink: 0;">
                             <option value="">Evidence...</option>
                             <option value="checkpoint_conversation">Checkpoint</option>
                             <option value="portfolio">Portfolio</option>
                             <option value="video">Video</option>
                             <option value="work_product">Work Product</option>
                         </select>
-                        <input type="text" id="obs-note-${student.id}-${skill.id}" placeholder="Note (optional)" style="flex: 1; min-width: 80px; padding: 4px 6px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: 11px;">
-                        <button class="btn btn--primary" style="font-size: 11px; padding: 4px 10px; white-space: nowrap;"
+                        <input type="text" id="obs-note-${student.id}-${skill.id}" placeholder="Note (optional)" style="flex: 1; min-width: 80px; padding: 4px 6px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: var(--type-label-size);">
+                        <button class="btn btn--primary" style="font-size: var(--type-label-size); padding: 4px 10px; white-space: nowrap;"
                             onclick="pages.activityDetail.saveSkillObservation(${activity.id}, ${student.id}, ${skill.id})">Save</button>
                     </div>`;
 
                     // Observation history
                     if (observations.length > 0) {
                         html += `<details style="margin-top: 4px;">
-                            <summary style="cursor: pointer; font-size: 11px; color: var(--color-text-tertiary); user-select: none;">📋 ${observations.length} prior observation${observations.length !== 1 ? 's' : ''}</summary>
+                            <summary style="cursor: pointer; font-size: var(--type-label-size); color: var(--color-text-tertiary); user-select: none;">${icon('clipboard')}${observations.length} prior observation${observations.length !== 1 ? 's' : ''}</summary>
                             <div style="margin-top: 4px;">`;
                         observations.forEach(obs => {
                             const obsDate = obs.createdAt ? new Date(obs.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' }) : '—';
                             const obsColor = levelColors[obs.rating] || 'var(--color-text-tertiary)';
                             const evLabel = evidenceLabels[obs.evidenceType] || obs.evidenceType || '';
-                            html += `<div class="mastery-obs-entry" style="display: flex; gap: var(--space-xs); align-items: center; padding: 3px 0; font-size: 11px; border-bottom: 1px solid var(--color-border);">
+                            html += `<div class="mastery-obs-entry" style="display: flex; gap: var(--space-xs); align-items: center; padding: 3px 0; font-size: var(--type-label-size); border-bottom: 1px solid var(--color-border);">
                                 <span style="color: var(--color-text-tertiary); min-width: 65px;">${obsDate}</span>
-                                <span class="mastery-badge" style="background: ${obsColor}; color: white; padding: 1px 6px; border-radius: var(--radius-sm); font-size: 10px; font-weight: 600;">${escapeHtml(obs.rating)}</span>
+                                <span class="mastery-badge" style="background: ${obsColor}; color: ${LEVEL_TEXT[obs.rating] || 'var(--ink)'}; padding: 1px 6px; border-radius: var(--radius-sm); font-size: var(--type-label-size); font-weight: 600;">${escapeHtml(obs.rating)}</span>
                                 <span style="color: var(--color-text-secondary);">${escapeHtml(evLabel)}</span>
                                 ${obs.note ? `<span style="color: var(--color-text-tertiary); font-style: italic;">${escapeHtml(obs.note)}</span>` : ''}
                             </div>`;
@@ -1260,7 +1268,7 @@ pages.activityDetail = {
                 html += `<div style="margin-top: var(--space-sm); padding-top: var(--space-sm); border-top: 1px solid var(--color-border);">
                     <details>
                         <summary style="cursor: pointer; font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); user-select: none;">
-                            📋 Form Responses${fr.totalScore != null ? ` — Score: ${fr.totalScore}${fr.totalPossible ? '/' + fr.totalPossible : ''}` : ''}
+                            ${icon('clipboard')}Form Responses${fr.totalScore != null ? ` — Score: ${fr.totalScore}${fr.totalPossible ? '/' + fr.totalPossible : ''}` : ''}
                         </summary>
                         <div style="margin-top: var(--space-xs); font-size: var(--font-size-body-small);">
                             ${fr.answers.map((a, idx) => `
@@ -1287,9 +1295,9 @@ pages.activityDetail = {
                     style="width: 100%; min-height: 50px; padding: var(--space-xs); border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: var(--font-size-body-small); font-family: inherit; resize: vertical; box-sizing: border-box;"
                 >${escapeHtml(sub?.feedback || '')}</textarea>
                 ${showSendBtns ? `<div style="text-align: right; margin-top: 4px;">
-                    <button id="send-fb-${student.id}" class="btn btn--secondary" style="font-size: 11px; padding: 2px 10px;"
+                    <button id="send-fb-${student.id}" class="btn btn--secondary" style="font-size: var(--type-label-size); padding: 2px 10px;"
                         onclick="pages.activityDetail.sendStudentFeedback(${activity.id}, ${student.id})"
-                        ${sentTodayRub ? 'disabled' : (!hasFbRub ? 'disabled' : '')}>${sentTodayRub ? '✓ Sent' : '✉ Send'}</button>
+                        ${sentTodayRub ? 'disabled' : (!hasFbRub ? 'disabled' : '')}>${sentTodayRub ? '✓ Sent' : '' + icon('send') + 'Send'}</button>
                 </div>` : ''}
                 </div>`;
 
@@ -1549,8 +1557,8 @@ pages.activityDetail = {
                 return;
             }
 
-            const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
-            const token = localStorage.getItem('webhook_token') || '';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
+            const token = appStorage.local.getItem('webhook_token') || '';
             if (!webhookUrl) {
                 ui.showToast('No webhook URL configured', 'error');
                 return;
@@ -1668,7 +1676,7 @@ pages.activityDetail = {
 
             const btn = document.getElementById('push-classroom-btn');
             btn.disabled = true;
-            btn.textContent = '🎓 Pushing...';
+            btn.innerHTML = icon('cap') + 'Pushing...';
 
             const resp = await webhookFetch(webhookUrl, {
                 method: 'POST',
@@ -1683,16 +1691,17 @@ pages.activityDetail = {
             const result = await resp.json();
 
             btn.disabled = false;
-            btn.textContent = '🎓 Push to Classroom';
+            btn.innerHTML = icon('cap') + 'Push to Classroom';
 
             if (result.status === 'success') {
-                let msg = '✅ Pushed ' + result.pushed + '/' + result.total + ' scores to Classroom';
+                let msg = '✓ Pushed ' + result.pushed + '/' + result.total + ' scores to Classroom';
                 if (result.errors && result.errors.length > 0) {
                     msg += '\n\nIssues:\n• ' + result.errors.join('\n• ');
                 }
-                ui.showToast(msg, result.errors && result.errors.length > 0 ? 'warning' : 'success');
+                const notPushed = typeof result.total === 'number' ? result.total : grades.length;
+                sendWords.toast(msg, result.errors && result.errors.length > 0 ? 'warning' : 'success', `Classroom not updated (${sendWords.count(notPushed, 'score', 'scores')} not pushed)`);
 
-                await db.notes.add({
+                if (!betaSend.stopped(result)) await db.notes.add({   // B2W (i615): no push record for a stopped send
                     entityType: 'classroom-push-log',
                     entityId: activity.id,
                     text: 'Pushed ' + result.pushed + '/' + result.total + ' scores. ' + (result.errors || []).join('; '),
@@ -1703,7 +1712,7 @@ pages.activityDetail = {
             }
         } catch (err) {
             document.getElementById('push-classroom-btn').disabled = false;
-            document.getElementById('push-classroom-btn').textContent = '🎓 Push to Classroom';
+            document.getElementById('push-classroom-btn').innerHTML = icon('cap') + 'Push to Classroom';
             ui.showToast('Error pushing to Classroom: ' + err.message, 'error');
         }
     },
@@ -1816,8 +1825,8 @@ pages.activityDetail = {
             const activity = await db.activities.get(state.selectedActivity);
             if (!activity) return;
 
-            const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
-            const token = localStorage.getItem('webhook_token') || '';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
+            const token = appStorage.local.getItem('webhook_token') || '';
             if (!webhookUrl) {
                 ui.showToast('No webhook URL configured', 'error');
                 return;
@@ -1938,15 +1947,16 @@ pages.activityDetail = {
             const result = await response.json();
 
             if (result.status === 'success') {
-                // Log each sent email
-                for (const fb of feedbacks) {
+                // Log each sent email (B2W, i615: not for a stopped send)
+                if (!betaSend.stopped(result)) for (const fb of feedbacks) {
                     await db.notes.add(formImport.feedbackLog(activity, fb.studentId));
                 }
 
-                let msg = `✉ Sent feedback to ${result.sent} student(s)`;
-                if (skippedAlreadySent.length > 0) msg += ` (${skippedAlreadySent.length} already sent)`;
-                if (skippedNoEmail.length > 0) msg += ` (${skippedNoEmail.length} no email)`;
-                ui.showToast(msg, 'success');
+                let msg = `Sent feedback to ${result.sent} student(s)`;
+                let offMsg = `feedback to ${typeof result.sent === 'number' ? result.sent : feedbacks.length} student(s) not sent`;
+                if (skippedAlreadySent.length > 0) { msg += ` (${skippedAlreadySent.length} already sent)`; offMsg += ` (${skippedAlreadySent.length} already sent before)`; }
+                if (skippedNoEmail.length > 0) { msg += ` (${skippedNoEmail.length} no email)`; offMsg += ` (${skippedNoEmail.length} no email)`; }
+                sendWords.toast(msg, 'success', offMsg);
 
                 // Re-render using cached student list
                 const reloadActivity = await db.activities.get(activity.id);
@@ -1967,8 +1977,8 @@ pages.activityDetail = {
             const activity = await db.activities.get(activityId);
             if (!activity) return;
 
-            const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
-            const token = localStorage.getItem('webhook_token') || '';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
+            const token = appStorage.local.getItem('webhook_token') || '';
             if (!webhookUrl) {
                 ui.showToast('No webhook URL configured', 'error');
                 return;
@@ -2059,19 +2069,19 @@ pages.activityDetail = {
             const result = await response.json();
 
             if (result.status === 'success') {
-                await db.notes.add(formImport.feedbackLog(activity, studentId));
+                if (!betaSend.stopped(result)) await db.notes.add(formImport.feedbackLog(activity, studentId));   // B2W (i615)
 
-                ui.showToast('✉ Feedback sent to ' + displayName(student), 'success');
-                if (btn) { btn.textContent = '✓ Sent'; btn.disabled = true; }
+                sendWords.toast('Feedback sent to ' + displayName(student), 'success', 'feedback to ' + displayName(student) + ' not sent');
+                if (btn) { btn.textContent = sendWords.text('✓ Sent', 'Not sent'); btn.disabled = true; }
             } else {
                 console.error('Feedback email error:', result);
                 ui.showToast('Failed to send feedback — check console', 'error');
-                if (btn) { btn.textContent = '✉ Send'; btn.disabled = false; }
+                if (btn) { btn.innerHTML = icon('send') + 'Send'; btn.disabled = false; }
             }
         } catch (err) {
             console.error('Send student feedback failed:', err);
             ui.showToast('Failed to send feedback — check console', 'error');
-            if (btn) { btn.textContent = '✉ Send'; btn.disabled = false; }
+            if (btn) { btn.innerHTML = icon('send') + 'Send'; btn.disabled = false; }
         }
     },
 
@@ -2179,6 +2189,194 @@ pages.activityDetail = {
         }
     },
     
+    // ── s840 (spec §7): conclusion questions → skill ratings ──
+    // A panel on the grading tab of a skills-graded activity whose assessment questions carry skill tags:
+    // per student with a Form response, each tagged skill's score and the suggested level, which she can
+    // change (never above the cap) or drop before saving. Nothing counts until she saves (§7, teacher
+    // override). Skills with too few questions are shown, not rated. Teacher-only.
+    // B27 (i589): each saved rating belongs to one Form submission (formSubmittedAt = the submission's
+    // submittedAt; observedAt the same, so the engine places it at the submission time). Checking the Form
+    // again, by hand or on the schedule, never proposes or saves it twice; a later submission is proposed
+    // again. "Don't count" is remembered for that submission (a removed record marked notCounted). The panel
+    // has no inline handlers: its Save buttons are wired by one listener.
+    conclusionProposalsFor: async function(activity, sub) {
+        const config = await masteryEngine.configFor(activity.classId);
+        const skills = await db.skills.toArray();
+        return { config, result: masteryEngine.conclusionProposals(activity, sub && sub.formResponses, skills, config) };
+    },
+
+    // B27: the Form submission a saved rating belongs to: its submittedAt ('' when it has none)
+    conclusionSubmissionKey: function(sub) {
+        return String((sub && sub.submittedAt) || '');
+    },
+
+    // B27: true when a saved record belongs to this submission. A record with no key (saved before B27) counts for the current one.
+    conclusionForSubmission: function(o, key) {
+        return o.formSubmittedAt == null || String(o.formSubmittedAt) === key;
+    },
+
+    renderConclusionProposals: async function(container, activity, students, submissionMap) {
+        const tagged = (Array.isArray(activity.assessmentQuestions) ? activity.assessmentQuestions : [])
+            .filter(q => q && typeof q === 'object' && typeof q.skill === 'string' && q.skill.trim());
+        if (!tagged.length) return;
+        const config = await masteryEngine.configFor(activity.classId);
+        const skills = await db.skills.toArray();
+        const allowed = masteryEngine.mcqLevels(config);
+        const S = x => String(x);
+        const records = (await db.skillObservations.where('activityId').equals(activity.id).toArray())
+            .filter(o => o.evidenceType === 'conclusion-questions');
+        const saved = excludeDeleted(records);
+        let rows = '', waiting = 0, pending = 0;
+        // R6: why questions didn't count, for the whole class. Unknown skill tags come from the questions (the same
+        // for everyone); the rest are the most found for any one student.
+        const notes = { unknownSkills: masteryEngine.conclusionProposals(activity, null, skills, config).unknownSkills, notInForm: 0, unscorable: 0, ambiguous: 0 };
+        for (const student of students) {
+            const sub = submissionMap.get(student.id);
+            if (!sub || !sub.formResponses || !Array.isArray(sub.formResponses.answers) || !sub.formResponses.answers.length) { waiting++; continue; }
+            const res = masteryEngine.conclusionProposals(activity, sub.formResponses, skills, config);
+            for (const k of ['notInForm', 'unscorable', 'ambiguous']) notes[k] = Math.max(notes[k], res[k] || 0);
+            if (!res.skills.length) continue;
+            const key = this.conclusionSubmissionKey(sub);
+            const same = (o, g) => S(o.studentId) === S(student.id) && S(o.skillId) === S(g.skillId);
+            rows += `<div class="cq-student" data-student-id="${escapeHtml(S(student.id))}" style="border-top: 1px solid var(--color-border); padding: var(--space-sm) 0;">
+                <div style="font-weight: 600; margin-bottom: var(--space-xs);">${escapeHtml(displayName(student))}</div>`;
+            for (const g of res.skills) {
+                const score = `${g.correct} of ${g.asked} right (${g.pct}%)`;
+                if (!g.level) {
+                    rows += `<div class="cq-row cq-too-few" data-skill-id="${g.skillId}" style="display: flex; gap: var(--space-sm); align-items: center; flex-wrap: wrap; min-height: 44px; font-size: var(--font-size-body-small);">
+                        <span style="min-width: 160px;">${escapeHtml(g.skillName)}</span><span>${score}</span>
+                        <span style="color: var(--color-text-tertiary); font-style: italic;">Not enough questions to rate</span></div>`;
+                    continue;
+                }
+                const mine = saved.find(o => same(o, g) && this.conclusionForSubmission(o, key));
+                const dropped = !mine && records.some(o => o.deletedAt && o.notCounted && same(o, g) && this.conclusionForSubmission(o, key));
+                const earlier = !mine && !dropped && saved.find(o => same(o, g) && !this.conclusionForSubmission(o, key));
+                const rowState = mine ? 'saved' : (dropped ? 'not-counted' : 'pending');
+                if (rowState === 'pending') pending++;
+                const current = mine ? (allowed.includes(mine.rating) ? mine.rating : g.level) : (dropped ? '' : g.level);
+                const status = mine ? 'Saved: ' + escapeHtml(mine.rating)
+                    : dropped ? 'Not counted'
+                    : earlier ? 'New Form answers. Not saved yet (the earlier ones: ' + escapeHtml(earlier.rating) + ')'
+                    : 'Not saved yet';
+                rows += `<div class="cq-row" data-skill-id="${g.skillId}" data-state="${rowState}" style="display: flex; gap: var(--space-sm); align-items: center; flex-wrap: wrap; min-height: 44px; font-size: var(--font-size-body-small);">
+                    <span style="min-width: 160px;">${escapeHtml(g.skillName)}</span><span>${score}</span>
+                    <select class="cq-level" data-suggested="${g.level}" aria-label="Rating for ${escapeHtml(g.skillName)}" style="min-height: 44px; padding: 4px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm);">
+                        ${allowed.slice().reverse().map(l => `<option value="${l}" ${current === l ? 'selected' : ''}>${l}${l === g.level ? ' (suggested)' : ''}</option>`).join('')}
+                        <option value="" ${current === '' ? 'selected' : ''}>Don't count</option>
+                    </select>
+                    <span class="cq-status" style="color: var(--color-text-secondary);">${status}</span>
+                </div>`;
+            }
+            rows += `<button type="button" class="btn btn--primary cq-save" data-student-id="${escapeHtml(S(student.id))}" style="min-height: 44px; margin-top: var(--space-xs);">Save Form ratings</button></div>`;
+        }
+        const warn = [];
+        if (notes.unknownSkills.length) warn.push(`Skill not found (not rated): ${notes.unknownSkills.map(escapeHtml).join(', ')}. Fix the guide's "skill" names.`);
+        if (notes.notInForm) warn.push(`${notes.notInForm} tagged question(s) aren't in the Form's responses with the same wording, so they aren't counted.`);
+        if (notes.unscorable) warn.push(`${notes.unscorable} answer(s) match none of the guide's options, so they weren't marked.`);
+        if (notes.ambiguous) warn.push(`${notes.ambiguous} question(s) share their wording with another, so they weren't counted.`);
+        const html = `<details id="cq-proposals" class="cq-proposals" data-pending="${pending}" open style="border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-base); margin-top: var(--space-lg); background: var(--color-background-secondary);">
+            <summary style="cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center;">Form questions: suggested skill ratings${pending ? ` (${pending} to review)` : ''}</summary>
+            <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin: var(--space-xs) 0;">From each student's Form answers, for skills with at least ${escapeHtml(String(config.mcq.minQuestions))} tagged questions: 80% or more suggests Proficient, 40–79% Developing, under 40% Beginning. Multiple choice never suggests Advanced. Nothing counts until you save it.</p>
+            ${warn.map(w => `<p class="cq-warning" style="font-size: var(--font-size-body-small); color: var(--color-warning); margin: var(--space-xs) 0;">${w}</p>`).join('')}
+            ${rows || '<p style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary);">No Form answers on tagged questions yet.</p>'}
+            ${waiting ? `<p style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-top: var(--space-xs);">${waiting} student(s) have no Form response yet.</p>` : ''}
+        </details>`;
+        container.insertAdjacentHTML('beforeend', html);
+        const panel = container.lastElementChild;
+        if (panel && panel.id === 'cq-proposals') {
+            panel.addEventListener('click', e => {
+                const btn = e.target.closest('button.cq-save');
+                if (!btn || !panel.contains(btn)) return;
+                const student = students.find(s => S(s.id) === btn.dataset.studentId);
+                if (student) this.saveConclusionRatings(activity.id, student.id);
+            });
+        }
+    },
+
+    // Saves one student's Form ratings for this activity and their current Form submission: one observation per
+    // rated skill, evidence 'conclusion-questions', originalRating = the suggestion, observedAt and formSubmittedAt
+    // = the submission time (B27). Saving again updates them in place (createdAt and uid stay); "Don't count", or a
+    // skill no longer rated, removes it (deletedAt), and "Don't count" is remembered for the submission (notCounted).
+    // Ratings saved from an earlier submission are left as they are. The level is what she chose on the tab, else the
+    // suggestion; never above the cap.
+    saveConclusionRatings: async function(activityId, studentId) {
+        try {
+            const S = x => String(x);
+            const activity = await db.activities.get(activityId);
+            const sub = activity && await db.submissions.where('activityId').equals(activityId).filter(s => S(s.studentId) === S(studentId)).first();
+            if (!activity || !sub || !sub.formResponses) { ui.showToast('No Form response to rate', 'warning'); return; }
+            const { config, result } = await this.conclusionProposalsFor(activity, sub);
+            const allowed = masteryEngine.mcqLevels(config);
+            const key = this.conclusionSubmissionKey(sub);
+            const box = [...document.querySelectorAll('#cq-proposals .cq-student')].find(el => el.dataset.studentId === S(studentId));
+            const chosen = new Map();
+            for (const g of result.skills) {
+                if (!g.level) continue;
+                const sel = box && box.querySelector(`.cq-row[data-skill-id="${g.skillId}"] select.cq-level`);
+                const v = sel ? sel.value : g.level;
+                chosen.set(S(g.skillId), { g, level: v === '' ? null : (allowed.includes(v) ? v : g.level) });
+            }
+            const now = new Date().toISOString();
+            const at = key || now;
+            let written = 0;
+            await saveTogether(['skillObservations'], async () => {
+                const all = (await db.skillObservations.where('activityId').equals(activityId).toArray())
+                    .filter(o => o.evidenceType === 'conclusion-questions' && S(o.studentId) === S(studentId) && this.conclusionForSubmission(o, key));
+                const mine = all.filter(o => !o.deletedAt)
+                    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')) || S(a.id).localeCompare(S(b.id), undefined, { numeric: true }));
+                const kept = new Set();
+                for (const o of mine) {
+                    const c = chosen.get(S(o.skillId));
+                    // Not counted any more, or a second live one on the skill (two devices saved before syncing; R6): removed. The oldest is kept.
+                    if (!c || !c.level || kept.has(S(o.skillId))) {
+                        const dropped = !!c && !c.level && !kept.has(S(o.skillId));
+                        await db.skillObservations.update(o.id, { deletedAt: now, updatedAt: now, ...(dropped ? { notCounted: true } : {}) });
+                        if (dropped) kept.add(S(o.skillId));
+                        written++;
+                        continue;
+                    }
+                    kept.add(S(o.skillId));
+                }
+                for (const [skillKey, c] of chosen) {
+                    const note = `From the Form: ${c.g.correct} of ${c.g.asked} right (${c.g.pct}%)`;
+                    if (!c.level) {
+                        // "Don't count", remembered for this submission so checking the Form again doesn't propose it again
+                        if (!kept.has(skillKey) && !all.some(x => S(x.skillId) === skillKey && x.deletedAt && x.notCounted)) {
+                            await db.skillObservations.add({
+                                studentId, skillId: c.g.skillId, activityId, checkpointId: null, rating: c.g.level, originalRating: c.g.level,
+                                evidenceType: 'conclusion-questions', note, observedAt: at, formSubmittedAt: key || null,
+                                notCounted: true, deletedAt: now, createdAt: now, updatedAt: now
+                            });
+                            written++;
+                        }
+                        continue;
+                    }
+                    const o = mine.find(x => S(x.skillId) === skillKey);
+                    if (o) {
+                        if (o.rating !== c.level || o.originalRating !== c.g.level || o.note !== note || (o.formSubmittedAt || null) !== (key || null)) {
+                            await db.skillObservations.update(o.id, { rating: c.level, originalRating: c.g.level, note, observedAt: o.observedAt || at, formSubmittedAt: key || null, updatedAt: now });
+                            written++;
+                        }
+                    } else {
+                        await db.skillObservations.add({
+                            studentId, skillId: c.g.skillId, activityId, checkpointId: null, rating: c.level, originalRating: c.g.level,
+                            evidenceType: 'conclusion-questions', note, observedAt: at, formSubmittedAt: key || null, createdAt: now, updatedAt: now
+                        });
+                        written++;
+                    }
+                }
+            });
+            driveSync.markDirty();
+            logAction('conclusion-questions', 'submission', activityId, `Form ratings for student ${studentId}: ${written} change(s)`);
+            ui.showToast(`Form ratings saved (${[...chosen.values()].filter(c => c.level).length} skill(s))`, 'success');
+            const allStudents = this._data?.allStudents;
+            if (allStudents && state.selectedActivity === activityId) this.renderSubmissions(activity, allStudents);
+        } catch (err) {
+            console.error('Error saving Form ratings:', err);
+            ui.showToast('Failed to save Form ratings', 'error');
+        }
+    },
+
     saveSkillObservation: async function(activityId, studentId, skillId) {
         try {
             // Read selected rating from the button group
@@ -2279,7 +2477,7 @@ pages.activityDetail = {
     // The Professional Practice panel for one student: the level dropdown and the pacing line. Shown on
     // every skills-graded activity (s810; before, only on one with skill links: the i118 gap).
     professionalPracticeHtml: function(activity, student, sub, checkpoints, allCompletions) {
-        const levelColors = { 'Beginning': 'var(--color-error)', 'Developing': 'var(--color-info)', 'Proficient': 'var(--color-success)', 'Advanced': '#f59e0b' };
+        const levelColors = LEVEL_FILL;
         const currentPP = sub?.professionalPractice || '';
         const cps = checkpoints || [];
         // Pacing context from checkpoint completions
@@ -2311,8 +2509,8 @@ pages.activityDetail = {
                             ).join('')}
                         </select>
                     </div>
-                    <div style="font-size: 11px; color: var(--color-text-tertiary); margin-top: 4px;">${pacingSummary}</div>
-                    ${byDateSummary ? `<div class="by-date-summary" style="font-size: 11px; color: var(--color-text-tertiary); margin-top: 2px;">${escapeHtml(byDateSummary)}</div>` : ''}
+                    <div style="font-size: var(--type-label-size); color: var(--color-text-tertiary); margin-top: 4px;">${pacingSummary}</div>
+                    ${byDateSummary ? `<div class="by-date-summary" style="font-size: var(--type-label-size); color: var(--color-text-tertiary); margin-top: 2px;">${escapeHtml(byDateSummary)}</div>` : ''}
                 </div>`;
     },
 
@@ -2642,7 +2840,7 @@ const stepPacket = {
                     <div class="print-toolbar__row">
                         <strong>Step packet</strong>
                         <span style="flex: 1;"></span>
-                        <button type="button" class="btn btn--primary" id="step-packet-print" onclick="stepPacket.print()">🖨️ Print</button>
+                        <button type="button" class="btn btn--primary" id="step-packet-print" onclick="stepPacket.print()">${icon('printer')}Print</button>
                         <button type="button" class="btn btn--secondary" id="step-packet-close" onclick="stepPacket.close()">Close</button>
                     </div>
                     <p class="form-helper" style="margin: 0;">Students may get this paper. It has only the steps students see in the widget, one day per page. Nothing is saved or changed.</p>

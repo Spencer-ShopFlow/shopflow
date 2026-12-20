@@ -8,7 +8,7 @@ const exportReminder = {
 
     async recordExport() {
         const now = new Date().toISOString();
-        localStorage.setItem('last-manual-export', now);
+        appStorage.local.setItem('last-manual-export', now);
         await db.settings.put({ key: 'last-manual-export', value: now });
         driveSync.markDirty();
     },
@@ -19,7 +19,7 @@ const exportReminder = {
         if (threshold === 0) return;
 
         const dbSetting = await db.settings.get('last-manual-export');
-        const lastExport = dbSetting ? dbSetting.value : localStorage.getItem('last-manual-export');
+        const lastExport = dbSetting ? dbSetting.value : appStorage.local.getItem('last-manual-export');
 
         if (!lastExport) {
             setTimeout(() => this.showReminder(true, threshold), 3000);
@@ -34,8 +34,8 @@ const exportReminder = {
 
     showReminder(isFirstTime, threshold) {
         const message = isFirstTime
-            ? '💾 You haven\'t exported a backup yet. Export your data regularly to protect against data loss — browser cache clears will permanently delete everything.'
-            : `💾 It's been over ${threshold || 7} days since your last export. Consider exporting a backup now.`;
+            ? 'You haven\'t exported a backup yet. Export your data regularly to protect against data loss — browser cache clears will permanently delete everything.'
+            : `It's been over ${threshold || 7} days since your last export. Consider exporting a backup now.`;
         ui.showToast(message, 'warning', 8000);
     }
 };
@@ -44,7 +44,7 @@ const exportReminder = {
 async function migrateLastExportTimestamp() {
     const existing = await db.settings.get('last-manual-export');
     if (!existing) {
-        const lsValue = localStorage.getItem('last-manual-export');
+        const lsValue = appStorage.local.getItem('last-manual-export');
         if (lsValue) {
             await db.settings.put({ key: 'last-manual-export', value: lsValue });
         }

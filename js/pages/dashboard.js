@@ -10,13 +10,13 @@ const privacyMode = {
     KEY: 'dashboard-privacy-mode',
 
     isOn: function() {
-        try { return localStorage.getItem(this.KEY) === 'on'; } catch (e) { return false; }
+        try { return appStorage.local.getItem(this.KEY) === 'on'; } catch (e) { return false; }
     },
 
     set: function(on) {
         try {
-            if (on) localStorage.setItem(this.KEY, 'on');
-            else localStorage.removeItem(this.KEY);
+            if (on) appStorage.local.setItem(this.KEY, 'on');
+            else appStorage.local.removeItem(this.KEY);
         } catch (e) { /* storage unavailable: stays as it was for this visit */ }
     },
 
@@ -32,11 +32,11 @@ const privacyMode = {
 
 pages.dashboard = {
     // i419 (b102): "Last automatic backup failed: <date>" from the failure autoBackup stores in this
-    // device's localStorage. The next automatic backup that works removes it (autoBackup.save).
+    // device's appStorage.local. The next automatic backup that works removes it (autoBackup.save).
     renderBackupFailure: function() {
         const line = document.getElementById('dashboard-backup-failure');
         if (!line) return;
-        const stored = localStorage.getItem('auto-backup-last-failure') || '';
+        const stored = appStorage.local.getItem('auto-backup-last-failure') || '';
         if (!stored) {
             line.style.display = 'none';
             line.textContent = '';
@@ -63,16 +63,14 @@ pages.dashboard = {
         const dayElement = document.getElementById('dashboard-day');
         if (dayElement) dayElement.textContent = today.toLocaleDateString('en-US', { weekday: 'long' });
         this.renderSyncLine();
+        // Beta B10 (i586): home follows the bell (C1 in a class period, else C2); see js/pages/home.js
         this.loadNowCard();
 
         // i419 (b102): a failed automatic backup stays visible here, even if the PIN screen covered its toast
         this.renderBackupFailure();
 
-        // Sprint 13.3: Render quick action buttons
-        await this.renderQuickActions();
-
-        // Onboarding: Show setup progress card if setup is incomplete
-        await this.renderSetupCard();
+        // Beta B10: the quick actions are the Now card's buttons (home.js, rows #37/#288); the Getting started
+        // card (row #41) is dropped, her yes (Dec 16): the setup steps are in Settings
 
         try {
             // Get today's date string in LOCAL timezone, not UTC
@@ -145,6 +143,12 @@ pages.dashboard = {
             const absentRecords = enrolledAttendance.filter(r => r.status === 'absent');
             const uniqueAbsentStudentIds = new Set(absentRecords.map(r => r.studentId));
             document.getElementById('stats-absent').textContent = uniqueAbsentStudentIds.size;
+            // Beta B10 v2 (fix 6): the Absent today tile's one-line note: not taken yet, or the periods taken
+            const absentNote = document.getElementById('home-absent-note');
+            if (absentNote) {
+                const n = periodsWithAttendance.size;
+                absentNote.textContent = n ? `${n} period${n === 1 ? '' : 's'} taken · ${percentPresent}% present` : 'not taken yet';
+            }
 
             // Display absent students (deduplicated by student ID)
             const absentListContainer = document.getElementById('dashboard-absent-list');
@@ -173,13 +177,15 @@ pages.dashboard = {
                     absentListContainer.appendChild(nameTag);
                 }
             } else {
-                absentListContainer.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic; padding: var(--space-md);">All students present!</p>';
+                absentListContainer.innerHTML = '';   // Beta B10 v2 (fix 6): the tile's number and note say it
             }
 
             const progressBar = document.getElementById('stats-progress');
             if (progressBar) {
                 progressBar.style.width = `${percentPresent}%`;
             }
+            const progressPct = document.getElementById('stats-progress-pct');   // B06: the percent beside the bar
+            if (progressPct) progressPct.textContent = `${percentPresent}%`;
             
         } catch (error) {
         console.error('Dashboard Stats Error:', error);
@@ -192,7 +198,7 @@ pages.dashboard = {
         this.loadWildcatRoster();
         this.loadWildcatTasks();
     });
-    autoTasks.generate().then(() => this.loadTasks());
+    autoTasks.generate();   // Beta B10: tasks leave home (row #46); they are on the Tasks page
     this.loadActiveAssignments();
     this.loadBehindList();
     this.startAutoCheckTimer();
@@ -417,6 +423,9 @@ doPullRefresh: async function() {
 
 updateHeaderPeriod: function() {
     const headerPeriod = document.getElementById('period-select');
+    // Beta B10: a period she chose on home holds (the pages' filter with it) until Back to now
+    const chosen = typeof homeView !== 'undefined' ? homeView.manualChoice() : null;
+    if (chosen && chosen.kind === 'period') return;
     // If we have a detected period, set the header dropdown to match it
     if (headerPeriod && state.currentPeriod) {
         headerPeriod.value = state.currentPeriod;
@@ -427,7 +436,7 @@ loadWildcatTasks: async function() {
     const container = document.getElementById('wildcat-tasks-list');
     const section = document.getElementById('dashboard-wildcat-tasks');
     
-    const isAutomationEnabled = localStorage.getItem('automations-enabled') === 'true'; 
+    const isAutomationEnabled = appStorage.local.getItem('automations-enabled') === 'true'; 
     if (isAutomationEnabled) {
         if (section) section.classList.add('hidden');
         return;
@@ -458,10 +467,10 @@ loadWildcatTasks: async function() {
                 <input type="checkbox" id="wildcat-check-signup-${record.id}" onchange="pages.dashboard.markWildcatComplete(${record.id}, 'signup')">
                 <label for="wildcat-check-signup-${record.id}" style="flex: 1; cursor: pointer;">
                     <strong>${escapeHtml(displayName(student))}</strong>${escapeHtml(student.wildcatTeacher) ? ` → ${escapeHtml(student.wildcatTeacher)}` : ''}
-                    <div style="font-size: 0.8em; color: var(--color-text-tertiary);">Sign-up Notification · ${escapeHtml(state.flexPeriodName)} on ${escapeHtml(record.targetDate)}</div>
+                    <div style="font-size: var(--type-label-size); color: var(--color-text-tertiary);">Sign-up Notification · ${escapeHtml(state.flexPeriodName)} on ${escapeHtml(record.targetDate)}</div>
                 </label>
                 <span class="badge badge--warning">Email Needed</span>
-                <button onclick="pages.dashboard.cancelWildcatSignup(${record.id})" style="margin-left: var(--space-xs); background: none; border: 1px solid var(--color-error); color: var(--color-error); border-radius: var(--radius-sm); padding: 2px 8px; cursor: pointer; font-size: 0.8em;">Cancel</button>
+                <button onclick="pages.dashboard.cancelWildcatSignup(${record.id})" style="margin-left: var(--space-xs); background: none; border: 1px solid var(--color-error); color: var(--color-error); border-radius: var(--radius-sm); padding: 2px 8px; cursor: pointer; font-size: var(--type-label-size);">Cancel</button>
             `;
             container.appendChild(div);
         });
@@ -491,13 +500,13 @@ loadWildcatTasks: async function() {
             
             hasPendingTasks = true;
             const div = document.createElement('div');
-            div.style.cssText = 'display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-error); border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: rgba(220, 38, 38, 0.05);';
+            div.style.cssText = 'display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-error); border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: var(--warn-bg);';
             div.id = `wildcat-task-noshow-${record.studentId}`;
             div.innerHTML = `
                 <input type="checkbox" id="wildcat-check-noshow-${record.studentId}" onchange="pages.dashboard.markWildcatComplete(${record.studentId}, 'noshow')">
                 <label for="wildcat-check-noshow-${record.studentId}" style="flex: 1; cursor: pointer;">
                     <strong>${escapeHtml(displayName(student))}</strong>${escapeHtml(student.wildcatTeacher) ? ` → ${escapeHtml(student.wildcatTeacher)}` : ''}
-                    <div style="font-size: 0.8em; color: var(--color-error);">No-Show Notification</div>
+                    <div style="font-size: var(--type-label-size); color: var(--color-error);">No-Show Notification</div>
                 </label>
                 <span class="badge badge--error">Email Needed</span>
             `;
@@ -595,7 +604,7 @@ loadStationIssues: async function() {
             if (!team) continue;
             
             const div = document.createElement('div');
-            div.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid var(--color-warning); border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: rgba(234, 88, 12, 0.1);';
+            div.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid var(--color-warning); border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: var(--warn-bg);';
             div.innerHTML = `
                 <div>
                     <strong>${escapeHtml(team.name)}</strong>
@@ -666,7 +675,7 @@ processWildcatSchedule: async function() {
 // Read only: loadActiveSchedule clears an old or broken override.
 manualScheduleOverride: function() {
     try {
-        const override = JSON.parse(localStorage.getItem('schedule-override') || 'null');
+        const override = JSON.parse(appStorage.local.getItem('schedule-override') || 'null');
         return override && override.date === getTodayString() && override.schedule ? override.schedule : null;
     } catch (e) {
         return null;
@@ -728,8 +737,8 @@ loadWildcatRoster: async function() {
 
         // Show the Notify Teachers button if automations are enabled and webhook is set
         const rosterBtn = document.getElementById('btn-send-roster-emails');
-        const automationsOn = localStorage.getItem('automations-enabled') === 'true';
-        const webhookExists = !!localStorage.getItem('webhook_wildcat');
+        const automationsOn = appStorage.local.getItem('automations-enabled') === 'true';
+        const webhookExists = !!appStorage.local.getItem('webhook_wildcat');
         rosterBtn.style.display = (automationsOn && webhookExists) ? 'inline-flex' : 'none';
         
         // Get student names
@@ -750,18 +759,18 @@ loadWildcatRoster: async function() {
             if (record.status === 'unmarked') {
                 statusText = 'Pending';
                 badgeClass = 'badge--warning'; 
-                borderColor = '#f59e0b'; 
-                bgColor = 'rgba(245, 158, 11, 0.1)';
+                borderColor = 'var(--caution)'; 
+                bgColor = 'var(--caution-bg)';
             } else if (record.status === 'present' || record.status === 'late') {
                 statusText = 'Showed up';
                 badgeClass = 'badge--success';
                 borderColor = 'var(--color-success)';
-                bgColor = 'rgba(22, 163, 74, 0.1)';
+                bgColor = 'var(--ok-bg)';
             } else {
                 statusText = 'No-show';
                 badgeClass = 'badge--error';
                 borderColor = 'var(--color-error)';
-                bgColor = 'rgba(220, 38, 38, 0.1)';
+                bgColor = 'var(--warn-bg)';
             }
             
             const div = document.createElement('div');
@@ -782,7 +791,7 @@ loadWildcatRoster: async function() {
             renderedStudentIds.add(student.id);
 
             const div = document.createElement('div');
-            div.style.cssText = `display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid #f59e0b; border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: rgba(245, 158, 11, 0.1);`;
+            div.style.cssText = `display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid var(--caution); border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: var(--caution-bg);`;
             div.innerHTML = `
                 <strong>${escapeHtml(displayName(student))}</strong>
                 <span class="badge badge--warning">Expected (pending)</span>
@@ -803,8 +812,8 @@ loadWildcatRoster: async function() {
 
 sendRosterNotifications: async function() {
     // Step 1: Check that automations are on and webhook exists
-    const webhookUrl = localStorage.getItem('webhook_wildcat');
-    const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
+    const webhookUrl = appStorage.local.getItem('webhook_wildcat');
+    const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
 
     if (!automationsEnabled || !webhookUrl) {
         ui.showToast('Email automations are not enabled. Turn them on in Settings.', 'error');
@@ -943,7 +952,7 @@ sendRosterNotifications: async function() {
                 action: 'send_roster_notifications',
                 groups: groups,
                 date: todayString,
-                token: localStorage.getItem('webhook_token') || ''
+                token: appStorage.local.getItem('webhook_token') || ''
             })
         }).then(response => response.json()).then(async result => {
             // 1-19 / i236: the script's reply says what was sent; a lost reply or a script error is
@@ -954,16 +963,17 @@ sendRosterNotifications: async function() {
             // If only noting who was emailed fails, say so plainly rather than "Failed to send".
             let recorded = true;
             try {
-                await rosterNotified.add(todayString, sentIds);
+                if (!betaSend.stopped(result)) await rosterNotified.add(todayString, sentIds);   // B2W (i615): nobody was emailed
             } catch (recErr) {
                 console.error('Roster record error:', recErr);
                 recorded = false;
             }
             const note = pages.dashboard.rosterResultText(result);
-            if (recorded) ui.showToast(note.text, note.ok ? 'success' : 'warning', note.ok ? 5000 : 10000);
+            if (sendWords.off()) ui.showToast(pages.dashboard.rosterOffText(result), 'info', 10000);   // B06: sending is off in the beta
+            else if (recorded) ui.showToast(note.text, note.ok ? 'success' : 'warning', note.ok ? 5000 : 10000);
             else ui.showToast(note.text + ' But this device could not note who was emailed. Check Sent mail before pressing Notify Teachers again today.', 'warning', 10000);
-            btn.textContent = 'Sent';
-            btn.style.background = 'var(--color-success)';
+            btn.textContent = sendWords.text('Sent', 'Not sent');
+            if (!sendWords.off()) btn.style.background = 'var(--color-success)';
             setTimeout(() => {
                 btn.disabled = false;
                 btn.textContent = 'Notify teachers';
@@ -996,7 +1006,16 @@ rosterResultText: function(r) {
     else parts[0] += ' sent';
     if (refused > 0) parts.push(`${refused} refused (no email or wrong domain)`);
     if (n(r.failed) > 0) parts.push(`${n(r.failed)} failed`);
-    return { text: (refused > 0 || n(r.failed) > 0 ? '⚠️ ' : '✅ ') + 'Wildcat emails: ' + parts.join(', ') + '.', ok: refused === 0 && n(r.failed) === 0 };
+    return { text: (refused > 0 || n(r.failed) > 0 ? '' : '✓ ') + 'Wildcat emails: ' + parts.join(', ') + '.', ok: refused === 0 && n(r.failed) === 0 };
+},
+
+// B06 (fix 17): the same counts when sending is off: what would have gone, never "sent"
+rosterOffText: function(r) {
+    const n = v => (typeof v === 'number' && v > 0 ? v : 0);
+    const teacher = n(r.teacherSent !== undefined ? r.teacherSent : r.sent);
+    const parts = [`${teacher} teacher email${teacher === 1 ? '' : 's'}`];
+    if (typeof r.studentSent === 'number') parts.push(`${n(r.studentSent)} student email${n(r.studentSent) === 1 ? '' : 's'}`);
+    return `Sending is off: Wildcat emails not sent (${parts.join(', ')} would have gone).`;
 },
 
 resolveStationIssue: async function(checkoutId) {
@@ -1023,7 +1042,7 @@ changeSchedule: async function() {
     // Save manual override to localStorage (expires at midnight)
     const today = new Date();
     const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-    localStorage.setItem('schedule-override', JSON.stringify({
+    appStorage.local.setItem('schedule-override', JSON.stringify({
         date: todayString,
         schedule: selectedSchedule
     }));
@@ -1039,7 +1058,8 @@ changeSchedule: async function() {
 },
 
 updateCurrentPeriod: async function() {
-    const indicator = document.getElementById('current-period-indicator');
+    // Beta B10: the old "Now: Period n" badge gave way to home's period row; a stand-in keeps the code below
+    const indicator = document.getElementById('current-period-indicator') || {};
 
     // Get the currently selected schedule from the dropdown
     const scheduleSelector = document.getElementById('schedule-selector');
@@ -1063,6 +1083,7 @@ updateCurrentPeriod: async function() {
         if (!activeSchedule) {
             indicator.textContent = 'No schedule set';
             indicator.className = 'badge badge--secondary';
+            if (typeof homeView !== 'undefined') { homeView.setLive(null); this.loadNowCard(); }
             return;
         }
         periodTimes = activeSchedule.periods;
@@ -1071,6 +1092,7 @@ updateCurrentPeriod: async function() {
     if (!periodTimes) {
         indicator.textContent = 'No schedule set';
         indicator.className = 'badge badge--secondary';
+        if (typeof homeView !== 'undefined') { homeView.setLive(null); this.loadNowCard(); }
         return;
     }
 
@@ -1113,6 +1135,7 @@ updateCurrentPeriod: async function() {
         
         // Set state (ensure it's lowercase 'wildcat' or the period number)
         state.currentPeriod = finalPeriod.toLowerCase(); 
+        if (typeof homeView !== 'undefined') homeView.setLive(state.currentPeriod);
         this.updateHeaderPeriod();
         // i335: the first time a class period is seen as current today, its behind pop-up
         this.maybeShowBehindPopup(state.currentPeriod);
@@ -1120,6 +1143,7 @@ updateCurrentPeriod: async function() {
         indicator.textContent = 'Between Periods';
         indicator.className = 'badge badge--secondary';
         state.currentPeriod = null;
+        if (typeof homeView !== 'undefined') homeView.setLive(null);
     }
     this.loadNowCard();
 },
@@ -1134,7 +1158,7 @@ loadActiveSchedule: async function() {
     let scheduleToUse = autoDetectedSchedule;
     let wasAutoDetected = true;
 
-    const overrideRaw = localStorage.getItem('schedule-override');
+    const overrideRaw = appStorage.local.getItem('schedule-override');
     if (overrideRaw) {
         try {
             const override = JSON.parse(overrideRaw);
@@ -1143,10 +1167,10 @@ loadActiveSchedule: async function() {
                 wasAutoDetected = false;
             } else {
                 // Override is from a previous day — clear it
-                localStorage.removeItem('schedule-override');
+                appStorage.local.removeItem('schedule-override');
             }
         } catch (e) {
-            localStorage.removeItem('schedule-override');
+            appStorage.local.removeItem('schedule-override');
         }
     }
 
@@ -1256,7 +1280,7 @@ loadActiveAssignments: async function() {
         if (activeActivities.length === 0) {
             const totalActivities = allActivities.length;
             if (totalActivities === 0) {
-                container.innerHTML = '<p style="color: var(--color-text-secondary); padding: var(--space-sm);">No assignments yet. <a href="#" onclick="router.navigate(\'activities\'); return false;" style="color: var(--color-primary); text-decoration: underline;">Go to Assignments</a> in the sidebar to create your first one.</p>';
+                container.innerHTML = '<p style="color: var(--color-text-secondary); padding: var(--space-sm);">No assignments yet. <a href="#" onclick="router.navigate(\'activities\'); return false;" style="color: var(--color-primary); text-decoration: underline;">Go to Assignments</a> in the menu to create your first one.</p>';
             } else {
                 container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No active assignments right now.</p>';
             }
@@ -1371,10 +1395,8 @@ loadActiveAssignments: async function() {
             }
             unaffiliatedProgress.sort((a, b) => sortByStudentName(a.student, b.student));
 
-            // Day progress bar color — use warning if past 75%, error if past 90%
-            let dayBarColor = 'var(--color-info)';
-            if (dayPercent > 90) dayBarColor = 'var(--color-error)';
-            else if (dayPercent > 75) dayBarColor = 'var(--color-warning)';
+            // Beta B10 v2 (fix 7): the day bar fills in the course shade (B05's mapping; the accent where no course)
+            const dayBarShade = courseShade(cls);
 
             const activityId = activity.id;
 
@@ -1382,17 +1404,18 @@ loadActiveAssignments: async function() {
             <div class="card" style="margin-bottom: var(--space-sm); padding: var(--space-sm) var(--space-base);">
                 <div style="display: flex; align-items: center; gap: var(--space-sm); cursor: pointer;"
                       onclick="pages.dashboard.toggleAssignmentExpand(${activityId})">
-                    <span id="assign-chevron-${activityId}" style="font-size: 0.8em; color: var(--color-text-tertiary); transition: transform 0.2s; width: 16px;">▶</span>
+                    <span id="assign-chevron-${activityId}" style="font-size: var(--type-label-size); color: var(--color-text-tertiary); transition: transform 0.2s; width: 16px;">▸</span>
                     <div style="flex: 1; min-width: 0;">
                         <div style="display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-sm);">
                             <strong style="font-size: var(--font-size-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(activity.name)}</strong>
                             <span style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); white-space: nowrap;">${className}</span>
                         </div>
-                        <div style="display: flex; align-items: center; gap: var(--space-sm); margin-top: 4px;">
-                            <div style="flex: 1; height: 6px; background: var(--color-background-secondary); border-radius: 3px; overflow: hidden;">
-                                <div style="width: ${dayPercent}%; height: 100%; background: ${dayBarColor}; border-radius: 3px; transition: width 0.3s;"></div>
+                        <div class="progress" style="margin-top: 4px;">
+                            <div class="progress-bar">
+                                <div class="progress-bar__fill home-course-fill" style="width: ${dayPercent}%; background: ${dayBarShade}; transition: width 0.3s;"></div>
                             </div>
-                            <span style="font-size: 11px; color: var(--color-text-tertiary); white-space: nowrap;">${dayLabel}</span>
+                            <span class="progress__pct">${Math.round(dayPercent)}%</span>
+                            <span class="progress__note">${dayLabel}</span>
                         </div>
                     </div>
                 </div>
@@ -1423,12 +1446,12 @@ _renderAssignmentLevel2: function(teamsData, unaffiliatedProgress, totalCps, act
         <div style="margin-bottom: var(--space-xs);">
             <div style="display: flex; align-items: center; gap: var(--space-sm); cursor: pointer; padding: 4px 0;"
                   onclick="pages.dashboard.toggleTeamExpand(${activityId}, ${teamId})">
-                <span id="team-chevron-${activityId}-${teamId}" style="font-size: 0.7em; color: var(--color-text-tertiary); width: 14px;">▶</span>
+                <span id="team-chevron-${activityId}-${teamId}" style="font-size: var(--type-label-size); color: var(--color-text-tertiary); width: 14px;">▸</span>
                 <span style="font-size: var(--font-size-body-small); font-weight: 500; min-width: 80px;">${escapeHtml(td.team.name)}</span>
-                <div style="flex: 1; height: 5px; background: var(--color-background-secondary); border-radius: 3px; overflow: hidden;">
-                    <div style="width: ${teamPercent}%; height: 100%; background: var(--color-primary); border-radius: 3px;"></div>
+                <div style="flex: 1; height: 5px; background: var(--color-background-secondary); border-radius: var(--radius-sm); overflow: hidden;">
+                    <div style="width: ${teamPercent}%; height: 100%; background: var(--color-primary); border-radius: var(--radius-sm);"></div>
                 </div>
-                <span style="font-size: 11px; color: var(--color-text-tertiary); white-space: nowrap;">${td.teamCompletedCps}/${totalCps}</span>
+                <span style="font-size: var(--type-label-size); color: var(--color-text-tertiary); white-space: nowrap;">${td.teamCompletedCps}/${totalCps}</span>
             </div>
 
             <div id="team-expand-${activityId}-${teamId}" style="display: none; padding-left: 22px;">
@@ -1437,10 +1460,10 @@ _renderAssignmentLevel2: function(teamsData, unaffiliatedProgress, totalCps, act
                     return `
                     <div style="display: flex; align-items: center; gap: var(--space-sm); padding: 2px 0;">
                         <span style="font-size: var(--font-size-body-small); width: 100px; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(displayName(mp.student))}</span>
-                        <div style="flex: 1; height: 4px; background: var(--color-background-secondary); border-radius: 2px; overflow: hidden;">
-                            <div style="width: ${pct}%; height: 100%; background: var(--color-success); border-radius: 2px;"></div>
+                        <div style="flex: 1; height: 4px; background: var(--color-background-secondary); border-radius: var(--radius-sm); overflow: hidden;">
+                            <div style="width: ${pct}%; height: 100%; background: var(--color-success); border-radius: var(--radius-sm);"></div>
                         </div>
-                        <span style="font-size: 10px; color: var(--color-text-tertiary); white-space: nowrap;">${mp.completed}/${totalCps}</span>
+                        <span style="font-size: var(--type-label-size); color: var(--color-text-tertiary); white-space: nowrap;">${mp.completed}/${totalCps}</span>
                     </div>`;
                 }).join('')}
             </div>
@@ -1460,10 +1483,10 @@ _renderAssignmentLevel2: function(teamsData, unaffiliatedProgress, totalCps, act
             html += `
             <div style="display: flex; align-items: center; gap: var(--space-sm); padding: 2px 0;">
                 <span style="font-size: var(--font-size-body-small); width: 100px; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(displayName(sp.student))}</span>
-                <div style="flex: 1; height: 4px; background: var(--color-background-secondary); border-radius: 2px; overflow: hidden;">
-                    <div style="width: ${pct}%; height: 100%; background: var(--color-success); border-radius: 2px;"></div>
+                <div style="flex: 1; height: 4px; background: var(--color-background-secondary); border-radius: var(--radius-sm); overflow: hidden;">
+                    <div style="width: ${pct}%; height: 100%; background: var(--color-success); border-radius: var(--radius-sm);"></div>
                 </div>
-                <span style="font-size: 10px; color: var(--color-text-tertiary); white-space: nowrap;">${sp.completed}/${totalCps}</span>
+                <span style="font-size: var(--type-label-size); color: var(--color-text-tertiary); white-space: nowrap;">${sp.completed}/${totalCps}</span>
             </div>`;
         }
 
@@ -1483,7 +1506,7 @@ toggleAssignmentExpand: function(activityId) {
     if (!expandEl) return;
     const isHidden = expandEl.style.display === 'none';
     expandEl.style.display = isHidden ? '' : 'none';
-    if (chevron) chevron.textContent = isHidden ? '▼' : '▶';
+    if (chevron) chevron.textContent = isHidden ? '▼' : '▸';
 },
 
 toggleTeamExpand: function(activityId, teamId) {
@@ -1492,11 +1515,12 @@ toggleTeamExpand: function(activityId, teamId) {
     if (!expandEl) return;
     const isHidden = expandEl.style.display === 'none';
     expandEl.style.display = isHidden ? '' : 'none';
-    if (chevron) chevron.textContent = isHidden ? '▼' : '▶';
+    if (chevron) chevron.textContent = isHidden ? '▼' : '▸';
 },
 
 loadTasks: async function() {
     const container = document.getElementById('dashboard-tasks-list');
+    if (!container) return;   // Beta B10: tasks left home (row #46); the Tasks page lists them
     
     try {
         const allTasks = await db.tasks.toArray();
@@ -1637,8 +1661,8 @@ navigateToTask: async function(taskId) {
 },
 
 checkAllFormSubmissions: async function(btn) {
-    const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
-    const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
+    const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
+    const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
     if (!automationsEnabled || !webhookUrl) {
         ui.showToast('Email automations must be enabled in Settings', 'error');
         return;
@@ -1687,7 +1711,7 @@ checkAllFormSubmissions: async function(btn) {
     btn.textContent = originalText;
 
     // Show summary
-    let msg = `✅ ${totalMatched} new submission${totalMatched !== 1 ? 's' : ''} across ${assignmentsUpdated} assignment${assignmentsUpdated !== 1 ? 's' : ''}`;
+    let msg = `✓ ${totalMatched} new submission${totalMatched !== 1 ? 's' : ''} across ${assignmentsUpdated} assignment${assignmentsUpdated !== 1 ? 's' : ''}`;
     if (totalAutoGraded > 0) msg += ` · ${totalAutoGraded} auto-graded`;
     if (totalUnmatched > 0) msg += ` (${totalUnmatched} unmatched emails)`;
     if (errors > 0) msg += ` — ${errors} assignment${errors !== 1 ? 's' : ''} failed (${firstError})`;
@@ -1715,11 +1739,11 @@ startAutoCheckTimer: function() {
     }
 
     this._autoCheckInterval = setInterval(() => {
-        const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
+        const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
         if (!automationsEnabled) return;
 
-        const time1 = localStorage.getItem('auto-check-time-1') || '';
-        const time2 = localStorage.getItem('auto-check-time-2') || '';
+        const time1 = appStorage.local.getItem('auto-check-time-1') || '';
+        const time2 = appStorage.local.getItem('auto-check-time-2') || '';
         if (!time1 && !time2) return;
 
         const now = new Date();
@@ -1740,8 +1764,8 @@ startAutoCheckTimer: function() {
             due.forEach(t => this._autoCheckFiredToday.add(`${todayKey}-${t}`));
             const scheduled = due[due.length - 1];
             {
-                console.log(`⏰ Scheduled auto-check firing (${due.join(', ')})`);
-                ui.showToast(`⏰ Auto-checking form submissions (${scheduled})...`, 'info', 5000);
+                console.log(`Scheduled auto-check firing (${due.join(', ')})`);
+                ui.showToast(`Auto-checking form submissions (${scheduled})...`, 'info', 5000);
 
                 // Use a fake button object so checkAllFormSubmissions can update it
                 const fakeBtn = { 
@@ -1750,7 +1774,7 @@ startAutoCheckTimer: function() {
                     _original: 'Check Submissions' 
                 };
                 this.checkAllFormSubmissions(fakeBtn).then(() => {
-                    ui.showToast('⏰ Scheduled submission check complete!', 'success', 5000);
+                    ui.showToast('Scheduled submission check complete!', 'success', 5000);
                 });
             }
         }
@@ -1877,19 +1901,13 @@ loadAlerts: async function() {
     }
 },
 
-// s910: the alert count on the sidebar's Dashboard link (a count only, no names). Hidden at 0.
+// s910: the alert count (a count only, no names), on the menu's Now entry since Beta B10. Hidden at 0.
 updateNavBadge: function(count) {
-    const link = document.querySelector('.sidebar__nav a[data-page="dashboard"]');
-    if (!link) return;
-    let badge = link.querySelector('.nav-badge');
-    if (!badge) {
-        badge = document.createElement('b');
-        badge.className = 'nav-badge';
-        badge.id = 'nav-dashboard-badge';
-        link.appendChild(badge);
-    }
+    // Beta B10: the sidebar's Dashboard link is gone; the same badge (same id) sits on the menu's Now entry
+    const badge = document.getElementById('nav-dashboard-badge');
+    if (!badge) return;
     const n = Number(count) || 0;
-    badge.textContent = n > 99 ? '99+' : String(n);
+    badge.textContent = String(n);   // B10 task 4.5: no "99+" badges
     badge.hidden = n === 0;
     badge.setAttribute('aria-label', `${n} alert${n === 1 ? '' : 's'}`);
 },
@@ -1929,7 +1947,7 @@ togglePrivacy: async function() {
 
 // ---- R2 header: the sync line (Blueprint 3.5), from the existing last upload / download times ----
 syncLineState: function() {
-    const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+    const get = k => { try { return appStorage.local.getItem(k); } catch (e) { return null; } };
     const fmt = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     if (get('drive-sync-enabled') !== 'true') return { kind: 'off', text: 'Sync is off on this device' };
     const push = get('last-drive-sync-push');
@@ -1958,58 +1976,13 @@ syncLineRetry: async function() {
     this.renderSyncLine();
 },
 
-// ---- R2: the Now card and the day's period ruler ----
+// ---- Beta B10 (i586): the Now card is part of home (C1), drawn by homeView with the period row ----
 loadNowCard: async function() {
-    const card = document.getElementById('dashboard-now-card');
-    if (!card) return;
+    if (typeof homeView === 'undefined') return;
     try {
-        const scheduleSelector = document.getElementById('schedule-selector');
-        const scheduleName = scheduleSelector ? scheduleSelector.value : 'normal';
-        const bell = await db.settings.get('bell-schedules');
-        const times = (bell && bell.value && bell.value[scheduleName]) || {};
-        const now = new Date();
-        const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-        const current = state.currentPeriod ? String(state.currentPeriod) : null;
-        const flex = state.flexPeriodName || 'Wildcat';
-        const label = p => (p === 'wildcat' ? flex : `P${p}`);
-        const periods = Object.entries(times).filter(([p, t]) => p !== 'activePeriods' && t && t.start && t.end);
-        const ruler = periods.map(([p, t]) => {
-            const st = String(p) === current ? 'now' : (hm > t.end ? 'done' : 'ahead');
-            return `<div class="ruler__seg ruler__seg--${st}" data-period="${escapeHtml(p)}" data-state="${st}"><span class="ruler__bar"></span><span class="ruler__label">${escapeHtml(label(p))}${st === 'now' ? ' · now' : ''}</span></div>`;
-        }).join('');
-
-        let red = 'Between periods';
-        let hero = 'No class right now';
-        let line = '';
-        if (current) {
-            red = current === 'wildcat' ? `Now · ${flex}` : `Now · Period ${current}`;
-            const mapRow = await db.settings.get('period-year-map');
-            const classId = mapRow && mapRow.value ? mapRow.value[current] : null;
-            const cls = classId != null ? await db.classes.get(Number(classId)) : null;
-            hero = cls ? cls.name : (current === 'wildcat' ? flex : `Period ${current}`);
-            if (cls) {
-                const today = getTodayString();
-                const act = excludeDeleted(await db.activities.toArray())
-                    .filter(a => String(a.classId) === String(cls.id) && a.startDate && a.endDate && a.startDate <= today && today <= a.endDate)
-                    .sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)))[0];
-                if (act) {
-                    const pos = getSchoolDayPosition(today, act.startDate, act.endDate, await getActiveNonInstructionalDays());
-                    line = [act.contractCode, act.name, pos ? `Day ${pos.currentDay} of ${pos.totalDays}` : ''].filter(Boolean).join(' · ');
-                }
-            }
-        }
-        card.innerHTML = `
-            <p class="now-card__label">${escapeHtml(red)}</p>
-            <h2 class="now-card__hero">${escapeHtml(hero)}</h2>
-            ${line ? `<p class="now-card__line">${escapeHtml(line)}</p>` : ''}
-            <div class="now-card__actions">
-                <button type="button" class="btn btn--primary" onclick="router.navigate('attendance')">Take attendance</button>
-                <button type="button" class="btn btn--secondary" onclick="state.updateCurrentPage('checkpoint')">Checkpoints</button>
-                <button type="button" class="btn btn--secondary" onclick="modals.showEndClass()">End class</button>
-            </div>
-            ${ruler ? `<div class="ruler now-card__ruler" style="grid-template-columns: repeat(${periods.length}, 1fr);" aria-label="Today's periods">${ruler}</div>` : ''}`;
+        await homeView.render();
     } catch (error) {
-        console.error('Error loading the Now card:', error);
+        console.error('Error drawing home:', error);
     }
 },
 
@@ -2155,6 +2128,9 @@ toggleBehindNames: function() {
 // the flex period, and not while the PIN screen or another window is open (tried again next minute).
 maybeShowBehindPopup: async function(period) {
     if (!period || period === 'wildcat' || this._behindPopupBusy) return;
+    // Beta B10: Settings > Automations "Behind pop-up at the start of a period" (on unless she turned it off)
+    const sw = await db.settings.get('behind-popup-enabled');
+    if (sw && sw.value === false) return;
     const today = getTodayString();
     if (behindList.popupShown(today, period)) return;
     const lock = document.getElementById('pin-lock-screen');
@@ -2203,49 +2179,7 @@ hideBehindPopup: function() {
 },
 
 loadTodaysEvents: async function() {
-    const container = document.getElementById('dashboard-events-list');
-    
-    try {
-        const today = new Date();
-        const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-        
-        // Get events for today
-        const allEvents = await db.events.toArray();
-        const todaysEvents = allEvents.filter(e => e.date === todayString);
-        
-        if (todaysEvents.length === 0) {
-            container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic; padding: var(--space-md);">No events scheduled for today.</p>';
-            return;
-        }
-        
-        // Display events
-        container.innerHTML = '';
-        todaysEvents.forEach(event => {
-            const categoryColors = {
-                'field-trip': 'var(--color-info)',
-                'assembly': 'var(--color-warning)',
-                'testing': 'var(--color-error)',
-                'no-school': 'var(--color-text-tertiary)',
-                'holiday': 'var(--color-success)',
-                'general': 'var(--color-primary)',
-                'other': 'var(--color-text-secondary)'
-            };
-            
-            const color = categoryColors[event.category] || 'var(--color-primary)';
-            
-            const div = document.createElement('div');
-            div.style.cssText = `padding: var(--space-sm); border-left: 4px solid ${color}; background: rgba(0,0,0,0.02); border-radius: var(--radius-sm); margin-bottom: var(--space-xs); cursor: pointer;`;
-            div.onclick = () => modals.showEditEvent(event.id);
-            div.innerHTML = `
-                <div style="font-weight: 600;">${escapeHtml(event.title)}</div>
-                ${escapeHtml(event.description) && !privacyMode.isOn() ? `<div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs);">${escapeHtml(event.description)}</div>` : ''}
-            `;
-            container.appendChild(div);
-        });
-        
-    } catch (error) {
-        console.error('Error loading today\'s events:', error);
-        container.innerHTML = '<p style="color: var(--color-error);">Failed to load events</p>';
-    }
+    // Beta B10 (Decisions v2 answer 2): today's events are home's "Today" strip (row #49)
+    if (typeof homeView !== 'undefined') await homeView.renderToday();
 },
 };

@@ -104,7 +104,7 @@ const progressbookExport = {
             <p class="form-helper" style="margin-bottom: var(--space-sm);">Nothing is saved or changed. Each file has Student Number, First Name, Last Name and Mark. In Progressbook, import each into its own assignment with "Override existing marks" = Yes. Tap ▸ beside a name to see how that student's marks are worked out.</p>
             ${flagLines.length ? `<div id="progressbook-export-flags" style="border: 1px solid var(--color-warning); border-radius: var(--radius-md); padding: var(--space-sm); margin-bottom: var(--space-sm); font-size: var(--font-size-body-small);"><strong>Check before exporting:</strong><ul style="margin: 4px 0 0; padding-left: 1.2em;">${flagLines.map(x => `<li>${x}</li>`).join('')}</ul></div>` : ''}
             ${this.gapsHtml(L)}
-            ${noNumber ? `<p id="progressbook-export-missing" style="color: var(--color-error); font-size: var(--font-size-body-small); margin-bottom: var(--space-sm);">${noNumber} student(s) have no Progressbook number and are left out of both files. Add them on the Students page (🔢 Progressbook numbers).</p>` : ''}
+            ${noNumber ? `<p id="progressbook-export-missing" style="color: var(--color-error); font-size: var(--font-size-body-small); margin-bottom: var(--space-sm);">${noNumber} student(s) have no Progressbook number and are left out of both files. Add them on the Students page (${icon('hash')}Progressbook numbers).</p>` : ''}
             <div style="max-height: 45vh; overflow-y: auto;">
             <table class="data-check-table" style="width: 100%; border-collapse: collapse; font-size: var(--font-size-body-small);">
                 <thead><tr style="text-align: left; border-bottom: 1px solid var(--color-border);">
@@ -123,8 +123,8 @@ const progressbookExport = {
                 </tr>`).join('')}</tbody>
             </table></div>
             <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap; margin-top: var(--space-sm);">
-                <button type="button" class="btn btn--primary" onclick="progressbookExport.download('technical')">📥 ${this.CATEGORIES.technical.label} CSV (${counted('technical')})</button>
-                <button type="button" class="btn btn--primary" onclick="progressbookExport.download('professional')">📥 ${this.CATEGORIES.professional.label} CSV (${counted('professional')})</button>
+                <button type="button" class="btn btn--primary" onclick="progressbookExport.download('technical')">${icon('download')}${this.CATEGORIES.technical.label} CSV (${counted('technical')})</button>
+                <button type="button" class="btn btn--secondary" onclick="progressbookExport.download('professional')">${icon('download')}${this.CATEGORIES.professional.label} CSV (${counted('professional')})</button>
             </div>`;
     },
 

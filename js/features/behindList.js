@@ -226,7 +226,8 @@ const behindList = {
 
             // 1. Missing graded work
             const missing = [];
-            // i445: each student's own due date (dueDateFor: an extension, else endDate) decides late and how late
+            // i445: each student's own due date (dueDateFor: an extension, else endDate, moved on by this device's
+            // "Extended time" accommodation, B28) decides late and how late
             const graded = acts.filter(a => this.isGradedActivity(a) && a.endDate && (!d.yearStart || a.endDate >= d.yearStart))
                 .sort((x, y) => S(x.endDate).localeCompare(S(y.endDate)) || S(x.name).localeCompare(S(y.name)));
             for (const s of roster) {
@@ -234,7 +235,7 @@ const behindList = {
                 for (const a of graded) {
                     const sub = subBy.get(S(a.id) + '|' + S(s.id));
                     if (sub && sub.excused) continue;   // i435: Excused for this assignment
-                    const due = dueDateFor(a, sub);
+                    const due = dueDateFor(a, sub, { student: s, nonInstructionalDays: niDays });   // B28: and this device's Extended time
                     const late = this.schoolDaysLate(due, today, niDays);
                     if (!(late > 0 && this.inWindow(a, late))) continue;
                     let reason = null;
@@ -345,17 +346,17 @@ const behindList = {
     // ---- Pop-up memory (this device only) ----
     popupShown: function(today, period) {
         try {
-            const v = JSON.parse(localStorage.getItem(this.POPUP_KEY) || 'null');
+            const v = JSON.parse(appStorage.local.getItem(this.POPUP_KEY) || 'null');
             return !!(v && v.date === today && Array.isArray(v.periods) && v.periods.includes(String(period)));
         } catch (e) { return false; }
     },
 
     markPopupShown: function(today, period) {
         let v = null;
-        try { v = JSON.parse(localStorage.getItem(this.POPUP_KEY) || 'null'); } catch (e) { v = null; }
+        try { v = JSON.parse(appStorage.local.getItem(this.POPUP_KEY) || 'null'); } catch (e) { v = null; }
         if (!v || v.date !== today || !Array.isArray(v.periods)) v = { date: today, periods: [] };
         if (!v.periods.includes(String(period))) v.periods.push(String(period));
-        try { localStorage.setItem(this.POPUP_KEY, JSON.stringify(v)); } catch (e) { /* storage full: shows again */ }
+        try { appStorage.local.setItem(this.POPUP_KEY, JSON.stringify(v)); } catch (e) { /* storage full: shows again */ }
     }
 };
 

@@ -23,12 +23,12 @@
             // (a clock that was put back, a damaged value) counts as the longest wait from now.
             waitLeft(kind) {
                 const t = this.THROTTLES[kind];
-                const until = Number(localStorage.getItem(t.until)) || 0;
+                const until = Number(appStorage.local.getItem(t.until)) || 0;
                 const now = Date.now();
                 if (until <= now) return 0;
                 const max = this.MAX_WAIT_SECONDS * 1000;
                 if (until - now > max) {
-                    localStorage.setItem(t.until, String(now + max));
+                    appStorage.local.setItem(t.until, String(now + max));
                     return max;
                 }
                 return until - now;
@@ -46,7 +46,7 @@
             },
 
             tooManyWords(kind) {
-                const count = parseInt(localStorage.getItem(this.THROTTLES[kind].count), 10) || this.MAX_TRIES;
+                const count = parseInt(appStorage.local.getItem(this.THROTTLES[kind].count), 10) || this.MAX_TRIES;
                 let seconds = this.waitSecondsFor(Math.max(count, this.MAX_TRIES));
                 // R9: a wait longer than the count's (one stored too far ahead, now capped) is named as it is
                 const left = Math.ceil(this.waitLeft(kind) / 1000);
@@ -57,11 +57,11 @@
             // A wrong entry: count it; from the MAX_TRIES-th on, start a wait. Returns true when waiting.
             recordFailure(kind) {
                 const t = this.THROTTLES[kind];
-                const count = (parseInt(localStorage.getItem(t.count), 10) || 0) + 1;
-                localStorage.setItem(t.count, String(count));
+                const count = (parseInt(appStorage.local.getItem(t.count), 10) || 0) + 1;
+                appStorage.local.setItem(t.count, String(count));
                 const wait = this.waitSecondsFor(count);
                 if (wait <= 0) return false;
-                localStorage.setItem(t.until, String(Date.now() + wait * 1000));
+                appStorage.local.setItem(t.until, String(Date.now() + wait * 1000));
                 const err = document.getElementById(t.error);
                 if (err) err.textContent = this.tooManyWords(kind);
                 this.renderWait(kind);
@@ -70,8 +70,8 @@
 
             clearFailures(kind) {
                 const t = this.THROTTLES[kind];
-                localStorage.removeItem(t.count);
-                localStorage.removeItem(t.until);
+                appStorage.local.removeItem(t.count);
+                appStorage.local.removeItem(t.until);
                 this.renderWait(kind);
             },
 
@@ -189,12 +189,12 @@
             // and checks against the same entry; otherwise the old hash stays.
             async upgradeStored(key, text) {
                 try {
-                    const stored = localStorage.getItem(key);
+                    const stored = appStorage.local.getItem(key);
                     if (!stored || this.parseV2(stored)) return false;
                     const next = await this.makeStored(text);
                     if (!this.parseV2(next) || !(await this.matches(text, next))) return false;
-                    if (localStorage.getItem(key) !== stored) return false;
-                    localStorage.setItem(key, next);
+                    if (appStorage.local.getItem(key) !== stored) return false;
+                    appStorage.local.setItem(key, next);
                     return true;
                 } catch (e) {
                     console.warn('PIN: upgrade skipped; the older hash stays', e && e.message);
@@ -204,7 +204,7 @@
 
             // Check if a PIN has been set
             isConfigured() {
-                return !!localStorage.getItem('pin-hash');
+                return !!appStorage.local.getItem('pin-hash');
             },
 
             // Show the lock screen with a specific panel
@@ -281,7 +281,7 @@
                     return;
                 }
 
-                const storedHash = localStorage.getItem('pin-hash');
+                const storedHash = appStorage.local.getItem('pin-hash');
 
                 if (await this.matches(input, storedHash)) {
                     errorEl.textContent = '';
@@ -317,8 +317,8 @@
                     return;
                 }
 
-                localStorage.setItem('pin-hash', await this.makeStored(pin));
-                localStorage.setItem('pin-recovery-hash', await this.makeStored(recovery));
+                appStorage.local.setItem('pin-hash', await this.makeStored(pin));
+                appStorage.local.setItem('pin-recovery-hash', await this.makeStored(recovery));
                 this.clearFailures('pin');
                 this.clearFailures('recovery');
 
@@ -336,7 +336,7 @@
                     this.renderWait('recovery');
                     return;
                 }
-                const storedHash = localStorage.getItem('pin-recovery-hash');
+                const storedHash = appStorage.local.getItem('pin-recovery-hash');
 
                 if (await this.matches(input, storedHash)) {
                     errorEl.textContent = '';
@@ -370,8 +370,8 @@
                     return;
                 }
 
-                localStorage.setItem('pin-hash', await this.makeStored(newPin));
-                localStorage.setItem('pin-recovery-hash', await this.makeStored(recovery));
+                appStorage.local.setItem('pin-hash', await this.makeStored(newPin));
+                appStorage.local.setItem('pin-recovery-hash', await this.makeStored(recovery));
                 this.clearFailures('pin');
                 this.clearFailures('recovery');
 
@@ -388,7 +388,7 @@
                 const recovery = document.getElementById('settings-pin-recovery').value.trim();
                 const errorEl = document.getElementById('settings-pin-error');
 
-                const storedHash = localStorage.getItem('pin-hash');
+                const storedHash = appStorage.local.getItem('pin-hash');
 
                 if (!(await this.matches(current, storedHash))) {
                     errorEl.textContent = 'Current PIN is incorrect.';
@@ -407,8 +407,8 @@
                     return;
                 }
 
-                localStorage.setItem('pin-hash', await this.makeStored(newPin));
-                localStorage.setItem('pin-recovery-hash', await this.makeStored(recovery));
+                appStorage.local.setItem('pin-hash', await this.makeStored(newPin));
+                appStorage.local.setItem('pin-recovery-hash', await this.makeStored(recovery));
 
                 // Clear inputs
                 ['settings-pin-current', 'settings-pin-new', 'settings-pin-confirm', 'settings-pin-recovery']
@@ -466,9 +466,9 @@
             if (!isPersisted) {
                 const granted = await navigator.storage.persist();
                 if (granted) {
-                    console.log('✅ Storage persistence granted — data protected from eviction.');
+                    console.log('✓ Storage persistence granted — data protected from eviction.');
                 } else {
-                    console.warn('⚠️ Storage persistence denied — data may be cleared by browser.');
+                    console.warn('Storage persistence denied — data may be cleared by browser.');
                 }
             }
         }

@@ -118,7 +118,7 @@ pages.students = {
                     font-size: var(--font-size-h3);
                     font-weight: 600;
                     color: var(--color-text-primary);
-                    border-bottom: 2px solid ${cls.color};
+                    border-bottom: 2px solid ${courseShade(cls)};
                     margin-top: var(--space-lg);
                 `;
                 header.textContent = cls.name;
@@ -165,7 +165,7 @@ pages.students = {
         }
 
         // Default color while class loads
-        const defaultColor = isArchived ? '#9ca3af' : '#71717a';
+        const defaultColor = isArchived ? 'var(--ink-3)' : 'var(--ink-3)';
 
         // Get first non-wildcat period number for display
         const displayPeriod = student.periods.find(p => p !== 'wildcat') || student.periods[0] || '?';
@@ -183,12 +183,12 @@ pages.students = {
                     ${escapeHtml(displayPeriod)}
                 </div>
                 <div class="student-card__info">
-                    <h4>${escapeHtml(displayName(student))} ${isArchived ? '<span style="font-size: 0.8em; color: #dc2626;">(Archived)</span>' : ''}</h4>
+                    <h4>${escapeHtml(displayName(student))} ${isArchived ? '<span style="font-size: var(--type-label-size); color: var(--warn);">(Archived)</span>' : ''}</h4>
                     <p>${periodsDisplay}</p>
                 </div>
             </div>
             <div class="card__footer">
-                <button class="btn btn--primary" onclick="window.viewStudent(${student.id})">View</button>
+                <button class="btn btn--secondary" onclick="window.viewStudent(${student.id})">View</button>
                 <button class="btn btn--secondary" onclick="modals.showEditStudent(${student.id})">Edit</button>
                 <button class="btn btn--secondary" onclick="pages.students.toggleArchiveStatus(${student.id}, '${escapeHtml(student.status) || 'active'}')">${escapeHtml(archiveBtnText)}</button>
                 <button class="btn btn--danger" onclick="pages.students.deleteStudent(${student.id})">Delete</button>
@@ -200,8 +200,8 @@ pages.students = {
             db.classes.get(student.classId).then(cls => {
                 const avatar = document.getElementById(`avatar-${student.id}`);
                 if (avatar && cls) {
-                    avatar.style.backgroundColor = cls.color + '20';
-                    avatar.style.color = cls.color;
+                    avatar.style.backgroundColor = 'var(--surface-2)';
+                    avatar.style.color = courseShade(cls);
                 }
             });
         }
@@ -1007,15 +1007,15 @@ pages.studentDetail = {
                             ${escapeHtml(student.firstName || '')} ${escapeHtml(student.lastName || '')}
                         </h3>
                         <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap; align-items: center;">
-                            <span style="background: ${statusColors[student.status] || 'var(--color-text-tertiary)'}22; color: ${statusColors[student.status] || 'var(--color-text-tertiary)'}; padding: 2px 8px; border-radius: 12px; font-size: var(--font-size-body-small); font-weight: 600;">
+                            <span style="background: ${statusColors[student.status] || 'var(--color-text-tertiary)'}22; color: ${statusColors[student.status] || 'var(--color-text-tertiary)'}; padding: 2px 8px; border-radius: var(--radius-md); font-size: var(--font-size-body-small); font-weight: 600;">
                                 ${student.status || 'active'}
                             </span>
-                            ${cls ? `<span style="background: var(--color-surface-raised); padding: 2px 8px; border-radius: 12px; font-size: var(--font-size-body-small);">${escapeHtml(cls.name)}</span>` : ''}
+                            ${cls ? `<span style="background: var(--color-surface-raised); padding: 2px 8px; border-radius: var(--radius-md); font-size: var(--font-size-body-small);">${escapeHtml(cls.name)}</span>` : ''}
                             ${student.anonId ? `<span style="color: var(--color-text-tertiary); font-size: var(--font-size-body-small);">ID: ${escapeHtml(student.anonId)}</span>` : ''}
                         </div>
                     </div>
                     <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap;">
-                        <button class="btn btn--secondary" id="student-print-progress" onclick="progressReport.open(${student.id})">🖨️ Print progress report</button>
+                        <button class="btn btn--secondary" id="student-print-progress" onclick="progressReport.open(${student.id})">${icon('printer')}Print progress report</button>
                         <button class="btn btn--secondary" onclick="modals.showEditStudent(${student.id})">Edit</button>
                     </div>
                 </div>
@@ -1099,6 +1099,7 @@ pages.studentDetail = {
                 </div>
 
                 <div>
+                    ${this.accommodationsHtml(student)}
                     ${pastEnrollments.length > 0 ? `
                     <details>
                         <summary style="cursor: pointer; font-weight: 600; margin-bottom: var(--space-sm);">Past Enrollments (${pastEnrollments.length})</summary>
@@ -1115,6 +1116,7 @@ pages.studentDetail = {
         `;
 
         container.innerHTML = html;
+        this.wireAccommodations(student);
 
         // Sprint 13.1: Load student team history
         try {
@@ -1142,6 +1144,73 @@ pages.studentDetail = {
         } catch (err) {
             console.error('Error loading student team history:', err);
         }
+    },
+
+    // ── B28 (i446): the Accommodations card, on this device only ──
+    // One self-contained block (#student-accommodations) at the top of the Overview's right-hand column,
+    // so B17 can move it into the new tabs as one piece. Built from ACCOMMODATION_FLAGS (a PLACEHOLDER
+    // list, js/core/utils.js); read and written only through accommodations (never the database).
+    // In Privacy mode nothing is drawn, not even the heading.
+    accommodationsHtml: function(student) {
+        if (typeof privacyMode !== 'undefined' && privacyMode.isOn()) return '';
+        const set = accommodations.flagsFor(student);   // keyed by the student's uid (id if none)
+        const rows = ACCOMMODATION_FLAGS.map(f => {
+            const on = set.find(x => x.flag === f.id);
+            const name = `accommodation-${f.id}`;
+            const days = f.days ? `<div class="accommodations__days"${on ? '' : ' hidden'}>
+                    <label for="${name}-days" class="card__label">School days added to this student's due dates</label>
+                    <input type="number" class="form-input accommodations__days-input" id="${name}-days" data-flag="${f.id}" min="1" max="${accommodations.MAX_DAYS}" step="1" inputmode="numeric" value="${on ? on.days : accommodations.DEFAULT_DAYS}">
+                </div>` : '';
+            return `<div class="card__row accommodations__row" data-flag="${f.id}">
+                <div class="accommodations__line">
+                    <span class="accommodations__name" id="${name}-label">${escapeHtml(f.label)}</span>
+                    <div class="filter-switch accommodations__switch" role="group" aria-labelledby="${name}-label">
+                        <button type="button" class="btn btn--secondary${on ? '' : ' active'}" data-flag="${f.id}" data-on="0" aria-pressed="${on ? 'false' : 'true'}">Off</button>
+                        <button type="button" class="btn btn--secondary${on ? ' active' : ''}" data-flag="${f.id}" data-on="1" aria-pressed="${on ? 'true' : 'false'}">On</button>
+                    </div>
+                </div>
+                ${days}
+            </div>`;
+        }).join('');
+        return `<section class="card accommodations" id="student-accommodations" aria-labelledby="student-accommodations-title">
+                <h4 class="card__title" id="student-accommodations-title">Accommodations</h4>
+                <p class="card__label accommodations__where">Saved on this device only. Your other device keeps its own list, and students never see it.</p>
+                ${rows}
+                <p class="card__label accommodations__status" id="student-accommodations-status" role="status" aria-live="polite"></p>
+            </section>`;
+    },
+
+    wireAccommodations: function(student) {
+        const who = { id: student.id, uid: student.uid };   // the flags are keyed by uid (id if none)
+        const box = document.getElementById('student-accommodations');
+        if (!box) return;
+        const status = msg => { const el = document.getElementById('student-accommodations-status'); if (el) el.textContent = msg; };
+        const redraw = () => {
+            const html = this.accommodationsHtml(who);
+            const now = document.getElementById('student-accommodations');
+            if (!now || !now.isConnected || !html) return;
+            const tmp = document.createElement('div');
+            tmp.innerHTML = html;
+            now.replaceWith(tmp.firstElementChild);
+            this.wireAccommodations(who);
+        };
+        box.querySelectorAll('.accommodations__switch button').forEach(btn => btn.addEventListener('click', () => {
+            const flag = btn.dataset.flag;
+            const on = btn.dataset.on === '1';
+            const daysEl = document.getElementById(`accommodation-${flag}-days`);
+            const ok = accommodations.set(who, flag, on, daysEl ? daysEl.value : undefined);
+            redraw();
+            status(ok ? 'Saved on this device.' : 'Not saved: this device would not keep it. Try again.');
+        }));
+        // The days field saves in place (no redraw): its change fires on blur, often inside a tap on a switch
+        box.querySelectorAll('.accommodations__days-input').forEach(input => input.addEventListener('change', () => {
+            const flag = input.dataset.flag;
+            if (!accommodations.flagsFor(who).some(x => x.flag === flag)) return;
+            const ok = accommodations.set(who, flag, true, input.value);
+            const kept = accommodations.flagsFor(who).find(x => x.flag === flag);
+            if (kept && kept.days != null) input.value = kept.days;
+            status(ok ? 'Saved on this device.' : 'Not saved: this device would not keep it. Try again.');
+        }));
     },
 
     // ── i430: ending an enrollment (her own action; nothing is deleted) ──
@@ -1350,7 +1419,7 @@ pages.studentDetail = {
             ) : [];
             const feedbackStatus = feedbackLogs.length > 0 ? 'Sent' : (sub?.feedback ? 'Draft' : '—');
 
-            const statusColors = { graded: 'var(--color-success)', submitted: '#3b82f6', 'in-progress': 'var(--color-warning)', 'not-started': 'var(--color-text-tertiary)' };
+            const statusColors = { graded: 'var(--color-success)', submitted: 'var(--accent-text)', 'in-progress': 'var(--color-warning)', 'not-started': 'var(--color-text-tertiary)' };
             const statusColor = isMissing ? 'var(--color-danger)' : (statusColors[status] || 'var(--color-text-tertiary)');
             const statusLabel = isMissing ? 'Missing' : status;
 
@@ -1388,8 +1457,8 @@ pages.studentDetail = {
         rows.forEach(({ activity, sub, status, statusColor, statusLabel, scoreDisplay, actCheckpoints, cpDone, feedbackStatus }) => {
             const cpDisplay = actCheckpoints.length > 0
                 ? `<div style="display: flex; align-items: center; gap: var(--space-xs);">
-                    <div style="flex: 1; background: var(--color-border); border-radius: 4px; height: 6px; min-width: 60px;">
-                        <div style="width: ${Math.round((cpDone/actCheckpoints.length)*100)}%; background: var(--color-success); height: 6px; border-radius: 4px;"></div>
+                    <div style="flex: 1; background: var(--color-border); border-radius: var(--radius-sm); height: 6px; min-width: 60px;">
+                        <div style="width: ${Math.round((cpDone/actCheckpoints.length)*100)}%; background: var(--color-success); height: 6px; border-radius: var(--radius-sm);"></div>
                     </div>
                     <span style="font-size: var(--font-size-body-small); white-space: nowrap;">${cpDone}/${actCheckpoints.length}</span>
                   </div>`
@@ -1544,12 +1613,8 @@ pages.studentDetail = {
         // --- Helpers ---
         const levelValues = { 'Beginning': 1, 'Developing': 2, 'Proficient': 3, 'Advanced': 4 };
         const levelPct = { 'Beginning': 25, 'Developing': 50, 'Proficient': 75, 'Advanced': 100 };
-        const levelColors = {
-            'Beginning': 'var(--color-error)',
-            'Developing': 'var(--color-info)',
-            'Proficient': 'var(--color-success)',
-            'Advanced': '#f59e0b'
-        };
+        // Beta B05: level shades, with the guide's text on each (LEVEL_TEXT)
+        const levelColors = LEVEL_FILL;
 
         function getTrajectory(observations) {
             if (!observations || observations.length < 2) return null;
@@ -1571,7 +1636,7 @@ pages.studentDetail = {
         function ratingBadge(level) {
             if (!level) return '';
             const color = levelColors[level] || 'var(--color-text-tertiary)';
-            return `<span class="sp-rating-badge" style="background: ${color}22; color: ${color};">${escapeHtml(level)}</span>`;
+            return `<span class="sp-rating-badge" style="background: ${color}; color: ${LEVEL_TEXT[level] || 'var(--ink)'};">${escapeHtml(level)}</span>`;
         }
 
         function formatDate(dateStr) {
@@ -1631,7 +1696,7 @@ pages.studentDetail = {
                             ${ratingBadge(lvl ? lvl.level : null)}
                             ${trajectoryIcon(trajectory)}
                             ${lastObs ? `<span class="sp-last-observed">${formatDate(lastObs.createdAt)}${lastActivity ? ' · ' + escapeHtml(lastActivity.title || '') : ''}</span>` : ''}
-                            <span class="sp-expand-toggle">${obs.length > 0 ? '▶ History (' + obs.length + ')' : ''}</span>
+                            <span class="sp-expand-toggle">${obs.length > 0 ? '▸ History (' + obs.length + ')' : ''}</span>
                         </div>`;
 
                     // Expandable observation history
@@ -1675,7 +1740,7 @@ pages.studentDetail = {
             html += '<div style="display: flex; flex-wrap: wrap; gap: var(--space-sm);">';
             studentCerts.forEach(cert => {
                 const item = inventoryMap.get(cert.toolId);
-                html += `<div style="padding: var(--space-xs) var(--space-sm); border-radius: 12px; background: var(--color-success)22; color: var(--color-success); font-size: var(--font-size-body-small); font-weight: 600;">
+                html += `<div style="padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-md); background: var(--color-success)22; color: var(--color-success); font-size: var(--font-size-body-small); font-weight: 600;">
                     ✓ ${escapeHtml(item ? item.name : 'Unknown Tool')}
                 </div>`;
             });

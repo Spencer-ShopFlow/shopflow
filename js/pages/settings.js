@@ -48,6 +48,8 @@ pages.settings = {
         if (tabId === 'calendar') this.populateArchiveYearDropdown();
         if (tabId === 'data') { this.renderDataCheck(); this.renderActivityLog(); skillsMigration.initCard(); identityMigration.initCard(); }
         if (tabId === 'data') releaseCheck.render();   // i304
+        if (tabId === 'email' && typeof homeView !== 'undefined') homeView.loadBehindSwitch();   // Beta B10 (Decisions v2 answer 3)
+        if (tabId === 'beta') betaCopy.renderPanel();   // B03: copy in, refresh, sample data, storage
         if (tabId === 'preferences') {
             this.loadDefaultPeriod();
             this.loadBackupReminderDays();
@@ -121,8 +123,8 @@ pages.settings = {
 
         container.innerHTML = actionConfig.map(action => `
             <div style="display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-background-secondary);" data-action-id="${escapeHtml(action.id)}">
-                <button class="btn btn--secondary" style="padding: 4px 8px; min-width: 32px;" onclick="pages.settings.moveQuickAction('${action.id}', -1)" title="Move up">▲</button>
-                <button class="btn btn--secondary" style="padding: 4px 8px; min-width: 32px;" onclick="pages.settings.moveQuickAction('${action.id}', 1)" title="Move down">▼</button>
+                <button class="btn btn--secondary" style="padding: 4px 8px; min-width: var(--touch-min);" onclick="pages.settings.moveQuickAction('${action.id}', -1)" title="Move up">▲</button>
+                <button class="btn btn--secondary" style="padding: 4px 8px; min-width: var(--touch-min);" onclick="pages.settings.moveQuickAction('${action.id}', 1)" title="Move down">▼</button>
                 <label style="flex: 1; display: flex; align-items: center; gap: var(--space-sm); cursor: pointer;">
                     <input type="checkbox" ${action.enabled ? 'checked' : ''} onchange="pages.settings.toggleQuickAction('${action.id}', this.checked)">
                     <span>${escapeHtml(action.label)}</span>
@@ -232,13 +234,20 @@ pages.settings = {
         if (!toggle) return;
 
         // Restore saved state
-        const enabled = localStorage.getItem('drive-sync-enabled') === 'true';
+        betaCopy.enforceSyncOff();   // B03: Auto-Sync is always off in the beta
+        const enabled = appStorage.local.getItem('drive-sync-enabled') === 'true';
         toggle.checked = enabled;
         label.textContent = enabled ? 'On' : 'Off';
         config.style.display = 'block';
+        // B03 (map row #260): in the beta the switch is shown off and disabled, with one line saying why
+        if (betaCopy.isBeta()) {
+            toggle.disabled = true;
+            const why = document.getElementById('drive-sync-beta-off');
+            if (why) why.hidden = false;
+        }
 
         // Restore saved password
-        const savedPassword = localStorage.getItem('drive-sync-password');
+        const savedPassword = appStorage.local.getItem('drive-sync-password');
         if (savedPassword) passwordInput.value = savedPassword;
 
         // Update last push/pull times
@@ -249,10 +258,15 @@ pages.settings = {
         if (toggle.dataset.syncListener === '1') return;
         toggle.dataset.syncListener = '1';
         toggle.addEventListener('change', function() {
-            const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
-            const webhookUrl = localStorage.getItem('webhook_absent') ||
-                                localStorage.getItem('webhook_wildcat');
+            const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') ||
+                                appStorage.local.getItem('webhook_wildcat');
 
+            if (toggle.checked && betaCopy.isBeta()) {   // B03: never on in the beta
+                toggle.checked = false;
+                betaCopy.enforceSyncOff();
+                return;
+            }
             if (toggle.checked && (!automationsEnabled || !webhookUrl)) {
                 ui.showToast('Automations must be enabled and webhook URL set before enabling sync.', 'error', 5000);
                 toggle.checked = false;
@@ -266,14 +280,14 @@ pages.settings = {
                     toggle.checked = false;
                     return;
                 }
-                localStorage.setItem('drive-sync-password', pass);
-                localStorage.setItem('drive-sync-enabled', 'true');
+                appStorage.local.setItem('drive-sync-password', pass);
+                appStorage.local.setItem('drive-sync-enabled', 'true');
                 label.textContent = 'On';
                 config.style.display = 'block';
                 ui.showToast('Drive sync enabled! First push in 30 seconds.', 'success');
                 driveSync.markDirty();
             } else {
-                localStorage.setItem('drive-sync-enabled', 'false');
+                appStorage.local.setItem('drive-sync-enabled', 'false');
                 label.textContent = 'Off';
                 ui.showToast('Drive sync disabled.', 'info');
             }
@@ -383,24 +397,24 @@ pages.settings = {
             const device = isIOS ? 'iPad' : 'PC';
             let appVersion = 'unknown';
             try {
-                const names = (typeof caches !== 'undefined') ? await caches.keys() : [];
+                const names = await appStorage.caches.keys();   // B01: this build's caches only
                 const v = names.filter(n => /^esb-v\d+$/.test(n)).sort((a, b) => parseInt(b.slice(5)) - parseInt(a.slice(5)))[0];
                 if (v) appVersion = v;
             } catch (e) { /* caches unavailable (private mode) */ }
             const when = key => {
-                const iso = localStorage.getItem(key);
+                const iso = appStorage.local.getItem(key);
                 if (!iso) return 'never';
                 const d = new Date(iso);
                 return isNaN(d) ? 'never' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
             };
-            const syncOn = localStorage.getItem('drive-sync-enabled') === 'true';
+            const syncOn = appStorage.local.getItem('drive-sync-enabled') === 'true';
             // P16 C4.2: one line saying whether the skills migration has run on this device
             const epochRow = await db.settings.get('sync-epoch');
             const epochVal = epochRow && epochRow.value;
             const epochText = (epochVal && epochVal.id)
                 ? `done ${new Date(epochVal.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} (${epochVal.id})`
                 : 'not done';
-            const pausedMsg = localStorage.getItem('drive-sync-paused') || '';
+            const pausedMsg = appStorage.local.getItem('drive-sync-paused') || '';
             // Tables the Drive sync never merges (driveSync.applyPulledData skips them)
             const localOnly = new Set(['activityLog']);
             // P20: after the identity cutover the epoch line names it, alerts stay on each device
@@ -446,7 +460,7 @@ pages.settings = {
                     <div><strong>${epochLabel}:</strong> <span id="data-check-epoch">${escapeHtml(epochText)}</span></div>
                 </div>
                 ${identityLines.length ? `<p id="data-check-identity" style="font-size: var(--font-size-body-small); white-space: pre-line;">${escapeHtml(identityLines.join('\n'))}</p>` : ''}
-                ${pausedMsg ? `<p id="data-check-paused" style="color: var(--color-error); font-weight: 600; font-size: var(--font-size-body-small);">⛔ ${escapeHtml(pausedMsg)}</p>` : ''}
+                ${pausedMsg ? `<p id="data-check-paused" style="color: var(--color-error); font-weight: 600; font-size: var(--font-size-body-small);">✗ ${escapeHtml(pausedMsg)}</p>` : ''}
                 <table class="data-check-table" style="width: 100%; border-collapse: collapse; font-size: var(--font-size-body-small);">
                     <thead><tr style="text-align: left; border-bottom: 1px solid var(--color-border);">
                         <th style="padding: 4px 6px;">Table</th>
@@ -513,9 +527,9 @@ pages.settings = {
             }
 
             const actionIcons = {
-                create: '➕', update: '✏️', delete: '🗑️', archive: '📦',
-                restore: '♻️', import: '📤', export: '📥', grade: '📝',
-                attendance: '📋', undo: '↩️'
+                create: icon('plus'), update: icon('pencil'), delete: icon('trash'), archive: icon('box'),
+                restore: icon('restore'), import: icon('upload'), export: icon('download'), grade: icon('note'),
+                attendance: icon('clipboard'), undo: icon('undo')
             };
 
             // s1070 (i473): rows name a student, group or assignment by id; this screen (on this device
@@ -531,7 +545,7 @@ pages.settings = {
                     <span style="flex-shrink: 0; font-size: 1.1em;">${icon}</span>
                     <div style="flex: 1; min-width: 0;">
                         <span style="font-size: var(--font-size-body-small);">${escapeHtml(log.description)}${who ? ` · ${escapeHtml(who)}` : ''}</span>
-                        <div style="font-size: 11px; color: var(--color-text-tertiary); margin-top: 2px;">${timeAgo}</div>
+                        <div style="font-size: var(--type-label-size); color: var(--color-text-tertiary); margin-top: 2px;">${timeAgo}</div>
                     </div>
                 </div>`;
             }
@@ -670,7 +684,10 @@ pages.settings = {
             // 3-01: each active class shows its "Skills grading" switch
             const modes = {};
             for (const cls of active) modes[cls.id] = await getClassMasteryMode(cls.id);
-            active.forEach(cls => this.renderClassCard(cls, container, false, modes[cls.id]));
+            // B27 (i589): each class's two Form-question settings (spec §3: mcq.minQuestions, mcq.levelCap)
+            const mcq = {};
+            for (const cls of active) mcq[cls.id] = (await masteryEngine.configFor(cls.id)).mcq;
+            active.forEach(cls => this.renderClassCard(cls, container, false, modes[cls.id], mcq[cls.id]));
 
             if (archived.length > 0) {
                 const archivedHeader = document.createElement('div');
@@ -685,9 +702,9 @@ pages.settings = {
         }
     },
 
-    renderClassCard: function(cls, container, isArchived, masteryMode) {
+    renderClassCard: function(cls, container, isArchived, masteryMode, mcq) {
         const periods = (cls.periods || []).map(p =>
-            `<span class="badge" style="background-color: ${isArchived ? '#a3a3a3' : cls.color}; color: white;">
+            `<span class="badge" style="background-color: var(--surface-2); color: var(--ink); border-left: 4px solid ${isArchived ? 'var(--ink-3)' : courseShade(cls)};">
                 ${p === 'wildcat' ? 'Wildcat' : 'P' + p}
             </span>`
         ).join('');
@@ -696,7 +713,7 @@ pages.settings = {
         card.className = 'card';
         card.style.cssText = `display: flex; align-items: center; gap: var(--space-base); padding: var(--space-base); margin-bottom: var(--space-sm); ${isArchived ? 'opacity: 0.6;' : ''}`;
         card.innerHTML = `
-            <div style="width: 32px; height: 32px; border-radius: 50%; background-color: ${isArchived ? '#a3a3a3' : escapeHtml(cls.color)}; flex-shrink: 0;"></div>
+            <div style="width: 32px; height: 32px; border-radius: 50%; background-color: ${isArchived ? 'var(--surface-2)' : courseShade(cls)}; flex-shrink: 0;" data-course-shade="${isArchived ? '' : courseShade(cls)}"></div>
             <div style="flex: 1;">
                 <div style="font-weight: 600; margin-bottom: var(--space-xs);">
                     ${escapeHtml(cls.name)}
@@ -708,15 +725,73 @@ pages.settings = {
                         onchange="pages.settings.toggleSkillsGrading(${cls.id}, this.checked)">
                     Skills grading <span style="color: var(--color-text-tertiary);">(grading tab shows skill observations and Professional Practice)</span>
                 </label>` : ''}
+                ${!isArchived ? this.mcqSettingsHtml(cls, masteryMode, mcq) : ''}
             </div>
             <div style="display: flex; gap: var(--space-xs);">
-                ${!isArchived && isSkillsGradedMode(masteryMode) ? `<button class="btn btn--secondary" onclick="progressbookExport.open(${cls.id})">📤 Progressbook</button>` : ''}
+                ${!isArchived && isSkillsGradedMode(masteryMode) ? `<button class="btn btn--secondary" onclick="progressbookExport.open(${cls.id})">${icon('upload')}Progressbook</button>` : ''}
                 ${!isArchived ? `<button class="btn btn--secondary" onclick="pages.settings.showEditClassModal(${cls.id})">Edit</button>` : ''}
                 ${!isArchived ? `<button class="btn btn--secondary" onclick="pages.settings.archiveClass(${cls.id})">Archive</button>` : ''}
                 ${isArchived ? `<button class="btn btn--secondary" onclick="pages.settings.restoreClass(${cls.id})">Restore</button>` : ''}
             </div>
         `;
         container.appendChild(card);
+        // B27: the Form-question settings are wired here (no inline handlers)
+        const mcqBox = card.querySelector('.class-mcq-settings');
+        if (mcqBox) mcqBox.addEventListener('change', e => {
+            if (e.target.matches('input.class-mcq-min')) this.saveMcqSetting(cls.id, { minQuestions: e.target.value });
+            else if (e.target.matches('select.class-mcq-cap')) this.saveMcqSetting(cls.id, { levelCap: e.target.value });
+        });
+    },
+
+    // B27 (i589, spec §3 and §7): a skills-graded class's two Form-question settings, under its Skills grading switch.
+    // Hidden while the class isn't graded by skills. The highest rating offers Beginning to Proficient only:
+    // multiple choice never gives Advanced (§7, the level cap).
+    MCQ_CAPS: ['proficient', 'developing', 'beginning'],
+    mcqSettingsHtml: function(cls, masteryMode, mcq) {
+        const m = mcq || masteryEngine.mergeConfig(null).mcq;
+        const cap = String(m.levelCap || 'proficient').toLowerCase();
+        const id = escapeHtml(String(cls.id));
+        return `<div class="class-mcq-settings" data-class-id="${id}" ${isSkillsGradedMode(masteryMode) ? '' : 'hidden'}>
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-sm); margin-top: var(--space-xs); font-size: var(--font-size-body-small);">
+                        <label style="display: flex; align-items: center; gap: var(--space-xs);">Form questions: rate a skill from
+                            <input type="number" class="form-input class-mcq-min" min="1" max="20" step="1" value="${escapeHtml(String(m.minQuestions))}" style="width: 5em; min-height: 44px;">
+                            questions or more,</label>
+                        <label style="display: flex; align-items: center; gap: var(--space-xs);">never above
+                            <select class="form-input class-mcq-cap" style="width: auto; min-height: 44px;">
+                                ${this.MCQ_CAPS.map(k => `<option value="${k}" ${cap === k ? 'selected' : ''}>${masteryEngine.LEVEL_NAMES[k]}</option>`).join('')}
+                            </select></label>
+                    </div>
+                </div>`;
+    },
+
+    // B27: saves one Form-question setting into the class's mastery-config row, keeping everything else in it
+    saveMcqSetting: async function(classId, patch) {
+        try {
+            const out = {};
+            if ('minQuestions' in patch) {
+                const n = Number(patch.minQuestions);
+                if (!Number.isInteger(n) || n < 1 || n > 20) { ui.showToast('Enter a whole number of questions from 1 to 20. Nothing was saved.', 'error'); this.renderClasses(); return; }
+                out.minQuestions = n;
+            }
+            if ('levelCap' in patch) {
+                if (!this.MCQ_CAPS.includes(patch.levelCap)) return;
+                out.levelCap = patch.levelCap;
+            }
+            const key = 'mastery-config-' + classId;
+            const now = new Date().toISOString();
+            const existing = await db.settings.get(key);
+            const value = (existing && existing.value && typeof existing.value === 'object') ? { ...existing.value } : {};
+            value.mcq = { ...((value.mcq && typeof value.mcq === 'object') ? value.mcq : {}), ...out };
+            await db.settings.put({ key, value, createdAt: (existing && existing.createdAt) || now, updatedAt: now });
+            driveSync.markDirty();
+            logAction('update', 'settings', classId, `Form question settings for class ${classId}: ${JSON.stringify(out)}`);
+            const cls = await db.classes.get(classId);
+            ui.showToast(`Form question settings saved for ${cls ? cls.name : 'this class'}`, 'success');
+        } catch (err) {
+            console.error('Could not save the Form question settings:', err);
+            ui.showToast('Could not save the Form question settings', 'error');
+            this.renderClasses();
+        }
     },
 
     // 3-01: the per-class "Skills grading" switch. On writes the spec's default scoring mode
@@ -726,6 +801,9 @@ pages.settings = {
             const current = await getClassMasteryMode(classId);
             const mode = on ? (isSkillsGradedMode(current) ? current : 'weighted-average') : 'off';
             await setClassMasteryMode(classId, mode);
+            // B27: the class's Form-question settings show only while it is graded by skills
+            const mcqBox = [...document.querySelectorAll('.class-mcq-settings')].find(el => el.dataset.classId === String(classId));
+            if (mcqBox) mcqBox.hidden = !isSkillsGradedMode(mode);
             const cls = await db.classes.get(classId);
             logAction('update', 'settings', classId, `Skills grading ${on ? 'on' : 'off'} for class ${classId}`);
             ui.showToast(`Skills grading ${on ? 'on' : 'off'} for ${cls ? cls.name : 'this class'}`, 'success');
@@ -741,7 +819,9 @@ pages.settings = {
         modals._openCreate('class');   // s360 (i115): Save decides by the form's own record, as Full Edit does
         document.getElementById('class-modal-title').textContent = 'Add Class';
         document.getElementById('class-name').value = '';
-        document.getElementById('class-color').value = '#3b82f6';
+        // Beta B05: a new class starts on the accent's value (read from the tokens; offered with the four course shades)
+        courseShadeOptions.fill();
+        document.getElementById('class-color').value = courseShadeOptions.value('--accent');
         document.getElementById('delete-class-btn').style.display = 'none';
         await this.renderClassPeriodCheckboxes([]);
         ui.showModal('modal-class');
@@ -754,6 +834,7 @@ pages.settings = {
         document.getElementById('delete-class-btn').style.display = 'inline-flex';
         const cls = await db.classes.get(id);
         document.getElementById('class-name').value = cls.name;
+        courseShadeOptions.fill();
         document.getElementById('class-color').value = cls.color;
         await this.renderClassPeriodCheckboxes(cls.periods || []);
         modals._finishEdit('class', openToken, cls.id);   // s360: Save writes to this class only
@@ -914,19 +995,19 @@ pages.settings = {
     // Load all webhook URLs into their input fields and set toggle state
     loadWebhooks: function() {
         // Set toggle state from localStorage
-        const enabled = localStorage.getItem('automations-enabled') === 'true';
+        const enabled = appStorage.local.getItem('automations-enabled') === 'true';
         this.setAutomationsUI(enabled);
 
         // Load saved URLs
         const webhookTypes = ['wildcat', 'absent', 'token', 'widget-base'];
         webhookTypes.forEach(type => {
-            const savedUrl = localStorage.getItem(`webhook_${type}`) || '';
+            const savedUrl = appStorage.local.getItem(`webhook_${type}`) || '';
             const urlInput = document.getElementById(`webhook-${type}`);
             if (urlInput) urlInput.value = savedUrl;
         });
         // Load auto-check times
-        const time1 = localStorage.getItem('auto-check-time-1') || '';
-        const time2 = localStorage.getItem('auto-check-time-2') || '';
+        const time1 = appStorage.local.getItem('auto-check-time-1') || '';
+        const time2 = appStorage.local.getItem('auto-check-time-2') || '';
         const input1 = document.getElementById('auto-check-time-1');
         const input2 = document.getElementById('auto-check-time-2');
         if (input1) input1.value = time1;
@@ -942,8 +1023,8 @@ pages.settings = {
             this.setAutomationsUI(false);
         } else {
             // Turning off — no confirmation needed
-            localStorage.setItem('automations-enabled', 'false');
-            localStorage.removeItem('ferpa-webhook-acknowledged');
+            appStorage.local.setItem('automations-enabled', 'false');
+            appStorage.local.removeItem('ferpa-webhook-acknowledged');
             this.setAutomationsUI(false);
             // 1-16 (s390): automatic Drive sync stops too (driveSync.autoSyncAllowed); Sync Now still works
             if (typeof driveSync !== 'undefined') driveSync.updateSyncStatusUI();
@@ -953,8 +1034,8 @@ pages.settings = {
 
     // User clicked "I Agree & Enable" in the FERPA modal
     acceptFerpa: function() {
-        localStorage.setItem('automations-enabled', 'true');
-        localStorage.setItem('ferpa-webhook-acknowledged', 'true');
+        appStorage.local.setItem('automations-enabled', 'true');
+        appStorage.local.setItem('ferpa-webhook-acknowledged', 'true');
         ui.hideModal('modal-ferpa-agreement');
         this.setAutomationsUI(true);
         if (typeof driveSync !== 'undefined') driveSync.updateSyncStatusUI();   // 1-16: automatic sync resumes
@@ -991,10 +1072,10 @@ pages.settings = {
         const url = urlInput.value.trim();
         
         if (url !== '') {
-            localStorage.setItem(`webhook_${type}`, url);
+            appStorage.local.setItem(`webhook_${type}`, url);
             ui.showToast(`${type.charAt(0).toUpperCase() + type.slice(1)} webhook saved!`, 'success');
         } else {
-            localStorage.removeItem(`webhook_${type}`);
+            appStorage.local.removeItem(`webhook_${type}`);
             ui.showToast(`${type.charAt(0).toUpperCase() + type.slice(1)} webhook cleared.`, 'info');
         }
     },
@@ -1002,8 +1083,8 @@ pages.settings = {
     saveAutoCheckTimes: function() {
         const time1 = document.getElementById('auto-check-time-1').value || '';
         const time2 = document.getElementById('auto-check-time-2').value || '';
-        localStorage.setItem('auto-check-time-1', time1);
-        localStorage.setItem('auto-check-time-2', time2);
+        appStorage.local.setItem('auto-check-time-1', time1);
+        appStorage.local.setItem('auto-check-time-2', time2);
         ui.showToast(`Auto-check times saved${time1 ? ': ' + time1 : ''}${time2 ? ', ' + time2 : ''}`, 'success');
     },    
 
@@ -1026,7 +1107,7 @@ pages.settings = {
         data.exportDevice = navigator.userAgent;
         data.webhooks = {};
         ['wildcat', 'absent'].forEach(type => {
-            const url = localStorage.getItem(`webhook_${type}`);
+            const url = appStorage.local.getItem(`webhook_${type}`);
             if (url) data.webhooks[type] = url;
         });
         if (uidMode) identity.markExport(data, await identity.spaceToken());
@@ -1036,7 +1117,7 @@ pages.settings = {
     exportData: async function() {
         try {
             // Typed twice (plan row 1-02): one typo would make the backup file unreadable
-            const password = prompt(`🔒 Enter a password to encrypt this backup (at least ${this.EXPORT_PASSWORD_MIN} characters):`);
+            const password = prompt(`Enter a password to encrypt this backup (at least ${this.EXPORT_PASSWORD_MIN} characters):`);
             if (!password) {
                 ui.showToast('Export cancelled. Password required for security.', 'error');
                 return;
@@ -1045,7 +1126,7 @@ pages.settings = {
                 ui.showToast(`That password is too short. Use at least ${this.EXPORT_PASSWORD_MIN} characters. Nothing was exported.`, 'error');
                 return;
             }
-            const confirmPassword = prompt('🔒 Type the same password again to confirm:');
+            const confirmPassword = prompt('Type the same password again to confirm:');
             if (confirmPassword === null) {
                 ui.showToast('Export cancelled.', 'error');
                 return;
@@ -1068,12 +1149,20 @@ pages.settings = {
 
             if (isIOS) {
                 // iPad: show overlay with a button that triggers navigator.share on tap (fresh user gesture)
+                // B06: a sheet (css/blocks.css .share-sheet): the action primary, Cancel the safe choice
                 const overlay = document.createElement('div');
-                overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:10000;';
+                overlay.id = 'backup-share-sheet';
+                overlay.className = 'share-sheet';
+                overlay.setAttribute('role', 'dialog');
+                overlay.setAttribute('aria-modal', 'true');
+                overlay.setAttribute('aria-label', 'Save the backup file');
+                const panel = document.createElement('div');
+                panel.className = 'share-sheet__panel';
 
                 const shareBtn = document.createElement('button');
-                shareBtn.textContent = '📥 Tap to Save Backup File';
-                shareBtn.style.cssText = 'padding:16px 32px;background:#C8102E;color:white;border:none;border-radius:8px;font-size:16px;font-weight:600;cursor:pointer;max-width:320px;';
+                shareBtn.type = 'button';
+                shareBtn.className = 'btn btn--primary';
+                shareBtn.textContent = 'Tap to Save Backup File';
                 shareBtn.onclick = async () => {
                     try {
                         const file = new File([blob], filename, { type: 'application/json' });
@@ -1091,13 +1180,16 @@ pages.settings = {
                 };
 
                 const closeBtn = document.createElement('button');
+                closeBtn.type = 'button';
+                closeBtn.className = 'btn btn--secondary share-sheet__cancel';
                 closeBtn.textContent = 'Cancel';
-                closeBtn.style.cssText = 'margin-top:12px;padding:10px 24px;background:white;border:1px solid #ccc;border-radius:8px;font-size:14px;cursor:pointer;';
                 closeBtn.onclick = () => overlay.remove();
 
-                overlay.appendChild(shareBtn);
-                overlay.appendChild(closeBtn);
+                panel.appendChild(shareBtn);
+                panel.appendChild(closeBtn);
+                overlay.appendChild(panel);
                 document.body.appendChild(overlay);
+                shareBtn.focus();
             } else {
                 // PC: programmatic download link
                 const url = URL.createObjectURL(blob);
@@ -1428,7 +1520,7 @@ pages.settings = {
 
     // The types the file has an address for and this device has none
     _webhookOffers: function(data) {
-        return Object.keys(this.WEBHOOK_LABELS).filter(type => this._webhookFromFile(data, type) && !localStorage.getItem(`webhook_${type}`));
+        return Object.keys(this.WEBHOOK_LABELS).filter(type => this._webhookFromFile(data, type) && !appStorage.local.getItem(`webhook_${type}`));
     },
 
     importData: async function(event) {
@@ -1442,7 +1534,7 @@ pages.settings = {
             let decryptedText = fileText;
 
             if (isEncryptedFile) {
-                const password = prompt("🔓 Enter the password to unlock this backup:");
+                const password = prompt("Enter the password to unlock this backup:");
                 if (!password) {
                     ui.showToast('Import cancelled.', 'error');
                     event.target.value = '';
@@ -1476,7 +1568,7 @@ pages.settings = {
 
             // Warn if from a newer schema
             if (data.schemaVersion && data.schemaVersion > db.verno) {
-                if (!confirm('⚠️ This backup was made with a newer version of the app (schema v' + data.schemaVersion + ', yours is v' + db.verno + '). Some data may not import correctly. Continue anyway?')) {
+                if (!confirm('This backup was made with a newer version of the app (schema v' + data.schemaVersion + ', yours is v' + db.verno + '). Some data may not import correctly. Continue anyway?')) {
                     event.target.value = '';
                     return;
                 }
@@ -1650,7 +1742,7 @@ pages.settings = {
                 <p><strong>Replace All:</strong> Wipe current data and use backup data only.</p>
                 <p><strong>Sync Setup Only:</strong> Import assignments, students, teams, skills, standards, and other setup data from the backup. Students, assignments and checkpoints are <em>merged</em> (newer wins) and never removed. <em>Never touches</em> attendance, submissions, or checkpoint completions — your daily classroom data stays safe.</p>
                 <p><strong>Merge (Newer Wins):</strong> Keep all local records. Add new records from backup. For conflicts, keep whichever has the newer timestamp.</p>
-                <p id="import-merge-warning" style="color: var(--color-warning);">⚠️ ${escapeHtml(this.MERGE_WARNING)}</p>
+                <p id="import-merge-warning" style="color: var(--color-warning);">${icon('alert')}${escapeHtml(this.MERGE_WARNING)}</p>
             </div>`;
 
             // P16 N6: say which side of the skills migration the file and this device are on
@@ -1736,11 +1828,11 @@ pages.settings = {
 
             // s1070 (i473): an import never replaces an address this device has; one it lacks is
             // written only when its box was ticked in the preview (checked again here)
-            const offered = this._webhookOffers(data);
+            const offered = betaCopy.isBeta() ? [] : this._webhookOffers(data);
             for (const type of ticked) {
                 if (!offered.includes(type)) continue;
                 const url = this._webhookFromFile(data, type);
-                if (url) localStorage.setItem(`webhook_${type}`, url);
+                if (url) appStorage.local.setItem(`webhook_${type}`, url);
             }
             this._importWebhookOffers = [];
 
@@ -1755,7 +1847,10 @@ pages.settings = {
                         await table.clear();
                         if (data[tableName] && Array.isArray(data[tableName]) && data[tableName].length > 0) {
                             // P20 (§10.2): the epoch is stored without a file's /f2 marker, and never with another database's id-space token
-                            await table.bulkAdd(tableName === 'settings' ? identity.stripEpochRow(data[tableName]) : data[tableName]);
+                            let rows = tableName === 'settings' ? identity.stripEpochRow(data[tableName]) : data[tableName];
+                            // B03: in the beta, Replace All stamps the copy like a copy-in
+                            if (tableName === 'settings' && betaCopy.isBeta()) rows = betaCopy.stampSettings(rows, { route: 'import', file: 'backup', fileTime: data.exportDate || null, copiedAt: new Date().toISOString() });
+                            await table.bulkAdd(rows);
                         }
                     }
                     // P20: after the cutover, the ids are now the file's, so this database gets a new id space, in this same transaction
@@ -1982,6 +2077,7 @@ pages.settings = {
                 console.error('Post-merge deduplication error:', e);
             }
 
+            betaCopy.enforceSyncOff();   // B03: no import turns syncing on in the beta
             driveSync.markDirty(); await logAction('import', 'settings', null, `Imported data (${mode} mode)`);
             this._importStaged = null;
             setTimeout(() => window.location.reload(), 1200);
@@ -2589,7 +2685,7 @@ pages.settings = {
             else {
                 const count = r.hub.length;
                 parts.push(`<p style="font-weight: 600; margin: var(--space-sm) 0 var(--space-xs);">Sync ${count === 1 ? 'this assignment' : `these ${count} assignments`} to the Hub?</p>
-                 <p class="form-helper" style="margin: 0;">${count === 1 ? 'It is' : 'They are'} on the Student Hub with the old dates. Each one is re-sent whole, as ShopFlow has it now, the same as its 📤 Sync to Hub, so any other change you made since its last sync goes to the Hub too. Nothing goes to the Hub until you tap Sync to the Hub.</p>`);
+                 <p class="form-helper" style="margin: 0;">${count === 1 ? 'It is' : 'They are'} on the Student Hub with the old dates. Each one is re-sent whole, as ShopFlow has it now, the same as its ${icon('upload')}Sync to Hub, so any other change you made since its last sync goes to the Hub too. Nothing goes to the Hub until you tap Sync to the Hub.</p>`);
                 buttons.push(`<button class="btn btn--primary" style="min-height: 44px;" id="ripple-hub-btn" onclick="pages.settings.sendRippleToHub()">Sync to the Hub</button>`);
             }
         }
@@ -2600,8 +2696,8 @@ pages.settings = {
     sendRippleToClassroom: async function() {
         const r = this._ripple;
         if (!r || !r.classroom || r.sending || r.classroomResult) return;
-        const webhook = localStorage.getItem('webhook_wildcat');
-        const token = localStorage.getItem('webhook_token') || '';
+        const webhook = appStorage.local.getItem('webhook_wildcat');
+        const token = appStorage.local.getItem('webhook_token') || '';
         if (!webhook) { ui.showToast('No webhook is set up on this device, so nothing was sent to Classroom. ShopFlow\'s dates are shifted.', 'error', 8000); return; }
         r.sending = true;
         const btn = document.getElementById('ripple-classroom-btn');
@@ -2632,18 +2728,20 @@ pages.settings = {
         const list = failed.length
             ? `<p style="font-weight: 600; margin: var(--space-sm) 0 var(--space-xs);">These didn't update in Classroom (ShopFlow's dates stay shifted; change them in Classroom, or press ↑ Update in Full Edit):</p>
                <ul id="ripple-classroom-failed" style="margin: 0; padding-left: 1.2em;">${failed.map(f => `<li>${escapeHtml(f.name)}: ${escapeHtml(f.why)}</li>`).join('')}</ul>` : '';
-        r.classroomResult = `<p style="margin: var(--space-sm) 0 0;">Updated in Classroom: <strong>${ok}</strong>${failed.length ? ` · didn't update: <strong>${failed.length}</strong>` : ''}.</p>${list}`;
+        r.classroomResult = sendWords.off()   // B06 (fix 17): the beta says what did not happen
+            ? `<p style="margin: var(--space-sm) 0 0;">Sending is off: Classroom not updated (<strong>${ok}</strong> ${ok === 1 ? 'assignment' : 'assignments'})${failed.length ? ` · didn't update: <strong>${failed.length}</strong>` : ''}.</p>${list}`
+            : `<p style="margin: var(--space-sm) 0 0;">Updated in Classroom: <strong>${ok}</strong>${failed.length ? ` · didn't update: <strong>${failed.length}</strong>` : ''}.</p>${list}`;
         this._rippleAfter();
         ui.showToast(failed.length ? `Classroom: ${ok} updated, ${failed.length} didn't update.` : `Classroom: ${ok} due date${ok === 1 ? '' : 's'} updated.`, failed.length ? 'warning' : 'success', 8000);
     },
 
-    // META's decision 2 (Dec 10): one Hub sync per ticked assignment already on the Hub, as its 📤 Sync to Hub does
+    // META's decision 2 (Dec 10): one Hub sync per ticked assignment already on the Hub, as its Sync to Hub does
     // (hubSync.buildPayload, the webhook's sync_to_hub_sheet, lastHubSync on success). Nothing is sent before the tap.
     sendRippleToHub: async function() {
         const r = this._ripple;
         if (!r || !r.hub || r.hubSending || r.hubResult) return;
-        const webhook = localStorage.getItem('webhook_wildcat');
-        const token = localStorage.getItem('webhook_token') || '';
+        const webhook = appStorage.local.getItem('webhook_wildcat');
+        const token = appStorage.local.getItem('webhook_token') || '';
         if (!webhook) { ui.showToast('No webhook is set up on this device, so nothing was sent to the Hub. ShopFlow\'s dates are shifted.', 'error', 8000); return; }
         if (hubSync._busy) { ui.showToast('A Hub sync is already running. Try again in a moment.', 'warning'); return; }
         r.hubSending = true;
@@ -2661,8 +2759,10 @@ pages.settings = {
                     const resp = await webhookFetch(webhook, { method: 'POST', body: JSON.stringify(payload) });
                     const result = await resp.json();
                     if (result.status !== 'success') throw new Error(result.message || 'Sync failed');
-                    await db.activities.update(x.activityId, { lastHubSync: new Date().toISOString() });
-                    logAction('hub-sync', 'activity', x.activityId, 'Synced to Student Hub');
+                    if (!betaSend.stopped(result)) {   // B2W (i615): a stopped send stores no sync time and logs no sync
+                        await db.activities.update(x.activityId, { lastHubSync: new Date().toISOString() });
+                        logAction('hub-sync', 'activity', x.activityId, 'Synced to Student Hub');
+                    }
                     ok++;
                 } catch (err) {
                     failed.push({ name: x.name, why: err.message });
@@ -2674,11 +2774,14 @@ pages.settings = {
         }
         if (ok) driveSync.markDirty();
         const list = failed.length
-            ? `<p style="font-weight: 600; margin: var(--space-sm) 0 var(--space-xs);">These didn't sync to the Hub (ShopFlow's dates stay shifted; press 📤 Sync to Hub on each one later):</p>
+            ? `<p style="font-weight: 600; margin: var(--space-sm) 0 var(--space-xs);">These didn't sync to the Hub (ShopFlow's dates stay shifted; press ${icon('upload')}Sync to Hub on each one later):</p>
                <ul id="ripple-hub-failed" style="margin: 0; padding-left: 1.2em;">${failed.map(f => `<li>${escapeHtml(f.name)}: ${escapeHtml(f.why)}</li>`).join('')}</ul>` : '';
-        r.hubResult = `<p style="margin: var(--space-sm) 0 0;">Synced to the Hub: <strong>${ok}</strong>${failed.length ? ` · didn't sync: <strong>${failed.length}</strong>` : ''}.</p>${list}`;
+        r.hubResult = sendWords.off()   // B06 (fix 17)
+            ? `<p style="margin: var(--space-sm) 0 0;">Sending is off: the Student Hub not updated (<strong>${ok}</strong> ${ok === 1 ? 'assignment' : 'assignments'})${failed.length ? ` · didn't sync: <strong>${failed.length}</strong>` : ''}.</p>${list}`
+            : `<p style="margin: var(--space-sm) 0 0;">Synced to the Hub: <strong>${ok}</strong>${failed.length ? ` · didn't sync: <strong>${failed.length}</strong>` : ''}.</p>${list}`;
         this._rippleAfter();
-        ui.showToast(failed.length ? `Hub: ${ok} synced, ${failed.length} didn't sync.` : `Hub: ${ok} assignment${ok === 1 ? '' : 's'} synced.`, failed.length ? 'warning' : 'success', 8000);
+        if (sendWords.off()) ui.showToast(`Sending is off: the Student Hub not updated (${sendWords.count(ok, 'assignment', 'assignments')})${failed.length ? `, ${failed.length} didn't sync` : ''}.`, 'info', 8000);
+        else ui.showToast(failed.length ? `Hub: ${ok} synced, ${failed.length} didn't sync.` : `Hub: ${ok} assignment${ok === 1 ? '' : 's'} synced.`, failed.length ? 'warning' : 'success', 8000);
     },
 
     // Skip, Cancel, Not now and Close: closes the window and writes nothing
@@ -4479,7 +4582,7 @@ pages.settings = {
                     </div>`;
                 }
                 setTimeout(() => {
-                    ui.showToast(`⚠️ ${warnings.length} warning(s), listed under the import box.`, 'warning', 8000);
+                    ui.showToast(`${warnings.length} warning(s), listed under the import box.`, 'warning', 8000);
                 }, 1500);
             }
 

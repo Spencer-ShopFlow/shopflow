@@ -4,36 +4,49 @@
 // Update CACHE_VERSION when deploying changes.
 // ============================================
 
-const CACHE_VERSION = 'esb-v138';
+const CACHE_VERSION = 'esb-v141';
+
+// Beta B01 (i576): the build's settings and the storage-name helper. Every cache this worker
+// opens, matches or deletes is this build's own (the beta's names start with its namespace),
+// because the fork's staging site and the beta share one origin and so one Cache Storage.
+importScripts('./js/core/build.js', './js/core/storage.js');
 
 const EXTERNAL_SCRIPTS = [
     'https://unpkg.com/dexie@4.0.8/dist/dexie.js',
-    'https://unpkg.com/@phosphor-icons/web@2.1.1/src/index.js',
 ];
 
 const LOCAL_FILES = [
+    './js/core/build.js',
+    './js/core/storage.js',
+    './js/core/appIdentity.js',
     './index.html',
     './sw.js',
     './manifest.json',
     './icon-192.png',
     './icon-512.png',
+    './manifest-beta.json',
+    './icons/beta-192.png',
+    './icons/beta-512.png',
+    './css/tokens.css',
     './css/base.css',
     './css/layout.css',
     './css/components.css',
     './css/pages.css',
     './css/responsive.css',
     './css/utilities.css',
-    './fonts/barlow-latin-400-normal.woff2',
-    './fonts/barlow-latin-500-normal.woff2',
-    './fonts/barlow-latin-600-normal.woff2',
-    './fonts/barlow-latin-700-normal.woff2',
-    './fonts/barlow-condensed-latin-600-normal.woff2',
-    './fonts/barlow-condensed-latin-700-normal.woff2',
+    './css/blocks.css',
+    './css/home.css',
+    './fonts/dm-sans-latin-500-800.woff2',
+    './js/ui/icons.js',
+    './js/ui/blocks.js',
+    './js/ui/sendWords.js',
+    './js/ui/menu.js',
     './js/core/constants.js',
     './js/core/utils.js',
     './js/core/state.js',
     './js/core/db.js',
     './js/core/webhook.js',
+    './js/core/betaSend.js',
     './js/core/router.js',
     './js/ui/toasts.js',
     './js/ui/modals.js',
@@ -41,6 +54,8 @@ const LOCAL_FILES = [
     './js/ui/guards.js',
     './js/features/identity.js',
     './js/features/driveSync.js',    
+    './js/features/betaSample.js',
+    './js/features/betaCopy.js',
     './js/features/skillsMigrationCrosswalk.js',
     './js/features/skillsMigration.js',
     './js/features/identityMigration.js',
@@ -60,7 +75,9 @@ const LOCAL_FILES = [
     './js/features/ratingsExport.js',
     './js/features/behindList.js',
     './js/features/dashKeepers.js',
+    './js/features/endClassKeepers.js',
     './js/pages/dashboard.js',
+    './js/pages/home.js',
     './js/pages/students.js',
     './js/pages/attendance.js',
     './js/pages/teams.js',
@@ -76,7 +93,7 @@ const LOCAL_FILES = [
 // On install — cache all external scripts
 self.addEventListener('install', event => {
     event.waitUntil(
-        caches.open(CACHE_VERSION).then(async cache => {
+        appStorage.caches.open(CACHE_VERSION).then(async cache => {
             // Cache external scripts (best effort — may fail if offline on first load)
             await Promise.allSettled(
                 EXTERNAL_SCRIPTS.map(url =>
@@ -97,18 +114,23 @@ self.addEventListener('install', event => {
                         .catch(err => console.warn(`SW: Failed to cache local file ${url}`, err))
                 )
             );
+            // B2W (i615): the bare folder (the scope, e.g. /shopflow-beta/, the manifest's start_url) is
+            // index.html too, so a home-screen launch with no network still opens
+            const index = await cache.match('./index.html');
+            if (index) await cache.put(self.registration.scope, index);
         }).then(() => self.skipWaiting())
     );
 });
 
-// On activate — delete old caches
+// On activate — delete this build's old caches. B01: only this build's (appStorage.caches sees
+// only caches named with this build's namespace), never another app's on the same origin.
 self.addEventListener('activate', event => {
     event.waitUntil(
-        caches.keys().then(keys =>
+        appStorage.caches.keys().then(keys =>
             Promise.all(
                 keys
                     .filter(key => key !== CACHE_VERSION)
-                    .map(key => caches.delete(key))
+                    .map(key => appStorage.caches.delete(key))
             )
         ).then(() => self.clients.claim())
     );
@@ -130,21 +152,30 @@ self.addEventListener('fetch', event => {
     // Only intercept our known external scripts
     if (EXTERNAL_SCRIPTS.some(script => url.startsWith(script.split('?')[0]))) {
         event.respondWith(
-            caches.match(event.request).then(cached => {
+            appStorage.caches.match(event.request).then(cached => {
                 if (cached) {
                     // Serve from cache, refresh in background
                     fetch(event.request)
                         .then(response => {
                             if (response && response.ok) {
-                                caches.open(CACHE_VERSION)
+                                appStorage.caches.open(CACHE_VERSION)
                                     .then(cache => cache.put(event.request, response));
                             }
                         })
                         .catch(() => {}); // Silent fail — we already have a cached copy
                     return cached;
                 }
-                // Not in cache — try network
-                return fetch(event.request).catch(() => {
+                // Not in cache — try network, and keep a copy. B01: another app on this origin (the
+                // staging site's worker) may have deleted this build's caches; this puts the file
+                // back on the next online open, so opening offline works again.
+                return fetch(event.request).then(response => {
+                    if (response && response.ok) {
+                        const respClone = response.clone();
+                        appStorage.caches.open(CACHE_VERSION)
+                            .then(cache => cache.put(event.request, respClone));
+                    }
+                    return response;
+                }).catch(() => {
                     console.warn('SW: Offline and no cache for', url);
                 });
             })
@@ -152,8 +183,29 @@ self.addEventListener('fetch', event => {
         return;
     }
 
-    // For local files — network first, update cache in background
     const requestUrl = new URL(event.request.url);
+
+    // B2W (i615): a navigation to the bare folder (the scope): network first, keeping its copy fresh;
+    // offline, the copy stored at install (index.html)
+    const scopeUrl = new URL(self.registration.scope);
+    if (event.request.mode === 'navigate' && requestUrl.origin === scopeUrl.origin && requestUrl.pathname === scopeUrl.pathname) {
+        event.respondWith(
+            fetch(event.request)
+                .then(response => {
+                    if (response && response.ok && !response.redirected) {
+                        const respClone = response.clone();
+                        appStorage.caches.open(CACHE_VERSION)
+                            .then(cache => cache.put(scopeUrl.href, respClone));
+                    }
+                    return response;
+                })
+                .catch(async () => (await appStorage.caches.match(scopeUrl.href))
+                    || appStorage.caches.match(new URL('index.html', scopeUrl).href))
+        );
+        return;
+    }
+
+    // For local files — network first, update cache in background
     if (LOCAL_FILES.some(f => requestUrl.pathname.endsWith(f.replace('./', '')))) {
         const reqClone = event.request.clone();
         event.respondWith(
@@ -161,18 +213,18 @@ self.addEventListener('fetch', event => {
                 .then(response => {
                     if (response && response.ok) {
                         const respClone = response.clone();
-                        caches.open(CACHE_VERSION)
+                        appStorage.caches.open(CACHE_VERSION)
                             .then(cache => cache.put(reqClone, respClone));
                     }
                     return response;
                 })
-                .catch(() => caches.match(event.request))
+                .catch(() => appStorage.caches.match(event.request))
         );
         return;
     }
 
     // For everything else — network first, fall back to cache
     event.respondWith(
-        fetch(event.request).catch(() => caches.match(event.request))
+        fetch(event.request).catch(() => appStorage.caches.match(event.request))
     );
 });

@@ -12,30 +12,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     // 3-15: busy buttons, no form submits on Enter, unsaved-changes questions
     guards.init();
 
-    // Navigation clicks
-    document.querySelectorAll('.sidebar__nav-item a').forEach(link => {
-        link.addEventListener('click', (e) => {
-            e.preventDefault();
-            const page = e.target.closest('a').dataset.page;
-            state.updateCurrentPage(page);
-            closeSidebar();
-        });
-    });
-
-    // Sidebar toggle (mobile)
-    document.getElementById('sidebar-toggle')?.addEventListener('click', () => {
-        const sidebar = document.getElementById('sidebar');
-        const overlay = document.getElementById('sidebar-overlay');
-        sidebar.classList.toggle('sidebar--open');
-        overlay.classList.toggle('sidebar-overlay--visible');
-    });
-
-    window.closeSidebar = function() {
-        const sidebar = document.getElementById('sidebar');
-        const overlay = document.getElementById('sidebar-overlay');
-        sidebar.classList.remove('sidebar--open');
-        overlay.classList.remove('sidebar-overlay--visible');
-    };
+    // Beta B10 (i586): the menu sheet (board C3) replaces the sidebar; home's controls (js/ui/menu.js, js/pages/home.js)
+    menuSheet.init();
+    homeView.init();
+    window.closeSidebar = function() { menuSheet.close(); };   // kept for any caller of the old name
 
     // Global search
     document.getElementById('global-search')?.addEventListener('input', (e) => {
@@ -63,9 +43,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         const openModal = document.querySelector('.modal-backdrop:not(.hidden)');
         if (!openModal) return;
 
-        const focusable = openModal.querySelectorAll(
+        // Beta B10: only controls on screen (a hidden last button, such as Notify teachers, let Tab leave the sheet)
+        const focusable = [...openModal.querySelectorAll(
             'button:not([disabled]), [href], input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        );
+        )].filter(el => el.getClientRects().length);
         if (focusable.length === 0) return;
 
         const first = focusable[0];

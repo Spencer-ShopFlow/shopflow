@@ -345,7 +345,7 @@ const modals = {
         const teachers = await db.teachers.orderBy('lastName').toArray();
         
         if (teachers.length === 0) {
-            listContainer.innerHTML = '<div style="padding: var(--space-sm); color: #666; text-align: center;">No teachers added yet.</div>';
+            listContainer.innerHTML = '<div style="padding: var(--space-sm); color: var(--ink-3); text-align: center;">No teachers added yet.</div>';
             return;
         }
 
@@ -357,9 +357,9 @@ const modals = {
             row.innerHTML = `
                 <div>
                     <strong>${escapeHtml(teacher.lastName)}</strong><br>
-                    <span style="font-size: 0.85em; color: #666;">${escapeHtml(teacher.email)}</span>
+                    <span style="font-size: var(--type-label-size); color: var(--ink-3);">${escapeHtml(teacher.email)}</span>
                 </div>
-                <button type="button" onclick="modals.deleteTeacher(${teacher.id})" style="background: none; border: none; color: #dc2626; cursor: pointer; font-size: 0.9em; padding: 5px;">Delete</button>
+                <button type="button" onclick="modals.deleteTeacher(${teacher.id})" style="background: none; border: none; color: var(--warn); cursor: pointer; font-size: var(--type-label-size); padding: 5px;">Delete</button>
             `;
             listContainer.appendChild(row);
         });
@@ -411,7 +411,7 @@ const modals = {
         if (!row) return;
         const panel = document.createElement('div');
         panel.className = 'teacher-reassign';
-        panel.style.cssText = 'flex-basis: 100%; margin-top: var(--space-sm); padding: var(--space-sm); background: var(--color-background-warning, #fff8e1); border-radius: var(--radius-md);';
+        panel.style.cssText = 'flex-basis: 100%; margin-top: var(--space-sm); padding: var(--space-sm); background: var(--color-background-warning); border-radius: var(--radius-md);';
         panel.innerHTML = `
             <p style="margin: 0 0 var(--space-xs);">${affected.length} student(s) have this teacher as their Wildcat teacher. Move them to:</p>
             <select id="teacher-reassign-${id}" class="form-select" style="width: 100%; margin-bottom: var(--space-xs);">
@@ -957,7 +957,7 @@ const modals = {
     },
 
     loadClassroomCourses: async function() {
-        const webhook = localStorage.getItem('webhook_wildcat');
+        const webhook = appStorage.local.getItem('webhook_wildcat');
         if (!webhook) {
             ui.showToast('No webhook URL configured — check Settings → Automations', 'error');
             return;
@@ -972,7 +972,7 @@ const modals = {
             const resp = await webhookFetch(webhook, {
                 method: 'POST',
                 body: JSON.stringify({
-                    token: localStorage.getItem('webhook_token') || '',
+                    token: appStorage.local.getItem('webhook_token') || '',
                     action: 'list_classroom_courses'
                 })
             });
@@ -994,7 +994,7 @@ const modals = {
                 const links = state._classroomLinksTemp || {};
                 Array.from(select.options).forEach(function(opt) {
                     if (opt.value && links[opt.value]) {
-                        opt.textContent = '✅ ' + opt.textContent;
+                        opt.textContent = '✓ ' + opt.textContent;
                     }
                 });
 
@@ -1036,13 +1036,13 @@ const modals = {
         cwSelect.innerHTML = '<option value="">Loading assignments...</option>';
         cwSelect.disabled = true;
 
-        const webhook = localStorage.getItem('webhook_wildcat');
+        const webhook = appStorage.local.getItem('webhook_wildcat');
 
         try {
             const resp = await webhookFetch(webhook, {
                 method: 'POST',
                 body: JSON.stringify({
-                    token: localStorage.getItem('webhook_token') || '',
+                    token: appStorage.local.getItem('webhook_token') || '',
                     action: 'list_classroom_coursework',
                     courseId: courseId
                 })
@@ -1130,8 +1130,8 @@ const modals = {
         // Mark the course with a pending indicator
         const courseSelect = document.getElementById('activity-classroom-course');
         const selectedOpt = courseSelect.options[courseSelect.selectedIndex];
-        if (selectedOpt && !selectedOpt.textContent.startsWith('⏳')) {
-            selectedOpt.textContent = '⏳ ' + selectedOpt.textContent.replace(/^✅ /, '');
+        if (selectedOpt && !selectedOpt.textContent.startsWith('… ')) {
+            selectedOpt.textContent = '… ' + selectedOpt.textContent.replace(/^✓ /, '');
         }
 
         ui.showToast('Queued — will create in Classroom when you click Save', 'info');
@@ -1148,8 +1148,8 @@ const modals = {
         const title = document.getElementById('activity-name').value.trim();
         const maxPoints = parseInt(document.getElementById('activity-classroom-max-points').value) || 100;
         const endDate = document.getElementById('activity-end-date').value;
-        const webhook = localStorage.getItem('webhook_wildcat');
-        const token = localStorage.getItem('webhook_token') || '';
+        const webhook = appStorage.local.getItem('webhook_wildcat');
+        const token = appStorage.local.getItem('webhook_token') || '';
 
         if (!webhook) {
             ui.showToast('No webhook configured', 'error');
@@ -1174,7 +1174,7 @@ const modals = {
             const result = await resp.json();
 
             if (result.status === 'success') {
-                ui.showToast('✅ Updated in Classroom: ' + result.title + ' (' + result.maxPoints + ' pts)', 'success');
+                sendWords.toast('✓ Updated in Classroom: ' + result.title + ' (' + result.maxPoints + ' pts)', 'success', 'Classroom not updated');
             } else {
                 ui.showToast('Update failed: ' + (result.message || 'Unknown error'), 'error');
             }
@@ -1249,7 +1249,7 @@ const modals = {
         div.innerHTML = `
             <input type="text" class="form-input cp-question" placeholder="Teacher asks/checks..." value="${escapeHtml(question)}" style="font-size: var(--font-size-body-small);">
             <input type="text" class="form-input cp-expected-response" placeholder="Student should answer/demo..." value="${escapeHtml(response)}" style="font-size: var(--font-size-body-small);">
-            <button type="button" class="btn--icon" onclick="this.parentElement.remove()" style="color: var(--color-error); font-size: 14px; padding: 4px;">✕</button>
+            <button type="button" class="btn--icon" onclick="this.parentElement.remove()" style="color: var(--color-error); font-size: var(--type-body-size); padding: 4px;">✕</button>
         `;
         container.appendChild(div);
     },
@@ -1333,7 +1333,7 @@ const modals = {
             }
         });
         if (badDates.length > 0) {
-            ui.showToast(`⚠️ ${badDates.join(', ')} fall${badDates.length === 1 ? 's' : ''} on a non-instructional day`, 'warning');
+            ui.showToast(`${badDates.join(', ')} fall${badDates.length === 1 ? 's' : ''} on a non-instructional day`, 'warning');
         }
 
         // The Form fields: a Google Forms link, and the responses sheet's id (a pasted link is fine) (3-02).
@@ -1373,8 +1373,8 @@ const modals = {
             const pendingCourseIds = Object.keys(pendingCreates);
             if (pendingCourseIds.length > 0) {
                 const storedForLinks = (formFor.mode === 'edit' && formFor.id) ? await db.activities.get(formFor.id) : null;
-                const webhook = localStorage.getItem('webhook_wildcat');
-                const token = localStorage.getItem('webhook_token') || '';
+                const webhook = appStorage.local.getItem('webhook_wildcat');
+                const token = appStorage.local.getItem('webhook_token') || '';
                 
                 if (webhook) {
                     const links = activityData.classroomLinks || {};
@@ -1405,8 +1405,8 @@ const modals = {
                             const result = await resp.json();
 
                             if (result.status === 'success') {
-                                links[courseId] = result.courseworkId;
-                                ui.showToast('✅ Created "' + result.title + '" in Classroom (' + result.maxPoints + ' pts)' + hubSync.leftNote(linksLeft), 'success');
+                                if (!betaSend.stopped(result)) links[courseId] = result.courseworkId;   // B2W (i615): no made-up link
+                                sendWords.toast('✓ Created "' + result.title + '" in Classroom (' + result.maxPoints + ' pts)' + hubSync.leftNote(linksLeft), 'success', 'not created in Classroom');
                             } else {
                                 ui.showToast('Classroom create failed: ' + (result.message || 'Unknown error'), 'error');
                             }
@@ -1593,7 +1593,7 @@ const modals = {
             );
             
             if (activeCheckouts.length === 0) {
-                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No tools checked out this period 🎉</p>';
+                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No tools checked out this period</p>';
                 return;
             }
             
@@ -1752,7 +1752,7 @@ const modals = {
             if (stale()) return;
 
             if (absentRecords.length === 0) {
-                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No absences this period 🎉</p>';
+                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No absences this period</p>';
                 return;
             }
 
@@ -1785,15 +1785,15 @@ const modals = {
             const rows = document.createDocumentFragment();
 
             // Check if automations are enabled and webhook is configured
-            const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
-            const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
+            const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
 
             if (!automationsEnabled || !webhookUrl) {
                 const notice = document.createElement('p');
                 notice.style.cssText = 'font-size: var(--font-size-body-small); color: var(--color-text-warning); margin-bottom: var(--space-sm);';
                 notice.textContent = automationsEnabled
-                    ? '⚠️ No absence webhook URL configured. Set one in Settings → Email Automations.'
-                    : '⚠️ Email automations are disabled. Enable in Settings → Email Automations.';
+                    ? 'No absence webhook URL configured. Set one in Settings → Email Automations.'
+                    : 'Email automations are disabled. Enable in Settings → Email Automations.';
                 rows.appendChild(notice);
             }
 
@@ -1860,8 +1860,8 @@ const modals = {
                         style="margin-top: 3px;">
                     <div style="flex: 1;">
                         <strong>${escapeHtml(displayName(student))}</strong>
-                        ${alreadySent ? '<span style="background: var(--color-background-info); color: var(--color-text-info); padding: 1px 6px; border-radius: 4px; font-size: 11px; margin-left: 6px;">✉ Sent</span>' : ''}
-                        ${!hasEmail ? '<span style="background: var(--color-background-warning); color: var(--color-text-warning); padding: 1px 6px; border-radius: 4px; font-size: 11px; margin-left: 6px;">No email</span>' : ''}
+                        ${alreadySent ? '<span style="background: var(--color-background-info); color: var(--color-text-info); padding: 1px 6px; border-radius: var(--radius-sm); font-size: var(--type-label-size); margin-left: 6px;">' + icon('send') + 'Sent</span>' : ''}
+                        ${!hasEmail ? '<span style="background: var(--color-background-warning); color: var(--color-text-warning); padding: 1px 6px; border-radius: var(--radius-sm); font-size: var(--type-label-size); margin-left: 6px;">No email</span>' : ''}
                         <p style="color: var(--color-text-secondary); font-size: var(--font-size-body-small); margin-top: 2px;">
                             Missed: ${escapeHtml(missedSummary)}
                         </p>
@@ -1884,6 +1884,7 @@ const modals = {
         document.getElementById('end-class-teams-list').innerHTML = '';
         document.getElementById('end-class-absent-list').innerHTML = '';
         document.getElementById('end-class-wildcat-list').innerHTML = '';
+        endClassKeepers.clear();   // B29 (R4): the Suggested groups and the win card go with the lists
     },
 
     loadEndClassTeams: async function() {
@@ -1932,6 +1933,8 @@ const modals = {
                 teamsContainer.innerHTML = '';
                 periodTeams.forEach(team => {
                     const div = document.createElement('div');
+                    div.className = 'end-class-station';   // B29 (R4 K3): the cleanup board counts these rows
+                    div.dataset.teamId = team.id;
                     div.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs);';
                     div.innerHTML = `
                         <span>${escapeHtml(team.name)}</span>
@@ -1964,6 +1967,8 @@ const modals = {
         await this.loadBorrowedTools();
         await this.loadEndClassAbsences();
         await this.loadEndClassHubActivities(period);
+        // B29 (R4 K1, K2): the Suggested groups in the Wildcat step and, on the wins day, This week's win
+        await endClassKeepers.render(period);
         } catch (error) {
             console.error('Error loading end class data:', error);
             ui.showToast('Failed to load period data', 'error');
@@ -2138,7 +2143,7 @@ const modals = {
         const card = document.getElementById('end-class-hub-sync-card');
         const container = document.getElementById('end-class-hub-activities');
         
-        const webhook = localStorage.getItem('webhook_wildcat');
+        const webhook = appStorage.local.getItem('webhook_wildcat');
         const stepsSetting = await db.settings.get('end-class-steps');
         if (!webhook || stepsSetting?.value?.hubSync === false) {
             card.style.display = 'none';
@@ -2220,12 +2225,12 @@ const modals = {
             !confirm(`Send absence emails for ${checkedAbsent.length} student(s) now?`)) {
             ui.showToast('Absence emails not sent', 'info');
         } else if (checkedAbsent.length > 0) {
-            const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
-            const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
+            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
+            const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
 
             if (automationsEnabled && webhookUrl) {
                 const todayStr = getTodayString();
-                const teacherEmail = localStorage.getItem('teacher_email') || '';
+                const teacherEmail = appStorage.local.getItem('teacher_email') || '';
                 const absences = [];
 
                 for (const cb of checkedAbsent) {
@@ -2244,14 +2249,14 @@ const modals = {
                         body: JSON.stringify({
                             action: 'send_absence_summary',
                             absences: absences,
-                            token: localStorage.getItem('webhook_token') || ''
+                            token: appStorage.local.getItem('webhook_token') || ''
                         })
                     });
                     const result = await response.json();
 
                     if (result.status === 'success') {
-                        // Log each email in db.notes for dashboard badges (Task 4.4)
-                        for (const cb of checkedAbsent) {
+                        // Log each email in db.notes for dashboard badges (Task 4.4); B2W (i615): not for a stopped send
+                        if (!betaSend.stopped(result)) for (const cb of checkedAbsent) {
                             const studentId = parseInt(cb.dataset.studentId);
                             await db.notes.add({
                                 entityType: 'email-log',
@@ -2260,7 +2265,7 @@ const modals = {
                                 createdAt: new Date().toISOString()
                             });
                         }
-                        ui.showToast(`✉ Sent ${absences.length} absence notification(s)`, 'success');
+                        sendWords.toast(`Sent ${absences.length} absence notification(s)`, 'success', `${sendWords.count(absences.length, 'absence notice', 'absence notices')} not sent`);
                     } else {
                         console.error('Absence email error:', result);
                         ui.showToast('Failed to send absence emails — check console', 'error');
@@ -2274,8 +2279,8 @@ const modals = {
         // Sync checked activities to Student Hub
         const hubCheckboxes = stepOn('hubSync') ? document.querySelectorAll('.hub-sync-checkbox:checked') : [];
         if (hubCheckboxes.length > 0) {
-            const webhook = localStorage.getItem('webhook_wildcat');
-            const token = localStorage.getItem('webhook_token') || '';
+            const webhook = appStorage.local.getItem('webhook_wildcat');
+            const token = appStorage.local.getItem('webhook_token') || '';
             
             if (webhook) {
                 let syncCount = 0;
@@ -2302,7 +2307,8 @@ const modals = {
                         
                         if (result.status === 'success') {
                             const now = new Date().toISOString();
-                            await db.activities.update(activityId, { lastHubSync: now });
+                            // B2W (i615): a stopped send (sending off) stores no sync time
+                            if (!betaSend.stopped(result)) await db.activities.update(activityId, { lastHubSync: now });
                             syncCount++;
                         } else {
                             syncErrors++;
@@ -2314,10 +2320,10 @@ const modals = {
                 }
                 
                 if (syncCount > 0) {
-                    ui.showToast(`📤 Synced ${syncCount} activit${syncCount === 1 ? 'y' : 'ies'} to Student Hub`, 'success');
+                    sendWords.toast(`Synced ${syncCount} activit${syncCount === 1 ? 'y' : 'ies'} to Student Hub`, 'success', `the Student Hub not updated (${sendWords.count(syncCount, 'assignment', 'assignments')})`);
                 }
                 if (syncErrors > 0) {
-                    ui.showToast(`⚠️ ${syncErrors} activit${syncErrors === 1 ? 'y' : 'ies'} failed to sync`, 'error');
+                    ui.showToast(`${syncErrors} activit${syncErrors === 1 ? 'y' : 'ies'} failed to sync`, 'error');
                 }
             }
         }
@@ -2598,7 +2604,7 @@ const modals = {
                 
                 if (isOverdue) {
                     div.style.borderColor = 'var(--color-error)';
-                    div.style.backgroundColor = 'rgba(220, 38, 38, 0.1)';
+                    div.style.backgroundColor = 'var(--warn-bg)';
                 }
                 
                 container.appendChild(div);
@@ -2646,7 +2652,7 @@ const modals = {
                 }
             }
             if (uncertified.length > 0) {
-                const proceed = confirm(`⚠️ The following students are NOT certified on ${item.name}:\n\n${uncertified.join('\n')}\n\nCheck out anyway?`);
+                const proceed = confirm(`The following students are NOT certified on ${item.name}:\n\n${uncertified.join('\n')}\n\nCheck out anyway?`);
                 if (!proceed) return;
             }
         }

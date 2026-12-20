@@ -580,8 +580,8 @@ pages.checkpoint = {
                                         const abbr = level.charAt(0);
                                         const color = this._getLevelColor(level);
                                         return `<div class="checkpoint__rubric-level">
-                                            <span class="checkpoint__rubric-badge checkpoint__skill-btn--${abbr}" style="background: ${color}20; color: ${color}; border-color: ${color};">${abbr}</span>
-                                            <span class="checkpoint__rubric-label" style="color: ${color}; font-weight: 600;">${level}:</span>
+                                            <span class="checkpoint__rubric-badge checkpoint__skill-btn--${abbr}" style="background: ${color}; color: ${LEVEL_TEXT[level]}; border-color: ${color};">${abbr}</span>
+                                            <span class="checkpoint__rubric-label" style="color: var(--ink); font-weight: 600;">${level}:</span>
                                             <span class="checkpoint__rubric-desc">${escapeHtml(desc)}</span>
                                         </div>`;
                                     }).join('')}
@@ -1388,13 +1388,7 @@ pages.checkpoint = {
     },
 
     _getLevelColor: function(level) {
-        const colors = {
-            'Beginning': 'var(--color-error)',
-            'Developing': 'var(--color-info)',
-            'Proficient': 'var(--color-success)',
-            'Advanced': '#f59e0b'
-        };
-        return colors[level] || 'var(--color-text-tertiary)';
+        return LEVEL_FILL[level] || 'var(--level-none)';
     },
 
     _preloadActivityData: async function(activity) {

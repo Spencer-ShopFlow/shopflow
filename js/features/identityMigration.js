@@ -88,9 +88,9 @@ const identityMigration = {
     // content isn't on this device (or is older here) is listed in notHere: the re-seed would delete it.
     // Returns { ok, reason?, collisions: { table: [ids] }, notHere: { table: [their ids] } }. Changes nothing.
     reconcile: async function() {
-        const syncPassword = localStorage.getItem('drive-sync-password');
-        const webhookUrl = localStorage.getItem('webhook_absent') || localStorage.getItem('webhook_wildcat');
-        const webhookToken = localStorage.getItem('webhook_token');
+        const syncPassword = appStorage.local.getItem('drive-sync-password');
+        const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
+        const webhookToken = appStorage.local.getItem('webhook_token');
         if (!syncPassword || !webhookUrl || !webhookToken) return { ok: false, reason: 'no sync password, webhook address or token on this device' };
         if (!navigator.onLine) return { ok: false, reason: 'this device is offline' };
         let result, data;
@@ -145,7 +145,7 @@ const identityMigration = {
     environmentRefusals: async function() {
         const out = [];
         if (await identity.uidMode()) out.push('This device has already been through the identity cutover (sync-epoch ' + (await localSyncEpoch()) + ').');
-        if (localStorage.getItem('drive-sync-enabled') === 'true') out.push('Turn Drive sync off first.');
+        if (appStorage.local.getItem('drive-sync-enabled') === 'true') out.push('Turn Drive sync off first.');
         if (syncThisDevice() === 'iPad') out.push('The cutover runs on the PC only.');
         const exp = await db.settings.get('last-manual-export');
         const t = exp && exp.value ? new Date(exp.value).getTime() : 0;
@@ -165,7 +165,7 @@ const identityMigration = {
         this._previewRefCounts = refs;
         const env = await this.environmentRefusals();
         const L = [`Identity cutover: Preview (${syncThisDevice()}, ${new Date().toLocaleString('en-US')}). Nothing was changed.`];
-        if (env.length) L.push('Run would refuse on this device right now:', ...env.map(e => '  ⛔ ' + e));
+        if (env.length) L.push('Run would refuse on this device right now:', ...env.map(e => '  ✗ ' + e));
         const totalMissing = Object.values(missing).reduce((a, b) => a + b, 0);
         L.push('', `Rows without a uid: ${totalMissing}`, ...Object.keys(missing).sort().map(k => `  ${k}: ${missing[k]}`));
         L.push('', 'References (field: count):', ...this._refLines(refs));
@@ -182,8 +182,8 @@ const identityMigration = {
                 if (tables.length) {
                     L.push(`Reconciliation with the ${rc.otherDevice}'s Drive copy: rows with the same id made separately on each device:`);
                     for (const t of tables.sort()) {
-                        if (t === 'students') { stop = true; L.push(`  ⛔ STOP students: ids ${rc.collisions[t].join(', ')} (P19's roster repair first)`); }
-                        else L.push(`  ⚠️ ${t}: ids ${rc.collisions[t].join(', ')} (the PC's version is kept at the re-seed)`);
+                        if (t === 'students') { stop = true; L.push(`  ✗ STOP students: ids ${rc.collisions[t].join(', ')} (P19's roster repair first)`); }
+                        else L.push(`  Warning: ${t}: ids ${rc.collisions[t].join(', ')} (the PC's version is kept at the re-seed)`);
                     }
                 }
                 // i393: content only the other device has (natural-key tables by content, the rest by id)
@@ -192,10 +192,10 @@ const identityMigration = {
                     for (const t of missing.sort()) {
                         const n = rc.notHere[t].length, list = `${rc.otherDevice} ids ${rc.notHere[t].join(', ')}`;
                         // i394: a student only the other device has would be lost at the re-seed: STOP, as for a same-id student
-                        if (t === 'students') { stop = true; L.push(`  ⛔ STOP students: ${n} (${list}) only on the ${rc.otherDevice} (the re-seed would delete them; P19's roster repair first)`); }
+                        if (t === 'students') { stop = true; L.push(`  ✗ STOP students: ${n} (${list}) only on the ${rc.otherDevice} (the re-seed would delete them; P19's roster repair first)`); }
                         // i394: tasks are made by each device's automations, so they may differ (as Drive Sync's check words it)
                         else if (t === 'tasks') L.push(`  ≠ tasks: ${n} (${list}) (may differ)`);
-                        else L.push(`  ⚠️ ${t}: ${n} (${list}) (the re-seed would delete them)`);
+                        else L.push(`  Warning: ${t}: ${n} (${list}) (the re-seed would delete them)`);
                     }
                 }
             }
@@ -208,7 +208,7 @@ const identityMigration = {
     run: async function() {
         const env = await this.environmentRefusals();
         if (env.length) {
-            this._show(`Not run — nothing was changed:\n${env.map(r => '  ⛔ ' + r).join('\n')}`, false);
+            this._show(`Not run — nothing was changed:\n${env.map(r => '  ✗ ' + r).join('\n')}`, false);
             return { ok: false, refusals: env };
         }
         const missing = await this.missingUids();
@@ -234,13 +234,13 @@ const identityMigration = {
             });
         } catch (err) {
             console.error('Identity cutover failed:', err);
-            this._show(`❌ The cutover stopped with an error, and nothing was changed.\n${err && err.message ? err.message : err}`, false);
+            this._show(`✗ The cutover stopped with an error, and nothing was changed.\n${err && err.message ? err.message : err}`, false);
             return { ok: false, error: String(err && err.message || err) };
         }
         await logAction('migrate', 'identity', null, `Identity cutover (${epochId}): ${filled} uids filled`);
         this._previewRefCounts = this._previewRefCounts || before;
         const v = await this.verify();
-        this._show(`✅ Done: ${filled} uids filled · sync-epoch ${epochId}.\nNext (run sheet): Export JSON now; that export is the iPad's re-seed file.\n\n` + this.verifyText(v), v.ok);
+        this._show(`✓ Done: ${filled} uids filled · sync-epoch ${epochId}.\nNext (run sheet): Export JSON now; that export is the iPad's re-seed file.\n\n` + this.verifyText(v), v.ok);
         if (typeof driveSync !== 'undefined') driveSync.updateSyncStatusUI();
         return { ok: true, filled, epochId, verify: v };
     },
@@ -282,7 +282,7 @@ const identityMigration = {
 
     verifyText: function(v) {
         return `Verify (${syncThisDevice()}, ${new Date().toLocaleString('en-US')}):\n` +
-            v.items.map(i => `  ${i.ok ? '✅' : '❌'} ${i.id} ${i.label}${i.detail ? ' — ' + i.detail : ''}`).join('\n') +
+            v.items.map(i => `  ${i.ok ? '✓' : '✗'} ${i.id} ${i.label}${i.detail ? ' — ' + i.detail : ''}`).join('\n') +
             `\n  Unresolved references: ${v.unresolved}\n  Live activities sharing a contract code: ${v.standing.contractCodes} · Skills sharing a name: ${v.standing.skillNames} · Inventory items sharing a name: ${v.standing.inventoryNames} · Students sharing an anonId: ${v.standing.anonIds}`;
     },
 
@@ -304,7 +304,7 @@ const identityMigration = {
 
     initCard: function() {
         const card = document.getElementById('identity-migration-card');
-        if (card) card.style.display = localStorage.getItem('identity-tool-enabled') === 'true' ? '' : 'none';
+        if (card) card.style.display = appStorage.local.getItem('identity-tool-enabled') === 'true' ? '' : 'none';
         const runBtn = document.getElementById('identity-migration-run-btn');
         if (runBtn) runBtn.style.display = syncThisDevice() === 'iPad' ? 'none' : '';
     },

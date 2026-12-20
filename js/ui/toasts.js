@@ -33,7 +33,7 @@ const ui = {
 
         const undoBtn = document.createElement('button');
         undoBtn.textContent = 'Undo';
-        undoBtn.style.cssText = 'background: none; border: 2px solid #f59e0b; color: #f59e0b; padding: 4px 12px; border-radius: var(--radius-sm); font-weight: 600; cursor: pointer; white-space: nowrap; font-size: var(--font-size-body-small);';
+        undoBtn.style.cssText = 'background: none; border: 2px solid var(--caution); color: var(--caution); padding: 4px 12px; border-radius: var(--radius-sm); font-weight: 600; cursor: pointer; white-space: nowrap; font-size: var(--font-size-body-small);';
 
         let dismissed = false;
 
@@ -51,7 +51,7 @@ const ui = {
             try {
                 await undoCallback();
                 toast.remove();
-                ui.showToast('↩️ Action undone', 'success');
+                ui.showToast('Action undone', 'success');
             } catch (err) {
                 console.error('Undo failed:', err);
                 ui.showToast('Failed to undo — check Deleted Items', 'error');

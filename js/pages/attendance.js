@@ -25,10 +25,10 @@ pages.attendance = {
     // Helper to securely handle the Webhook URL without GitHub seeing it
     getGoogleScriptUrl: function() {
         // Check automations are enabled before returning the URL
-        const automationsEnabled = localStorage.getItem('automations-enabled') === 'true';
+        const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
         if (!automationsEnabled) return null;
 
-        let url = localStorage.getItem('webhook_wildcat');
+        let url = appStorage.local.getItem('webhook_wildcat');
         if (!url) {
             ui.showToast('Missing Webhook URL — add it in Settings → Email Automations.', 'error');
             return null; 
@@ -178,7 +178,7 @@ pages.attendance = {
             // Render "Save Attendance" Button at the TOP
             const saveContainer = document.createElement('div');
             saveContainer.style.cssText = 'padding-bottom: var(--space-md); text-align: right;';
-            saveContainer.innerHTML = `<button id="attendance-save-btn" style="background-color: var(--color-primary); color: white; border: none; padding: var(--space-sm) var(--space-lg); border-radius: 4px; font-weight: bold; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">Save Attendance</button>`;
+            saveContainer.innerHTML = `<button id="attendance-save-btn" style="background-color: var(--color-primary); color: var(--accent-ink); border: none; padding: var(--space-sm) var(--space-lg); border-radius: var(--radius-sm); font-weight: bold; cursor: pointer; box-shadow: 0 2px 4px color-mix(in srgb, var(--surface-0) 10%, transparent);">Save Attendance</button>`;
             saveContainer.querySelector('button').onclick = () => this.saveAttendance();
             if (this._saving) { saveContainer.querySelector('button').disabled = true; saveContainer.querySelector('button').textContent = 'Saving…'; }
             studentList.appendChild(saveContainer);
@@ -277,7 +277,7 @@ pages.attendance = {
             onSwipeLeft: () => this.setStatus(student.id, 'absent', isEnrolled),
             rightColor: 'var(--color-warning)',
             leftColor: 'var(--color-error)',
-            rightIcon: '🕐',
+            rightIcon: icon('clock'),
             leftIcon: '✗',
             ignoreSelector: '.attendance__remove-btn'
         });
@@ -400,9 +400,10 @@ pages.attendance = {
         try {
             const response = await webhookFetch(webhookUrl, {
                 method: 'POST',
-                body: JSON.stringify(Object.assign({}, body, { token: localStorage.getItem('webhook_token') || '' }))
+                body: JSON.stringify(Object.assign({}, body, { token: appStorage.local.getItem('webhook_token') || '' }))
             });
             const result = await response.json();
+            if (betaSend.stopped(result)) return 'stopped';   // B2W (i615): nothing queued or sent
             return result && result.status !== 'error';
         } catch (err) {
             console.error('Wildcat webhook call failed:', body.action, err);
@@ -557,6 +558,7 @@ pages.attendance = {
             let queueFailed = 0, sendUnsure = 0, cancelFailed = 0;
             for (const call of emailCalls) {
                 const ok = await call.promise;
+                if (ok === 'stopped') continue;   // B2W (i615): a stopped send stores no "queued" or "sent"
                 let notified;
                 if (call.action === 'queue_absence') { notified = ok ? 'queued' : null; if (!ok) queueFailed++; }
                 else if (call.action === 'send_immediate') { notified = 'sent'; if (!ok) sendUnsure++; }

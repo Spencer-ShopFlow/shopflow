@@ -49,8 +49,8 @@ async function keepClassroomLinksAfterFailedSave(activityId, links, before) {
         } catch (e) { console.error('Keeping the Classroom link failed:', e); }
     }
     ui.showToast(kept
-        ? '⚠️ The save failed, but the Classroom assignment it just created is still linked here. Nothing else was saved. Save again.'
-        : '⚠️ The save failed after the Classroom assignment was created, so ShopFlow isn\'t linked to it. Nothing was saved. Saving again creates another one: delete the extra one in Classroom.', 'warning', 12000);
+        ? 'The save failed, but the Classroom assignment it just created is still linked here. Nothing else was saved. Save again.'
+        : 'The save failed after the Classroom assignment was created, so ShopFlow isn\'t linked to it. Nothing was saved. Saving again creates another one: delete the extra one in Classroom.', 'warning', 12000);
     return kept;
 }
 
@@ -235,10 +235,23 @@ function dueMoment(value) {
 // i445 (q22): one student's due date for one assignment: their own extension (submission.dueDate,
 // 'YYYY-MM-DD', set on the Grading tab) when there is one, else the assignment's (endDate). Every
 // per-student late or missing check reads it; per-assignment checks keep reading endDate.
-function dueDateFor(activity, submission) {
+//
+// B28 (i446): with opts { student, nonInstructionalDays }, a student marked "Extended time" on this
+// device (accommodations, below) gets the assignment's date moved on by that many school days, the way
+// an extension would; an explicit extension on the row still wins. Without opts nothing changes, so
+// only the readers that pass opts (the Behind list, the overdue alert) see the device's flag.
+// opts.student is the student row (the flag is keyed by its uid); a bare opts.studentId, or the
+// submission's studentId, finds only a flag kept for a student with no uid.
+function dueDateFor(activity, submission, opts) {
     const own = submission && !submission.deletedAt && submission.dueDate ? String(submission.dueDate).slice(0, 10) : null;
     if (own && DATE_ONLY_RE.test(own)) return own;
-    return activity && activity.endDate ? String(activity.endDate).slice(0, 10) : null;
+    const base = activity && activity.endDate ? String(activity.endDate).slice(0, 10) : null;
+    if (!base || !opts) return base;
+    const who = opts.student || (opts.studentId != null ? opts.studentId : (submission ? submission.studentId : null));
+    const n = who == null ? 0 : accommodations.extraDays(who);
+    let d = base;
+    for (let i = 0; i < n && d; i++) d = nextSchoolDateAfter(d, opts.nonInstructionalDays || []);
+    return d || base;
 }
 
 // i445: the first school day after dateStr (s730's calendar), for the extension's default date
@@ -247,6 +260,95 @@ function nextSchoolDateAfter(dateStr, nonInstructionalDays) {
     for (let i = 0; d && i < 60 && !isSchoolDate(d, nonInstructionalDays); i++) d = addDaysToDateString(d, 1);
     return d;
 }
+
+// ============================================
+// ACCOMMODATION FLAGS (Beta B28, item i446): her marks on a student, kept on THIS DEVICE ONLY.
+// They are not in the database, so they are never in the sync file, the Drive backup, the automatic
+// backups, Export JSON, the Hub payload (or the widget, which reads it), any other export or print,
+// an email, a Classroom call or the would-send log. They live in one Local Storage key that no sync,
+// backup, export or send code reads (tests/static-checks.mjs fails if one of those files names it).
+// Her two devices can differ, and the card says so. A reset device loses its flags (switch-over list).
+// Nothing here is logged: no flag name is ever written next to a student id.
+// ============================================
+
+// PLACEHOLDER (META, Dec 14): the final list is hers, as a Decisions row before switch-over. A different
+// list is a change to this constant only. Fixed words, no free text. days: true = "adds school days".
+const ACCOMMODATION_FLAGS = [
+    { id: 'extended-time', label: 'Extended time', days: true },
+    { id: 'note-only', label: 'Note only', days: false }
+];
+
+// Keyed by the student's uid (P20), as dashKeepers keys its snoozes: in uid mode her two devices'
+// local ids can differ, so a copy-in or Refresh from the other device's file can give a student a
+// different id. A student with no uid yet falls back to the local id (a record with no uid).
+// Every function takes the student row ({ id, uid }); a bare id means a student with no uid.
+const accommodations = {
+    KEY: 'device-accommodations',   // one list of { uid, studentId, flag, days, setAt } (uid null: keyed by id)
+    DEFAULT_DAYS: 1,                // as i445's extension: one school day
+    MAX_DAYS: 20,
+
+    // B01's appStorage (the beta's own ShopFlowBeta: names) when the build has it, else today's Local Storage
+    _area: function() { return appStorage.local; },
+
+    _read: function() {
+        try {
+            const v = JSON.parse(this._area().getItem(this.KEY) || '[]');
+            return Array.isArray(v) ? v.filter(r => r && (r.uid || r.studentId != null) && ACCOMMODATION_FLAGS.some(f => f.id === r.flag)) : [];
+        } catch (e) { return []; }
+    },
+
+    _write: function(list) {
+        try {
+            if (list.length) this._area().setItem(this.KEY, JSON.stringify(list));
+            else this._area().removeItem(this.KEY);
+            return true;
+        } catch (e) { return false; }   // storage refused or full: the card says it wasn't saved
+    },
+
+    _days: function(value) {
+        const n = Math.round(Number(value));
+        return Number.isFinite(n) && n >= 1 ? Math.min(n, this.MAX_DAYS) : this.DEFAULT_DAYS;
+    },
+
+    // Who a call means: { uid, id } from a student row, or { uid: null, id } from a bare id
+    _who: function(student) {
+        if (student && typeof student === 'object') return { uid: student.uid ? String(student.uid) : null, id: student.id != null ? String(student.id) : null };
+        return { uid: null, id: student != null ? String(student) : null };
+    },
+
+    // A record is this student's: by uid when the student has one; else a record with no uid and the same id
+    _mine: function(r, who) {
+        if (who.uid) return String(r.uid || '') === who.uid;
+        return !r.uid && who.id != null && String(r.studentId) === who.id;
+    },
+
+    // The one read for other screens (the quick-look card, B33; the printouts' exclusion, B32):
+    // this student's flags on this device, in ACCOMMODATION_FLAGS order, as copies. Pass the student row.
+    flagsFor: function(student) {
+        const who = this._who(student);
+        const rows = this._read().filter(r => this._mine(r, who));
+        return ACCOMMODATION_FLAGS.filter(f => rows.some(r => r.flag === f.id)).map(({ id, label, days }) => {
+            const r = rows.find(x => x.flag === id);
+            return { flag: id, label, days: days ? this._days(r.days) : null, setAt: r.setAt || null };
+        });
+    },
+
+    // Turns one flag on (with its days, for a flag that has them) or off. Returns true when saved.
+    set: function(student, flag, on, days) {
+        const def = ACCOMMODATION_FLAGS.find(f => f.id === flag);
+        const who = this._who(student);
+        if (!def || (!who.uid && who.id == null)) return false;
+        const list = this._read().filter(r => !(this._mine(r, who) && r.flag === flag));
+        if (on) list.push({ uid: who.uid, studentId: who.id, flag, days: def.days ? this._days(days) : null, setAt: new Date().toISOString() });
+        return this._write(list);
+    },
+
+    // School days "Extended time" adds to this student's in-app due dates on this device (0 when not set)
+    extraDays: function(student) {
+        const f = this.flagsFor(student).find(x => x.days != null);
+        return f ? f.days : 0;
+    }
+};
 
 // The ISO (UTC) moment of a wall-clock date and time on the device: localDateTimeToISO('2027-03-15', '06:00')
 // is 10:00 UTC (daylight time) where a hard-coded -05:00 gave 11:00 UTC, 7 AM. Also takes one
@@ -301,7 +403,7 @@ function getTodayString() {
 // i388 (her request, Nov 10): which guide is imported, when, and whether students have it. Teacher-only.
 // A contract import stores guideVersion (the guide's own label, e.g. "v7"; null when the guide has none)
 // and importedAt on the assignment. "Not synced yet" shows while the last import is later than the last
-// successful Hub sync (lastHubSync, written only on success by Full Edit's and the card's 📤 Sync and by
+// successful Hub sync (lastHubSync, written only on success by Full Edit's and the card's Sync and by
 // End Class): an import doesn't reach students until a sync. No importedAt (never imported) → no tag.
 // Returns null or { label: "v7 · imported Dec 10", notSynced, text: label plus " · not synced yet", title }.
 function guideImportTag(activity, now) {
@@ -825,7 +927,7 @@ function renderTaskCard(task, options = {}) {
     } else {
         // Full card style: thicker left border
         if (isOverdue) {
-            borderStyle = 'border-left: 4px solid var(--color-error); background: rgba(220, 38, 38, 0.05);';
+            borderStyle = 'border-left: 4px solid var(--color-error); background: var(--warn-bg);';
         } else if (isAbsenceFollowUp) {
             borderStyle = 'border-left: 4px solid var(--color-warning);';
         }
@@ -836,24 +938,24 @@ function renderTaskCard(task, options = {}) {
 
     // --- Absence badge ---
     const absenceBadge = isAbsenceFollowUp && task.absenceDates && task.absenceDates.length > 1
-        ? `<span style="display:inline-block; background: var(--color-warning); color: white; border-radius: 999px; padding: 0 ${compact ? '6px' : '8px'}; font-size: ${compact ? '11px' : '12px'}; font-weight: 600; margin-left: 4px;">${task.absenceDates.length} days${compact ? '' : ' absent'}</span>`
+        ? `<span style="display:inline-block; background: var(--color-warning); color: var(--accent-ink); border-radius: var(--radius-pill); padding: 0 ${compact ? '6px' : '8px'}; font-size: ${compact ? '11px' : '12px'}; font-weight: 600; margin-left: 4px;">${task.absenceDates.length} days${compact ? '' : ' absent'}</span>`
         : (isAbsenceFollowUp && !compact)
-            ? '<span style="display:inline-block; background: var(--color-warning); color: white; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600;">Absent</span>'
+            ? '<span style="display:inline-block; background: var(--color-warning); color: var(--accent-ink); border-radius: var(--radius-pill); padding: 0 8px; font-size: var(--type-label-size); font-weight: 600;">Absent</span>'
             : '';
 
-    const labelPrefix = (isAbsenceFollowUp && !compact) ? '🏠 ' : '';   // R2: no emoji on the dashboard row; the Tasks page keeps it
+    const labelPrefix = (isAbsenceFollowUp && !compact) ? icon('home') : '';   // R2: no icon on the dashboard row; the Tasks page keeps it (B05: a line icon)
 
     if (compact) {
         // ── Dashboard compact row ──
         el.className = 'dashboard-task-row';
-        el.style.cssText = `display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs); ${isOverdue ? 'background: rgba(220, 38, 38, 0.05); border-color: var(--color-error);' : ''} ${borderStyle}`;
+        el.style.cssText = `display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs); ${isOverdue ? 'background: var(--warn-bg); border-color: var(--color-error);' : ''} ${borderStyle}`;
 
         el.innerHTML = `
             <input type="checkbox" data-task-complete="${task.id}" style="cursor: pointer; min-width: 20px;">
             <div style="flex: 1; min-width: 0; cursor: ${task.linkedEntityType ? 'pointer' : 'default'};" data-task-navigate="${task.id}">
                 <div style="font-weight: 500; ${isAuto ? 'font-size: var(--font-size-body-small);' : ''}">${labelPrefix}${escapeHtml(task.description)}${absenceBadge}</div>
-                ${dueDate ? `<div style="font-size: 0.8em; color: ${isOverdue ? 'var(--color-error)' : 'var(--color-text-tertiary)'};">Due: ${escapeHtml(dueDate.toLocaleDateString())}</div>` : ''}
-                ${isAbsenceFollowUp && !dueDate ? '<div style="font-size: 0.8em; color: var(--color-text-tertiary);">Follow up when student returns</div>' : ''}
+                ${dueDate ? `<div style="font-size: var(--type-label-size); color: ${isOverdue ? 'var(--color-error)' : 'var(--color-text-tertiary)'};">Due: ${escapeHtml(dueDate.toLocaleDateString())}</div>` : ''}
+                ${isAbsenceFollowUp && !dueDate ? '<div style="font-size: var(--type-label-size); color: var(--color-text-tertiary);">Follow up when student returns</div>' : ''}
             </div>
             <span style="width: 8px; height: 8px; border-radius: 50%; background: ${priorityColors[task.priority] || priorityColors.medium}; flex-shrink: 0;"></span>
         `;
@@ -966,7 +1068,7 @@ function renderTaskCard(task, options = {}) {
             rightColor: 'var(--color-success)',
             leftColor: 'var(--color-info)',
             rightIcon: '✓',
-            leftIcon: '📅',
+            leftIcon: icon('calendar'),
             ignoreSelector: compact
                 ? 'input[type="checkbox"]'
                 : 'input[type="checkbox"], .btn--danger'

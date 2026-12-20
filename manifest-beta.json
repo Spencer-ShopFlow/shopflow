@@ -1,0 +1,23 @@
+{
+  "id": "/shopflow-beta/",
+  "name": "ShopFlow Beta",
+  "short_name": "ShopFlow Beta",
+  "description": "ShopFlow Beta: a separate copy of ShopFlow for Teachers, with its own data, for trying the new version",
+  "start_url": "/shopflow-beta/",
+  "scope": "/shopflow-beta/",
+  "display": "standalone",
+  "background_color": "#121417",
+  "theme_color": "#121417",
+  "icons": [
+    {
+      "src": "icons/beta-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/beta-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

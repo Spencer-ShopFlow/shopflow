@@ -111,6 +111,38 @@ for (const [file, src] of Object.entries(sources)) {
     }
 }
 
+// ---- 6. Beta B02 (i577): nothing reaches the webhook or a Google host except through the one choke point ----
+// (a) No network or send primitive anywhere in the app but js/core/webhook.js: fetch(, XMLHttpRequest,
+//     sendBeacon, EventSource, WebSocket, a form's .submit(), a mailto: or Gmail compose link.
+// (b) webhook.js calls fetch() exactly once, inside webhookFetch(), after the sending-off guard.
+// (c) The allow-list is exactly the actions proven read-only in both webhook files (B02 report); adding
+//     one is a deliberate change here too.
+// sw.js is the service worker: it fetches only the app's own files and the two script libraries.
+{
+    const PRIMITIVES = /(?<![\w$.])fetch\(|\bXMLHttpRequest\b|\bsendBeacon\b|\bEventSource\b|\bWebSocket\b|\.submit\(\s*\)|mailto:|mail\.google\.com/g;
+    for (const [file, src] of Object.entries(sources)) {
+        if (file.replace(/\\/g, '/') === 'js/core/webhook.js') continue;
+        for (const m of src.matchAll(PRIMITIVES)) {
+            problems.push(`${file}:${src.slice(0, m.index).split('\n').length} has "${m[0]}" outside the webhook choke point (js/core/webhook.js); in the beta it would not be stopped (B02)`);
+        }
+    }
+    const wh = (sources['js/core/webhook.js'] || '').replace(/\/\/[^\n]*/g, '');   // comments mention fetch() too
+    const fetches = [...wh.matchAll(/(?<![\w$.])fetch\(/g)];
+    const start = wh.indexOf('async function webhookFetch(');
+    const body = start >= 0 ? wh.slice(start, wh.indexOf('\n}', start)) : '';
+    const guard = body.search(/if \(!webhookSendingOn\(\) && !WEBHOOK_BETA_ALLOWED\.has\(action\)\) return betaSend\.stop\(/);
+    const fetchAt = body.search(/(?<![\w$.])fetch\(/);
+    if (fetches.length !== 1) problems.push(`js/core/webhook.js calls fetch() ${fetches.length} times; only webhookFetch() may (B02)`);
+    if (guard < 0) problems.push('js/core/webhook.js: webhookFetch() has no sending-off guard (B02: with sending off, only the allow-list may reach Google)');
+    else if (fetchAt < 0 || fetchAt < guard) problems.push('js/core/webhook.js: webhookFetch() calls fetch() before its sending-off guard (B02)');
+    const allow = /const WEBHOOK_BETA_ALLOWED = new Set\(\[([\s\S]*?)\]\)/.exec(wh);
+    const listed = allow ? [...allow[1].matchAll(/'([a-z_]+)'/g)].map(m => m[1]).sort().join() : '';
+    const proven = ['check_form_submissions', 'list_classroom_courses', 'list_classroom_coursework', 'list_classroom_students', 'list_classroom_topics', 'load_from_drive'].join();
+    if (listed !== proven) problems.push(`js/core/webhook.js: the beta allow-list is "${listed}", not the proven reads "${proven}" (B02)`);
+    const sw = read('sw.js');
+    if (/script\.google|googleapis|mailto:/.test(sw)) problems.push('sw.js names a Google script host or mailto: (B02: the service worker never sends)');
+}
+
 // ---- 4. P20 (plan row 3-24, design §8.2.3): the identity reference registry is complete ----
 // A guard against forgetting, not a proof: it scans the source as text. Every property written with
 // a record-id-like name must be in identity.REFS / TYPED / NESTED or in NOT_RECORD_IDS; every
@@ -195,6 +227,238 @@ for (const [file, src] of Object.entries(sources)) {
     }
 }
 
+// ---- 5. Beta B01 (i576): every database, saved setting and cache goes through js/core/storage.js ----
+// The staging site and the beta share one origin (one IndexedDB, one Local Storage, one Cache Storage),
+// so every name must carry the build's namespace, and only the helper adds it. Any other file (the app's
+// scripts, index.html's inline scripts and sw.js) touching localStorage, sessionStorage, indexedDB or
+// caches, or calling new Dexie(, fails here. Comments and string text don't count.
+{
+    const HELPER = 'js/core/storage.js';
+    // The code only: comments and the text of strings blanked out (a template's ${…} stays code)
+    const codeOnly = src => {
+        let out = '', i = 0;
+        const stack = [];   // open template literals, each with its ${ } depth
+        while (i < src.length) {
+            const c = src[i], n = src[i + 1];
+            const inTpl = stack.length && stack[stack.length - 1].depth === 0;
+            if (inTpl) {
+                if (c === '\\') { out += '  '; i += 2; continue; }
+                if (c === '`') { stack.pop(); out += c; i++; continue; }
+                if (c === '$' && n === '{') { stack[stack.length - 1].depth = 1; out += '${'; i += 2; continue; }
+                out += c === '\n' ? '\n' : ' '; i++; continue;
+            }
+            if (stack.length && c === '{') stack[stack.length - 1].depth++;
+            if (stack.length && c === '}') { stack[stack.length - 1].depth--; }
+            if (c === '/' && n === '/') { while (i < src.length && src[i] !== '\n') { out += ' '; i++; } continue; }
+            if (c === '/' && n === '*') { const end = src.indexOf('*/', i + 2); const stop = end < 0 ? src.length : end + 2; out += src.slice(i, stop).replace(/[^\n]/g, ' '); i = stop; continue; }
+            if (c === "'" || c === '"') {
+                out += c; i++;
+                while (i < src.length && src[i] !== c && src[i] !== '\n') { if (src[i] === '\\') { out += ' '; i++; } out += ' '; i++; }
+                out += src[i] || ''; i++; continue;
+            }
+            if (c === '`') { stack.push({ depth: 0 }); out += c; i++; continue; }
+            out += c; i++;
+        }
+        return out;
+    };
+    const targets = { ...sources, 'sw.js': read('sw.js') };
+    for (const [file, raw] of Object.entries(targets)) {
+        const f = file.replace(/\\/g, '/');
+        if (f === HELPER) continue;
+        // index.html: its inline scripts only
+        const parts = f.endsWith('.html')
+            ? [...raw.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map(m => ({ text: m[1], at: m.index + m[0].indexOf(m[1]) }))
+            : [{ text: raw, at: 0 }];
+        for (const part of parts) {
+            const code = codeOnly(part.text);
+            const lineOf = i => raw.slice(0, part.at + i).split('\n').length;
+            for (const m of code.matchAll(/(?<![\w$.])(localStorage|sessionStorage|indexedDB|caches)(?![\w$])/g)) {
+                problems.push(`${f}:${lineOf(m.index)} uses ${m[1]} directly; go through appStorage (js/core/storage.js) so the beta's names stay its own`);
+            }
+            for (const m of code.matchAll(/\bnew\s+Dexie\s*\(/g)) {
+                problems.push(`${f}:${lineOf(m.index)} opens a database with new Dexie( directly; use appStorage.newDexie() (js/core/storage.js)`);
+            }
+        }
+    }
+}
+
+// ---- 6-9. Beta B05 (i580): the style guide's tokens are the only colours; no emoji; one font; contrast ----
+{
+    const tokensCss = fs.existsSync(path.join(ROOT, 'css/tokens.css')) ? read('css/tokens.css') : '';
+    const TOKEN = {};
+    for (const m of tokensCss.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)) TOKEN[m[1]] = m[2].trim();
+    if (!tokensCss) problems.push('css/tokens.css is missing: the style guide\'s tokens have no stylesheet (B05 4.1)');
+    const listFiles = (dir, ext) => {
+        const out = [];
+        (function walk(d) {
+            if (!fs.existsSync(path.join(ROOT, d))) return;
+            for (const e of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) {
+                const rel = path.join(d, e.name);
+                if (e.isDirectory()) walk(rel); else if (e.name.endsWith(ext)) out.push(rel);
+            }
+        })(dir);
+        return out;
+    };
+    const lineAt = (text, i) => text.slice(0, i).split('\n').length;
+
+    // 6. No hex colour (or rgb()/hsl() colour literal) outside css/tokens.css. Three places cannot read a
+    //    CSS property; each is let through BY NAME (file and key) and must equal its token's value.
+    const BY_NAME = [
+        { file: 'manifest.json', re: /"background_color":\s*"([^"]*)"/, token: '--surface-0' },
+        { file: 'manifest.json', re: /"theme_color":\s*"([^"]*)"/, token: '--surface-0' },
+        { file: 'manifest-beta.json', re: /"background_color":\s*"([^"]*)"/, token: '--surface-0' },
+        { file: 'manifest-beta.json', re: /"theme_color":\s*"([^"]*)"/, token: '--surface-0' },
+        { file: 'index.html', re: /<meta name="theme-color" content="([^"]*)">/, token: '--surface-0' }
+    ];
+    const colourFiles = [...listFiles('css', '.css').filter(f => f !== path.join('css', 'tokens.css')), ...jsFiles, 'index.html', 'sw.js',
+        'manifest.json', 'manifest-beta.json', 'tests/make-beta-icons.mjs'].filter(f => fs.existsSync(path.join(ROOT, f)));
+    const HEX = /(?<![&\w])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])/g;
+    const RGBLIT = /\b(?:rgba?|hsla?)\(\s*\d/g;
+    // "#133" in a comment is a pull request or row number, not a colour
+    const isRefNumber = (text, m) => /^#\d{3}$/.test(m[0]) && /(\/\/|\/\*|^\s*\*)/.test(text.slice(text.lastIndexOf('\n', m.index) + 1, m.index));
+    for (const f of colourFiles) {
+        let text = read(f);
+        for (const b of BY_NAME.filter(b => b.file === f)) {
+            const m = text.match(b.re);
+            if (!m) { problems.push(`${f}: ${b.re} not found (it must hold the token ${b.token})`); continue; }
+            if (m[1].toLowerCase() !== String(TOKEN[b.token] || '').toLowerCase()) problems.push(`${f}: ${m[0]} must equal the token ${b.token} (${TOKEN[b.token]})`);
+            text = text.replace(m[0], m[0].replace(m[1], 'TOKEN'));
+        }
+        for (const m of text.matchAll(HEX)) if (!isRefNumber(text, m)) problems.push(`${f}:${lineAt(text, m.index)} has the hex colour ${m[0]}; take it from css/tokens.css`);
+        for (const m of text.matchAll(/(?:color|background(?:-color)?|border(?:-[a-z]+)?-color|fill|stroke)\s*[:=]\s*['"]?(white|black|red|green|blue|orange|yellow|gray|grey)\b/gi)) problems.push(`${f}:${lineAt(text, m.index)} names the colour ${m[1]}; take it from css/tokens.css`);
+        for (const m of text.matchAll(/\.style\.(?:color|background(?:Color)?|borderColor)\s*=\s*['"](white|black|red|green|blue|orange|yellow|gray|grey)['"]/g)) problems.push(`${f}:${lineAt(text, m.index)} names the colour ${m[1]}; take it from css/tokens.css`);
+        for (const m of text.matchAll(RGBLIT)) problems.push(`${f}:${lineAt(text, m.index)} has a colour literal ${text.slice(m.index, m.index + 18)}…; take it from css/tokens.css`);
+    }
+
+    // 7. No emoji in index.html or js/ (Extended_Pictographic), comments included
+    for (const f of ['index.html', ...jsFiles]) {
+        const text = read(f);
+        for (const m of text.matchAll(/\p{Extended_Pictographic}/gu)) problems.push(`${f}:${lineAt(text, m.index)} has the emoji ${m[0]}; use a line icon (js/ui/icons.js) or words`);
+    }
+
+    // 8. One font family: every @font-face is DM Sans, fonts/ holds only DM Sans, and every
+    //    font-family in the styles, index.html and js/ is a token (var(--font-…)) or inherit
+    for (const f of listFiles('css', '.css')) {
+        const text = read(f);
+        for (const m of text.matchAll(/@font-face\s*\{[^}]*font-family:\s*["']?([^"';]+)/g)) {
+            if (m[1].trim() !== 'DM Sans') problems.push(`${f}: @font-face declares "${m[1].trim()}"; the app has one family, DM Sans`);
+        }
+    }
+    if (fs.existsSync(path.join(ROOT, 'fonts'))) for (const f of fs.readdirSync(path.join(ROOT, 'fonts'))) {
+        if (!/dm-sans|DM-Sans/.test(f)) problems.push(`fonts/${f} is not DM Sans; remove every other face`);
+    }
+    for (const f of [...listFiles('css', '.css'), 'index.html', ...jsFiles]) {
+        const text = read(f);
+        for (const m of text.matchAll(/font-family\s*:\s*([^;"'`}]+)/g)) {
+            const v = m[1].trim();
+            if (f === path.join('css', 'tokens.css') && m.index < text.indexOf(':root')) continue;   // its @font-face, checked above
+            if (!/^(var\(--font-[a-z-]+\)|inherit)(\s*!important)?$/.test(v)) problems.push(`${f}:${lineAt(text, m.index)} sets font-family: ${v}; use var(--font-family)`);
+        }
+        for (const m of text.matchAll(/\.style\.fontFamily\s*=/g)) problems.push(`${f}:${lineAt(text, m.index)} sets style.fontFamily; use var(--font-family)`);
+    }
+
+    // 9. Contrast of every pair the style guide sanctions (WCAG 2): text 4.5:1; large text and icons 3:1
+    const lum = hex => {
+        const h = String(hex || '').replace('#', '');
+        if (!/^[0-9a-fA-F]{6}$/.test(h)) return NaN;
+        const c = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    };
+    const ratio = (a, b) => { const [x, y] = [lum(TOKEN[a]), lum(TOKEN[b])].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    const SURFACES = ['--surface-0', '--surface-1', '--surface-2', '--surface-sheet'];
+    const PAIRS = [];
+    for (const t of ['--ink', '--ink-2', '--ink-3', '--accent-text', '--warn', '--caution', '--ok']) for (const s of SURFACES) PAIRS.push([t, s, 4.5]);
+    PAIRS.push(['--accent-text', '--accent-soft', 4.5], ['--ink', '--accent-soft', 4.5], ['--level-a', '--accent-chip', 4.5],
+        ['--warn', '--warn-bg', 4.5], ['--caution', '--caution-bg', 4.5], ['--ok', '--ok-bg', 4.5],
+        ['--ink', '--level-b', 4.5], ['--ink', '--level-d', 4.5], ['--accent-ink', '--level-p', 4.5], ['--accent-ink', '--level-a', 4.5],
+        ['--ink', '--level-none', 4.5], ['--accent-ink', '--accent', 4.5]);
+    for (const c of ['--course-pe', '--course-e1', '--course-e2', '--course-e3', '--accent', '--sync-dot']) for (const s of ['--surface-0', '--surface-1']) PAIRS.push([c, s, 3]);
+    for (const [fg, bg, min] of PAIRS) {
+        const r = ratio(fg, bg);
+        if (!(r >= min)) problems.push(`contrast ${fg} on ${bg} is ${isNaN(r) ? 'not computable (token missing)' : r.toFixed(2) + ':1'}; the guide needs ${min}:1`);
+    }
+    if (process.env.CONTRAST_TABLE) for (const [fg, bg, min] of PAIRS) console.log(`${fg} on ${bg}: ${ratio(fg, bg).toFixed(2)}:1 (needs ${min}:1)`);
+}
+
+// ---- 10. Beta B05 fixes round 2 (fix 1): no stylesheet, font or icon font from outside the app ----
+// In index.html, css/, js/, sw.js and the manifests: no <link rel="stylesheet"> or preconnect / dns-prefetch /
+// preload to another host, no @import or @font-face url() to another host, and no URL of a font host, a font
+// file, a stylesheet or an icon-font package (a script such as Phosphor's injects its own font). The CSP's
+// style-src and font-src name no outside host. Outside script libraries are not this check's business.
+{
+    const files = ['index.html', 'sw.js', 'manifest.json', 'manifest-beta.json', ...jsFiles,
+        ...fs.readdirSync(path.join(ROOT, 'css')).filter(f => f.endsWith('.css')).map(f => path.join('css', f))].filter(f => fs.existsSync(path.join(ROOT, f)));
+    const lineOf = (text, i) => text.slice(0, i).split('\n').length;
+    const EXTERNAL = /^(https?:)?\/\//i;
+    const FONTISH = /fonts\.(googleapis|gstatic)\.com|use\.typekit\.net|@phosphor-icons|phosphor-icons|font-?awesome|material-(icons|symbols)|bootstrap-icons|ionicons|remixicon|\.(woff2?|ttf|otf|eot|css)([?#]|$)/i;
+    for (const f of files) {
+        const text = read(f);
+        for (const m of text.matchAll(/<link\b[^>]*>/gi)) {
+            const tag = m[0];
+            const href = (tag.match(/\bhref\s*=\s*["']([^"']*)["']/i) || [])[1] || '';
+            const rel = ((tag.match(/\brel\s*=\s*["']([^"']*)["']/i) || [])[1] || '').toLowerCase();
+            if (EXTERNAL.test(href) && /stylesheet|preconnect|dns-prefetch|preload|prefetch/.test(rel)) problems.push(`${f}:${lineOf(text, m.index)} links ${rel} ${href} from outside the app`);
+        }
+        for (const m of text.matchAll(/@import\s+(?:url\(\s*)?["']?([^"')\s;]+)/gi)) if (EXTERNAL.test(m[1])) problems.push(`${f}:${lineOf(text, m.index)} imports the stylesheet ${m[1]} from outside the app`);
+        for (const m of text.matchAll(/@font-face\s*\{([^}]*)\}/gi)) for (const u of m[1].matchAll(/url\(\s*["']?([^"')]+)/gi)) if (EXTERNAL.test(u[1])) problems.push(`${f}:${lineOf(text, m.index)} @font-face loads ${u[1]} from outside the app`);
+        for (const m of text.matchAll(/(?:https?:)?\/\/[a-z0-9.-]+\.[a-z]{2,}[^\s'"`)<>;]*/gi)) if (FONTISH.test(m[0])) problems.push(`${f}:${lineOf(text, m.index)} names ${m[0]}: a font, stylesheet or icon font from outside the app`);
+    }
+    const csp = (read('index.html').match(/http-equiv="Content-Security-Policy"\s+content="([^"]*)"/i) || [])[1] || '';
+    for (const dir of ['style-src', 'font-src']) {
+        const v = (csp.split(';').map(x => x.trim()).find(x => x.startsWith(dir + ' ')) || '').slice(dir.length).trim();
+        const hosts = v.split(/\s+/).filter(x => /^(https?:)?\/\/|^[a-z0-9-]+\.[a-z0-9.-]+$/i.test(x));
+        if (hosts.length) problems.push(`index.html Content-Security-Policy ${dir} allows ${hosts.join(' ')}; the app loads no stylesheet or font from outside`);
+    }
+}
+
+// ---- 11. Beta B29 (i590, R4 K3b): the cleanup board is never opened by anything but her tap ----
+// endClassKeepers.showCleanupBoard has exactly one caller in index.html and js/: the click handler on the
+// "Show cleanup board" button (endClassKeepers.init). Nothing else (the bell, a timer, End Class, Wildcat) opens it.
+{
+    const files = ['index.html', ...jsFiles];
+    const calls = [];
+    for (const f of files) {
+        const text = read(f);
+        // a call; the definition (showCleanupBoard: function) does not match
+        for (const m of text.matchAll(/showCleanupBoard\s*\(/g)) {
+            calls.push(`${f}:${text.slice(0, m.index).split('\n').length}`);
+        }
+    }
+    const defined = files.some(f => /showCleanupBoard\s*:\s*(async\s+)?function/.test(read(f)));
+    if (!defined) problems.push('endClassKeepers.showCleanupBoard is not defined (R4 K3)');
+    if (calls.length !== 1) problems.push(`the cleanup board's open function has ${calls.length} caller(s) (${calls.join(', ')}); only the "Show cleanup board" click handler may open it (R4 K3b)`);
+}
+
+// ---- B28 (i446): accommodation flags stay on the device ----
+// The flags live in one Local Storage key read only through `accommodations` (js/core/utils.js). No
+// code that builds the sync file, the Drive backup or the automatic backups (driveSync.js), the Hub
+// payload the widget reads (hubSync.js), a webhook call (webhook.js, betaSend.js), Classroom calls,
+// Export JSON, Student Analytics, the students CSV or any other export may name it. A whole file is
+// checked where it is all sync or export code; in settings.js and students.js, the export functions.
+{
+    const NAMES = [/device-accommodations/, /\baccommodations\s*\./, /\bACCOMMODATION_FLAGS\b/, /\bflagsFor\s*\(/];
+    const WHOLE = ['js/features/driveSync.js', 'js/features/hubSync.js', 'js/core/webhook.js', 'js/core/betaSend.js',
+        'js/features/exportManager.js', 'js/features/progressbookExport.js', 'js/features/ratingsExport.js', 'js/features/formImport.js'];
+    const PARTS = { 'js/pages/settings.js': ['buildExportData', 'exportData', 'exportStudentAnalytics'], 'js/pages/students.js': ['exportToCSV'] };
+    const bodyOf = (src, name) => {
+        const start = src.search(new RegExp('\\n    ' + name + ': (?:async )?function\\b'));
+        if (start < 0) return null;
+        const rest = src.slice(start + 1);
+        const end = rest.slice(1).search(/\n    [A-Za-z_$][\w$]*: (?:async )?function\b/);
+        return end < 0 ? rest : rest.slice(0, end + 1);
+    };
+    const look = (label, text) => { for (const re of NAMES) if (re.test(text)) problems.push(`${label} names the accommodation flags (${re}); they stay on the device (B28, i446)`); };
+    for (const f of WHOLE) if (sources[f] !== undefined) look(f, sources[f]);
+    for (const [f, names] of Object.entries(PARTS)) {
+        for (const n of names) {
+            const body = sources[f] !== undefined ? bodyOf(sources[f], n) : null;
+            if (body === null) problems.push(`${f}: ${n} not found (the B28 accommodation check reads it)`);
+            else look(`${f} ${n}`, body);
+        }
+    }
+}
+
 const unique = [...new Set(problems)];
 if (unique.length) { console.log(unique.map(p => 'FAIL  ' + p).join('\n')); console.log(`\n${unique.length} problem(s)`); process.exit(1); }
-console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete');
+console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete; storage only through js/core/storage.js; nothing sends except through the webhook choke point; colours only from css/tokens.css; no emoji; one font family (DM Sans); token contrast; no stylesheet, font or icon font from outside; the cleanup board has one caller');
+console.log('PASS  B28 accommodation flags: not named by sync, backup, Hub, webhook, Classroom or export code');

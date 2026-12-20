@@ -7,7 +7,7 @@
 
 .border-error {
     border: 2px solid var(--color-error) !important;
-    background-color: rgba(var(--color-error-rgb), 0.05);
+    background-color: var(--warn-bg);
 }
 
 .badge--secondary {
@@ -93,7 +93,7 @@
     font-family: var(--font-family);
     font-size: var(--font-size-body);
     color: var(--color-text-primary);
-    background-color: var(--bp-card-tint);
-    border: 1px solid var(--bp-rule-strong);
+    background-color: var(--surface-2);
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
 }

@@ -20,22 +20,78 @@ const MIME = {
     '.svg': 'image/svg+xml', '.md': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8'
 };
 
+// --- Beta B01 (i576): the build's settings (js/core/build.js) ---
+// The committed build.js holds the beta's settings. Pages under /shopflow/ get TODAY's values in their
+// place (identity 'today', no storage namespace, sending on: the app exactly as before the beta), unless
+// SHOPFLOW_BUILD=beta, which serves the file as it is there too (the old suite "with the settings on").
+// Pages under /shopflow-beta/ always get the file as it is. A build.js without the markers (code from
+// before B01) is served unchanged.
+export const BUILD = process.env.SHOPFLOW_BUILD === 'beta' ? 'beta' : 'today';
+const TODAY_SETTINGS = `const SHOPFLOW_BUILD_SETTINGS = {
+    identity: 'today',
+    storageNamespace: '',
+    sending: 'on',
+    buildNumber: ''
+};`;
+export function buildJsFor(text, build) {
+    if (build !== 'today') return text;
+    return text.replace(/(\/\* <build-settings> \*\/)[\s\S]*?(\/\* <\/build-settings> \*\/)/, (m, a, b) => `${a}\n${TODAY_SETTINGS}\n${b}`);
+}
+// The committed namespace (from build.js), e.g. 'ShopFlowBeta'; '' if the file is missing
+export function committedNamespace(root = ROOT) {
+    const f = path.join(root, 'js/core/build.js');
+    if (!fs.existsSync(f)) return '';
+    const m = /storageNamespace:\s*'([^']*)'/.exec(fs.readFileSync(f, 'utf8'));
+    return m ? m[1] : '';
+}
+// The Local Storage prefix a page at this address uses ('' for today's names)
+export function keyPrefixFor(base) {
+    const beta = /\/shopflow-beta\//.test(base) || BUILD === 'beta';
+    const ns = beta ? committedNamespace() : '';
+    return ns ? ns + ':' : '';
+}
+
 // --- Static server for the repo (served under /shopflow/, like GitHub Pages) ---
-export function startServer() {
+// B01: also under /shopflow-beta/ (the beta's address), so one local origin holds both, as
+// spencer-shopflow.github.io does. startSites() serves any folder at each path (the isolation test
+// puts the commit staging serves at /shopflow/); site.swCacheVersion, when set, replaces sw.js's
+// CACHE_VERSION as served (a bumped staging release).
+export function startSites(sites) {
     return new Promise(resolve => {
         const server = http.createServer((req, res) => {
             let urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-            if (!urlPath.startsWith('/shopflow/')) { res.writeHead(404); return res.end(); }
-            urlPath = urlPath.slice('/shopflow'.length);
+            const prefix = Object.keys(sites).find(p => urlPath.startsWith(p));
+            if (!prefix) { res.writeHead(404); return res.end(); }
+            const site = sites[prefix];
+            urlPath = urlPath.slice(prefix.length - 1);
             if (urlPath.endsWith('/')) urlPath += 'index.html';
-            const file = path.join(ROOT, urlPath);
-            if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+            const file = path.join(site.dir, urlPath);
+            if (!file.startsWith(site.dir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
                 res.writeHead(404); return res.end();
             }
-            res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+            const type = MIME[path.extname(file)] || 'application/octet-stream';
+            if (urlPath === '/js/core/build.js' && site.build === 'today') {
+                res.writeHead(200, { 'Content-Type': type });
+                return res.end(buildJsFor(fs.readFileSync(file, 'utf8'), 'today'));
+            }
+            if (urlPath === '/sw.js' && site.swCacheVersion) {
+                res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+                return res.end(fs.readFileSync(file, 'utf8').replace(/const CACHE_VERSION = '[^']*';/, `const CACHE_VERSION = '${site.swCacheVersion}';`));
+            }
+            res.writeHead(200, { 'Content-Type': type });
             fs.createReadStream(file).pipe(res);
         });
-        server.listen(0, '127.0.0.1', () => resolve({ server, base: `http://127.0.0.1:${server.address().port}/shopflow/` }));
+        server.listen(0, '127.0.0.1', () => {
+            const origin = `http://127.0.0.1:${server.address().port}`;
+            resolve({ server, origin, base: `${origin}/shopflow/`, betaBase: `${origin}/shopflow-beta/` });
+        });
+    });
+}
+
+export function startServer() {
+    return startSites({
+        '/shopflow/': { dir: ROOT, build: BUILD },
+        '/shopflow-beta/': { dir: ROOT, build: 'beta' }
     });
 }
 
@@ -114,7 +170,42 @@ async function dexieBody(url) {
     return body;
 }
 
-async function routeExternals(context, stub) {
+// --- Beta B02 (i577): the network watch, over every test ---
+// Records every request any page makes. A page with sending off (under /shopflow-beta/, or under /shopflow/
+// in a SHOPFLOW_BUILD=beta run) may reach the webhook only with an allow-listed read, and no other Google
+// host that could send. Anything else is a violation, and run() fails that test, whatever it asserts.
+export const BETA_ALLOWED_ACTIONS = new Set(['load_from_drive', 'check_form_submissions', 'list_classroom_courses',
+    'list_classroom_coursework', 'list_classroom_topics', 'list_classroom_students']);
+export const networkWatch = { requests: [], violations: [], reset() { this.requests = []; this.violations = []; } };
+export function sendingOffAt(pageUrl) {
+    let p = '';
+    try { p = new URL(pageUrl).pathname; } catch { return false; }
+    if (p.startsWith('/shopflow-beta/')) return true;
+    return p.startsWith('/shopflow/') && BUILD === 'beta';
+}
+const WEBHOOK_HOST = /^script\.google(usercontent)?\.com$/;
+const GOOGLE_SEND_HOST = /(^|\.)(google\.com|googleapis\.com|googleusercontent\.com|forms\.gle)$/;
+const GOOGLE_READ_ONLY_HOST = /^(fonts\.googleapis\.com|fonts\.gstatic\.com)$/;
+// For a test that builds its own context without routeExternals
+export function watchContext(context) { context.on('request', watchRequest); }
+function watchRequest(req) {
+    let host = '';
+    try { host = new URL(req.url()).hostname; } catch { return; }
+    let pageUrl = '';
+    try { pageUrl = req.frame().url(); } catch { pageUrl = ''; }
+    const off = sendingOffAt(pageUrl);
+    if (WEBHOOK_HOST.test(host)) {
+        let action = '';
+        try { action = (JSON.parse(req.postData() || '{}') || {}).action || ''; } catch { action = '(unparsed)'; }
+        networkWatch.requests.push({ action, sendingOff: off, page: pageUrl });
+        if (off && !BETA_ALLOWED_ACTIONS.has(action)) networkWatch.violations.push(`webhook action "${action}" left a sending-off page (${pageUrl})`);
+    } else if (off && GOOGLE_SEND_HOST.test(host) && !GOOGLE_READ_ONLY_HOST.test(host)) {
+        networkWatch.violations.push(`a request to ${host} left a sending-off page (${pageUrl})`);
+    }
+}
+
+export async function routeExternals(context, stub) {
+    context.on('request', watchRequest);
     await context.route('https://unpkg.com/dexie@*/**', async route => {
         const body = await dexieBody(route.request().url());
         if (body === null) return route.continue();
@@ -141,13 +232,14 @@ export function testTimeZone() { return process.env.SHOPFLOW_TEST_TZ || NEW_YORK
 export async function openApp(browser, base, { stub = new WebhookStub(), localStorageInit = {}, clockTime = null, initScript = null, timezoneId = null } = {}) {
     const context = await browser.newContext({ serviceWorkers: 'block', timezoneId: timezoneId || testTimeZone() });
     await routeExternals(context, stub);
-    await context.addInitScript(init => {
-        for (const [k, v] of Object.entries(init)) localStorage.setItem(k, v);
+    // B01: a beta page keeps its settings under its namespace, so the seeded keys go there too
+    await context.addInitScript(({ init, prefix }) => {
+        for (const [k, v] of Object.entries(init)) localStorage.setItem(prefix + k, v);
         // Tests never open real prompts; confirm() answers yes, prompt() answers "test-pass".
         window.confirm = () => true;
         window.prompt = () => 'test-pass-1234';
         window.alert = () => {};
-    }, localStorageInit);
+    }, { init: localStorageInit, prefix: keyPrefixFor(base) });
     if (initScript) await context.addInitScript(initScript);
     const page = await context.newPage();
     // Optional fixed wall-clock time (e.g. an evening in New York) for date tests
@@ -212,13 +304,26 @@ export async function run(tests) {
     const { server, base } = await startServer();
     const browser = await launch();
     const only = process.argv.slice(2);
+    // Beta B10 v2 (fix 15): CI runs the suite as two jobs, split by test name. SMOKE_SHARD=k/n runs the
+    // tests whose name hashes (FNV-1a) to k of n; every test is in exactly one shard.
+    const shard = /^(\d+)\/(\d+)$/.exec(process.env.SMOKE_SHARD || '');
+    const inShard = name => {
+        if (!shard) return true;
+        let h = 0x811c9dc5;
+        for (const ch of name) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+        return (h % Number(shard[2])) + 1 === Number(shard[1]);
+    };
+    if (shard) console.log(`Shard ${shard[1]} of ${shard[2]}: ${tests.filter(t => inShard(t.name)).length} of ${tests.length} tests`);
     let failed = 0, passed = 0, skipped = 0;
     for (const t of tests) {
+        if (!inShard(t.name)) continue;
         if (only.length && !only.some(o => t.name.includes(o))) continue;
         if (t.skip) { skipped++; console.log(`SKIP  ${t.name} — ${t.skip}`); continue; }
         const started = Date.now();
+        networkWatch.reset();
         try {
             await t.fn({ browser, base });
+            if (networkWatch.violations.length) throw new Error('network watch (B02): ' + [...new Set(networkWatch.violations)].slice(0, 5).join('; '));
             passed++; console.log(`PASS  ${t.name} (${Date.now() - started} ms)`);
         } catch (e) {
             failed++; console.log(`FAIL  ${t.name}\n      ${String(e && e.stack || e).split('\n').slice(0, 4).join('\n      ')}`);

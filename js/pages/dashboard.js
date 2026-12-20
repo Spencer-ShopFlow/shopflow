@@ -729,9 +729,16 @@ loadWildcatRoster: async function() {
             });
         } catch (e) { /* ignore */ }
 
+        // Beta B12 (row #96): the drop-ins' no-show email step, as the attendance page's Save ran it
+        const noShowBtn = document.getElementById('btn-wildcat-noshow-emails');
+        if (noShowBtn && !noShowBtn.dataset.wired) {
+            noShowBtn.dataset.wired = 'true';
+            noShowBtn.addEventListener('click', async () => { await pages.attendance.sendWildcatNoShows(); pages.dashboard.loadWildcatRoster(); });
+        }
         if (dropInRecords.length === 0 && pendingStudentIds.length === 0) {
             container.innerHTML = `<p style="color: var(--color-text-tertiary); font-style: italic;">No ${escapeHtml(state.flexPeriodName)} drop-ins today</p>`;
             document.getElementById('btn-send-roster-emails').style.display = 'none';
+            if (noShowBtn) noShowBtn.hidden = true;
             return;
         }
 
@@ -740,6 +747,19 @@ loadWildcatRoster: async function() {
         const automationsOn = appStorage.local.getItem('automations-enabled') === 'true';
         const webhookExists = !!appStorage.local.getItem('webhook_wildcat');
         rosterBtn.style.display = (automationsOn && webhookExists) ? 'inline-flex' : 'none';
+        if (noShowBtn) noShowBtn.hidden = !(automationsOn && webhookExists && dropInRecords.length > 0);
+        // Beta B12 (row #96): each drop-in's remove (x), as the attendance page's Wildcat list had it
+        const removeBtn = (student) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'wildcat-remove btn--icon';
+            b.dataset.studentId = String(student.id);
+            b.setAttribute('aria-label', `Remove ${displayName(student)} from today's ${state.flexPeriodName || 'Wildcat'} list`);
+            b.title = 'Remove student from list';
+            b.textContent = '\u00d7';
+            b.addEventListener('click', () => pages.attendance.removeWildcatStudent(student.id, todayString));
+            return b;
+        };
         
         // Get student names
         const allStudents = excludeDeleted(await db.students.toArray());
@@ -779,6 +799,8 @@ loadWildcatRoster: async function() {
                 <strong>${escapeHtml(displayName(student))}</strong>
                 <span class="badge ${badgeClass}">${statusText}</span>
             `;
+            div.className = 'wildcat-row';
+            div.prepend(removeBtn(student));
             container.appendChild(div);
         });
 
@@ -796,6 +818,8 @@ loadWildcatRoster: async function() {
                 <strong>${escapeHtml(displayName(student))}</strong>
                 <span class="badge badge--warning">Expected (pending)</span>
             `;
+            div.className = 'wildcat-row';
+            div.prepend(removeBtn(student));
             container.appendChild(div);
         });
 

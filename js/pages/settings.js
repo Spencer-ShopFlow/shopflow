@@ -973,6 +973,8 @@ pages.settings = {
             this.setAutomationsUI(false);
             // 1-16 (s390): automatic Drive sync stops too (driveSync.autoSyncAllowed); Sync Now still works
             if (typeof driveSync !== 'undefined') driveSync.updateSyncStatusUI();
+            // Beta B12 (i438 App item 5): the day's timed absence emails are cancelled (only with ATTENDANCE_TIMED_EMAILS on)
+            if (typeof attendanceEmails !== 'undefined') attendanceEmails.automationsOff();
             ui.showToast('Email automations disabled, and automatic Drive sync with them. No student data will be transmitted unless you press a button such as Sync Now.', 'info');
         }
     },

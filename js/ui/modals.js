@@ -1716,19 +1716,22 @@ const modals = {
         }
     },
 
-    loadEndClassAbsences: async function() {
-        const container = document.getElementById('end-class-absent-list');
-        const period = document.getElementById('end-class-period').value;
+    // Beta B12 (i597): the same absence step also draws C2's "Absence emails ... were not sent · Review"
+    // sheet (opts: into, period, date), for the day of the absences; End Class passes nothing (today).
+    loadEndClassAbsences: async function(opts = {}) {
+        const container = document.getElementById(opts.into || 'end-class-absent-list');
+        const period = opts.period != null ? String(opts.period) : document.getElementById('end-class-period').value;
         // 2-05 (X6): if the period changes while this list is loading, only the newest load may draw it
-        const loadId = this._absenceLoadId = (this._absenceLoadId || 0) + 1;
-        const stale = () => loadId !== this._absenceLoadId;
+        const idKey = opts.into ? '_reviewLoadId' : '_absenceLoadId';
+        const loadId = this[idKey] = (this[idKey] || 0) + 1;
+        const stale = () => loadId !== this[idKey];
         if (!period || period === 'wildcat') {
             container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">Select a class period to see absences.</p>';
             return;
         }
 
         try {
-            const todayStr = getTodayString();
+            const todayStr = opts.date || getTodayString();   // B12: the review sheet's day, else today
 
             // Get today's absences for this period
             const todayAttendance = await db.attendance
@@ -1837,6 +1840,7 @@ const modals = {
                 row.innerHTML = `
                     <input type="checkbox" class="absent-email-checkbox"
                         data-period="${escapeHtml(String(period))}"
+                        data-date="${escapeHtml(todayStr)}"
                         data-student-id="${student.id}"
                         data-student-name="${escapeHtml(displayName(student))}"
                         data-student-email="${escapeHtml(student.email || '')}"
@@ -2184,6 +2188,65 @@ const modals = {
         }
     },
 
+    // The absence step's send (rows #198, #259): send_absence_summary with today's fields, recipients and
+    // text, unchanged. Beta B12 (i597): moved out of completeEndClass so C2's review sheet sends the same
+    // way for the day of the absences. Returns the script's status ('success' also for a stopped send).
+    sendAbsenceEmails: async function(checkedAbsent, period, dateStr) {
+        let sent = null;
+        const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
+        const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
+
+        if (automationsEnabled && webhookUrl) {
+            const todayStr = dateStr;
+            const teacherEmail = appStorage.local.getItem('teacher_email') || '';
+            const absences = [];
+
+            for (const cb of checkedAbsent) {
+                absences.push({
+                    studentName: cb.dataset.studentName,
+                    studentEmail: cb.dataset.studentEmail,
+                    teacherEmail: teacherEmail,
+                    date: todayStr,
+                    missedItems: cb.dataset.missed
+                });
+            }
+
+            try {
+                const response = await webhookFetch(webhookUrl, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        action: 'send_absence_summary',
+                        absences: absences,
+                        token: appStorage.local.getItem('webhook_token') || ''
+                    })
+                });
+                const result = await response.json();
+                sent = result.status;
+
+                if (result.status === 'success') {
+                    // Log each email in db.notes for dashboard badges (Task 4.4); B2W (i615): not for a stopped send
+                    if (!betaSend.stopped(result)) for (const cb of checkedAbsent) {
+                        const studentId = parseInt(cb.dataset.studentId);
+                        await db.notes.add({
+                            entityType: 'email-log',
+                            entityId: studentId,
+                            content: `Absence notification sent for ${todayStr} (Period ${period}). Missed: ${cb.dataset.missed}`,
+                            createdAt: new Date().toISOString()
+                        });
+                    }
+                    sendWords.toast(`Sent ${absences.length} absence notification(s)`, 'success', `${sendWords.count(absences.length, 'absence notice', 'absence notices')} not sent`);
+                } else {
+                    console.error('Absence email error:', result);
+                    ui.showToast('Failed to send absence emails — check console', 'error');
+                }
+            } catch (err) {
+                console.error('Absence email fetch failed:', err);
+                ui.showToast('Failed to send absence emails — check console', 'error');
+            }
+        }
+        return sent;
+    },
+
     completeEndClass: async function() {
         const period = document.getElementById('end-class-period').value;
         if (!period) {
@@ -2204,64 +2267,18 @@ const modals = {
         const stepOn = key => endClassSteps[key] !== false;
 
         // Send absence notification emails for checked students (after confirming)
-        // 2-05 (X6): only rows drawn for this period
+        // 2-05 (X6): only rows drawn for this period; B12: only End Class's own rows (the review sheet has its own)
         const checkedAbsent = stepOn('absentNotifications')
-            ? [...document.querySelectorAll('.absent-email-checkbox:checked')].filter(cb => cb.dataset.period === String(period)) : [];
+            ? [...document.querySelectorAll('#modal-end-class .absent-email-checkbox:checked')].filter(cb => cb.dataset.period === String(period)) : [];
         if (checkedAbsent.length > 0 &&
             !confirm(`Send absence emails for ${checkedAbsent.length} student(s) now?`)) {
             ui.showToast('Absence emails not sent', 'info');
         } else if (checkedAbsent.length > 0) {
-            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
-            const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
-
-            if (automationsEnabled && webhookUrl) {
-                const todayStr = getTodayString();
-                const teacherEmail = appStorage.local.getItem('teacher_email') || '';
-                const absences = [];
-
-                for (const cb of checkedAbsent) {
-                    absences.push({
-                        studentName: cb.dataset.studentName,
-                        studentEmail: cb.dataset.studentEmail,
-                        teacherEmail: teacherEmail,
-                        date: todayStr,
-                        missedItems: cb.dataset.missed
-                    });
-                }
-
-                try {
-                    const response = await webhookFetch(webhookUrl, {
-                        method: 'POST',
-                        body: JSON.stringify({
-                            action: 'send_absence_summary',
-                            absences: absences,
-                            token: appStorage.local.getItem('webhook_token') || ''
-                        })
-                    });
-                    const result = await response.json();
-
-                    if (result.status === 'success') {
-                        // Log each email in db.notes for dashboard badges (Task 4.4); B2W (i615): not for a stopped send
-                        if (!betaSend.stopped(result)) for (const cb of checkedAbsent) {
-                            const studentId = parseInt(cb.dataset.studentId);
-                            await db.notes.add({
-                                entityType: 'email-log',
-                                entityId: studentId,
-                                content: `Absence notification sent for ${todayStr} (Period ${period}). Missed: ${cb.dataset.missed}`,
-                                createdAt: new Date().toISOString()
-                            });
-                        }
-                        sendWords.toast(`Sent ${absences.length} absence notification(s)`, 'success', `${sendWords.count(absences.length, 'absence notice', 'absence notices')} not sent`);
-                    } else {
-                        console.error('Absence email error:', result);
-                        ui.showToast('Failed to send absence emails — check console', 'error');
-                    }
-                } catch (err) {
-                    console.error('Absence email fetch failed:', err);
-                    ui.showToast('Failed to send absence emails — check console', 'error');
-                }
-            }
+            await this.sendAbsenceEmails(checkedAbsent, period, getTodayString());
         }
+        // Beta B12 (i597): End Class's absence step reviews this period's absences for today, so C2's
+        // "Absence emails for Period n were not sent" line does not offer them again
+        if (stepOn('absentNotifications') && typeof attendanceEmails !== 'undefined') await attendanceEmails.markReviewed(getTodayString(), period);
         // Sync checked activities to Student Hub
         const hubCheckboxes = stepOn('hubSync') ? document.querySelectorAll('.hub-sync-checkbox:checked') : [];
         if (hubCheckboxes.length > 0) {

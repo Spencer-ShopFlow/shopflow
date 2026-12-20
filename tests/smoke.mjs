@@ -534,8 +534,10 @@ const tests = [
             await page.evaluate(async sid => {
                 document.getElementById('attendance-period').value = 'wildcat';
                 document.getElementById('attendance-date').value = getTodayString();
-                pages.attendance.pendingChanges = { [String(sid)]: 'absent' };
-                await pages.attendance.saveAttendance();
+                // Beta B12: each tap saves; the no-show step Save ran is now the Wildcat sheet's Send no-show emails
+                await pages.attendance.render();
+                await pages.attendance.mark(sid, 'absent');
+                await pages.attendance.sendWildcatNoShows();
             }, ids.studentIds[0]);
             await page.waitForTimeout(500);
             const calls = stub.calls.filter(c => ['queue_absence', 'send_immediate'].includes(c.action));
@@ -645,8 +647,10 @@ const tests = [
             await page.evaluate(async sid => {
                 document.getElementById('attendance-period').value = 'wildcat';
                 document.getElementById('attendance-date').value = getTodayString();
-                pages.attendance.pendingChanges = { [sid]: 'absent' };
-                await Promise.all([pages.attendance.saveAttendance(), pages.attendance.saveAttendance()]);
+                // Beta B12: the tap saves the row; the no-show step (Save's email half) runs twice at once
+                await pages.attendance.render();
+                await pages.attendance.mark(sid, 'absent');
+                await Promise.all([pages.attendance.sendWildcatNoShows(), pages.attendance.sendWildcatNoShows()]);
             }, sid);
             await page.waitForTimeout(800);
             const rows = () => page.evaluate(sid => db.attendance.filter(r => r.studentId === sid && r.date === getTodayString() && r.period === 'wildcat').count(), sid);
@@ -655,7 +659,7 @@ const tests = [
             assert(emails() === 1, `double tap: expected 1 absence email call, got ${emails()}`);
             await page.evaluate(async () => {
                 document.getElementById('attendance-period').value = 'wildcat';
-                await pages.attendance.saveAttendance();
+                await pages.attendance.sendWildcatNoShows();
             });
             await page.waitForTimeout(800);
             assert(emails() === 1, `a second save re-sent: ${emails()} absence email calls`);
@@ -665,10 +669,10 @@ const tests = [
             await page.evaluate(async id => { await db.attendance.update(id, { absenceNotified: 'queued' }); }, rec.id);
             await page.evaluate(async sid => {
                 document.getElementById('attendance-period').value = 'wildcat';
-                pages.attendance.pendingChanges = { [sid]: 'present' };
-                await pages.attendance.saveAttendance();
-                document.getElementById('attendance-period').value = 'wildcat';
-                await pages.attendance.saveAttendance();
+                await pages.attendance.render();
+                await pages.attendance.mark(sid, 'present');
+                await pages.attendance.sendWildcatNoShows();
+                await pages.attendance.sendWildcatNoShows();
             }, sid);
             await page.waitForTimeout(500);
             assert(stub.callsFor('cancel_absence').length === 2, `expected a cancel on each of 2 saves, got ${stub.callsFor('cancel_absence').length}`);
@@ -703,23 +707,21 @@ const tests = [
             await page.evaluate(() => { window.__answer = false; window.__asked = 0; window.confirm = () => { window.__asked++; return window.__answer; }; });
             await page.evaluate(() => router.navigate('attendance'));
             await page.waitForTimeout(400);
-            await page.evaluate(sid => pages.attendance.setStatus(sid, 'absent', true), ids.studentIds[0]);
+            // Beta B12 (row #95): each tap saves, so there is never an unsaved mark: leaving asks nothing and loses nothing
+            await page.evaluate(async sid => { document.getElementById('attendance-period').value = '1'; await pages.attendance.render(); await pages.attendance.setStatus(sid, 'absent'); }, ids.studentIds[0]);
             await page.evaluate(() => router.navigate('dashboard'));
             await page.waitForTimeout(200);
             let onAttendance = await page.evaluate(() => !document.getElementById('page-attendance').classList.contains('hidden'));
             const asked = await page.evaluate(() => window.__asked);
-            assert(asked === 1 && onAttendance, `Cancel should keep her on attendance (asked ${asked}, on page ${onAttendance})`);
-            assert(await page.evaluate(() => Object.keys(pages.attendance.pendingChanges).length) === 1, 'unsaved mark was lost');
-            // Changing the period, answering Cancel, keeps the period and the mark
-            const before = await page.evaluate(() => document.getElementById('attendance-period').value);
+            assert(asked === 0 && !onAttendance, `leaving should not ask (asked ${asked}, on page ${onAttendance})`);
+            const kept = await page.evaluate(sid => db.attendance.where('[studentId+date+period]').equals([String(sid), getTodayString(), '1']).first(), ids.studentIds[0]);
+            assert(kept && kept.status === 'absent', 'the mark was lost: ' + JSON.stringify(kept));
+            // Changing the period asks nothing either
+            await page.evaluate(() => router.navigate('attendance'));
+            await page.waitForTimeout(300);
             await page.evaluate(() => { const s = document.getElementById('attendance-period'); s.value = 'wildcat'; s.dispatchEvent(new Event('change')); });
             await page.waitForTimeout(200);
-            assert(await page.evaluate(() => document.getElementById('attendance-period').value) === before, 'period changed although she chose Cancel');
-            await page.evaluate(() => { window.__answer = true; });
-            await page.evaluate(() => router.navigate('dashboard'));
-            await page.waitForTimeout(300);
-            onAttendance = await page.evaluate(() => !document.getElementById('page-attendance').classList.contains('hidden'));
-            assert(!onAttendance, 'OK should leave the page');
+            assert(await page.evaluate(() => document.getElementById('attendance-period').value) === 'wildcat' && await page.evaluate(() => window.__asked) === 0, 'changing the period asked or did not change');
             // Remove from the Wildcat list: a failure is reported, not "removed"
             await page.evaluate(async () => {
                 window.__toasts = [];
@@ -5487,14 +5489,11 @@ const tests = [
                 await sel('attendance-period', '1');
                 const att = await page.evaluate(async date => {
                     document.getElementById('attendance-date').value = date;
-                    pages.attendance.pendingChanges = {};
                     await pages.attendance.render();
-                    // The rows under "Enrolled in Period 1" (before the "Other Students" header) are the enrolled ones
-                    let enrolled = false; const out = [];
-                    for (const el of document.getElementById('attendance-student-list').children) {
-                        if (!el.classList.contains('attendance__student-item')) { if (/Enrolled in Period/.test(el.textContent)) enrolled = true; else if (/Other Students/.test(el.textContent)) enrolled = false; continue; }
-                        out.push({ id: Number(el.dataset.studentId), enrolled });
-                    }
+                    // Beta B12: the period's tiles are the enrolled ones; "Other students" (folded) are not
+                    const out = [];
+                    document.querySelectorAll('#attendance-student-list .att-tile').forEach(el => out.push({ id: Number(el.dataset.studentId), enrolled: true }));
+                    document.querySelectorAll('#attendance-others-list .att-tile').forEach(el => out.push({ id: Number(el.dataset.studentId), enrolled: false }));
                     return out;
                 }, date);
                 await sel('end-class-period', '1');
@@ -5541,10 +5540,10 @@ const tests = [
             // The day before the end date: still listed (past attendance keeps her)
             const dayBefore = await lists(setup.yesterday);
             assert(attEnrolled(dayBefore).includes(maya), 'attendance the day before the end should list her: ' + JSON.stringify(dayBefore.att));
-            // Saving today's attendance writes nothing for her
+            // Marking the rest present today writes nothing for her (Beta B12: each tap saves; Save is gone)
             await page.evaluate(async today => {
-                document.getElementById('attendance-date').value = today; pages.attendance.pendingChanges = {};
-                await pages.attendance.render(); await pages.attendance.saveAttendance();
+                document.getElementById('attendance-date').value = today;
+                await pages.attendance.render(); await pages.attendance.markRestPresent();
             }, setup.today);
             const recs = await page.evaluate(async ({ maya, today }) => (await db.attendance.toArray()).filter(r => r.studentId == maya && r.date === today && String(r.period) === '1').length, { maya, today: setup.today });
             assert(recs === 0, 'a saved attendance wrote a row for an ended enrollment: ' + recs);
@@ -6895,12 +6894,14 @@ const tests = [
                 const before = await __snap();
                 document.getElementById('attendance-period').value = 'wildcat';
                 document.getElementById('attendance-date').value = getTodayString();
-                pages.attendance.pendingChanges = { [String(sids[0])]: 'absent', [String(sids[1])]: 'absent' };
-                const off = __failOn('attendance', 'creating', 2);
-                await pages.attendance.saveAttendance();
+                // Beta B12: each tap is its own write (the row and its Wildcat sign-up together); a failed tap writes
+                // nothing, and the no-show step then finds no absence to email
+                await pages.attendance.render();
+                const off = __failOn('attendance', 'creating', 1);
+                const ok = await pages.attendance.mark(sids[0], 'absent');
                 off();
-                pages.attendance.pendingChanges = {};
-                return before === await __snap();
+                await pages.attendance.sendWildcatNoShows();
+                return ok === false && before === await __snap();
             }, ids.studentIds);
             await page.waitForTimeout(500);
             const emails = stub.calls.filter(c => ['queue_absence', 'send_immediate', 'cancel_absence'].includes(c.action)).length;
@@ -15855,8 +15856,10 @@ const tests = [
                 await page.evaluate(async s => {
                     document.getElementById('attendance-period').value = 'wildcat';
                     document.getElementById('attendance-date').value = getTodayString();
-                    pages.attendance.pendingChanges = { [String(s[0])]: 'absent', [String(s[2])]: 'absent' };
-                    await pages.attendance.saveAttendance();
+                    // Beta B12: each tap saves; the no-show step is the Wildcat sheet's Send no-show emails
+                    await pages.attendance.render();
+                    await pages.attendance.mark(s[0], 'absent'); await pages.attendance.mark(s[2], 'absent');
+                    await pages.attendance.sendWildcatNoShows();
                 }, ids.studentIds);
                 await page.waitForTimeout(400);
                 const sheet = await b02Expect(page, stub, { anyOf: ['queue_absence', 'send_immediate'], kind: 'email', minItems: 2, has: ['ada@example.test'] });
@@ -16308,13 +16311,9 @@ const tests = [
                 await sel('attendance-period', period);
                 return page.evaluate(async date => {
                     document.getElementById('attendance-date').value = date;
-                    pages.attendance.pendingChanges = {};
                     await pages.attendance.render();
-                    let enrolled = false; const out = [];
-                    for (const el of document.getElementById('attendance-student-list').children) {
-                        if (!el.classList.contains('attendance__student-item')) { if (/Enrolled in Period/.test(el.textContent)) enrolled = true; else if (/Other Students/.test(el.textContent)) enrolled = false; continue; }
-                        if (enrolled) out.push(Number(el.dataset.studentId));
-                    }
+                    // Beta B12: the period's tiles are the enrolled ones
+                    const out = [...document.querySelectorAll('#attendance-student-list .att-tile')].map(el => Number(el.dataset.studentId));
                     return out.sort((a, b) => a - b);
                 }, date);
             };
@@ -17002,13 +17001,16 @@ const tests = [
                 await page.evaluate(async s => {
                     document.getElementById('attendance-period').value = 'wildcat';
                     document.getElementById('attendance-date').value = getTodayString();
-                    pages.attendance.pendingChanges = { [String(s[0])]: 'absent', [String(s[2])]: 'absent' };
-                    await pages.attendance.saveAttendance();
+                    // Beta B12: each tap saves; the no-show step is the Wildcat sheet's Send no-show emails
+                    await pages.attendance.render();
+                    await pages.attendance.mark(s[0], 'absent'); await pages.attendance.mark(s[2], 'absent');
+                    await pages.attendance.sendWildcatNoShows();
                 }, ids.studentIds);
                 await page.waitForTimeout(400);
                 await b02Expect(page, stub, { anyOf: ['queue_absence', 'send_immediate'], kind: 'email', minItems: 2 });
                 const wild = await page.evaluate(() => db.attendance.where('period').equals('wildcat').toArray().then(a => a.map(r => ({ status: r.status, notified: 'absenceNotified' in r ? r.absenceNotified : '(none)' }))));
-                assert(wild.length === 2 && wild.every(r => r.status === 'absent' && r.notified === '(none)'), 'Wildcat rows: ' + JSON.stringify(wild));
+                // Beta B12: the tap marks a Wildcat absence not emailed yet (null); the stopped send stores nothing over it
+                assert(wild.length === 2 && wild.every(r => r.status === 'absent' && r.notified === null), 'Wildcat rows: ' + JSON.stringify(wild));
                 // Notify teachers
                 await page.evaluate(() => betaSend.closeSheet());
                 await page.evaluate(async s => {
@@ -17226,8 +17228,605 @@ const tests = [
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
+    },
+    // ---- Beta B12 (i597): board E1, Take attendance (i438's app half). Every name is invented. ----
+    {
+        name: 'beta B12 (i597) test 1: each tap saves: a tap writes the row at once, a reload and leaving the page keep it, a tap on another day saves that day; there is no Save button',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                await b12Open(page, '1');
+                const sid = String(ids.studentIds[0]);
+                assert(await page.evaluate(() => !document.getElementById('attendance-save-btn')), 'a Save Attendance button is still on the page');
+                await page.click(`#attendance-student-list .att-tile[data-student-id="${sid}"]`);   // Not marked -> Present
+                await page.click(`#attendance-student-list .att-tile[data-student-id="${sid}"]`);   // Present -> Absent
+                await page.waitForTimeout(300);
+                const row = () => page.evaluate(s => db.attendance.where('[studentId+date+period]').equals([s, getTodayString(), '1']).first(), sid);
+                assert((await row())?.status === 'absent', 'the tap was not saved: ' + JSON.stringify(await row()));
+                assert(await page.evaluate(() => pages.attendance.hasUnsavedChanges()) === false, 'unsaved changes reported');
+                // Reload with no other step
+                await page.reload({ waitUntil: 'load' });
+                await waitForStartup(page);
+                await b12Open(page, '1');
+                assert(await b12Status(page, sid) === 'absent', 'after a reload the tile is ' + await b12Status(page, sid));
+                // Leave the page and come back
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(200);
+                await b12Open(page, '1');
+                assert(await b12Status(page, sid) === 'absent', 'after leaving the page the tile is ' + await b12Status(page, sid));
+                // Another day (the date chip's sheet): a tap saves that day's row
+                await page.click('#attendance-date-chip');
+                await page.waitForTimeout(150);
+                assert(await page.isVisible('#modal-attendance-date'), 'the date chip did not open its sheet');
+                await page.evaluate(() => { const d = document.getElementById('attendance-date'); d.value = '2026-12-15'; d.dispatchEvent(new Event('change')); });
+                await page.click('#attendance-date-done');
+                await page.waitForTimeout(300);
+                const chip = await page.evaluate(() => ({ text: document.getElementById('attendance-date-chip').textContent, other: document.getElementById('attendance-date-chip').classList.contains('att-date-chip--other'), back: !document.getElementById('attendance-back-today').hidden }));
+                assert(chip.text === 'Tue, Dec 15' && chip.other && chip.back, 'date chip: ' + JSON.stringify(chip));
+                const other = String(ids.studentIds[1]);
+                await page.click(`#attendance-student-list .att-tile[data-student-id="${other}"]`);
+                await page.waitForTimeout(300);
+                const past = await page.evaluate(s => db.attendance.where('[studentId+date+period]').equals([s, '2026-12-15', '1']).first(), other);
+                assert(past && past.status === 'present', 'a tap on another day was not saved for that day: ' + JSON.stringify(past));
+                await page.click('#attendance-back-today');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => document.getElementById('attendance-date').value === getTodayString() && document.getElementById('attendance-date-chip').textContent === 'Today'), 'Back to today did not return to today');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B12 (i597) test 2: the cycle by tap and keyboard (Not marked, Present, Absent, Late, Present), the four counts follow each tap, Late shows the time of its tap',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                await b12Open(page, '1');
+                const sid = String(ids.studentIds[2]);
+                const sel = `#attendance-student-list .att-tile[data-student-id="${sid}"]`;
+                const counts = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#attendance-counts [data-count]')].map(t => [t.dataset.count, Number(t.querySelector('.stat-tile__number').textContent)])));
+                assert(JSON.stringify(await counts()) === JSON.stringify({ present: 0, absent: 0, late: 0, unmarked: 4 }), 'start counts: ' + JSON.stringify(await counts()));
+                const seen = [await b12Status(page, sid)];
+                const keys = ['Enter', ' ', 'Enter', 'Enter'];
+                const want = [{ present: 1, absent: 0, late: 0, unmarked: 3 }, { present: 0, absent: 1, late: 0, unmarked: 3 }, { present: 0, absent: 0, late: 1, unmarked: 3 }, { present: 1, absent: 0, late: 0, unmarked: 3 }];
+                for (let i = 0; i < keys.length; i++) {
+                    await page.focus(sel);
+                    await page.keyboard.press(keys[i] === ' ' ? 'Space' : keys[i]);
+                    await page.waitForTimeout(250);
+                    seen.push(await b12Status(page, sid));
+                    assert(JSON.stringify(await counts()) === JSON.stringify(want[i]), `counts after key ${i + 1}: ${JSON.stringify(await counts())}`);
+                    if (seen[seen.length - 1] === 'late') {
+                        const late = await page.evaluate(s => ({ chip: document.querySelector(`#attendance-student-list .att-tile[data-student-id="${s}"] .att-chip`).textContent, label: document.querySelector(`#attendance-student-list .att-tile[data-student-id="${s}"]`).getAttribute('aria-label') }), sid);
+                        const row = await page.evaluate(s => db.attendance.where('[studentId+date+period]').equals([s, getTodayString(), '1']).first(), sid);
+                        assert(/^Late · \d{1,2}:\d{2}$/.test(late.chip) && row.lateTime, 'Late shows no time: ' + JSON.stringify([late, row]));
+                        assert(late.label.startsWith('Maya Sample, Late · ') && late.label.endsWith('. Tap to change.'), 'tile label: ' + late.label);
+                    }
+                }
+                assert(JSON.stringify(seen) === JSON.stringify(['unmarked', 'present', 'absent', 'late', 'present']), 'cycle: ' + JSON.stringify(seen));
+                const row = await page.evaluate(s => db.attendance.where('[studentId+date+period]').equals([s, getTodayString(), '1']).first(), sid);
+                assert(row.lateTime === null, 'lateTime not cleared when the status changed: ' + row.lateTime);
+                // By tap too: Present -> Absent
+                await page.click(sel);
+                await page.waitForTimeout(250);
+                assert(await b12Status(page, sid) === 'absent', 'a tap did not cycle Present to Absent');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B12 (i597) test 3: Mark the rest present marks only the Not marked students, one write each; Undo returns them to Not marked; marked students never change',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                await b12Open(page, '1');
+                const [a, b, c, d] = ids.studentIds.map(String);
+                await page.evaluate(async ([a, b]) => { await pages.attendance.mark(a, 'absent'); await pages.attendance.mark(b, 'late'); }, [a, b]);
+                await page.evaluate(() => { window.__writes = 0; db.attendance.hook('creating', () => { window.__writes++; }); db.attendance.hook('updating', () => { window.__writes++; }); });
+                await page.click('#attendance-mark-rest');
+                await page.waitForTimeout(500);
+                const st = async () => Object.fromEntries(await Promise.all([a, b, c, d].map(async s => [s, await b12Status(page, s)])));
+                const after = await st();
+                assert(after[a] === 'absent' && after[b] === 'late' && after[c] === 'present' && after[d] === 'present', 'after Mark the rest present: ' + JSON.stringify(after));
+                assert(await page.evaluate(() => window.__writes) === 2, 'writes: ' + await page.evaluate(() => window.__writes) + ', expected one each for the 2 Not marked');
+                const undo = page.locator('button:has-text("Undo")').last();
+                assert(await undo.isVisible(), 'no Undo on the toast');
+                await undo.click();
+                await page.waitForTimeout(600);
+                const back = await st();
+                assert(back[a] === 'absent' && back[b] === 'late' && back[c] === 'unmarked' && back[d] === 'unmarked', 'after Undo: ' + JSON.stringify(back));
+                const rows = await page.evaluate(() => db.attendance.where('date').equals(getTodayString()).toArray().then(r => r.map(x => [x.studentId, x.status])));
+                assert(rows.length === 2, 'rows after Undo: ' + JSON.stringify(rows));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B12 (i597) test 4: By team groups the tiles under team names (no team last, under "No team"), A to Z is one list by name; every student once; the choice is remembered on the device',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                await b12Open(page, '1');
+                const read = () => page.evaluate(() => {
+                    const out = [];
+                    for (const el of document.getElementById('attendance-student-list').children) {
+                        if (el.classList.contains('att-group__title')) out.push({ group: el.textContent, ids: [] });
+                        else if (el.classList.contains('att-grid')) { if (!out.length || out[out.length - 1].ids.length) out.push({ group: '', ids: [] }); out[out.length - 1].ids.push(...[...el.querySelectorAll('.att-tile')].map(t => t.dataset.studentId)); }
+                    }
+                    return out;
+                });
+                const team = await read();
+                const [ada, liam, maya, noah] = ids.studentIds.map(String);
+                assert(team.length === 2 && team[0].group === 'Test Team A' && team[1].group === 'No team', 'By team groups: ' + JSON.stringify(team));
+                assert(JSON.stringify(team[0].ids.slice().sort()) === JSON.stringify([ada, liam].sort()) && JSON.stringify(team[1].ids.slice().sort()) === JSON.stringify([maya, noah].sort()), 'By team members: ' + JSON.stringify(team));
+                await page.click('#attendance-view-az');
+                await page.waitForTimeout(300);
+                const az = await read();
+                const order = await page.evaluate(async () => excludeDeleted(await db.students.toArray()).sort(sortByStudentName).map(s => String(s.id)));
+                assert(az.length === 1 && az[0].group === '' && JSON.stringify(az[0].ids) === JSON.stringify(order), 'A to Z: ' + JSON.stringify(az) + ' expected ' + JSON.stringify(order));
+                assert(await page.evaluate(() => document.getElementById('attendance-view-az').getAttribute('aria-pressed')) === 'true', 'A to Z not shown as chosen');
+                await page.reload({ waitUntil: 'load' });
+                await waitForStartup(page);
+                await b12Open(page, '1');
+                assert((await read()).length === 1, 'the A to Z choice was not remembered');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: "beta B12 (i597) test 5: the header names the bell's period and its course, the period sheet chooses another, Back to now returns; outside a class period the default period for Attendance is used",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                await seedFakeData(page);
+                await page.evaluate(() => { window.__bell = '1'; pages.dashboard.updateCurrentPeriod = async () => { state.currentPeriod = window.__bell; }; });
+                await page.evaluate(() => router.navigate('attendance'));
+                await page.waitForTimeout(500);
+                const head = () => page.evaluate(() => ({ period: document.getElementById('attendance-period-btn').textContent, now: !document.getElementById('attendance-back-now').hidden, value: document.getElementById('attendance-period').value }));
+                let h = await head();
+                assert(h.period === 'Period 1 · Test Engineering 1' && !h.now && h.value === '1', 'bell period header: ' + JSON.stringify(h));
+                await page.click('#attendance-period-btn');
+                await page.waitForTimeout(150);
+                assert(await page.isVisible('#modal-attendance-period'), 'the period did not open its sheet');
+                await page.selectOption('#attendance-period', '2');
+                await page.click('#attendance-period-done');
+                await page.waitForTimeout(300);
+                h = await head();
+                assert(h.period === 'Period 2' && h.now, 'another period: ' + JSON.stringify(h));
+                await page.click('#attendance-back-now');
+                await page.waitForTimeout(300);
+                h = await head();
+                assert(h.period === 'Period 1 · Test Engineering 1' && !h.now, 'Back to now: ' + JSON.stringify(h));
+                // Outside any class period: the default period for Attendance (row #284)
+                await page.evaluate(async () => { window.__bell = null; await db.settings.put({ key: 'default-period', value: '3' }); router.navigate('dashboard'); });
+                await page.waitForTimeout(200);
+                await page.evaluate(() => router.navigate('attendance'));
+                await page.waitForTimeout(500);
+                h = await head();
+                assert(h.value === '3' && h.period === 'Period 3', 'default period: ' + JSON.stringify(h));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: "beta B12 (i597) test 6: More: both CSV exports give today's files (Full and FERPA-Safe, byte for byte); Clear today's attendance asks first, Cancel clears nothing, Confirm clears only this period's marks for today",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                await page.evaluate(async sids => {
+                    const t = '2026-12-15T13:00:00.000Z';
+                    await db.attendance.where('period').equals('1').delete();
+                    for (const [i, st] of ['present', 'absent', 'late', 'present'].entries()) await db.attendance.add({ studentId: String(sids[i]), date: '2026-12-15', period: '1', status: st, createdAt: t, updatedAt: t });
+                    await db.attendance.add({ studentId: String(sids[0]), date: '2026-12-14', period: '1', status: 'absent', createdAt: t, updatedAt: t });
+                    window.__csv = [];
+                    window.downloadCSV = (csv, name) => { window.__csv.push([name, csv]); };
+                }, ids.studentIds);
+                await b12Open(page, '1');
+                await page.evaluate(() => { const d = document.getElementById('attendance-date'); d.value = '2026-12-15'; d.dispatchEvent(new Event('change')); });
+                await page.waitForTimeout(300);
+                for (const [btn, ferpa] of [['#attendance-export-daily', false], ['#attendance-export-daily', true], ['#attendance-export-summary', false], ['#attendance-export-summary', true]]) {
+                    await page.click('#attendance-more-btn');
+                    await page.waitForTimeout(150);
+                    await page.click(btn);
+                    await page.waitForTimeout(150);
+                    assert(await page.isVisible('#modal-export-options'), 'the Full / FERPA-Safe choice did not open');
+                    await page.evaluate(f => exportManager.execute(f), ferpa);
+                    await page.waitForTimeout(300);
+                }
+                const got = await page.evaluate(() => window.__csv);
+                const year = await page.evaluate(() => getActiveSchoolYear());
+                const want = [
+                    ['Attendance_Daily_P1_2026-12-15', 'Last Name,First Name,Period,Date,Status,Notes\nFixture,Noah,1,2026-12-15,present,\nO\'Brien,Liam,1,2026-12-15,absent,\nSample,Maya,1,2026-12-15,late,\nTester,Ada,1,2026-12-15,present,\n'],
+                    ['Attendance_Daily_P1_2026-12-15_FERPA', 'Anonymous ID,Period,Date,Status,Notes\nSTU-TEST-4,1,2026-12-15,present,\nSTU-TEST-2,1,2026-12-15,absent,\nSTU-TEST-3,1,2026-12-15,late,\nSTU-TEST-1,1,2026-12-15,present,\n'],
+                    [`Attendance_Summary_P1_${year}`, 'Last Name,First Name,Period,Days Present,Days Absent,Days Late,Total Days,% Present\nFixture,Noah,1,1,0,0,1,100%\nO\'Brien,Liam,1,0,1,0,1,0%\nSample,Maya,1,0,0,1,1,0%\nTester,Ada,1,1,1,0,2,50%\n'],
+                    [`Attendance_Summary_P1_${year}_FERPA`, 'Anonymous ID,Period,Days Present,Days Absent,Days Late,Total Days,% Present\nSTU-TEST-4,1,1,0,0,1,100%\nSTU-TEST-2,1,0,1,0,1,0%\nSTU-TEST-3,1,0,0,1,1,0%\nSTU-TEST-1,1,1,1,0,2,50%\n']
+                ];
+                assert(JSON.stringify(got) === JSON.stringify(want), 'exports differ from the base files:\n' + JSON.stringify(got) + '\nexpected\n' + JSON.stringify(want));
+                // Clear today's attendance: today's marks in period 1 (2), one in period 3 today, the old days stay
+                await page.evaluate(async sids => {
+                    const t = new Date().toISOString(); const today = getTodayString();
+                    await db.attendance.add({ studentId: String(sids[0]), date: today, period: '1', status: 'present', createdAt: t });
+                    await db.attendance.add({ studentId: String(sids[1]), date: today, period: '1', status: 'absent', createdAt: t });
+                    await db.attendance.add({ studentId: String(sids[2]), date: today, period: '3', status: 'absent', createdAt: t });
+                }, ids.studentIds);
+                await page.click('#attendance-back-today');
+                await page.waitForTimeout(300);
+                const total = () => page.evaluate(() => db.attendance.count());
+                const before = await total();
+                await page.click('#attendance-more-btn');
+                await page.waitForTimeout(150);
+                await page.click('#attendance-clear-today');
+                await page.waitForTimeout(300);
+                const ask = await page.evaluate(() => ({ open: !document.getElementById('modal-attendance-clear').classList.contains('hidden'), text: document.getElementById('attendance-clear-text').textContent, focus: document.activeElement && document.activeElement.id }));
+                assert(ask.open && ask.text === 'Clear 2 marks for Period 1 today? This cannot be undone.' && ask.focus === 'attendance-clear-cancel', 'clear question: ' + JSON.stringify(ask));
+                await page.click('#attendance-clear-cancel');
+                await page.waitForTimeout(200);
+                assert(await total() === before, 'Cancel cleared marks');
+                await page.click('#attendance-more-btn');
+                await page.waitForTimeout(150);
+                await page.click('#attendance-clear-today');
+                await page.waitForTimeout(300);
+                await page.click('#attendance-clear-confirm');
+                await page.waitForTimeout(400);
+                const left = await page.evaluate(() => db.attendance.toArray().then(r => r.map(x => `${x.date}|${x.period}`).sort()));
+                const today = await page.evaluate(() => getTodayString());
+                assert(await total() === before - 2 && !left.includes(`${today}|1`) && left.includes(`${today}|3`) && left.includes('2026-12-15|1') && left.includes('2026-12-14|1'), 'Confirm cleared the wrong marks: ' + JSON.stringify(left));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: "beta B12 (i597) test 7a: with ATTENDANCE_TIMED_EMAILS off a tap sends nothing; End class's absence step sends today's absence emails once, with today's action and fields; a student marked present again before End class is not sent",
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                assert(await page.evaluate(() => ATTENDANCE_TIMED_EMAILS === false), 'ATTENDANCE_TIMED_EMAILS is not false');
+                await b12Open(page, '1');
+                const [a, b] = ids.studentIds.map(String);
+                await page.evaluate(async ([a, b]) => { await pages.attendance.mark(a, 'absent'); await pages.attendance.mark(b, 'absent'); await pages.attendance.mark(b, 'present'); }, [a, b]);
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(400);
+                assert(stub.calls.length === 0 || stub.calls.every(c => !/absence|absent/.test(c.action)), 'a tap sent: ' + JSON.stringify(stub.calls.map(c => c.action)));
+                await page.evaluate(async () => {
+                    await db.settings.put({ key: 'end-class-steps', value: { hubSync: false } });
+                    localStorage.setItem((typeof appStorage !== 'undefined' && appStorage.prefix) ? appStorage.prefix + 'teacher_email' : 'teacher_email', 'teacher@example.test');
+                    appStorage.local.setItem('teacher_email', 'teacher@example.test');
+                    document.getElementById('end-class-period').value = '1';
+                    await modals.loadEndClassTeams();
+                    await modals.completeEndClass();
+                });
+                await page.waitForTimeout(500);
+                const sends = stub.callsFor('send_absence_summary');
+                assert(sends.length === 1, 'absence sends: ' + sends.length);
+                const abs = sends[0].body.absences;
+                assert(abs.length === 1 && abs[0].studentEmail === 'ada@example.test', 'who was sent: ' + JSON.stringify(abs));
+                assert(JSON.stringify(Object.keys(sends[0].body).sort()) === JSON.stringify(['absences', 'action', 'token']), 'request fields: ' + JSON.stringify(Object.keys(sends[0].body)));
+                assert(JSON.stringify(Object.keys(abs[0])) === JSON.stringify(['studentName', 'studentEmail', 'teacherEmail', 'date', 'missedItems']), 'absence fields: ' + JSON.stringify(Object.keys(abs[0])));
+                assert(abs[0].date === await page.evaluate(() => getTodayString()) && abs[0].teacherEmail === 'teacher@example.test', 'absence values: ' + JSON.stringify(abs[0]));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B12 (i597) test 7b: in the beta the absence step and the Wildcat no-show step end in would-send records and nothing reaches the network; WEBHOOK_BETA_ALLOWED is unchanged from the base',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context, ids } = await b02Open(browser, base, { localStorageInit: B12_LS });
+            try {
+                await b02Clear(page);
+                assert(JSON.stringify([...await page.evaluate(() => [...WEBHOOK_BETA_ALLOWED])]) === JSON.stringify(['load_from_drive', 'check_form_submissions', 'list_classroom_courses', 'list_classroom_coursework', 'list_classroom_topics', 'list_classroom_students']), 'WEBHOOK_BETA_ALLOWED changed');
+                await b12Open(page, '1');
+                await page.evaluate(async a => { await pages.attendance.mark(a, 'absent'); }, String(ids.studentIds[0]));
+                await page.evaluate(async () => {
+                    await db.settings.put({ key: 'end-class-steps', value: { hubSync: false } });
+                    document.getElementById('end-class-period').value = '1';
+                    await modals.loadEndClassTeams();
+                    await modals.completeEndClass();
+                });
+                await page.waitForTimeout(400);
+                await b02Expect(page, stub, { items: [{ action: 'send_absence_summary', kind: 'email', has: ['Ada Tester'] }] });
+                // Wildcat: a drop-in marked absent today, then the sheet's Send no-show emails
+                await page.evaluate(() => betaSend.closeSheet());
+                await b02Clear(page);
+                await b12Open(page, 'wildcat');
+                await page.evaluate(async m => { await pages.attendance.mark(m, 'absent'); }, String(ids.studentIds[2]));
+                await page.evaluate(() => homeView.showWildcat());
+                await page.waitForTimeout(400);
+                assert(await page.isVisible('#btn-wildcat-noshow-emails'), 'no Send no-show emails on the Wildcat sheet');
+                await page.click('#btn-wildcat-noshow-emails');
+                await page.waitForTimeout(500);
+                await b02Expect(page, stub, { anyOf: ['queue_absence', 'send_immediate'], kind: 'email', has: ['maya@example.test'] });
+                const row = await page.evaluate(m => db.attendance.where('[studentId+date+period]').equals([m, getTodayString(), 'wildcat']).first(), String(ids.studentIds[2]));
+                assert(row.absenceNotified === null, 'a stopped send stored a notified state: ' + row.absenceNotified);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: "beta B12 (i597) test 7c: with ATTENDANCE_TIMED_EMAILS on (tests only) i438's app tests 2, 3 and 5 hold, every request goes through webhookFetch(), the Wildcat period keeps today's 4 PM queue, and in the beta each is a would-send record",
+        fn: async ({ browser, base }) => {
+            const timedOn = async context => context.route('**/js/features/attendanceEmails.js', async route => {
+                const resp = await route.fetch();
+                const text = (await resp.text()).replace('const ATTENDANCE_TIMED_EMAILS = false;', 'const ATTENDANCE_TIMED_EMAILS = true;');
+                await route.fulfill({ response: resp, body: text });
+            });
+            const stub = new WebhookStub();
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: { ...B12_LS, teacher_email: 'teacher@example.test' }, beforeGoto: timedOn });
+            try {
+                const ids = await seedFakeData(page);
+                assert(await page.evaluate(() => ATTENDANCE_TIMED_EMAILS === true && attendanceEmails.timedOn()), 'the constant could not be turned on for the test');
+                await page.evaluate(async () => {
+                    await db.settings.put({ key: 'bell-schedules', value: { normal: { 1: { start: '00:00', end: '10:55' } } } });
+                    window.__wf = 0; const orig = window.webhookFetch; window.webhookFetch = function() { window.__wf++; return orig.apply(this, arguments); };
+                });
+                await b12Open(page, '1');
+                const a = String(ids.studentIds[0]);
+                const today = await page.evaluate(() => getTodayString());
+                await page.evaluate(async a => { await pages.attendance.mark(a, 'absent'); await pages.attendance.mark(a, 'absent'); }, a);
+                await page.waitForTimeout(300);
+                const q = stub.callsFor('queue_period_absence');
+                assert(q.length === 1, `test 2: ${q.length} queue requests (a second absent tap must make none)`);
+                assert(q[0].body.sendAfter === `${today}T10:55` && q[0].body.key === `${a}|${today}|1` && q[0].body.studentEmail === 'ada@example.test', 'test 2 body: ' + JSON.stringify(q[0].body));
+                assert(JSON.stringify(Object.keys(q[0].body).sort()) === JSON.stringify(['action', 'date', 'key', 'missedItems', 'period', 'sendAfter', 'studentEmail', 'studentName', 'teacherEmail', 'token']), 'queue fields: ' + JSON.stringify(Object.keys(q[0].body)));
+                await page.evaluate(async a => { await pages.attendance.mark(a, 'present'); }, a);
+                await page.waitForTimeout(300);
+                const c = stub.callsFor('cancel_period_absence');
+                assert(c.length === 1 && c[0].body.key === `${a}|${today}|1`, 'test 3: cancel ' + JSON.stringify(c.map(x => x.body)));
+                // Wildcat keeps the 4 PM queue: no timed request for a Wildcat mark
+                await b12Open(page, 'wildcat');
+                await page.evaluate(async m => { await pages.attendance.mark(m, 'absent'); }, String(ids.studentIds[2]));
+                await page.waitForTimeout(200);
+                assert(stub.callsFor('queue_period_absence').length === 1, 'a Wildcat mark made a timed request');
+                // Automations off: cancel today
+                await page.evaluate(() => pages.settings.handleAutomationsToggle(false));
+                await page.waitForTimeout(300);
+                const off = stub.callsFor('cancel_absences_today');
+                assert(off.length === 1 && off[0].body.date === today, 'test 5: ' + JSON.stringify(off.map(x => x.body)));
+                const timed = stub.calls.filter(x => ['queue_period_absence', 'cancel_period_absence', 'cancel_absences_today'].includes(x.action)).length;
+                assert(await page.evaluate(() => window.__wf) >= timed, 'a timed request went around webhookFetch(): ' + timed + ' requests, ' + await page.evaluate(() => window.__wf) + ' webhookFetch calls');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+            // In the beta: the same timed requests stop at the choke point as would-send records (automatic: log only)
+            const r = await b02Open(browser, base, { localStorageInit: { ...B12_LS, teacher_email: 'teacher@example.test' }, beforeGoto: timedOn });
+            try {
+                await b02Clear(r.page);
+                await r.page.evaluate(async () => { await db.settings.put({ key: 'bell-schedules', value: { normal: { 1: { start: '00:00', end: '10:55' } } } }); });
+                await b12Open(r.page, '1');
+                await r.page.evaluate(async a => { await pages.attendance.mark(a, 'absent'); await pages.attendance.mark(a, 'late'); }, String(r.ids.studentIds[0]));
+                await r.page.waitForTimeout(300);
+                const log = await r.page.evaluate(() => betaSend.readLog().map(x => [x.action, x.automatic]));
+                assert(JSON.stringify(log) === JSON.stringify([['queue_period_absence', true], ['cancel_period_absence', true]]), 'beta log: ' + JSON.stringify(log));
+                assert(r.stub.calls.filter(x => /period_absence|absences_today/.test(x.action)).length === 0, 'a timed request left the beta');
+                assert(real(r.errors).length === 0, 'page errors: ' + real(r.errors).join(' | '));
+            } finally { await r.context.close(); }
+        }
+    },
+    {
+        name: "beta B12 (i597) test 7d: the fallback: a period ended without End class is offered on C2 (\"Absence emails for Period n were not sent\", with its date), still there the next day, sends nothing by itself; Review opens the absence step for that day; Don't send ends it; a Wildcat drop-in's no-show email runs when she leaves the page, as Save did",
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: { ...B12_LS, webhook_absent: 'https://script.google.com/macros/s/TEST/exec', teacher_email: 'teacher@example.test' } });
+            try {
+                const ids = await seedFakeData(page);
+                const yday = await page.evaluate(async sids => {
+                    const d = new Date(); d.setDate(d.getDate() - 1);
+                    const y = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                    await db.settings.put({ key: 'absence-offer-since', value: '2026-01-01' });
+                    await db.attendance.add({ studentId: String(sids[0]), date: y, period: '1', status: 'absent', createdAt: new Date().toISOString() });
+                    await db.attendance.add({ studentId: String(sids[1]), date: y, period: '1', status: 'present', createdAt: new Date().toISOString() });
+                    return y;
+                }, ids.studentIds);
+                const offers = async () => { await page.evaluate(() => homeView.renderAbsenceOffers()); return page.evaluate(() => [...document.querySelectorAll('#home-absence-offers .home-offer')].map(l => ({ text: l.querySelector('.home-offer__text').textContent, date: l.dataset.date, when: l.querySelector('.home-offer__date').textContent, hidden: document.getElementById('home-absence-offers').hidden }))); };
+                let o = await offers();
+                const label = await page.evaluate(y => pages.attendance.dayLabel(y), yday);
+                assert(o.length === 1 && o[0].text === 'Absence emails for Period 1 were not sent' && o[0].date === yday && o[0].when === label && !o[0].hidden, 'offer: ' + JSON.stringify(o));
+                assert(!stub.calls.some(c => /absen/.test(c.action)), 'the offer sent something by itself');
+                // Still there after a reload (the next time the app opens)
+                await page.reload({ waitUntil: 'load' });
+                await waitForStartup(page);
+                o = await offers();
+                assert(o.length === 1 && o[0].date === yday, 'the offer did not carry over: ' + JSON.stringify(o));
+                // Review: the absence step for that period and day
+                await page.click('#home-absence-offers .home-offer__review');
+                await page.waitForTimeout(600);
+                const sheet = await page.evaluate(() => ({ open: !document.getElementById('modal-absence-review').classList.contains('hidden'), title: document.getElementById('absence-review-title').textContent, boxes: [...document.querySelectorAll('#absence-review-list .absent-email-checkbox')].map(b => [b.dataset.studentEmail, b.dataset.date, b.checked]) }));
+                assert(sheet.open && sheet.title === `Absence emails · Period 1 · ${label}` && JSON.stringify(sheet.boxes) === JSON.stringify([['ada@example.test', yday, true]]), 'review sheet: ' + JSON.stringify(sheet));
+                await page.click('#absence-review-send');
+                await page.waitForTimeout(500);
+                const s = stub.callsFor('send_absence_summary');
+                assert(s.length === 1 && s[0].body.absences.length === 1 && s[0].body.absences[0].date === yday, 'review send: ' + JSON.stringify(s.map(x => x.body)));
+                assert((await offers()).length === 0, 'the line stayed after the send');
+                // Don't send: another day's line goes and stays gone
+                await page.evaluate(async sid => {
+                    const d = new Date(); d.setDate(d.getDate() - 2);
+                    const y = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                    await db.attendance.add({ studentId: String(sid), date: y, period: '1', status: 'absent', createdAt: new Date().toISOString() });
+                }, ids.studentIds[2]);
+                assert((await offers()).length === 1, 'no line for the second day');
+                await page.click('#home-absence-offers .home-offer__review');
+                await page.waitForTimeout(500);
+                await page.click('#absence-review-skip');
+                await page.waitForTimeout(400);
+                assert((await offers()).length === 0, "Don't send left the line");
+                assert(stub.callsFor('send_absence_summary').length === 1, "Don't send sent something");
+                // Wildcat: a drop-in marked absent today; leaving the page runs the no-show step (today's Save moment)
+                await b12Open(page, 'wildcat');
+                await page.evaluate(async m => { await pages.attendance.mark(m, 'absent'); }, String(ids.studentIds[3]));
+                assert(stub.calls.filter(c => ['queue_absence', 'send_immediate'].includes(c.action)).length === 0, 'the tap itself sent a no-show email');
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(600);
+                const ns = stub.calls.filter(c => ['queue_absence', 'send_immediate'].includes(c.action));
+                assert(ns.length === 1 && ns[0].body.studentEmail === 'noah@example.test' && JSON.stringify(Object.keys(ns[0].body).sort()) === JSON.stringify(['action', 'date', 'studentEmail', 'studentId', 'studentName', 'teacherEmail', 'token']), 'leaving: ' + JSON.stringify(ns.map(c => c.body)));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: "beta B12 (i597) test 8: Wildcat drop-ins: no remove (x) or Save on the attendance page; on C2's Wildcat sheet the x removes a drop-in and Send no-show emails sends today's call once",
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                const [ada, liam] = ids.studentIds.map(String);
+                await page.evaluate(async ([a, l]) => { const t = getTodayString(); for (const s of [a, l]) await db.wildcatSchedule.add({ studentId: Number(s), targetDate: t, status: 'pending', createdAt: new Date().toISOString() }); }, [ada, liam]);
+                await b12Open(page, 'wildcat');
+                const onPage = await page.evaluate(() => ({ x: document.querySelectorAll('#page-attendance .attendance__remove-btn, #page-attendance .wildcat-remove').length, save: !!document.getElementById('attendance-save-btn'), drop: document.querySelectorAll('#attendance-student-list .att-tile__tag').length, link: !document.getElementById('attendance-open-wildcat').hidden }));
+                assert(onPage.x === 0 && !onPage.save && onPage.drop === 2 && onPage.link, 'attendance page: ' + JSON.stringify(onPage));
+                await page.evaluate(async a => { await pages.attendance.mark(a, 'absent'); }, ada);
+                await page.click('#attendance-open-wildcat');
+                await page.waitForTimeout(400);
+                assert(await page.isVisible('#modal-wildcat'), 'the Wildcat sheet did not open');
+                const xs = await page.evaluate(() => [...document.querySelectorAll('#modal-wildcat .wildcat-remove')].map(b => [b.dataset.studentId, b.getAttribute('aria-label')]));
+                assert(xs.length === 2 && xs.every(([, l]) => /^Remove .+ from today's Wildcat list$/.test(l)), 'remove buttons: ' + JSON.stringify(xs));
+                await page.click(`#modal-wildcat .wildcat-remove[data-student-id="${liam}"]`);
+                await page.waitForTimeout(500);
+                const gone = await page.evaluate(async l => ({ row: await db.attendance.where('[studentId+date+period]').equals([l, getTodayString(), 'wildcat']).count(), sched: (await db.wildcatSchedule.toArray()).filter(r => String(r.studentId) === l).map(r => r.status), xs: document.querySelectorAll('#modal-wildcat .wildcat-remove').length }), liam);
+                assert(gone.row === 0 && JSON.stringify(gone.sched) === JSON.stringify(['cancelled']) && gone.xs === 1, 'remove: ' + JSON.stringify(gone));
+                await page.click('#btn-wildcat-noshow-emails');
+                await page.waitForTimeout(500);
+                await page.click('#btn-wildcat-noshow-emails');
+                await page.waitForTimeout(500);
+                const calls = stub.calls.filter(c => ['queue_absence', 'send_immediate'].includes(c.action));
+                assert(calls.length === 1 && calls[0].body.studentEmail === 'ada@example.test' && calls[0].body.teacherEmail === 'teacher@example.test', 'no-show calls: ' + JSON.stringify(calls.map(c => c.body)));
+                const rec = await page.evaluate(a => db.attendance.where('[studentId+date+period]').equals([a, getTodayString(), 'wildcat']).first(), ada);
+                assert(['queued', 'sent'].includes(rec.absenceNotified), 'absenceNotified: ' + rec.absenceNotified);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B12 (i597) test 9: the late time rides the existing lateTime field (no new field): it survives Export and Import JSON, and the Hub payload is byte-identical before and after taps',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                const hub = () => page.evaluate(async aid => JSON.stringify(await hubSync.buildPayload(await db.activities.get(aid), 'test-token', { classroomDetails: true })), ids.activityId);
+                const before = await hub();
+                await b12Open(page, '1');
+                const a = String(ids.studentIds[0]);
+                await page.evaluate(async a => { await pages.attendance.mark(a, 'late'); }, a);
+                const row = await page.evaluate(a => db.attendance.where('[studentId+date+period]').equals([a, getTodayString(), '1']).first(), a);
+                assert(JSON.stringify(Object.keys(row).sort()) === JSON.stringify(['createdAt', 'date', 'id', 'lateTime', 'period', 'status', 'studentId', 'uid', 'updatedAt']), 'row fields: ' + JSON.stringify(Object.keys(row)));
+                assert(await hub() === before, 'the Hub payload changed after taps');
+                const data = await page.evaluate(async () => { const out = {}; for (const t of db.tables) out[t.name] = await t.toArray(); return out; });
+                assert(data.attendance.some(r => r.lateTime === row.lateTime && r.status === 'late'), 'lateTime not in the data');
+                // Export JSON (its content, before encryption) and Import JSON > Replace All keep it
+                const json = await page.evaluate(async () => JSON.stringify(await pages.settings.buildExportData()));
+                assert(json.includes(row.lateTime), 'Export JSON lost lateTime');
+                const file = path.join(os.tmpdir(), `b12-export-${process.pid}.json`);
+                fs.writeFileSync(file, json);
+                try {
+                    await page.evaluate(async () => { await db.attendance.clear(); router.navigate('settings'); });
+                    await page.setInputFiles('#import-file-input', file);
+                    await page.waitForSelector('#import-replace-btn', { state: 'visible' });
+                    await page.click('#import-replace-btn');
+                    for (let i = 0; i < 40 && !(await page.evaluate(() => db.attendance.count())); i++) await page.waitForTimeout(250);
+                } finally { fs.unlinkSync(file); }
+                const back = await page.evaluate(a => db.attendance.where('[studentId+date+period]').equals([a, getTodayString(), '1']).first(), a);
+                assert(back && back.status === 'late' && back.lateTime === row.lateTime, 'Import JSON lost lateTime: ' + JSON.stringify(back));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: "beta B12 (i597) test 10: after taps, C1's Attendance tile, C2's Absent today and the student page's Attendance tab agree with E1's counts",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                await page.evaluate(async () => { const t = getTodayString(); await db.attendance.where('date').equals(t).delete(); });
+                await b12Open(page, '1');
+                const [a, b, c, d] = ids.studentIds.map(String);
+                await page.evaluate(async ([a, b, c, d]) => { await pages.attendance.mark(a, 'absent'); await pages.attendance.mark(b, 'absent'); await pages.attendance.mark(c, 'late'); await pages.attendance.mark(d, 'present'); }, [a, b, c, d]);
+                const e1 = await page.evaluate(() => pages.attendance.counts());
+                assert(e1.absent === 2 && e1.present === 1 && e1.late === 1, 'E1: ' + JSON.stringify(e1));
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(800);
+                await page.evaluate(() => homeView.renderC1Tiles('1', null));
+                const c1 = await page.evaluate(() => ({ n: document.querySelector('#home-tile-attendance .stat-tile__number').textContent, note: document.querySelector('#home-tile-attendance .stat-tile__note').textContent }));
+                assert(c1.n === '2' && c1.note === 'present, 2 absent', 'C1 tile: ' + JSON.stringify(c1));
+                await page.evaluate(() => pages.dashboard.render && pages.dashboard.render());
+                await page.waitForTimeout(800);
+                const c2 = await page.evaluate(() => document.getElementById('stats-absent').textContent);
+                assert(c2 === '2', 'C2 Absent today: ' + c2);
+                await page.evaluate(id => router.navigate('student-detail', Number(id)), a);
+                await page.waitForTimeout(600);
+                await page.evaluate(() => pages.studentDetail && pages.studentDetail.setTab ? pages.studentDetail.setTab('attendance') : (pages.students.renderAttendanceTab && pages.students.renderAttendanceTab()));
+                await page.waitForTimeout(500);
+                const tab = await page.evaluate(() => (document.getElementById('student-tab-attendance') || document.getElementById('page-student-detail')).innerText);
+                assert(/absent/i.test(tab), 'the student page does not show the absence: ' + tab.slice(0, 300));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B12 (i597) test 11: the update bar (i255): with E1 open after taps the reload is not held for attendance, and nothing is lost',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                await b12Open(page, '1');
+                const a = String(ids.studentIds[1]);
+                await page.click(`#attendance-student-list .att-tile[data-student-id="${a}"]`);
+                await page.waitForTimeout(300);
+                await page.evaluate(() => { window.__beforeReload = true; showUpdateToast({ postMessage: () => {} }); document.getElementById('sw-update-toast').click(); });
+                let reloaded = false;
+                for (let i = 0; i < 50 && !reloaded; i++) { await page.waitForTimeout(200); try { reloaded = await page.evaluate(() => window.__beforeReload !== true); } catch (e) { reloaded = true; } }
+                assert(reloaded, 'the update bar held the reload: ' + await page.evaluate(() => (document.getElementById('sw-update-toast') || {}).textContent).catch(() => ''));
+                await page.waitForLoadState('load');
+                await waitForStartup(page);
+                const r = await page.evaluate(a => db.attendance.where('[studentId+date+period]').equals([a, getTodayString(), '1']).first(), a);
+                assert(r && r.status === 'present', 'the mark was lost over the reload: ' + JSON.stringify(r));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B12 (i597) test 12: Privacy mode: E1 and its sheets show ids and counts, no student names; the tiles still work; no frame',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: { ...B12_LS, 'dashboard-privacy-mode': 'on' } });
+            try {
+                const ids = await seedFakeData(page);
+                const names = ['Ada', 'Tester', 'Liam', "O'Brien", 'Maya', 'Sample', 'Noah', 'Fixture'];
+                await b12Open(page, '1');
+                await page.click(`#attendance-student-list .att-tile[data-student-id="${ids.studentIds[0]}"]`);
+                await page.waitForTimeout(300);
+                const scan = () => page.evaluate(n => {
+                    const roots = ['page-attendance', 'modal-attendance-more', 'modal-attendance-clear', 'modal-attendance-period', 'modal-attendance-date'].map(id => document.getElementById(id));
+                    const text = roots.map(r => r.innerText + ' ' + [...r.querySelectorAll('*')].map(e => [...e.attributes].map(a => a.value).join(' ')).join(' ')).join(' ');
+                    return n.filter(x => new RegExp('\\b' + x.replace("'", "'") + '\\b').test(text));
+                }, names);
+                assert((await scan()).length === 0, 'names on E1 in Privacy mode: ' + JSON.stringify(await scan()));
+                const tile = await page.evaluate(id => document.querySelector(`#attendance-student-list .att-tile[data-student-id="${id}"]`).getAttribute('aria-label'), ids.studentIds[0]);
+                assert(tile === 'STU-TEST-1, Present. Tap to change.', 'tile label: ' + tile);
+                assert(await page.evaluate(() => document.querySelector('#attendance-counts [data-count="present"] .stat-tile__number').textContent) === '1', 'the count is gone in Privacy mode');
+                await page.click('#attendance-more-btn'); await page.waitForTimeout(150);
+                await page.click('#attendance-clear-today'); await page.waitForTimeout(300);
+                assert((await scan()).length === 0, 'names in the sheets: ' + JSON.stringify(await scan()));
+                const frame = await page.evaluate(() => { const s = getComputedStyle(document.body); return [s.outlineStyle, s.borderTopStyle, getComputedStyle(document.getElementById('page-attendance')).outlineStyle]; });
+                assert(frame.every(v => v === 'none'), 'a privacy frame is drawn: ' + JSON.stringify(frame));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
     }
 ];
+
+// ---- Beta B12 (i597) helpers: Take attendance with invented data (seedFakeData's four students) ----
+const B12_LS = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+async function b12Open(page, period) {
+    await page.evaluate(() => router.navigate('attendance'));
+    await page.waitForTimeout(300);
+    await page.evaluate(async p => { const s = document.getElementById('attendance-period'); s.value = p; await pages.attendance.render(); }, period);
+    await page.waitForTimeout(150);
+}
+function b12Status(page, sid) {
+    return page.evaluate(s => { const t = document.querySelector(`#page-attendance .att-tile[data-student-id="${s}"]`); return t ? t.dataset.status : null; }, String(sid));
+}
 
 // Beta B02 (i577): the beta with invented webhook settings (sending off), seeded with fake data
 const B02_LS = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_absent: 'https://script.google.com/macros/s/TEST/exec',

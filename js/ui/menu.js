@@ -125,7 +125,7 @@ const menuSheet = {
         if (!b) return;
         const on = privacyMode.isOn();
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
-        b.textContent = on ? 'Privacy mode: on' : 'Privacy mode: off';
+        b.textContent = on ? 'Privacy mode: On' : 'Privacy mode: Off';
     },
 
     // i466 search filter chips: All, Students, Teams, Assignments, Inventory, Tasks narrow the results

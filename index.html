@@ -156,6 +156,7 @@
     <script src="js/features/ratingsExport.js"></script>
     <script src="js/features/behindList.js"></script>
     <script src="js/features/dashKeepers.js"></script>
+    <script src="js/features/studentAlerts.js"></script>
     <script src="js/features/endClassKeepers.js"></script>
 
     <!-- Pages -->
@@ -372,7 +373,7 @@
                         </select>
                     </div>
                     <div class="menu-sheet__group">
-                        <button type="button" id="menu-privacy-toggle" class="menu-sheet__item" aria-pressed="false">Privacy mode: off</button>
+                        <button type="button" id="menu-privacy-toggle" class="menu-sheet__item" aria-pressed="false">Privacy mode: Off</button>
                     </div>
                 </nav>
             </div>
@@ -401,7 +402,7 @@
                         <p class="dash-head__day" id="dashboard-day"></p>
                         <!-- Row #6: the date opens Settings > Calendar, as the school-year chip did -->
                         <h1 class="page-title dash-head__date home-head__date" id="dashboard-date" role="button" tabindex="0" aria-label="Today's date: open the school calendar in Settings">Loading date...</h1>
-                        <p class="home-head__line"><span id="home-c2-line"></span> <span class="home-head__year" id="header-school-year"></span></p>
+                        <p class="home-head__line"><span id="home-c2-line"></span> <span class="home-head__sep" aria-hidden="true">·</span> <span class="home-head__year" id="header-school-year"></span></p>
                         <!-- R2: the sync line's state. Fix 8 (B10 v2): one sync display only, the header's sync pill, which
                              carries the same words and offers the retry after a failure; this line stays as the state's
                              source and is not shown -->
@@ -415,7 +416,7 @@
                         </button>
                         <button type="button" id="home-all-classes" class="btn btn--secondary" hidden>All classes</button>
                         <!-- s920: privacy mode (counts only), this device only -->
-                        <button type="button" id="privacy-toggle" class="btn btn--secondary privacy-toggle" aria-pressed="false">Privacy mode: off</button>
+                        <button type="button" id="privacy-toggle" class="btn btn--secondary privacy-toggle" aria-pressed="false">Privacy mode: Off</button>
                     </div>
                 </header>
                 <div id="privacy-banner" class="privacy-banner" role="status" hidden>Privacy mode on: counts only, no student names</div>
@@ -458,7 +459,7 @@
                         </section>
                         <section id="home-checkins" class="card home-card">
                             <div class="home-card__head">
-                                <div><h3 class="card__title">Students to check in with</h3><p class="card__label">Tap for their page</p></div>
+                                <div><h3 class="card__title">Students to check in with</h3><p class="card__label">Tap for their Alerts</p></div>
                                 <button type="button" id="home-quick-note" class="btn btn--secondary">Quick note</button>
                             </div>
                             <div class="home-card__body"></div>
@@ -534,18 +535,11 @@
                     </div>
 
                     <!-- B10-1: pieces whose new home a later job builds stay here, folded, until that job removes them:
-                         #old-dashboard-alerts (row #45, B11), #old-dashboard-for-you (rows #53-#58, B11),
-                         #old-dashboard-stations (row #51, B21), #dashboard-wildcat-tasks (row #52, B22). B25 checks the card is gone. -->
+                         #old-dashboard-stations (row #51, B21), #dashboard-wildcat-tasks (row #52, B22). B25 checks the card is gone.
+                         B11 (i587) removed #old-dashboard-alerts (row #45) and #old-dashboard-for-you (rows #53-#58): their homes are
+                         C1's check-in card, the student page's Alerts tab and the Follow-ups sheet (#modal-follow-ups). -->
                     <details id="old-dashboard-card" class="card old-dashboard">
                         <summary class="old-dashboard__summary">From the old dashboard</summary>
-                        <section id="old-dashboard-alerts" class="old-dashboard__piece">
-                            <h3 class="card__title">Needs you today</h3>
-                            <div id="dashboard-alerts-accordion"></div>
-                        </section>
-                        <div id="old-dashboard-for-you" class="old-dashboard__piece">
-                            <!-- R2 keepers K1-K4: "For you", drawn only when privacy mode is off (K0) -->
-                            <div id="dashboard-for-you-slot"></div>
-                        </div>
                         <section id="old-dashboard-stations" class="old-dashboard__piece">
                             <h3 class="card__title">Station issues</h3>
                             <div id="station-issues-list"></div>
@@ -608,12 +602,19 @@
 
                 <!-- Tab Navigation -->
                 <div style="display: flex; gap: var(--space-xs); margin-bottom: var(--space-lg); border-bottom: 1px solid var(--color-border); padding-bottom: var(--space-xs); flex-wrap: wrap;">
-                    <button class="tab-btn active" onclick="pages.studentDetail.setTab('overview', this)">Overview</button>
-                    <button class="tab-btn" onclick="pages.studentDetail.setTab('assignments', this)">Assignments</button>
-                    <button class="tab-btn" onclick="pages.studentDetail.setTab('attendance', this)">Attendance</button>
-                    <button class="tab-btn" onclick="pages.studentDetail.setTab('skills', this)">Skills & Certs</button>
-                    <button class="tab-btn" onclick="pages.studentDetail.setTab('standards', this)">Standards</button>
-                    <button class="tab-btn" onclick="pages.studentDetail.setTab('notes', this)">Notes</button>
+                    <!-- Beta B11 (i587): Alerts, board D1 (js/features/studentAlerts.js); wired in that file, no inline handler -->
+                    <button type="button" class="tab-btn" data-tab="alerts" id="sd-tab-btn-alerts">Alerts <span class="count-chip" id="sd-alerts-count" hidden></span></button>
+                    <button class="tab-btn active" data-tab="overview" onclick="pages.studentDetail.setTab('overview', this)">Overview</button>
+                    <button class="tab-btn" data-tab="assignments" onclick="pages.studentDetail.setTab('assignments', this)">Assignments</button>
+                    <button class="tab-btn" data-tab="attendance" onclick="pages.studentDetail.setTab('attendance', this)">Attendance</button>
+                    <button class="tab-btn" data-tab="skills" onclick="pages.studentDetail.setTab('skills', this)">Skills & Certs</button>
+                    <button class="tab-btn" data-tab="standards" onclick="pages.studentDetail.setTab('standards', this)">Standards</button>
+                    <button class="tab-btn" data-tab="notes" onclick="pages.studentDetail.setTab('notes', this)">Notes</button>
+                </div>
+
+                <!-- TAB: Alerts (B11) -->
+                <div id="sd-tab-alerts" class="hidden">
+                    <div id="student-alerts-content"></div>
                 </div>
 
                 <!-- TAB: Overview -->
@@ -3013,6 +3014,38 @@
     </div>
 
     <!-- Beta B10 (i586, i466): Quick note, into the same notes store as the student and team Notes tabs -->
+    <!-- Beta B11 (i587): C2 Follow-ups' lists. "Students to check in with": every period, one line per student,
+         grouped by period, then the snoozed list; "Every alert" keeps today's alert list (row #45) folded.
+         "Ratings not entered yet": K4 Mirror (row #58) with its X picker in the header. Wired in home.js. -->
+    <div id="modal-follow-ups" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="follow-ups-title">
+        <div class="modal" style="max-width: 640px;">
+            <div class="modal__header">
+                <h3 id="follow-ups-title">Students to check in with</h3>
+                <button type="button" class="modal__close" id="follow-ups-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <section id="follow-checkins-view">
+                    <div id="follow-checkins-list"></div>
+                    <div id="follow-snoozed"></div>
+                    <details id="follow-all-alerts" class="follow-all">
+                        <summary class="follow-all__summary">Every alert, one line each</summary>
+                        <div id="dashboard-alerts-accordion"></div>
+                    </details>
+                </section>
+                <section id="follow-ratings-view" hidden>
+                    <div class="follow-ratings__head">
+                        <label class="form-label" for="for-you-mirror-days">Not rated or noted in</label>
+                        <select id="for-you-mirror-days" class="form-select follow-ratings__select"></select>
+                        <span class="form-label">school days</span>
+                    </div>
+                    <div id="follow-ratings-list"></div>
+                    <h4 class="card__title follow-ratings__sub">Skills not rated this semester</h4>
+                    <div id="follow-skills-list"></div>
+                </section>
+            </div>
+        </div>
+    </div>
+
     <div id="modal-quick-note" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="quick-note-title">
         <div class="modal" style="max-width: 520px;">
             <div class="modal__header">

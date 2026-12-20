@@ -10576,6 +10576,8 @@ const tests = [
                     badge: (() => { const b = document.getElementById('nav-dashboard-badge'); return b ? { t: b.textContent, hidden: b.hidden } : null; })()
                 };
             });
+            // Beta B11: the alert list moved to C2 Follow-ups' sheet, folded under "Every alert, one line each"; she opens both
+            await page.evaluate(() => { ui.showModal('modal-follow-ups'); document.getElementById('follow-all-alerts').open = true; });
             let v = await read();
             const order = v.rows.map(r => r.t);
             const want = ['TEAM new', 'ABSENCE mid', 'BEHIND old', 'MW new', 'MW old', 'CHECKOUT newer', 'STOCK', 'EARLY sooner', 'EARLY later'];
@@ -10588,8 +10590,6 @@ const tests = [
             // Same order from the shared comparator, for any other list (R2's "Needs you today", K2)
             const shared = await page.evaluate(async () => alertOrder.sort(alertOrder.collect(await db.alerts.toArray(), await db.tasks.toArray())).map(i => i.title));
             assert(JSON.stringify(shared) === JSON.stringify(want), 'alertOrder.sort: ' + JSON.stringify(shared));
-            // Beta B10: the alert list sits in the closed "From the old dashboard" card (B11 moves it); she opens the card first
-            await page.evaluate(() => { document.getElementById('old-dashboard-card').open = true; });
             await page.click('#dashboard-alerts-accordion button.alert-board__more');
             v = await read();
             assert(v.rows.every(r => r.v) && v.heads.every(h => h.v) && v.more.length === 0, 'Show more should open every row: ' + JSON.stringify(v));
@@ -10711,13 +10711,16 @@ const tests = [
             await page.click('#privacy-toggle');
             await page.waitForTimeout(2500);
             v = await snap();
-            assert(v.pressed === 'true' && v.btnText === 'Privacy mode: ON' && v.banner.shown && /Privacy mode on/.test(v.banner.text) && v.cls && v.stored === 'on', 'on: ' + JSON.stringify({ ...v, text: undefined }));
+            assert(v.pressed === 'true' && v.btnText === 'Privacy mode: On' && v.banner.shown && /Privacy mode on/.test(v.banner.text) && v.cls && v.stored === 'on', 'on: ' + JSON.stringify({ ...v, text: undefined }));
             const leak = v.text.match(names);
             assert(!leak, 'a name or email on the dashboard in privacy mode: "' + (leak && leak[0]) + '" in ' + v.text.replace(/\s+/g, ' ').slice(0, 1500));
             const attrLeak = v.attrs.match(names);
             assert(!attrLeak, 'a name or email in an attribute in privacy mode: "' + (attrLeak && attrLeak[0]) + '" in ' + v.attrs.slice(0, 1500));
             // Beta B10: the task list left home (row #46), so its "Absence follow-ups: 1" is now the alert list's "Absence follow-up: 1"
-            assert(/1 student absent/.test(v.text) && /\b[12] drop-ins? today/.test(v.text) && /Needs you: \d+/.test(v.text) && /Missing work: \d+/.test(v.text) && /Absence follow-ups?: 1/.test(v.text), 'counts: ' + v.text.replace(/\s+/g, ' ').slice(0, 1500));
+            // Beta B11: the alert list's counts are in C2 Follow-ups' sheet now; read them there, with no name in the sheet either
+            const sheetText = await page.evaluate(async () => { await homeView.showFollowUps('checkins'); document.getElementById('follow-all-alerts').open = true; const t = document.getElementById('modal-follow-ups').innerText; ui.hideModal('modal-follow-ups'); return t; });
+            assert(!names.test(sheetText), 'a name in the Follow-ups sheet in privacy mode: ' + sheetText.slice(0, 600));
+            assert(/1 student absent/.test(v.text) && /\b[12] drop-ins? today/.test(v.text) && /Needs you: \d+/.test(sheetText) && /Missing work: \d+/.test(sheetText) && /Absence follow-ups?: 1/.test(sheetText), 'counts: ' + v.text.replace(/\s+/g, ' ').slice(0, 1500) + ' | sheet: ' + sheetText.slice(0, 600));
             assert(!v.showNames, 'the Behind card offers Show names in privacy mode');
             await page.evaluate(() => pages.dashboard.toggleBehindNames());
             assert(!names.test((await snap()).text), 'Show names worked in privacy mode');
@@ -10839,7 +10842,7 @@ const tests = [
         }
     },
     {
-        name: 'R2 K0, K2, K4: "For you" renders four cards; top 3 per period in the s910 order; Checked in snoozes the check-in day plus 3 school days in a dashSnooze:<uid> settings row, Undo writes a cleared value (never a delete); mirror lists and mirrorDays; privacy mode removes the whole section',
+        name: 'R2 K0, K2, K4 (moved by Beta B11, i587): the check-in list is one line per student in the s910 order; K3 is an Alerts tab item; K4 Mirror lists and mirrorDays (X) in the Follow-ups sheet survive a reload; Remind me next week uses the dashSnooze:<uid> row, Bring back writes a cleared value (never a delete); privacy mode shows no names',
         fn: async ({ browser, base }) => {
             const { context, page, errors } = await openApp(browser, base);
             const ids = await seedFakeData(page);
@@ -10880,22 +10883,10 @@ const tests = [
                 return { s, today, uids: Object.fromEntries((await db.students.toArray()).map(x => [x.id, x.uid])) };
             }, { ids });
             assert(Object.values(seeded.uids).every(Boolean), 'every fake student should have a uid: ' + JSON.stringify(seeded.uids));
-            // Draw only the keepers (the dashboard's own refresh would rebuild the fake alerts)
-            const draw = () => page.evaluate(async () => { await pages.dashboard.loadForYou(); });
-            const read = () => page.evaluate(() => {
-                const root = document.getElementById('dashboard-for-you');
-                if (!root) return null;
-                const k = id => root.querySelector(`[data-keeper="${id}"]`);
-                return {
-                    cards: [...root.querySelectorAll('[data-keeper]')].map(c => c.dataset.keeper),
-                    top: [...k('k2').querySelectorAll('[data-period="1"] .for-you__row')].map(r => r.dataset.student),
-                    snoozedBtn: (k('k2').querySelector('#for-you-snoozed-btn') || {}).textContent || '',
-                    k3: k('k3').textContent.replace(/\s+/g, ' '),
-                    k4students: k('k4').querySelector('[data-mirror="students"]').textContent.replace(/\s+/g, ' '),
-                    k4skills: k('k4').querySelector('[data-mirror="skills"]').textContent.replace(/\s+/g, ' '),
-                    btnH: Math.min(...[...root.querySelectorAll('button, select')].map(b => b.getBoundingClientRect().height))
-                };
-            });
+            // Beta B11 (i587): "For you" is retired; each keeper is read in its new home. K2's list is the check-in list
+            // (one line per student, today's order, at most 10), K3 an item on the student's Alerts tab, K4 Mirror the
+            // Follow-ups sheet's "Ratings not entered yet" with its X picker. (The dashboard's own refresh would rebuild
+            // the fake alerts, so they are added again after it.)
             await page.evaluate(() => router.navigate('dashboard'));
             await page.waitForTimeout(1500);
             await page.evaluate(async () => { await db.alerts.clear(); });
@@ -10904,7 +10895,7 @@ const tests = [
                 await db.alerts.bulkAdd([al('overdue-a', 'overdue', '2026-12-01', s[0]), al('cp-behind-b', 'checkpoint', '2026-12-02', s[1]), al('overdue-c', 'overdue', '2026-12-05', s[2]),
                     al('cp-behind-d', 'checkpoint', '2026-12-04', s[3]), al('overdue-e', 'overdue', '2026-12-03', s[4])]);
             }, { s: seeded.s });
-            // 3.3: no request leaves the app's origin and no console error through render, Checked in, Snoozed, Undo and the X change
+            // 3.3: no request leaves the app's origin and no console error through the lists, Remind me, Bring back and the X change
             const origin = new URL(base).origin;
             const offOrigin = [];
             const consoleErrors = [];
@@ -10912,32 +10903,34 @@ const tests = [
             const onCon = m => { if (m.type() === 'error') consoleErrors.push(m.text()); };
             page.on('request', onReq);
             page.on('console', onCon);
-            await draw();
-            let v = await read();
-            assert(v && JSON.stringify(v.cards) === '["k1","k2","k3","k4"]', 'four cards: ' + JSON.stringify(v));
             const S = seeded.s.map(String);
-            // K2a: D16: behind (d 12-04, b 12-02) then missing work (c 12-05, e 12-03, a 12-01): top 3 = d, b, c
-            assert(JSON.stringify(v.top) === JSON.stringify([S[3], S[1], S[2]]), 'K2a top 3: ' + JSON.stringify(v.top));
+            const listed = () => page.evaluate(async () => (await homeView.checkInSource('1')).map(r => String(r.student.id)));
+            // K2a: D16: behind (d 12-04, b 12-02) then missing work (c 12-05, e 12-03, a 12-01), one line each
+            // (Beta B11: a student whose first alert is of a kind the alert list doesn't carry, such as K1, is ranked by that
+            // alert's own rank; the order is checked on the students whose alerts are all alert-list rows)
+            let top = await listed();
+            const onlyList = await page.evaluate(async ids => { const out = []; for (const id of ids) { const e = await studentAlerts.forStudent(id); if (e && e.items.length && e.items.every(i => i.key.startsWith('alert:'))) out.push(String(id)); } return out; }, seeded.s);
+            const want = [S[3], S[1], S[2], S[4], S[0]].filter(x => onlyList.includes(x));
+            assert(want.length >= 3 && JSON.stringify(top.filter(x => want.includes(x))) === JSON.stringify(want), 'K2a order: ' + JSON.stringify({ top, want }));
             const shared = await page.evaluate(async () => alertOrder.sort(alertOrder.collect(await db.alerts.toArray(), [])).map(i => String(i.linkedEntityId)));
-            assert(JSON.stringify(shared.slice(0, 3)) === JSON.stringify(v.top), 'K2 matches s910 order: ' + JSON.stringify(shared));
-            assert(v.btnH >= 44, 'controls under 44 px: ' + v.btnH);
-            // K3 shows Ada's welding drop
-            assert(/Fake Welding: below Proficient \(94\.8 to 76\.9\)/.test(v.k3), 'K3 card: ' + v.k3);
+            assert(JSON.stringify(shared.filter(x => want.includes(x))) === JSON.stringify(want), 'K2 matches s910 order: ' + JSON.stringify(shared));
+            // K3: Ada's welding drop, on her Alerts tab
+            const k3 = await page.evaluate(async id => (await studentAlerts.forStudent(id)).items.filter(i => i.kind === 'skill').map(i => i.title + ' ' + i.detail).join(' | '), seeded.s[0]);
+            assert(/Fake Welding: below Proficient The score went from 94\.8 to 76\.9/.test(k3), 'K3: ' + k3);
             // K4: Liam has a note today, Ada was rated today; the 4 others never: listed. Sketching/Painting never rated this semester; Unused not assessable
-            assert(/^ ?4 students/.test(v.k4students) && !/Liam|Ada/.test(v.k4students) && /Maya/.test(v.k4students), 'K4a: ' + v.k4students);
-            assert(!/Archfake|Delfake/.test(v.k4students), 'K4b: an archived or soft-deleted student in the Mirror list: ' + v.k4students);
-            assert(/2 skills/.test(v.k4skills) && /Design: Fake Sketching/.test(v.k4skills) && /Fabrication: Fake Painting/.test(v.k4skills) && !/Welding|Unused/.test(v.k4skills), 'K4c: ' + v.k4skills);
-            // K2b: Checked in on #1: #4 moves up; the row is dashSnooze:<uid>, until = the 3rd school day after today
-            // (Beta B10: "For you" sits in the closed "From the old dashboard" card until B11; she opens the card first)
-            await page.evaluate(() => { document.getElementById('old-dashboard-card').open = true; });
-            await page.click(`#dashboard-for-you [data-student="${S[3]}"] button.for-you__btn`);
-            await page.waitForTimeout(300);
-            v = await read();
-            assert(JSON.stringify(v.top) === JSON.stringify([S[1], S[2], S[4]]) && /Snoozed \(1\)/.test(v.snoozedBtn), 'after Checked in: ' + JSON.stringify(v));
-            const row = await page.evaluate(async uid => db.settings.get('dashSnooze:' + uid), seeded.uids[seeded.s[3]]);
-            const expectUntil = await page.evaluate(async today => { const ni = await getActiveNonInstructionalDays(); return nthSchoolDayDate(dashKeepers.addDays(today, 1), 3, ni); }, seeded.today);
-            assert(row && row.value.until === expectUntil && row.value.setAt && row.updatedAt, 'snooze row: ' + JSON.stringify(row));
-            // The days: snoozed through until, back the school day after; the constant drives it
+            await page.evaluate(() => homeView.showFollowUps('ratings'));
+            await page.waitForTimeout(400);
+            const k4 = () => page.evaluate(() => ({
+                students: document.getElementById('follow-ratings-list').textContent.replace(/\s+/g, ' '),
+                skills: document.getElementById('follow-skills-list').textContent.replace(/\s+/g, ' '),
+                btnH: Math.min(...[...document.querySelectorAll('#modal-follow-ups button, #modal-follow-ups select')].filter(b => b.getClientRects().length).map(b => b.getBoundingClientRect().height))
+            }));
+            let v = await k4();
+            assert(/^ ?4 students/.test(v.students) && !/Liam|Ada/.test(v.students) && /Maya/.test(v.students), 'K4a: ' + v.students);
+            assert(!/Archfake|Delfake/.test(v.students), 'K4b: an archived or soft-deleted student in the Mirror list: ' + v.students);
+            assert(/2 skills/.test(v.skills) && /Design: Fake Sketching/.test(v.skills) && /Fabrication: Fake Painting/.test(v.skills) && !/Welding|Unused/.test(v.skills), 'K4c: ' + v.skills);
+            assert(v.btnH >= 44, 'controls under 44 px: ' + v.btnH);
+            // K2b: today's snooze arithmetic (dashKeepers) is unchanged; "Remind me next week" uses the same row for 7 days
             const days = await page.evaluate(() => {
                 const ni = [{ start: '2026-12-15', type: 'no-school' }];
                 const until = dashKeepers.snoozeUntil('2026-12-10', ni);          // Thu; Fri, Mon, (Tue off), Wed
@@ -10946,17 +10939,27 @@ const tests = [
                 return { until, until2, on: ['2026-12-10', '2026-12-11', '2026-12-14', '2026-12-16'].map(d => dashKeepers.isSnoozed(v, d)), back: dashKeepers.isSnoozed(v, '2026-12-17') };
             });
             assert(days.until === '2026-12-16' && days.until2 === '2026-12-14' && days.on.every(Boolean) && days.back === false, 'K2b days: ' + JSON.stringify(days));
-            // K2g: Undo writes a cleared value; the row stays; no settings delete
+            await page.evaluate(async id => studentAlerts.remindNextWeek(await db.students.get(id), getTodayString()), seeded.s[3]);
+            top = await listed();
+            const row = await page.evaluate(async uid => db.settings.get('dashSnooze:' + uid), seeded.uids[seeded.s[3]]);
+            assert(!top.includes(S[3]) && row && row.value.until === await page.evaluate(t => dashKeepers.addDays(t, 6), seeded.today) && row.value.setAt && row.updatedAt, 'after Remind me next week: ' + JSON.stringify({ top, row }));
+            // K2g: Bring back writes a cleared value; the row stays; no settings delete
             await page.evaluate(() => { window.__settingsDeletes = 0; db.settings.hook('deleting', () => { window.__settingsDeletes++; }); });
-            await page.click('#for-you-snoozed-btn');
-            await page.click(`#dashboard-for-you [data-snoozed="${S[3]}"] button`);
+            await page.evaluate(() => homeView.showFollowUps('checkins'));
+            await page.waitForTimeout(400);
+            await page.click('#follow-snoozed-btn');
             await page.waitForTimeout(300);
-            v = await read();
+            await page.click(`#follow-snoozed [data-snoozed="${S[3]}"] button`);
+            await page.waitForTimeout(400);
+            top = await listed();
             const cleared = await page.evaluate(async uid => db.settings.get('dashSnooze:' + uid), seeded.uids[seeded.s[3]]);
-            assert(JSON.stringify(v.top) === JSON.stringify([S[3], S[1], S[2]]) && !v.snoozedBtn, 'after Undo: ' + JSON.stringify(v));
+            assert(JSON.stringify(top.filter(x => want.includes(x))) === JSON.stringify(want), 'after Bring back: ' + JSON.stringify(top));
             assert(cleared && cleared.value.until === null && cleared.value.clearedAt, 'cleared row: ' + JSON.stringify(cleared));
             assert(await page.evaluate(() => window.__settingsDeletes) === 0, 'a settings row was deleted');
+            await page.keyboard.press('Escape');
             // K4d: X = 5 is stored in settings, survives a reload
+            await page.evaluate(() => homeView.showFollowUps('ratings'));
+            await page.waitForTimeout(400);
             await page.selectOption('#for-you-mirror-days', '5');
             await page.waitForTimeout(300);
             assert((await page.evaluate(() => db.settings.get('mirrorDays'))).value === 5, 'mirrorDays not stored');
@@ -10968,17 +10971,20 @@ const tests = [
             await waitForStartup(page);
             await page.evaluate(() => router.navigate('dashboard'));
             await page.waitForTimeout(1500);
+            await page.evaluate(() => homeView.showFollowUps('ratings'));
+            await page.waitForTimeout(400);
             assert(await page.evaluate(() => document.getElementById('for-you-mirror-days').value) === '5', 'mirrorDays after reload');
-            // K0: privacy mode removes the section from the DOM; no fake name on the dashboard
+            await page.keyboard.press('Escape');
+            // K0: privacy mode: no fake name on the dashboard or in the Follow-ups sheet
             await page.click('#privacy-toggle');
             await page.waitForTimeout(2500);
-            const k0 = await page.evaluate(() => ({ root: !!document.getElementById('dashboard-for-you'), text: document.getElementById('page-dashboard').textContent }));
-            assert(!k0.root, 'K0: the For you section is still in the DOM');
+            const k0 = await page.evaluate(async () => { const text = document.getElementById('page-dashboard').textContent; await homeView.showFollowUps('ratings'); const r = document.getElementById('modal-follow-ups').textContent; await homeView.showFollowUps('checkins'); return { text, sheet: r + document.getElementById('modal-follow-ups').textContent }; });
             assert(!/\b(Ada|Liam|Maya|Noah|Zed|Una)\b/.test(k0.text), 'K0: a fake name on the dashboard in privacy mode');
+            assert(!/\b(Ada|Liam|Maya|Noah|Zed|Una)\b/.test(k0.sheet), 'K0: a fake name in the Follow-ups sheet in privacy mode: ' + k0.sheet.slice(0, 400));
+            await page.keyboard.press('Escape');
             await page.click('#privacy-toggle');
             await page.waitForTimeout(2500);
-            v = await read();
-            assert(v && v.cards.length === 4, 'K0: off again, four cards: ' + JSON.stringify(v));
+            assert(await page.evaluate(() => !privacyMode.isOn() && document.getElementById('privacy-toggle').textContent === 'Privacy mode: Off'), 'K0: off again');
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -11105,7 +11111,7 @@ const tests = [
             assert(b1.days === 15 && b1.row && b1.row.value === 15, "B's mirrorDays after sync: " + JSON.stringify(b1));
             await B.page.evaluate(() => router.navigate('dashboard'));
             await B.page.waitForTimeout(2000);
-            await B.page.evaluate(() => pages.dashboard.loadForYou());
+            await B.page.evaluate(() => homeView.showFollowUps('ratings'));   // Beta B11: the X picker lives in the Follow-ups sheet
             const sel = await B.page.evaluate(() => (document.getElementById('for-you-mirror-days') || {}).value);
             assert(sel === '15', "B's select shows " + sel);
             assert(real(A.errors).length === 0 && real(B.errors).length === 0, 'page errors: ' + real(A.errors).concat(real(B.errors)).join(' | '));
@@ -11848,7 +11854,8 @@ const tests = [
             const tables = () => page.evaluate(async () => JSON.stringify({ alerts: await db.alerts.toArray(), tasks: await db.tasks.toArray() }));
             const before = await tables();
             const read = async () => {
-                await page.evaluate(async () => { await pages.dashboard.loadAlerts(); });
+                // Beta B11: the alert list is in C2 Follow-ups' sheet, folded under "Every alert, one line each"; she opens both
+                await page.evaluate(async () => { await pages.dashboard.loadAlerts(); ui.showModal('modal-follow-ups'); document.getElementById('follow-all-alerts').open = true; });
                 return page.evaluate(() => {
                     const box = document.getElementById('dashboard-alerts-accordion');
                     const held = box.querySelector('details.alert-board__held');
@@ -11873,10 +11880,9 @@ const tests = [
             let v = await read();
             quietShape(v, 'Saturday');
             assert(v.summaryH >= 44, 'the held section header is under 44 px: ' + v.summaryH);
-            // Beta B10: the alert list sits in the closed "From the old dashboard" card (B11 moves it); she opens the card first
-            await page.evaluate(() => { document.getElementById('old-dashboard-card').open = true; });
             await page.click('#dashboard-alerts-accordion details.alert-board__held > summary');
             assert(await page.evaluate(() => document.querySelector('#dashboard-alerts-accordion details.alert-board__held').open), 'she can open the held section');
+            await page.evaluate(() => ui.hideModal('modal-follow-ups'));   // Beta B11: close the Follow-ups sheet before going on
             // She marks Mon 14 to Tue 15 Dec as grading days in Settings (Calendar tab)
             await page.evaluate(() => router.navigate('settings'));
             await page.waitForTimeout(500);
@@ -14469,7 +14475,8 @@ const tests = [
                     await page.evaluate(() => ui.hideModal('modal-behind-period'));
                     s = await b10Screen(page);
                     assert(s.screen === 'c2' && /^Planning · Period 2$/.test(s.eyebrow), `${zone} 8:55 (planning): ` + JSON.stringify(s));
-                    assert(/Normal schedule · no class right now · Next up Period 3 · Test Engineering 2/.test(s.c2line), `${zone} C2 line: ` + s.c2line);
+                    // Beta B11 (B10 review b): "Next up Period 3 · Test Engineering 2" is said once, on the Next up card, not again on this line
+                    assert(/^Normal schedule · no class right now$/.test(s.c2line) && await page.evaluate(() => document.querySelector('#home-next-up .home-next__title').textContent) === 'Period 3 · Test Engineering 2', `${zone} C2 line: ` + s.c2line);
                     // 9:50 is period 3 (the other class): C1 for period 3, by itself
                     await page.clock.runFor(55 * 60 * 1000);
                     await page.waitForFunction(() => document.getElementById('page-dashboard').dataset.homePeriod === '3', null, { timeout: 5000 });
@@ -14496,13 +14503,14 @@ const tests = [
                     await page.clock.setSystemTime(b10Time(zone, '07:30'));
                     await b10Home(page);
                     s = await b10Screen(page);
-                    assert(s.screen === 'c2' && /^Planning$/.test(s.eyebrow) && /Next up Period 1/.test(s.c2line), `${zone} 7:30: ` + JSON.stringify(s));
+                    // Beta B11 (B10 review b): "Next up Period 1" is on the Next up card only, not again on the line
+                    assert(s.screen === 'c2' && /^Planning$/.test(s.eyebrow) && !/Next up/.test(s.c2line) && /^Period 1 /.test(await page.evaluate(() => { const c = document.getElementById('home-next-up'); return !c.hidden && c.querySelector('.home-next__title').textContent; })), `${zone} 7:30: ` + JSON.stringify(s));
                     await page.clock.setSystemTime(b10Time(zone, '08:20'));
                     await page.evaluate(() => { const sel = document.getElementById('schedule-selector'); sel.value = '2-hour-delay'; sel.dispatchEvent(new Event('change')); });
                     await page.waitForTimeout(400);
                     await b10Home(page);
                     s = await b10Screen(page);
-                    assert(s.screen === 'c2' && /2-Hour Delay schedule · no class right now · Next up Period 1/.test(s.c2line), `${zone} 2-hour delay at 8:20: ` + JSON.stringify(s));
+                    assert(s.screen === 'c2' && /^2-Hour Delay schedule · no class right now$/.test(s.c2line) && /^Period 1 /.test(await page.evaluate(() => { const c = document.getElementById('home-next-up'); return !c.hidden && c.querySelector('.home-next__title').textContent; })), `${zone} 2-hour delay at 8:20: ` + JSON.stringify(s));
                     // ...and at 10:05 on the delay it is period 1
                     await page.clock.setSystemTime(b10Time(zone, '10:05'));
                     await b10Home(page);
@@ -14638,7 +14646,8 @@ const tests = [
                 r.inline = markup.map((m, i) => (m.length < 200 ? 'part ' + i + ' not found' : (m.match(/\son[a-z]+="[^"]*"/g) || []).join(' '))).filter(Boolean);
                 for (const f of ['js/pages/home.js', 'js/ui/menu.js']) if (/\son[a-z]+=["'`\\]|\.onclick\s*=\s*['"`]/.test(fs.readFileSync(path.join(ROOT, f), 'utf8'))) r.inline.push(f);
                 assert(/School year/.test(r.year) && r.sync && r.backup && r.pull && r.privacy && r.schedule, 'head rows: ' + JSON.stringify(r));
-                assert(r.old.every(Boolean) && r.oldClosed, 'old-dashboard pieces: ' + JSON.stringify(r.old));
+                // Beta B11 removed #old-dashboard-alerts (row #45) and #old-dashboard-for-you (rows #53-#58); B21 and B22 remove the other two
+                assert(JSON.stringify(r.old) === '[false,false,true,true]' && r.oldClosed, 'old-dashboard pieces: ' + JSON.stringify(r.old));
                 assert(!r.gone.length && !r.getting, 'still there: ' + JSON.stringify(r.gone) + (r.getting ? ' + Getting started' : ''));
                 assert(!r.inline.length, 'inline handlers in the new markup: ' + r.inline.join(', '));
                 // #6: the date line opens Settings > Calendar; #9 the gear opens Settings
@@ -15014,7 +15023,7 @@ const tests = [
         }
     },
     {
-        name: 'beta B10 (i586) v2 C1 head and passing time: C1\'s head is one line (day, date, schedule; the date opens Settings > Calendar), the Now card right under it holds the period row, one sync display (the header pill, which retries after a failure); between two class periods home shows C1 for the next one ("Next · Period n"), and C2 before the first, after the last and before a free period',
+        name: 'beta B10 (i586) v2 C1 head and passing time: C1\'s head is one line (day, date, schedule; the date opens Settings > Calendar), the Now card right under it holds the period row, one sync display (the header pill; its retry after a failure is checked in the non-beta build only, since the beta shows "Sync off"); between two class periods home shows C1 for the next one ("Next · Period n"), and C2 before the first, after the last and before a free period',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await b10Open(browser, base, { at: '08:20', ls: { 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-16T13:05:00.000Z' } });
             try {
@@ -17226,8 +17235,457 @@ const tests = [
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
+    },
+    {
+        name: 'beta B11 (i587) test 1 one line per student: a student with three alerts is on C1 once with "3 things", only in their own period\'s C1; Privacy mode shows a count and no names',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '08:20' });
+            try {
+                const ids = await b10Seed(page);
+                await b10Home(page);
+                await b11Alerts(page, ids);
+                const read = () => page.evaluate(() => ({
+                    rows: [...document.querySelectorAll('#home-checkins .home-row')].map(r => r.innerText.replace(/\s+/g, ' ').trim()),
+                    text: document.getElementById('home-checkins').innerText.replace(/\s+/g, ' ')
+                }));
+                let v = await read();
+                assert(v.rows.filter(r => /Maya Sample/.test(r)).length === 1 && v.rows.some(r => /^M Maya Sample 3 things$/.test(r)), 'P1 C1: ' + JSON.stringify(v.rows));
+                assert(!v.rows.some(r => /Iris/.test(r)), 'Iris (period 3) on period 1\'s card: ' + JSON.stringify(v.rows));
+                await page.evaluate(() => homeView.choosePeriod('3'));
+                await page.waitForTimeout(300);
+                v = await read();
+                assert(v.rows.some(r => /^I Iris Example 1 thing$/.test(r)) && !v.rows.some(r => /Maya/.test(r)), 'P3 C1: ' + JSON.stringify(v.rows));
+                await page.evaluate(async () => { privacyMode.set(true); await homeView.choosePeriod('1'); });
+                await page.waitForTimeout(300);
+                v = await read();
+                assert(/1 student to check in with/.test(v.text) && !/Maya|Iris|Ada|Liam|Noah|Omar/.test(v.text) && v.rows.length === 0, 'Privacy mode: ' + JSON.stringify(v));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B11 (i587) test 2 each alert kind: a missing checkpoint, a missing submission, a missing rating, absent 2 of the last 10 school days, a skill that went down, a tool past its return date and her note each raise an item on the Alerts tab; nothing raises one that today would not',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '08:20' });
+            try {
+                const ids = await b10Seed(page);
+                await b10Home(page);
+                const k = await b11Kinds(page, ids);
+                const e = await page.evaluate(async noah => {
+                    const x = await studentAlerts.forStudent(noah);
+                    return { items: x.items.map(i => [i.kind, i.key, i.title]), rating: x.rating && x.rating.title };
+                }, k.noah);
+                const keys = e.items.map(i => i[1]);
+                const has = re => keys.some(x => re.test(x));
+                assert(has(/^alert:cp-behind-/) && has(/^alert:overdue-/), 'missing checkpoint and missing submission: ' + JSON.stringify(e.items));
+                assert(has(/^k1$/) && has(/^k3:/) && has(/^tool:/) && has(/^note:/), 'K1, K3, tool, note: ' + JSON.stringify(e.items));
+                assert(e.items.find(i => i[1] === 'k1')[2] === 'Absent 2 of the last 10 days', 'K1 title: ' + JSON.stringify(e.items));
+                // Liam has no rating and no note in the last 10 school days (K4 Mirror): her to-do, shown on his tab
+                const liam = await page.evaluate(async id => { const x = await studentAlerts.forStudent(id); return x.rating && x.rating.title; }, ids.studentIds[1]);
+                assert(/No rating or note in 10 school days/.test(liam || '') && !e.rating, 'missing rating: ' + JSON.stringify([liam, e.rating]));
+                // Only today's rules: a returned tool, a tool due tomorrow, an old note and a note from the After you talk box raise nothing
+                assert(keys.filter(x => x.startsWith('tool:')).length === 1 && keys.filter(x => x.startsWith('note:')).length === 1, 'extra items: ' + JSON.stringify(e.items));
+                const ada = await page.evaluate(async ada => (await studentAlerts.forStudent(ada)).items.length, ids.studentIds[0]);
+                assert(ada === 0, 'Ada (no alert by today\'s rules) has items: ' + ada);
+                // The tab draws them, numbered, with the kind
+                await page.evaluate(noah => pages.studentDetail.openAlerts(noah), k.noah);
+                await page.waitForTimeout(800);
+                const tab = await page.evaluate(() => ({
+                    active: (document.querySelector('#page-student-detail .tab-btn.active') || {}).dataset.tab,
+                    shown: !document.getElementById('sd-tab-alerts').classList.contains('hidden'),
+                    head: document.querySelector('#sd-alert-things .card__title').textContent,
+                    kinds: [...document.querySelectorAll('#sd-alert-things .alert-item__kind')].map(x => x.textContent),
+                    chip: document.getElementById('sd-alerts-count').textContent
+                }));
+                assert(tab.active === 'alerts' && tab.shown && tab.head === `${e.items.length} things to talk about` && tab.chip === String(e.items.length), 'tab: ' + JSON.stringify(tab));
+                assert(['Missing work', 'Attendance', 'Skill went down', 'Tools not returned', 'Your note'].every(x => tab.kinds.includes(x)), 'kinds: ' + JSON.stringify(tab.kinds));
+                // Reached any other way, Overview stays the default
+                await page.evaluate(noah => router.navigate('student-detail', noah), k.noah);
+                await page.waitForTimeout(600);
+                assert(await page.evaluate(() => document.querySelector('#page-student-detail .tab-btn.active').dataset.tab) === 'overview', 'Overview is not the default');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B11 (i587) test 3 Checked in today: takes the student off C1 and C2\'s lists in a dashCheckIn:<uid> row; a new alert after it brings them back; the toast\'s Undo and the tab\'s Undo check-in restore the line',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '08:20' });
+            try {
+                const ids = await b10Seed(page);
+                await b10Home(page);
+                await b11Alerts(page, ids);
+                const maya = ids.studentIds[2];
+                const lists = () => page.evaluate(async () => {
+                    const all = await studentAlerts.load();
+                    return { c1: (await homeView.checkInSource('1')).map(r => r.student.firstName), c2: [].concat(...all.periods.map(p => p.rows.map(r => r.student.firstName))) };
+                });
+                await page.click('#home-checkins .home-row');
+                await page.waitForTimeout(800);
+                assert(await page.evaluate(() => !document.getElementById('sd-tab-alerts').classList.contains('hidden')), 'the check-in row did not open the Alerts tab');
+                await page.click('#sd-alert-checkin');
+                await page.waitForTimeout(500);
+                let l = await lists();
+                assert(!l.c1.includes('Maya') && !l.c2.includes('Maya'), 'after Checked in: ' + JSON.stringify(l));
+                const row = await page.evaluate(async id => { const s = await db.students.get(id); return db.settings.get('dashCheckIn:' + s.uid); }, maya);
+                assert(row && row.value.date === '2026-12-16' && row.value.keys.length === 3, 'check-in row: ' + JSON.stringify(row));
+                // The toast's Undo
+                await page.click('#toast-container .toast button');
+                await page.waitForTimeout(500);
+                l = await lists();
+                assert(l.c1.includes('Maya') && l.c2.includes('Maya'), 'after the toast Undo: ' + JSON.stringify(l));
+                // Again, then the tab's Undo check-in (shown while it is today)
+                await page.click('#sd-alert-checkin');
+                await page.waitForTimeout(500);
+                await page.click('#sd-alert-undo');
+                await page.waitForTimeout(500);
+                l = await lists();
+                assert(l.c1.includes('Maya'), 'after Undo check-in: ' + JSON.stringify(l));
+                // Checked in, then something new: a new alert brings her back
+                await page.click('#sd-alert-checkin');
+                await page.waitForTimeout(500);
+                await page.evaluate(async ({ maya, act }) => { await db.alerts.add({ alertKey: `overdue-${maya}-${act}`, type: 'overdue', title: 'Fake: overdue', detail: '', linkedEntityType: 'student', linkedEntityId: maya, since: '2026-12-16' }); }, { maya, act: ids.activityId });
+                l = await lists();
+                assert(l.c1.includes('Maya') && l.c2.includes('Maya'), 'a new alert after the check-in: ' + JSON.stringify(l));
+                assert(await page.evaluate(() => window.__settingsDeletes || 0) === 0, 'a settings row was deleted');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B11 (i587) test 4 Remind me next week: the student leaves the lists for 7 days (dashSnooze:<uid> until today + 6); the Follow-ups sheet\'s Snoozed list shows them and Bring back returns them',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '08:20' });
+            try {
+                const ids = await b10Seed(page);
+                await b10Home(page);
+                await b11Alerts(page, ids);
+                const maya = ids.studentIds[2];
+                await page.evaluate(id => pages.studentDetail.openAlerts(id), maya);
+                await page.waitForTimeout(800);
+                await page.click('#sd-alert-remind');
+                await page.waitForTimeout(500);
+                const row = await page.evaluate(async id => { const s = await db.students.get(id); return db.settings.get('dashSnooze:' + s.uid); }, maya);
+                assert(row && row.value.until === '2026-12-22', 'snooze row: ' + JSON.stringify(row));
+                const days = await page.evaluate(() => ['2026-12-16', '2026-12-22', '2026-12-23'].map(d => dashKeepers.isSnoozed({ until: '2026-12-22' }, d)));
+                assert(JSON.stringify(days) === '[true,true,false]', 'seven days: ' + JSON.stringify(days));
+                assert(!(await page.evaluate(async () => (await homeView.checkInSource('1')).map(r => r.student.firstName))).includes('Maya'), 'Maya still on C1');
+                await page.evaluate(() => homeView.showFollowUps('checkins'));
+                await page.waitForTimeout(500);
+                await page.click('#follow-snoozed-btn');
+                await page.waitForTimeout(400);
+                const sn = await page.evaluate(() => [...document.querySelectorAll('#follow-snoozed .follow-snoozed__row')].map(r => r.innerText.replace(/\s+/g, ' ').trim()));
+                assert(sn.length === 1 && /^Maya Sample Back Dec 23 Bring back$/.test(sn[0]), 'snoozed list: ' + JSON.stringify(sn));
+                await page.click('#follow-snoozed .follow-snoozed__row button');
+                await page.waitForTimeout(500);
+                const back = await page.evaluate(async () => ({ c1: (await homeView.checkInSource('1')).map(r => r.student.firstName), sheet: document.getElementById('follow-checkins-list').innerText }));
+                assert(back.c1.includes('Maya') && /Maya Sample/.test(back.sheet), 'after Bring back: ' + JSON.stringify(back));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B11 (i587) test 5 After you talk: saves a note to the notes store that shows on the Notes tab; Last note shows the newest note',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '08:20' });
+            try {
+                const ids = await b10Seed(page);
+                await b10Home(page);
+                const maya = ids.studentIds[2];
+                await page.evaluate(async id => { await db.notes.add({ entityType: 'student', entityId: id, content: 'Fake older note', createdAt: '2026-12-09T15:00:00.000Z' }); }, maya);
+                await page.evaluate(id => pages.studentDetail.openAlerts(id), maya);
+                await page.waitForTimeout(800);
+                assert(/Dec 9 · note Fake older note/.test(await page.evaluate(() => document.getElementById('sd-alert-last-note').innerText.replace(/\s+/g, ' '))), 'Last note before');
+                await page.fill('#sd-alert-note', 'Fake check-in note: talked about CP 1');
+                await page.click('#sd-alert-note-save');
+                await page.waitForTimeout(500);
+                const last = await page.evaluate(() => document.getElementById('sd-alert-last-note').innerText.replace(/\s+/g, ' '));
+                assert(/Dec 16 · check-in note Fake check-in note: talked about CP 1/.test(last), 'Last note: ' + last);
+                const stored = await page.evaluate(async id => (await db.notes.toArray()).filter(n => n.entityId === id && n.source === 'check-in').length, maya);
+                assert(stored === 1, 'stored notes: ' + stored);
+                await page.click('#page-student-detail .tab-btn[data-tab="notes"]');
+                await page.waitForTimeout(500);
+                assert(/Fake check-in note: talked about CP 1/.test(await page.evaluate(() => document.getElementById('notes-list-student').textContent)), 'not on the Notes tab');
+                // A note from this box is not "her note" alert (it records the talk)
+                const keys5 = await page.evaluate(async id => { const n = (await db.notes.toArray()).find(x => x.source === 'check-in'); return { n: 'note:' + n.id, keys: (await studentAlerts.forStudent(id)).items.map(i => i.key) }; }, maya);
+                assert(!keys5.keys.includes(keys5.n) && keys5.keys.some(k => /^note:/.test(k)), 'the check-in note raised an alert (or her Dec 9 note did not): ' + JSON.stringify(keys5));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B11 (i587) test 6 At a glance: the two numbers are the engine\'s technical and professional grades (row #237); absences in 10 days and missing work are that student\'s counts',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '08:20' });
+            try {
+                const ids = await b10Seed(page);
+                await b10Home(page);
+                const k = await b11Kinds(page, ids);
+                await page.evaluate(noah => pages.studentDetail.openAlerts(noah), k.noah);
+                await page.waitForTimeout(1200);
+                const v = await page.evaluate(async ({ noah, classId }) => {
+                    const res = await masteryEngine.recomputeAll(classId);
+                    const st = res.students.find(x => String(x.studentId) === String(noah));
+                    const g = key => document.querySelector(`#sd-alert-glance [data-glance="${key}"] .stat-tile__number`).textContent;
+                    const items = (await studentAlerts.forStudent(noah)).items;
+                    return { tech: g('technical'), prof: g('professional'), abs: g('absences'), miss: g('missing'),
+                        eTech: st && st.technical.grade != null ? String(Math.round(st.technical.grade)) : '-', eProf: st && st.professional.grade != null ? String(Math.round(st.professional.grade)) : '-',
+                        missing: items.filter(i => i.kind === 'missing').length };
+                }, { noah: k.noah, classId: ids.classId });
+                assert(v.tech === v.eTech && v.prof === v.eProf && v.tech !== '-', 'grades: ' + JSON.stringify(v));
+                assert(v.abs === '2' && v.miss === String(v.missing) && v.missing === 2, 'counts: ' + JSON.stringify(v));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B11 (i587) test 7 "Missing: Checkpoint n" opens Mark Checkpoints on that assignment, team and checkpoint (pages.checkpoint.openAt)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '08:20' });
+            try {
+                const ids = await b10Seed(page);
+                await b10Home(page);
+                await b11Alerts(page, ids);
+                const maya = ids.studentIds[2];
+                await page.evaluate(id => pages.studentDetail.openAlerts(id), maya);
+                await page.waitForTimeout(800);
+                await page.evaluate(() => { const real = pages.checkpoint.openAt; window.__openAt = null; pages.checkpoint.openAt = (...a) => { window.__openAt = a; pages.checkpoint.openAt = real; return real.apply(pages.checkpoint, a); }; });
+                const label = await page.evaluate(() => document.querySelector('#sd-alert-things .alert-item__open').textContent);
+                await page.click('#sd-alert-things .alert-item__open');
+                await page.waitForTimeout(800);
+                const v = await page.evaluate(() => ({ args: window.__openAt, cp: !document.getElementById('page-checkpoint').classList.contains('hidden') }));
+                assert(label === 'Open Checkpoint 1' && v.cp, 'opened: ' + JSON.stringify([label, v]));
+                assert(JSON.stringify(v.args) === JSON.stringify([ids.classId, ids.activityId, ids.teamB, ids.checkpointIds[0]]), 'openAt args: ' + JSON.stringify(v.args));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B11 (i587) test 8 retired pieces: "Needs you today" and "For you" are gone from the "From the old dashboard" card; rows #45, #53-#58 each work in their new home (C1 card, Alerts tab, Follow-ups sheet with the alert list, the snoozed list and the K4 list with its X picker)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '09:00' });
+            try {
+                const ids = await b10Seed(page);
+                await b10Home(page);
+                const k = await b11Kinds(page, ids);
+                const r = await page.evaluate(() => ({
+                    gone: ['old-dashboard-alerts', 'old-dashboard-for-you', 'dashboard-for-you-slot', 'dashboard-for-you'].filter(id => document.getElementById(id)),
+                    kept: ['old-dashboard-stations', 'dashboard-wildcat-tasks'].map(id => !!document.querySelector('#old-dashboard-card #' + id)),
+                    board: !!document.querySelector('#modal-follow-ups #follow-all-alerts #dashboard-alerts-accordion'),
+                    picker: !!document.querySelector('#modal-follow-ups #follow-ratings-view .follow-ratings__head #for-you-mirror-days')
+                }));
+                assert(!r.gone.length && r.kept.every(Boolean) && r.board && r.picker, 'pieces: ' + JSON.stringify(r));
+                // #45 and #54: the count on C2 opens the sheet, one line per student, grouped by period
+                await page.click('#home-follow-checkins');
+                await page.waitForTimeout(600);
+                const sheet = await page.evaluate(() => ({ open: !document.getElementById('modal-follow-ups').classList.contains('hidden'), periods: [...document.querySelectorAll('#follow-checkins-list .follow-period')].map(p => p.dataset.period), noah: [...document.querySelectorAll('#follow-checkins-list .home-row')].filter(r => /Noah/.test(r.textContent)).length }));
+                assert(sheet.open && sheet.periods.includes('1') && sheet.noah === 1, 'check-in sheet: ' + JSON.stringify(sheet));
+                // #45: today's alert list is kept, folded, in the sheet
+                await page.click('#follow-all-alerts > summary');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => document.querySelectorAll('#dashboard-alerts-accordion .alert-board-row').length) > 0, 'the alert list is empty');
+                await page.keyboard.press('Escape');
+                await page.waitForTimeout(300);
+                // #58: Ratings not entered yet, with its X picker (stored in mirrorDays)
+                await page.click('#home-follow-ratings');
+                await page.waitForTimeout(600);
+                assert(await page.evaluate(() => document.getElementById('follow-ups-title').textContent) === 'Ratings not entered yet', 'ratings title');
+                await page.selectOption('#for-you-mirror-days', '5');
+                await page.waitForTimeout(500);
+                assert((await page.evaluate(() => db.settings.get('mirrorDays'))).value === 5, 'mirrorDays not stored');
+                assert(/students?/.test(await page.evaluate(() => document.getElementById('follow-ratings-list').textContent)) && /skills?/.test(await page.evaluate(() => document.getElementById('follow-skills-list').textContent)), 'K4 lists');
+                await page.keyboard.press('Escape');
+                // #53, #57, #55, #56 on the Alerts tab
+                await page.evaluate(noah => pages.studentDetail.openAlerts(noah), k.noah);
+                await page.waitForTimeout(900);
+                const tab = await page.evaluate(() => ({ k1: !!document.querySelector('#sd-alert-things [data-key="k1"]'), k3: !!document.querySelector('#sd-alert-things [data-key^="k3:"]'), checkin: !!document.getElementById('sd-alert-checkin'), remind: !!document.getElementById('sd-alert-remind') }));
+                assert(tab.k1 && tab.k3 && tab.checkin && tab.remind, 'Alerts tab: ' + JSON.stringify(tab));
+                await page.click('#sd-alert-checkin');
+                await page.waitForTimeout(500);
+                assert(await page.evaluate(() => !!document.getElementById('sd-alert-undo')), 'no Undo check-in');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B11 (i587) test 9 Print one page prints the Alerts tab only (print media: the tab shows, the page header, the other tabs and the menu do not)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '08:20' });
+            try {
+                const ids = await b10Seed(page);
+                await b10Home(page);
+                await b11Alerts(page, ids);
+                await page.evaluate(id => pages.studentDetail.openAlerts(id), ids.studentIds[2]);
+                await page.waitForTimeout(800);
+                await page.evaluate(() => { window.__printed = null; window.print = () => { window.__printed = document.body.classList.contains('alerts-print-open'); }; });
+                await page.click('#sd-alert-print');
+                assert(await page.evaluate(() => window.__printed) === true, 'print was not called with the Alerts tab marked');
+                await page.evaluate(() => document.body.classList.add('alerts-print-open'));
+                await page.emulateMedia({ media: 'print' });
+                const v = await page.evaluate(() => {
+                    const vis = el => !!el && getComputedStyle(el).visibility === 'visible' && el.getClientRects().length > 0;
+                    return { things: vis(document.querySelector('#sd-alert-things .card__title')), header: vis(document.querySelector('#student-detail-header h3')), tabs: vis(document.querySelector('#sd-tab-btn-alerts')), btn: vis(document.getElementById('sd-alert-checkin')), title: vis(document.querySelector('#page-student-detail .page-title')) };
+                });
+                await page.emulateMedia({ media: 'screen' });
+                assert(v.things && !v.header && !v.tabs && !v.btn && !v.title, 'print view: ' + JSON.stringify(v));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B11 (i587) Privacy mode: the Follow-ups sheet shows counts per period and no names; the Alerts tab and the student page header show the student\'s id in place of the name',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '09:00' });
+            try {
+                const ids = await b10Seed(page);
+                await b10Home(page);
+                await b11Alerts(page, ids);
+                await page.evaluate(() => privacyMode.set(true));
+                await page.evaluate(() => homeView.showFollowUps('checkins'));
+                await page.waitForTimeout(600);
+                const names = /Maya|Iris|Ada|Liam|Noah|Omar|Sample|Example|Placeholder/;
+                const sheet = await page.evaluate(() => document.getElementById('modal-follow-ups').innerText);
+                assert(/1 student to check in with/.test(sheet) && !names.test(sheet), 'sheet: ' + sheet);
+                await page.evaluate(() => homeView.showFollowUps('ratings'));
+                await page.waitForTimeout(400);
+                assert(!names.test(await page.evaluate(() => document.getElementById('modal-follow-ups').innerText)), 'ratings sheet shows a name');
+                await page.keyboard.press('Escape');
+                await page.evaluate(id => pages.studentDetail.openAlerts(id), ids.studentIds[2]);
+                await page.waitForTimeout(800);
+                const t = await page.evaluate(() => document.getElementById('sd-tab-alerts').innerText + ' ' + document.getElementById('student-detail-header').innerText);
+                assert(!names.test(t) && /Student \d+|STU-/.test(t), 'Alerts tab: ' + t);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B11 (i587) B10 review (a), (f): a toast sits at the bottom of the screen and takes no tap meant for a control under it on C1, C2, the open menu, Inventory\'s check-out and item sheets, at the three sizes (taps pass through a toast; only its own Undo button takes taps)',
+        fn: async ({ browser, base }) => {
+            const sizes = { 'ipad-landscape': [1180, 820], 'ipad-portrait': [820, 1180], pc: [1920, 1080] };
+            const out = [];
+            for (const [size, [w, h]] of Object.entries(sizes)) {
+                for (const at of ['08:20', '09:00']) {
+                    const { page, errors, context } = await b10Open(browser, base, { at });
+                    try {
+                        await page.setViewportSize({ width: w, height: h });
+                        const ids = await b10Seed(page);
+                        await b10Home(page);
+                        const overlap = (where) => page.evaluate(where => {
+                            ui.showToast('Fake toast: a long message about the noon automatic backup, to cover as much as one can', 'error', 20000);
+                            const t = [...document.querySelectorAll('#toast-container .toast')].pop().getBoundingClientRect();
+                            const sel = 'button, a[href], input, select, textarea, [role=button], [role=tab], summary, .tab-btn';
+                            const hits = [...document.querySelectorAll(sel)].filter(el => el.getClientRects().length && !el.closest('#toast-container') && getComputedStyle(el).visibility !== 'hidden').filter(el => {
+                                const r = el.getBoundingClientRect();
+                                if (r.width === 0 || r.height === 0) return false;
+                                const x = Math.min(r.right, t.right) - Math.max(r.left, t.left), y = Math.min(r.bottom, t.bottom) - Math.max(r.top, t.top);
+                                if (!(x > 0 && y > 0)) return false;
+                                const cx = Math.max(r.left, t.left) + x / 2, cy = Math.max(r.top, t.top) + y / 2;
+                                const top = document.elementFromPoint(cx, cy);
+                                return top && top.closest('#toast-container');   // a tap here would land on the toast
+                            }).map(el => el.id || el.textContent.trim().slice(0, 30));
+                            document.querySelectorAll('#toast-container .toast').forEach(x => x.remove());
+                            return { where, hits, bottom: Math.round(window.innerHeight - t.bottom), top: Math.round(t.top) };
+                        }, where);
+                        out.push([size, at, await overlap(at === '08:20' ? 'C1' : 'C2')]);
+                        await page.evaluate(() => menuSheet.open());
+                        await page.waitForTimeout(300);
+                        out.push([size, at, await overlap('menu')]);
+                        await page.evaluate(() => menuSheet.close());
+                        if (at === '09:00') {
+                            await page.evaluate(() => router.navigate('inventory'));
+                            await page.waitForTimeout(500);
+                            const item = await page.evaluate(async () => (await db.inventory.toArray())[0].id);
+                            await page.evaluate(id => modals.showCheckoutModal(id), item);
+                            await page.waitForTimeout(400);
+                            out.push([size, at, await overlap('check-out sheet')]);
+                            await page.evaluate(() => ui.hideModal('modal-checkout'));
+                            await page.evaluate(id => modals.showEditInventoryItem(id), item);
+                            await page.waitForTimeout(400);
+                            out.push([size, at, await overlap('item sheet')]);
+                        }
+                        assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                    } finally { await context.close(); }
+                }
+            }
+            const bad = out.filter(([, , r]) => r.hits.length || r.bottom > 60 || r.top < 200);
+            assert(!bad.length, 'toast overlaps or is not at the bottom: ' + JSON.stringify(bad));
+        }
+    },
+    {
+        name: 'beta B11 (i587) B10 review (b)-(e): C2 says "Next up Period n" once, its subtitle has a separator before the school year; the Now badge says what it counts and sits inside its row; one "Privacy mode: On/Off" capitalisation; C1 hides the year',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '09:00' });
+            try {
+                await page.setViewportSize({ width: 820, height: 1180 });
+                await b10Seed(page);
+                await b10Home(page);
+                const c2 = await page.evaluate(() => ({ text: document.querySelector('#page-dashboard .home-head').textContent, line: document.querySelector('#page-dashboard .home-head__line').innerText.replace(/\s+/g, ' ').trim() }));
+                assert((c2.text.match(/Next up/g) || []).length === 1 && (c2.text.match(/Period 3/g) || []).length === 1, 'Next up once: ' + c2.text);
+                assert(/schedule · no class right now · School year/.test(c2.line) || /schedule · School year/.test(c2.line), 'separator before the year: ' + c2.line);
+                await page.evaluate(() => { pages.dashboard.updateNavBadge(12); menuSheet.open(); });
+                await page.waitForTimeout(300);
+                const b = await page.evaluate(() => {
+                    const el = document.getElementById('nav-dashboard-badge'), row = document.getElementById('menu-now');
+                    const r = el.getBoundingClientRect(), R = row.getBoundingClientRect();
+                    return { label: getComputedStyle(el, '::after').content, aria: el.getAttribute('aria-label'), inside: r.left >= R.left && r.right <= R.right && r.top >= R.top && r.bottom <= R.bottom, bg: getComputedStyle(el).backgroundColor };
+                });
+                assert(/alerts/.test(b.label) && b.aria === '12 alerts' && b.inside, 'badge: ' + JSON.stringify(b));
+                await page.evaluate(() => menuSheet.close());
+                const p = await page.evaluate(async () => { const a = [document.getElementById('privacy-toggle').textContent, document.getElementById('menu-privacy-toggle').textContent]; await pages.dashboard.togglePrivacy(); menuSheet.renderPrivacy(); a.push(document.getElementById('privacy-toggle').textContent, document.getElementById('menu-privacy-toggle').textContent); await pages.dashboard.togglePrivacy(); return a; });
+                assert(JSON.stringify(p) === JSON.stringify(['Privacy mode: Off', 'Privacy mode: Off', 'Privacy mode: On', 'Privacy mode: On']), 'privacy words: ' + JSON.stringify(p));
+                await page.evaluate(() => homeView.choosePeriod('1'));
+                await page.waitForTimeout(300);
+                const year = await page.evaluate(() => { const el = document.getElementById('header-school-year'); return { shown: el.getClientRects().length > 0, text: document.querySelector('#page-dashboard .home-head').innerText }; });   // innerText: what shows
+                assert(!year.shown && !/School year/.test(year.text), 'C1 shows the year: ' + JSON.stringify(year));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
     }
 ];
+
+// Beta B11 (i587): three alerts for Maya (the absence follow-up b10Seed made, a checkpoint she is behind on and
+// a tool past its return date) and one for Iris (period 3), added after the dashboard's alert pass. Invented data.
+async function b11Alerts(page, ids) {
+    await page.evaluate(async ids => {
+        const [, , maya] = ids.studentIds;
+        const now = new Date().toISOString();
+        await db.alerts.add({ alertKey: `cp-behind-${maya}-${ids.activityId}`, type: 'checkpoint', title: 'Fake: behind', detail: 'At Checkpoint 0', linkedEntityType: 'student', linkedEntityId: maya, since: '2026-12-15', createdAt: now });
+        const tool = (await db.inventory.toArray())[0].id;
+        await db.checkouts.add({ itemId: tool, studentId: maya, quantity: 1, checkedOutAt: '2026-12-10T14:00:00.000Z', dueDate: '2026-12-15', createdAt: now });
+        await db.alerts.add({ alertKey: `overdue-${ids.p3[0]}-999`, type: 'overdue', title: 'Fake: overdue', detail: '', linkedEntityType: 'student', linkedEntityId: ids.p3[0], since: '2026-12-11', createdAt: now });
+        await homeView.render();
+    }, ids);
+    await page.waitForTimeout(300);
+}
+// Beta B11: every alert kind for Noah (invented data): behind on a checkpoint, an assignment past its end with no
+// form handed in, absent 2 of the last 10 school days, a skill that went down (skills grading on), a tool past its
+// return date and a note; plus things today's rules leave alone (a returned tool, a tool due later, an old note,
+// an "After you talk" note)
+async function b11Kinds(page, ids) {
+    return page.evaluate(async ids => {
+        const [ada, liam, maya, noah] = ids.studentIds;
+        const now = new Date().toISOString();
+        await db.settings.put({ key: 'mastery-mode-' + ids.classId, value: 'weighted-average' });
+        await db.alerts.add({ alertKey: `cp-behind-${noah}-${ids.activityId}`, type: 'checkpoint', title: 'Fake: behind', detail: '', linkedEntityType: 'student', linkedEntityId: noah, since: '2026-12-15', createdAt: now });
+        const old = await db.activities.add({ name: 'Fake Old Assignment', classId: ids.classId, status: 'active', startDate: '2026-12-01', endDate: '2026-12-08', createdAt: now });
+        await db.checkpoints.add({ activityId: old, number: 1, title: 'Fake old CP', suggestedDate: '2026-12-04', createdAt: now });
+        await db.alerts.add({ alertKey: `overdue-${noah}-${old}`, type: 'overdue', title: 'Fake: overdue', detail: '', linkedEntityType: 'student', linkedEntityId: noah, since: '2026-12-08', createdAt: now });
+        await db.attendance.add({ studentId: noah, date: '2026-12-14', period: '1', status: 'absent', createdAt: now });
+        const weld = await db.skills.add({ name: 'Fake Welding', category: 'Fabrication', createdAt: now });
+        await db.activities.update(ids.activityId, { skillsAssessed: [{ skillId: weld }] });
+        const L = ['Proficient', 'Proficient', 'Advanced', 'Beginning'];
+        for (let i = 0; i < L.length; i++) await db.skillObservations.add({ studentId: noah, skillId: weld, activityId: ids.activityId, rating: L[i], observedAt: `2026-11-0${2 + i}T15:00:00.000Z`, createdAt: `2026-11-0${2 + i}T15:00:00.000Z` });
+        const tool = (await db.inventory.toArray())[0].id;
+        await db.checkouts.add({ itemId: tool, studentId: noah, quantity: 1, checkedOutAt: '2026-12-10T14:00:00.000Z', dueDate: '2026-12-14', createdAt: now });
+        await db.checkouts.add({ itemId: tool, studentId: noah, quantity: 1, checkedOutAt: '2026-12-10T14:00:00.000Z', dueDate: '2026-12-14', returnedAt: '2026-12-14T15:00:00.000Z', createdAt: now });
+        await db.checkouts.add({ itemId: tool, studentId: noah, quantity: 1, checkedOutAt: now, dueDate: '2026-12-17', createdAt: now });
+        await db.notes.add({ entityType: 'student', entityId: noah, content: 'Fake note: ask about the saw', createdAt: '2026-12-15T15:00:00.000Z' });
+        await db.notes.add({ entityType: 'student', entityId: noah, content: 'Fake note: very old', createdAt: '2026-11-02T15:00:00.000Z' });
+        await db.notes.add({ entityType: 'student', entityId: noah, content: 'Fake note: from a check-in', source: 'check-in', createdAt: '2026-12-15T16:00:00.000Z' });
+        await homeView.render();
+        return { noah };
+    }, ids);
+}
 
 // Beta B02 (i577): the beta with invented webhook settings (sending off), seeded with fake data
 const B02_LS = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_absent: 'https://script.google.com/macros/s/TEST/exec',

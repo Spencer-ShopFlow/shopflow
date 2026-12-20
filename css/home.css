@@ -347,8 +347,21 @@ button.home-row { cursor: pointer; }
     .header .header__where { flex: 1 1 auto; min-width: max-content; }
 }
 
-/* Fix 4: toasts sit below the header (60 px row), never over it */
-.toast-container { top: calc(60px + var(--space-3)); }
+/* B10 review (a), B11: toasts sit at the bottom of the screen, centred, out of the header's and the sheets'
+   head controls (All classes, Privacy mode, Next up, the menu search, a sheet's close and back buttons) */
+.toast-container {
+    top: auto;
+    right: auto;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+    max-width: min(560px, calc(100vw - 2 * var(--space-4)));
+    align-items: center;
+}
+.toast-container .toast { min-width: 0; max-width: 100%; }
+/* A toast never takes a tap meant for the page under it: taps pass through, except on its own Undo button */
+.toast-container, .toast-container .toast { pointer-events: none; }
+.toast-container .toast button { pointer-events: auto; }
 
 /* Fix 8: C1's head is one line (day, date and schedule), with the Now card right under it */
 .home[data-home="c1"] .home-head { align-items: center; margin-bottom: var(--space-3); }
@@ -363,7 +376,7 @@ button.home-row { cursor: pointer; }
 }
 .home[data-home="c1"] .home-head__line { display: inline-flex; align-items: baseline; }
 .home[data-home="c1"] .home-head__line::before { content: "·"; margin-right: var(--space-2); color: var(--ink-2); }
-#page-dashboard[data-home="c1"] #header-school-year { display: none; }
+#page-dashboard[data-home="c1"] #header-school-year, #page-dashboard[data-home="c1"] .home-head__sep { display: none; }
 .home[data-home="c1"] #dashboard-day { font-size: var(--type-section-size); font-weight: var(--type-section-weight); color: var(--ink); text-transform: none; letter-spacing: 0; }
 .home[data-home="c1"] .home-head__line, .home[data-home="c1"] #home-c2-line { font-size: var(--type-section-size); color: var(--ink-2); }
 /* The period row inside the Now card */
@@ -437,4 +450,56 @@ button.home-row { cursor: pointer; }
     font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight);
     text-align: left;
     padding: var(--space-2) var(--space-4);
+}
+
+/* ===== Beta B11 (i587): the Now entry's alert badge, the Follow-ups sheet, the student page's Alerts tab (D1) ===== */
+/* B10 review (c): the badge says what it counts ("12 alerts"), in a quiet chip, inside its row in every width */
+.menu-sheet .nav-badge { position: static; margin-left: auto; background: var(--accent-chip); color: var(--ink); font-weight: 600; white-space: nowrap; }
+.menu-sheet .nav-badge::after { content: " " attr(data-label); }
+.home-more { margin-top: var(--space-2); min-height: var(--touch-min); }
+.follow-period { margin-bottom: var(--space-4); }
+.follow-period__title { margin: 0 0 var(--space-2); font-size: var(--type-label-size); font-weight: 600; color: var(--ink-2); text-transform: uppercase; letter-spacing: var(--type-eyebrow-tracking); }
+.follow-snoozed__link { min-height: var(--touch-min); }
+.follow-snoozed__row { display: flex; align-items: center; gap: var(--space-3); }
+.follow-snoozed__row .btn { min-height: var(--touch-min); }
+.follow-all { margin-top: var(--space-4); }
+.follow-all__summary { min-height: var(--touch-min); display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.follow-ratings__head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-3); }
+.follow-ratings__head .form-label { margin: 0; }
+.follow-ratings__select { width: auto; min-height: var(--touch-min); }
+.follow-ratings__sub { margin-top: var(--space-4); }
+.follow-count { color: var(--ink-2); margin: 0 0 var(--space-2); }
+#sd-tab-btn-alerts { display: inline-flex; align-items: center; gap: var(--space-1); }
+.count-chip { display: inline-block; min-width: 22px; padding: 0 6px; border-radius: var(--radius-pill); background: var(--warn-bg); color: var(--warn); font-size: var(--type-chip-size); font-weight: 700; line-height: 18px; text-align: center; }
+.count-chip[hidden] { display: none; }
+#student-alerts-content { display: grid; gap: var(--space-4); }
+.alerts-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4); flex-wrap: wrap; }
+.alerts-head__who { flex: 1 1 auto; min-width: 0; }
+.alerts-head__name { margin: 0; font-size: var(--type-section-size); font-weight: 700; color: var(--ink); }
+.alerts-head__meta { margin: 0; color: var(--ink-2); }
+.alerts-card { padding: var(--space-4); }
+.alerts-card--good .alerts-good__line { margin: var(--space-1) 0 0; color: var(--ok); }
+.alert-items { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: grid; gap: var(--space-3); }
+.alert-item { display: flex; gap: var(--space-3); align-items: flex-start; }
+.alert-item__n { flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%; background: var(--surface-2); color: var(--ink); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; }
+.alert-item__body { flex: 1 1 auto; min-width: 0; }
+.alert-item__kind { display: inline-block; padding: 0 8px; border-radius: var(--radius-pill); background: var(--warn-bg); color: var(--warn); font-size: var(--type-chip-size); font-weight: 700; line-height: 20px; }
+.alert-item__title { margin: var(--space-1) 0 0; font-weight: 700; color: var(--ink); }
+.alert-item__detail { margin: var(--space-1) 0 0; color: var(--ink-2); }
+.alert-item__facts { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
+.fact-chip { padding: 0 8px; border-radius: var(--radius-pill); background: var(--surface-2); color: var(--ink-2); font-size: var(--type-chip-size); line-height: 20px; }
+.alert-item__open { margin-top: var(--space-2); min-height: var(--touch-min); }
+.alerts-glance { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--space-3); margin-top: var(--space-3); }
+.alerts-glance .stat-tile { padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.alerts-note__text { margin: var(--space-1) 0 0; color: var(--ink); white-space: pre-wrap; }
+#sd-alert-after .form-textarea { width: 100%; margin: var(--space-1) 0 var(--space-2); }
+.alerts-actions { display: flex; gap: var(--space-3); flex-wrap: wrap; }
+.alerts-actions .btn, .alerts-head .btn, #sd-alert-after .btn { min-height: var(--touch-min); }
+/* Print one page: the Alerts tab only (row #80's approach: window.print and a print stylesheet) */
+@media print {
+    body.alerts-print-open * { visibility: hidden !important; }
+    body.alerts-print-open #sd-tab-alerts, body.alerts-print-open #sd-tab-alerts * { visibility: visible !important; }
+    body.alerts-print-open #sd-tab-alerts { position: absolute; left: 0; top: 0; width: 100%; }
+    body.alerts-print-open #page-student-detail > :not(#sd-tab-alerts) { display: none !important; }
+    body.alerts-print-open #sd-tab-alerts .btn, body.alerts-print-open #sd-alert-after { display: none !important; }
 }

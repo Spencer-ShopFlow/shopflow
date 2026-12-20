@@ -508,18 +508,47 @@ const homeView = {
         });
     },
 
-    // Students to check in with (C1): today's K2 list (row #54) for this period, one line per student.
-    // B11 swaps this one function for the one-line-per-student alert grouping.
+    // Students to check in with (C1): Beta B11 (i587), one line per student of this period with at least one
+    // open alert (studentAlerts, her kinds), "n things", in today's alert order; checked-in and snoozed
+    // students are left out until something new comes up
     checkInSource: async function(period) {
-        const d = await dashKeepers.load();
-        const p = d.top.find(x => String(x.period) === String(period));
-        const seen = new Set();
-        const items = alertOrder.collect(excludeDeleted(await db.alerts.toArray()), excludeDeleted(await db.tasks.toArray()))
-            .filter(it => it.linkedEntityType === 'student');
-        return (p ? p.top : []).filter(r => !seen.has(r.studentId) && seen.add(r.studentId)).map(r => ({
-            student: d.live.get(String(r.studentId)),
-            things: items.filter(it => String(it.linkedEntityId) === String(r.studentId)).length || 1
-        })).filter(r => r.student);
+        const all = await studentAlerts.load(this.today());
+        const p = all.periods.find(x => String(x.period) === String(period));
+        return (p ? p.rows : []).map(e => ({ student: e.student, things: e.items.length }));
+    },
+
+    // One student line (C1's card and the Follow-ups sheet): initial, name, "n things"; opens the Alerts tab
+    studentRow: function(r) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'home-row';
+        row.dataset.studentId = r.student.id;
+        const ini = document.createElement('span');
+        ini.className = 'home-initial';
+        ini.textContent = (displayName(r.student) || '?').trim().charAt(0).toUpperCase();
+        const name = document.createElement('span');
+        name.className = 'home-row__title';
+        name.textContent = displayName(r.student);
+        const meta = document.createElement('span');
+        meta.className = 'home-row__meta';
+        meta.textContent = `${r.things} thing${r.things === 1 ? '' : 's'}`;
+        row.append(ini, name, meta);
+        row.addEventListener('click', () => { this.hideFollowUps(); pages.studentDetail.openAlerts(r.student.id); });
+        return row;
+    },
+
+    // M-3 (Release 14): at most 10 lines, then "n more"
+    rowsWithMore: function(body, rows) {
+        const top = studentAlerts.TOP;
+        rows.forEach((r, i) => { const el = this.studentRow(r); if (i >= top) el.hidden = true; body.appendChild(el); });
+        if (rows.length > top) {
+            const more = document.createElement('button');
+            more.type = 'button';
+            more.className = 'btn btn--secondary home-more';
+            more.textContent = `${rows.length - top} more`;
+            more.addEventListener('click', () => { body.querySelectorAll('.home-row[hidden]').forEach(el => { el.hidden = false; }); more.remove(); });
+            body.appendChild(more);
+        }
     },
 
     renderCheckIns: async function(period) {
@@ -530,24 +559,7 @@ const homeView = {
         const priv = privacyMode.isOn();
         if (!rows.length) { this.empty(body, 'Nobody needs a check-in.'); return; }
         if (priv) { this.empty(body, `${privacyMode.plural(rows.length, 'student', 'students')} to check in with`); return; }
-        rows.forEach(r => {
-            const row = document.createElement('button');
-            row.type = 'button';
-            row.className = 'home-row';
-            row.dataset.studentId = r.student.id;
-            const ini = document.createElement('span');
-            ini.className = 'home-initial';
-            ini.textContent = (displayName(r.student) || '?').trim().charAt(0).toUpperCase();
-            const name = document.createElement('span');
-            name.className = 'home-row__title';
-            name.textContent = displayName(r.student);
-            const meta = document.createElement('span');
-            meta.className = 'home-row__meta';
-            meta.textContent = `${r.things} thing${r.things === 1 ? '' : 's'}`;
-            row.append(ini, name, meta);
-            row.addEventListener('click', () => router.navigate('student-detail', r.student.id));
-            body.appendChild(row);
-        });
+        this.rowsWithMore(body, rows);
     },
 
     tile: function(id, number, note) {
@@ -593,7 +605,8 @@ const homeView = {
         if (token !== this._renderToken) return;
         if (head) {
             const running = this._live && (await this.classFor(this._live));
-            head.textContent = `${schedName} schedule${running ? '' : ' · no class right now'}${next ? ` · Next up Period ${next[0]}${nextCls ? ' · ' + nextCls.name : ''}` : ''}`;
+            // B10 review (b): "Next up Period n · class" once only, on the Next up card (not again on this line)
+            head.textContent = `${schedName} schedule${running ? '' : ' · no class right now'}`;
         }
         // Fix 8: the board's "Next up" link card: the next class today; it opens that class's C1
         const nextCard = document.getElementById('home-next-up');
@@ -694,13 +707,14 @@ const homeView = {
         slot.appendChild(card);
     },
 
-    // C2 Follow-ups (Decisions v2, row #39): three counts and "Check all forms"
+    // C2 Follow-ups (Decisions v2, row #39): three counts and "Check all forms". B11: the check-in count is
+    // studentAlerts' students across all of today's periods; Ratings not entered yet is K4 Mirror (row #58)
     renderFollowUps: async function() {
         let checkIns = 0, ratings = 0, teams = 0;
         try {
-            const d = await dashKeepers.load();
-            checkIns = new Set([].concat(...d.top.map(p => p.top.map(r => r.studentId)))).size;
-            ratings = d.mirrorStudents.length;
+            const all = await studentAlerts.load(this.today());
+            checkIns = new Set([].concat(...all.periods.map(p => p.rows.map(e => String(e.student.id))))).size;
+            ratings = all.keepers.mirrorStudents.length;
         } catch (e) { console.error('Follow-ups:', e); }
         try {
             const b = await behindList.load(this.today());
@@ -712,11 +726,122 @@ const homeView = {
         set('home-follow-ratings', ratings);
     },
 
-    openOldCard: function(anchorId) {
-        const card = document.getElementById('old-dashboard-card');
-        if (card) card.open = true;
-        const el = document.getElementById(anchorId);
-        if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' });
+    // ---- B11: the Follow-ups sheet (#modal-follow-ups): 'checkins' or 'ratings' ----
+    showFollowUps: async function(view) {
+        this._followView = view === 'ratings' ? 'ratings' : 'checkins';
+        await this.renderFollowSheet();
+        ui.showModal('modal-follow-ups');
+    },
+
+    hideFollowUps: function() {
+        const m = document.getElementById('modal-follow-ups');
+        if (m && !m.classList.contains('hidden')) ui.hideModal('modal-follow-ups');
+    },
+
+    renderFollowSheet: async function() {
+        const view = this._followView || 'checkins';
+        const title = document.getElementById('follow-ups-title');
+        const cv = document.getElementById('follow-checkins-view');
+        const rv = document.getElementById('follow-ratings-view');
+        if (!title || !cv || !rv) return;
+        cv.hidden = view !== 'checkins';
+        rv.hidden = view !== 'ratings';
+        title.textContent = view === 'ratings' ? 'Ratings not entered yet' : 'Students to check in with';
+        const all = await studentAlerts.load(this.today());
+        const priv = privacyMode.isOn();
+        if (view === 'checkins') {
+            const list = document.getElementById('follow-checkins-list');
+            list.textContent = '';
+            const periods = all.periods.filter(p => p.rows.length);
+            if (!periods.length) this.empty(list, 'Nobody needs a check-in.');
+            periods.forEach(p => {
+                const sec = document.createElement('section');
+                sec.className = 'follow-period';
+                sec.dataset.period = p.period;
+                const h = document.createElement('h4');
+                h.className = 'follow-period__title';
+                h.textContent = `Period ${p.period}`;
+                sec.appendChild(h);
+                if (priv) this.empty(sec, `${privacyMode.plural(p.rows.length, 'student', 'students')} to check in with`);
+                else this.rowsWithMore(sec, p.rows.map(e => ({ student: e.student, things: e.items.length })));
+                list.appendChild(sec);
+            });
+            // The snoozed list ("Remind me next week", row #56): who is snoozed, and bring one back
+            const sn = document.getElementById('follow-snoozed');
+            sn.textContent = '';
+            if (all.snoozed.length) {
+                const link = document.createElement('button');
+                link.type = 'button';
+                link.id = 'follow-snoozed-btn';
+                link.className = 'btn btn--ghost follow-snoozed__link';
+                link.textContent = `Snoozed (${all.snoozed.length})`;
+                link.setAttribute('aria-expanded', this._snoozedOpen ? 'true' : 'false');
+                link.addEventListener('click', () => { this._snoozedOpen = !this._snoozedOpen; this.renderFollowSheet(); });
+                sn.appendChild(link);
+                if (this._snoozedOpen) {
+                    all.snoozed.forEach(e => {
+                        const row = document.createElement('div');
+                        row.className = 'home-row follow-snoozed__row';
+                        row.dataset.snoozed = e.student.id;
+                        const name = document.createElement('span');
+                        name.className = 'home-row__title';
+                        name.textContent = priv ? (e.student.anonId || `Student ${e.student.id}`) : displayName(e.student);
+                        const until = document.createElement('span');
+                        until.className = 'home-row__meta';
+                        until.textContent = `Back ${studentAlerts.fmtDate(dashKeepers.addDays(e.snoozeUntil, 1))}`;
+                        const back = document.createElement('button');
+                        back.type = 'button';
+                        back.className = 'btn btn--secondary';
+                        back.textContent = 'Bring back';
+                        back.setAttribute('aria-label', `Bring back ${name.textContent}`);
+                        back.addEventListener('click', async () => { await studentAlerts.bringBack(e.student); await this.renderFollowSheet(); this.render(); });
+                        row.append(name, until, back);
+                        sn.appendChild(row);
+                    });
+                }
+            }
+            await pages.dashboard.loadAlerts();
+        } else {
+            const k = all.keepers;
+            const sel = document.getElementById('for-you-mirror-days');
+            const opts = [5, 10, 15, 20].concat([k.days]).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b);
+            sel.textContent = '';
+            opts.forEach(v => { const o = document.createElement('option'); o.value = String(v); o.textContent = String(v); if (v === k.days) o.selected = true; sel.appendChild(o); });
+            const list = document.getElementById('follow-ratings-list');
+            list.textContent = '';
+            const count = document.createElement('p');
+            count.className = 'follow-count';
+            count.textContent = privacyMode.plural(k.mirrorStudents.length, 'student', 'students');
+            list.appendChild(count);
+            if (!priv) k.mirrorStudents.forEach(m => {
+                const row = document.createElement('button');
+                row.type = 'button';
+                row.className = 'home-row';
+                row.dataset.studentId = m.student.id;
+                const name = document.createElement('span');
+                name.className = 'home-row__title';
+                name.textContent = displayName(m.student);
+                const meta = document.createElement('span');
+                meta.className = 'home-row__meta';
+                meta.textContent = m.last ? `last ${studentAlerts.fmtDate(m.last)}` : 'never';
+                row.append(name, meta);
+                row.addEventListener('click', () => { this.hideFollowUps(); router.navigate('student-detail', m.student.id); });
+                list.appendChild(row);
+            });
+            const skills = document.getElementById('follow-skills-list');
+            skills.textContent = '';
+            const sc = document.createElement('p');
+            sc.className = 'follow-count';
+            sc.textContent = privacyMode.plural(k.mirrorSkills.length, 'skill', 'skills');
+            skills.appendChild(sc);
+            k.mirrorSkills.forEach(s => { const p = document.createElement('p'); p.className = 'home-row'; p.textContent = `${s.category || 'Other'}: ${s.name || ''}`; skills.appendChild(p); });
+        }
+    },
+
+    setMirrorDays: async function(value) {
+        await dashKeepers.setMirrorDays(value);
+        await this.renderFollowSheet();
+        await this.renderFollowUps();
     },
 
     // ---- Wildcat (row #50): today's roster, the no-shows and Notify teachers, in one sheet ----
@@ -833,8 +958,11 @@ const homeView = {
         const sw = document.getElementById('behind-popup-toggle');
         if (sw) sw.addEventListener('change', () => this.saveBehindSwitch(sw.checked));
         on('home-check-forms', e => pages.dashboard.checkAllFormSubmissions(e.currentTarget));
-        on('home-follow-checkins', () => this.openOldCard('dashboard-for-you-slot'));
-        on('home-follow-ratings', () => this.openOldCard('dashboard-for-you-slot'));
+        on('home-follow-checkins', () => this.showFollowUps('checkins'));
+        on('home-follow-ratings', () => this.showFollowUps('ratings'));
+        on('follow-ups-close', () => this.hideFollowUps());
+        const days = document.getElementById('for-you-mirror-days');
+        if (days) days.addEventListener('change', () => this.setMirrorDays(days.value));
         on('home-follow-teams', () => { const el = document.getElementById('dashboard-behind-card'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); });
         on('home-wildcat-open', () => this.showWildcat());
         on('wildcat-sheet-close', () => this.hideWildcat());

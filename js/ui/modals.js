@@ -239,7 +239,7 @@ const modals = {
                 studentData.updatedAt = new Date().toISOString();
                 
                 await db.students.update(editId, studentData);
-                driveSync.markDirty(); await logAction('update', 'student', editId, `Updated student ${studentData.name}`);
+                driveSync.markDirty(); await logAction('update', 'student', editId, `Updated student ${editId}`);
                 studentId = editId;
                 
                 // Only delete enrollments for the ACTIVE school year — preserve history
@@ -258,7 +258,7 @@ const modals = {
                 studentData.anonId = await getNextAnonId();
                 
                 studentId = await db.students.add(studentData);
-                driveSync.markDirty(); await logAction('create', 'student', studentId, `Added student ${studentData.name}`);
+                driveSync.markDirty(); await logAction('create', 'student', studentId, `Added student ${studentId}`);
             }
 
             // Add new enrollments tagged with active school year (dedup at write time)
@@ -551,6 +551,55 @@ const modals = {
         }
     },
 
+    // i460: the member part of a team save, moved unchanged out of saveTeam's edit (Sprint 13.1): "left"
+    // rows for members who go, the members replaced, "joined" rows for members who come. saveTeam
+    // (performedBy 'manual') and the team builder ('team-builder') both call it, inside their
+    // saveTogether(['teams', 'teamMembers', 'teamHistory', 'enrollments'], …).
+    writeTeamMembers: async function(teamId, memberIds, performedBy) {
+        // Sprint 13.1: Diff old vs new members for history tracking
+        const oldMembers = await db.teamMembers.where('teamId').equals(teamId).toArray();
+        const oldMemberIds = oldMembers.map(m => m.studentId);
+        const addedIds = memberIds.filter(id => !oldMemberIds.includes(id));
+        const removedIds = oldMemberIds.filter(id => !memberIds.includes(id));
+        const now = new Date().toISOString();
+
+        // Write history for removed members
+        for (const studentId of removedIds) {
+            await db.teamHistory.add({
+                teamId: teamId,
+                studentId: studentId,
+                action: 'left',
+                timestamp: now,
+                updatedAt: now,
+                performedBy: performedBy
+            });
+        }
+
+        // Delete old team members and re-add
+        await db.teamMembers.where('teamId').equals(teamId).delete();
+
+        // Add all current members
+        for (const studentId of memberIds) {
+            await db.teamMembers.add({
+                teamId: teamId,
+                studentId: studentId,
+                createdAt: now
+            });
+        }
+
+        // Write history for added members
+        for (const studentId of addedIds) {
+            await db.teamHistory.add({
+                teamId: teamId,
+                studentId: studentId,
+                action: 'joined',
+                timestamp: now,
+                updatedAt: now,
+                performedBy: performedBy
+            });
+        }
+    },
+
     saveTeam: async function() {
         const name = document.getElementById('team-name').value.trim();
         const classId = parseInt(document.getElementById('team-class-id').value);
@@ -602,48 +651,8 @@ const modals = {
                 await db.teams.update(formFor.id, teamData);
                 teamId = formFor.id;
 
-                // Sprint 13.1: Diff old vs new members for history tracking
-                const oldMembers = await db.teamMembers.where('teamId').equals(teamId).toArray();
-                const oldMemberIds = oldMembers.map(m => m.studentId);
-                const addedIds = memberIds.filter(id => !oldMemberIds.includes(id));
-                const removedIds = oldMemberIds.filter(id => !memberIds.includes(id));
-                const now = new Date().toISOString();
-
-                // Write history for removed members
-                for (const studentId of removedIds) {
-                    await db.teamHistory.add({
-                        teamId: teamId,
-                        studentId: studentId,
-                        action: 'left',
-                        timestamp: now,
-                        updatedAt: now,
-                        performedBy: 'manual'
-                    });
-                }
-
-                // Delete old team members and re-add
-                await db.teamMembers.where('teamId').equals(teamId).delete();
-
-                // Add all current members
-                for (const studentId of memberIds) {
-                    await db.teamMembers.add({
-                        teamId: teamId,
-                        studentId: studentId,
-                        createdAt: now
-                    });
-                }
-
-                // Write history for added members
-                for (const studentId of addedIds) {
-                    await db.teamHistory.add({
-                        teamId: teamId,
-                        studentId: studentId,
-                        action: 'joined',
-                        timestamp: now,
-                        updatedAt: now,
-                        performedBy: 'manual'
-                    });
-                }
+                // Sprint 13.1: Diff old vs new members for history tracking (i460: one helper, shared with the team builder)
+                await this.writeTeamMembers(teamId, memberIds, 'manual');
             } else {
                 // Add new team
                 teamId = await db.teams.add(teamData);
@@ -820,7 +829,7 @@ const modals = {
         };
 
         await db.activities.update(activityId, updates);
-        logAction('update', 'activity', activityId, 'Quick edit: ' + activity.name);
+        logAction('update', 'activity', activityId, 'Quick edit: assignment ' + activityId);
         if (typeof driveSync !== 'undefined') driveSync.markDirty();
 
         modals.hideQuickEdit();
@@ -1423,7 +1432,7 @@ const modals = {
             // 3-16: the assignment, its checkpoints and its standard and skill links are saved together,
             // or not at all (the Classroom create above stays outside: it waits on the webhook)
             try {
-            await saveTogether(['activities', 'checkpoints', 'activityStandards', 'activitySkills', 'skills'], async () => {
+            await saveTogether(['activities', 'checkpoints', 'checkpointCompletions', 'activityStandards', 'activitySkills', 'skills'], async () => {
             if (editing) {
                 // Update existing activity (EP24: only the record this modal was opened for)
                 await db.activities.update(formFor.id, activityData);
@@ -1461,9 +1470,12 @@ const modals = {
                 }
                 
                 // Delete extra checkpoints if count decreased
+                // (s620: on the synced deletion list. R5 fix 3: this older form asks nothing, so a
+                // checkpoint with completion records is kept; s610 removes this unreachable path)
                 if (existingCheckpoints.length > checkpoints.length) {
-                    for (let i = checkpoints.length; i < existingCheckpoints.length; i++) {
-                        await db.checkpoints.delete(existingCheckpoints[i].id);
+                    for (const cp of existingCheckpoints.slice(checkpoints.length)) {
+                        if (await db.checkpointCompletions.where('checkpointId').anyOf(deletionLog.idKeys(cp.id)).count()) continue;
+                        await deletionLog.removeWithChildren('checkpoints', [cp.id]);
                     }
                 }
                 
@@ -2861,7 +2873,7 @@ const modals = {
             await db.tasks.add(taskData);
 
             driveSync.markDirty();
-            logAction('create', 'task', null, description);
+            logAction('create', 'task', null, linkType && linkId ? `Added a task for ${linkType} ${linkId}` : 'Added a task');
             ui.showToast('Task added!', 'success');
             this.hideAddTask();
             pages.dashboard.loadTasks();

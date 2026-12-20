@@ -656,6 +656,7 @@ pages.activityDetail = {
             if (statusRank[autoStatus] > statusRank[currentStatus]) {
                 if (sub) {
                     const statusUpdate = { status: autoStatus, updatedAt: new Date().toISOString() };
+                    if (sub.markOnly) statusUpdate.markOnly = false;   // i435: the row is real now
                     // Sprint 13.5: Set gradedAt when auto-updating to graded
                     if (autoStatus === 'graded' && currentStatus !== 'graded') {
                         statusUpdate.gradedAt = new Date().toISOString();
@@ -720,9 +721,9 @@ pages.activityDetail = {
         if (scoringType === 'rubric' || (await getLiveSkillLinks(activity.id)).length > 0) {
             await this.renderRubricGrading(container, activity, students, submissionMap, showSendBtns, sentToday, isMasteryMode, allSkillObservations, skillLevelsMap, checkpoints, allCompletions);
         } else if (scoringType === 'points') {
-            this.renderPointsGrading(container, activity, students, submissionMap, showSendBtns, sentToday);
+            this.renderPointsGrading(container, activity, students, submissionMap, showSendBtns, sentToday, { isMasteryMode, checkpoints, allCompletions });
         } else {
-            this.renderCompleteIncompleteGrading(container, activity, students, submissionMap, showSendBtns, sentToday);
+            this.renderCompleteIncompleteGrading(container, activity, students, submissionMap, showSendBtns, sentToday, { isMasteryMode, checkpoints, allCompletions });
         }
         
         // s840 (spec §7): the Form's conclusion-question scores, as suggested skill ratings she reviews and saves
@@ -764,7 +765,7 @@ pages.activityDetail = {
         }
     },
 
-    renderCompleteIncompleteGrading: function(container, activity, students, submissionMap, showSendBtns, sentToday) {
+    renderCompleteIncompleteGrading: function(container, activity, students, submissionMap, showSendBtns, sentToday, pp) {
         let html = '<div style="margin-bottom: var(--space-sm); text-align: right;"><button class="btn btn--secondary" style="font-size: var(--type-label-size); padding: 4px 12px;" onclick="(function(btn){ var rows=btn.closest(\'div\').parentElement.querySelectorAll(\'.fb-collapse-row\'); var hide=rows[0]&&rows[0].style.display!==\'none\'; rows.forEach(function(r){r.style.display=hide?\'none\':\'table-row\';}); btn.textContent=hide?\'Expand Feedback\':\'Collapse Feedback\';})(this)">Collapse Feedback</button></div>';
         html += '<table style="width: 100%; border-collapse: collapse;">';
         html += '<thead><tr><th style="text-align: left; padding: var(--space-sm); border-bottom: 2px solid var(--color-border);">Student</th>';
@@ -795,9 +796,15 @@ pages.activityDetail = {
                         <option value="submitted" ${status === 'submitted' ? 'selected' : ''}>Submitted</option>
                         <option value="graded" ${status === 'graded' ? 'selected' : ''}>Complete</option>
                     </select>
+                    ${this.extensionHtml(activity, student, sub)}
                     ${(() => { const attemptCount = (sub?.attempts?.length || 0) + 1; return attemptCount > 1 ? `<div style="margin-top: var(--space-xs); font-size: var(--font-size-body-small); color: var(--color-text-secondary);"><strong>Attempt ${attemptCount} of ${attemptCount}</strong> <button class="btn btn--secondary" style="padding: 2px 8px; font-size: var(--type-label-size); margin-left: var(--space-sm);" onclick="pages.activityDetail.showAttemptHistory(${activity.id}, ${student.id}, event)">View History</button></div>` : ''; })()}
                 </td>
             </tr>`;
+
+            // s810 (i118 gap): a skills-graded activity with no skill links still has its Professional Practice rating
+            if (pp && pp.isMasteryMode) {
+                html += `<tr class="pp-row" style="background: ${bgColors[status] || ''};"><td colspan="2" style="padding: 0 var(--space-sm) var(--space-sm);">${this.professionalPracticeHtml(activity, student, sub, pp.checkpoints, pp.allCompletions)}</td></tr>`;
+            }
 
             // Teacher feedback row
             const hasFbCI = !!sub && formImport.emailFeedback(sub) !== '';
@@ -847,7 +854,7 @@ pages.activityDetail = {
         container.innerHTML = html;
     },
 
-    renderPointsGrading: function(container, activity, students, submissionMap, showSendBtns, sentToday) {
+    renderPointsGrading: function(container, activity, students, submissionMap, showSendBtns, sentToday, pp) {
         const maxPoints = activity.defaultPoints || 100;
         let html = '<div style="margin-bottom: var(--space-sm); text-align: right;"><button class="btn btn--secondary" style="font-size: var(--type-label-size); padding: 4px 12px;" onclick="(function(btn){ var rows=btn.closest(\'div\').parentElement.querySelectorAll(\'.fb-collapse-row\'); var hide=rows[0]&&rows[0].style.display!==\'none\'; rows.forEach(function(r){r.style.display=hide?\'none\':\'table-row\';}); btn.textContent=hide?\'Expand Feedback\':\'Collapse Feedback\';})(this)">Collapse Feedback</button></div>';
         html += '<table style="width: 100%; border-collapse: collapse;">';
@@ -880,9 +887,15 @@ pages.activityDetail = {
                         <option value="submitted" ${status === 'submitted' ? 'selected' : ''}>Submitted</option>
                         <option value="graded" ${status === 'graded' ? 'selected' : ''}>Graded</option>
                     </select>
+                    ${this.extensionHtml(activity, student, sub)}
                     ${(() => { const attemptCount = (sub?.attempts?.length || 0) + 1; return attemptCount > 1 ? `<div style="margin-top: var(--space-xs); font-size: var(--font-size-body-small); color: var(--color-text-secondary);"><strong>Attempt ${attemptCount} of ${attemptCount}</strong> <button class="btn btn--secondary" style="padding: 2px 8px; font-size: var(--type-label-size); margin-left: var(--space-sm);" onclick="pages.activityDetail.showAttemptHistory(${activity.id}, ${student.id}, event)">View History</button></div>` : ''; })()}
                 </td>
             </tr>`;
+
+            // s810 (i118 gap): a skills-graded activity with no skill links still has its Professional Practice rating
+            if (pp && pp.isMasteryMode) {
+                html += `<tr class="pp-row" style="background: ${bgColor};"><td colspan="3" style="padding: 0 var(--space-sm) var(--space-sm);">${this.professionalPracticeHtml(activity, student, sub, pp.checkpoints, pp.allCompletions)}</td></tr>`;
+            }
 
             // Teacher feedback row
             const hasFbPts = !!sub && formImport.emailFeedback(sub) !== '';
@@ -1090,6 +1103,7 @@ pages.activityDetail = {
                         <option value="submitted" ${currentStatus === 'submitted' ? 'selected' : ''}>Submitted</option>
                         <option value="graded" ${currentStatus === 'graded' ? 'selected' : ''}>Graded</option>
                     </select>
+                    <span onclick="event.stopPropagation()">${this.extensionHtml(activity, student, sub)}</span>
                 </summary>
                 <div style="padding: 0 var(--space-base) var(--space-base);">`;
 
@@ -1123,7 +1137,7 @@ pages.activityDetail = {
                 // ====== MASTERY MODE: Skill Observations ======
                 const levelColors = LEVEL_FILL;
                 const levelAbbrev = { 'Beginning': 'B', 'Developing': 'D', 'Proficient': 'P', 'Advanced': 'A' };
-                const evidenceLabels = { 'checkpoint_conversation': 'Checkpoint', 'portfolio': 'Portfolio', 'video': 'Video', 'work_product': 'Work Product', 'migrated': 'Migrated' };
+                const evidenceLabels = { 'checkpoint_conversation': 'Checkpoint', 'portfolio': 'Portfolio', 'video': 'Video', 'work_product': 'Work Product', 'migrated': 'Migrated', 'professional-practice': 'Professional Practice' };
                 const skillsAssessed = activity.skillsAssessed || [];
 
                 html += `<div class="mastery-obs-section" style="margin-top: var(--space-sm); padding-top: var(--space-sm); border-top: 2px dashed var(--color-border);">
@@ -1231,46 +1245,13 @@ pages.activityDetail = {
                     html += `</div>`; // close .mastery-obs-skill
                 });
 
-                // --- Professional Practice ---
-                const sub_pp = submissionMap.get(student.id);
-                const currentPP = sub_pp?.professionalPractice || '';
-
-                // Build pacing context summary from checkpoint completions
-                const cpCompletions = allCompletions.filter(c => c.studentId === student.id && checkpoints.some(cp => cp.id === c.checkpointId) && c.completed);
-                const totalCPs = checkpoints.length;
-                const completedCPs = cpCompletions.length;
-                let pacingCounts = { 'on-time': 0, 'behind': 0, 'ahead': 0 };
-                cpCompletions.forEach(c => {
-                    const p = c.pacing || 'on-time';
-                    if (pacingCounts[p] !== undefined) pacingCounts[p]++;
-                });
-                let pacingParts = [];
-                if (pacingCounts['on-time'] > 0) pacingParts.push(pacingCounts['on-time'] + ' on time');
-                if (pacingCounts['behind'] > 0) pacingParts.push(pacingCounts['behind'] + ' behind');
-                if (pacingCounts['ahead'] > 0) pacingParts.push(pacingCounts['ahead'] + ' ahead');
-                // i369: her buttons and the computed result, each with its own label (design v4, §4A)
-                const pacingSummary = totalCPs > 0
-                    ? `${completedCPs}/${totalCPs} checkpoints complete` + (pacingParts.length > 0 ? ` • Team pacing (your call): ${pacingParts.join(', ')}` : '')
-                    : 'No checkpoints';
-                const byDateSummary = totalCPs > 0 && completedCPs > 0 ? byDateCountsText(cpCompletions) : '';
-
-                html += `<div class="mastery-prof-practice" style="margin-top: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-background-secondary);">
-                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-xs);">
-                        <div style="font-weight: 600; font-size: var(--font-size-body-small);">Professional Practice</div>
-                        <select onchange="pages.activityDetail.saveProfessionalPractice(${activity.id}, ${student.id}, this.value)"
-                            style="padding: 4px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: var(--font-size-body-small);">
-                            <option value="" ${!currentPP ? 'selected' : ''}>Select...</option>
-                            ${['Beginning', 'Developing', 'Proficient', 'Advanced'].map(l =>
-                                `<option value="${l}" ${currentPP === l ? 'selected' : ''} >${l}</option>`
-                            ).join('')}
-                        </select>
-                    </div>
-                    <div style="font-size: var(--type-label-size); color: var(--color-text-tertiary); margin-top: 4px;">${pacingSummary}</div>
-                    ${byDateSummary ? `<div class="by-date-summary" style="font-size: var(--type-label-size); color: var(--color-text-tertiary); margin-top: 2px;">${escapeHtml(byDateSummary)}</div>` : ''}
-                </div>`;
-
                 html += `</div>`; // close .mastery-obs-section
 
+            }
+
+            // --- Professional Practice --- (s810: on every skills-graded activity, with or without skill links; i118 gap)
+            if (isMasteryMode) {
+                html += this.professionalPracticeHtml(activity, student, submissionMap.get(student.id), checkpoints, allCompletions);
             }
 
             // --- Form Responses (expandable) ---
@@ -1318,6 +1299,88 @@ pages.activityDetail = {
         container.innerHTML = html;
     },
 
+    // i445 (q22): one student's own due date for this assignment (an extension). Teacher-only: stored on
+    // the student's submission row (dueDate, extendedAt); never sent to Classroom, the Hub or the
+    // Progressbook export. With no row yet, one is made that the Hub treats as no row (markOnly).
+    extensionHtml: function(activity, student, sub) {
+        const own = sub && sub.dueDate ? String(sub.dueDate).slice(0, 10) : '';
+        const label = d => { const p = parseDateString(d); return p ? p.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : d; };
+        if (own) {
+            return `<div class="extension" id="extension-${student.id}"><span class="extension__due">Due ${escapeHtml(label(own))} (extended)</span>
+                <button type="button" class="btn btn--ghost btn--sm extension__btn" onclick="pages.activityDetail.removeExtension(${activity.id}, ${student.id})">Remove extension</button></div>`;
+        }
+        return `<div class="extension" id="extension-${student.id}">
+            <button type="button" class="btn btn--ghost btn--sm extension__btn" onclick="pages.activityDetail.showExtend(${activity.id}, ${student.id})">Extend…</button>
+            <span class="extension__form" id="extend-form-${student.id}" hidden>
+                <input type="date" class="extension__date" id="extend-date-${student.id}" aria-label="New due date">
+                <button type="button" class="btn btn--secondary btn--sm extension__btn" onclick="pages.activityDetail.setExtension(${activity.id}, ${student.id}, document.getElementById('extend-date-${student.id}').value)">Save date</button>
+            </span></div>`;
+    },
+
+    // Opens the date field at the assignment's due date + 1 school day (s730's calendar)
+    showExtend: async function(activityId, studentId) {
+        const activity = await db.activities.get(activityId);
+        const form = document.getElementById(`extend-form-${studentId}`);
+        const input = document.getElementById(`extend-date-${studentId}`);
+        if (!activity || !form || !input) return;
+        input.value = nextSchoolDateAfter(String(activity.endDate || getTodayString()).slice(0, 10), await getActiveNonInstructionalDays()) || '';
+        form.hidden = false;
+        input.focus();
+    },
+
+    // Saves the extension; a date that isn't a school day is refused with the reason. Returns true when saved.
+    setExtension: async function(activityId, studentId, dateStr) {
+        try {
+            const day = String(dateStr || '').slice(0, 10);
+            if (!parseDateString(day)) { ui.showToast('Pick a date for the extension.', 'warning'); return false; }
+            const ni = await getActiveNonInstructionalDays();
+            if (!isSchoolDate(day, ni)) {
+                const row = nonInstructionalDayOn(day, ni);
+                const why = row ? `it's a no-school day${row.name || row.label ? ` (${row.name || row.label})` : ''}` : "it's a weekend";
+                ui.showToast(`Not saved: ${day} isn't a school day — ${why}. Pick another date.`, 'warning', 6000);
+                return false;
+            }
+            const now = new Date().toISOString();
+            const existing = await db.submissions.where('activityId').equals(activityId)
+                .filter(s => s.studentId === studentId && !s.deletedAt).first();
+            if (existing) {
+                await db.submissions.update(existing.id, { dueDate: day, extendedAt: now, updatedAt: now });
+            } else {
+                await db.submissions.add({ activityId, studentId, status: 'not-started', dueDate: day, extendedAt: now,
+                    markOnly: true, submittedAt: now, createdAt: now, updatedAt: now });
+            }
+            driveSync.markDirty();
+            await logAction('update', 'submission', studentId, `Extension: student ${studentId} on assignment ${activityId} due ${day}`);
+            await this._redrawGrading(activityId);
+            return true;
+        } catch (err) {
+            console.error('Error saving the extension:', err);
+            ui.showToast('Failed to save the extension', 'error');
+            return false;
+        }
+    },
+
+    removeExtension: async function(activityId, studentId) {
+        try {
+            const now = new Date().toISOString();
+            const existing = await db.submissions.where('activityId').equals(activityId)
+                .filter(s => s.studentId === studentId && !s.deletedAt).first();
+            if (existing && existing.dueDate) await db.submissions.update(existing.id, { dueDate: null, extendedAt: null, updatedAt: now });
+            driveSync.markDirty();
+            await logAction('update', 'submission', studentId, `Extension removed: student ${studentId} on assignment ${activityId}`);
+            await this._redrawGrading(activityId);
+        } catch (err) {
+            console.error('Error removing the extension:', err);
+            ui.showToast('Failed to remove the extension', 'error');
+        }
+    },
+
+    _redrawGrading: async function(activityId) {
+        if (!this._data || !this._data.activity || this._data.activity.id !== activityId) return;
+        const fresh = await db.activities.get(activityId);
+        if (fresh) await this.renderSubmissions(fresh, this._data.allStudents);
+    },
+
     saveSubmission: async function(activityId, studentId, status, score) {
         try {
             const existing = await db.submissions
@@ -1349,6 +1412,10 @@ pages.activityDetail = {
                 data.rubricScores = existing.rubricScores;
                 data.feedback = existing.feedback;
             }
+
+            // i435: a status she sets makes a placeholder row (markOnly: an Excused mark or an extension)
+            // a real one, as a new row would be for a student with no mark
+            if (existing && existing.markOnly) data.markOnly = false;
 
             // Sprint 13.5: Set/clear gradedAt
             const oldStatus = existing?.status || 'not-started';
@@ -1386,7 +1453,8 @@ pages.activityDetail = {
             };
 
             if (existing) {
-                await db.submissions.update(existing.id, updateData);
+                // i435: a student with no row gets a not-started row here, so a placeholder becomes real
+                await db.submissions.update(existing.id, existing.markOnly ? { ...updateData, markOnly: false } : updateData);
             } else {
                 await db.submissions.add({
                     activityId: activityId,
@@ -2009,7 +2077,9 @@ pages.activityDetail = {
             const allCriteria = activityForRubric?.rubric?.criteria || [];
             const allScored = allCriteria.length > 0 && allCriteria.every(c => rubricScores[c.name]);
             
-            const newStatus = allScored ? 'graded' : (existing?.status || 'in-progress');
+            // i435: a placeholder row (markOnly) still not started counts as no row, as for an unmarked student
+            const placeholder = !!(existing && existing.markOnly && (existing.status || 'not-started') === 'not-started');
+            const newStatus = allScored ? 'graded' : ((!placeholder && existing?.status) || 'in-progress');
             const oldStatus = existing?.status || 'not-started';
             const data = {
                 activityId: activityId,
@@ -2020,6 +2090,7 @@ pages.activityDetail = {
                 feedback: existing?.feedback || '',
                 updatedAt: new Date().toISOString()
             };
+            if (existing && existing.markOnly) data.markOnly = false;   // i435
             // Sprint 13.5: Set/clear gradedAt on status transition
             if (newStatus === 'graded' && oldStatus !== 'graded') {
                 data.gradedAt = new Date().toISOString();
@@ -2365,40 +2436,158 @@ pages.activityDetail = {
         }
     },
 
+    // The Professional Practice panel for one student: the level dropdown and the pacing line. Shown on
+    // every skills-graded activity (s810; before, only on one with skill links: the i118 gap).
+    professionalPracticeHtml: function(activity, student, sub, checkpoints, allCompletions) {
+        const levelColors = LEVEL_FILL;
+        const currentPP = sub?.professionalPractice || '';
+        const cps = checkpoints || [];
+        // Pacing context from checkpoint completions
+        const cpCompletions = (allCompletions || []).filter(c => c.studentId === student.id && cps.some(cp => cp.id === c.checkpointId) && c.completed);
+        const totalCPs = cps.length;
+        const completedCPs = cpCompletions.length;
+        const pacingCounts = { 'on-time': 0, 'behind': 0, 'ahead': 0 };
+        cpCompletions.forEach(c => {
+            const p = c.pacing || 'on-time';
+            if (pacingCounts[p] !== undefined) pacingCounts[p]++;
+        });
+        const pacingParts = [];
+        if (pacingCounts['on-time'] > 0) pacingParts.push(pacingCounts['on-time'] + ' on time');
+        if (pacingCounts['behind'] > 0) pacingParts.push(pacingCounts['behind'] + ' behind');
+        if (pacingCounts['ahead'] > 0) pacingParts.push(pacingCounts['ahead'] + ' ahead');
+        // i369: her buttons and the computed result, each with its own label (design v4, §4A)
+        const pacingSummary = totalCPs > 0
+            ? `${completedCPs}/${totalCPs} checkpoints complete` + (pacingParts.length > 0 ? ` • Team pacing (your call): ${pacingParts.join(', ')}` : '')
+            : 'No checkpoints';
+        const byDateSummary = totalCPs > 0 && completedCPs > 0 ? byDateCountsText(cpCompletions) : '';
+        return `<div class="mastery-prof-practice" data-student-id="${student.id}" style="margin-top: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-background-secondary);">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-xs);">
+                        <div style="font-weight: 600; font-size: var(--font-size-body-small);">Professional Practice</div>
+                        <select onchange="pages.activityDetail.saveProfessionalPractice(${activity.id}, ${student.id}, this.value)"
+                            style="padding: 4px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: var(--font-size-body-small);">
+                            <option value="" ${!currentPP ? 'selected' : ''}>Select...</option>
+                            ${['Beginning', 'Developing', 'Proficient', 'Advanced'].map(l =>
+                                `<option value="${l}" ${currentPP === l ? 'selected' : ''} style="color: ${levelColors[l]};">${l}</option>`
+                            ).join('')}
+                        </select>
+                    </div>
+                    <div style="font-size: var(--type-label-size); color: var(--color-text-tertiary); margin-top: 4px;">${pacingSummary}</div>
+                    ${byDateSummary ? `<div class="by-date-summary" style="font-size: var(--type-label-size); color: var(--color-text-tertiary); margin-top: 2px;">${escapeHtml(byDateSummary)}</div>` : ''}
+                </div>`;
+    },
+
     saveProfessionalPractice: async function(activityId, studentId, level) {
         try {
-            const existing = await db.submissions
-                .where('activityId').equals(activityId)
-                .filter(s => s.studentId === studentId)
-                .first();
-
             const now = new Date().toISOString();
             const ppValue = level || null;
+            // s810 (#30, 3-07, Amendment 2): the rating becomes one observation on each Professional Practice
+            // skill with opportunity. Worked out before the write, so the write is one transaction.
+            const activity = await db.activities.get(activityId);
+            const ppSkillIds = activity ? await this.professionalPracticeSkillsFor(activity, studentId) : [];
+            let obsWritten = 0;
 
-            if (existing) {
-                await db.submissions.update(existing.id, {
-                    professionalPractice: ppValue,
-                    updatedAt: now
-                });
-            } else {
-                await db.submissions.add({
-                    activityId: activityId,
-                    studentId: studentId,
-                    professionalPractice: ppValue,
-                    status: 'in-progress',
-                    submittedAt: now,
-                    updatedAt: now
-                });
-            }
+            await saveTogether(['submissions', 'skillObservations'], async () => {
+                const existing = await db.submissions
+                    .where('activityId').equals(activityId)
+                    .filter(s => s.studentId === studentId)
+                    .first();
+                if (existing) {
+                    const ppUpdate = { professionalPractice: ppValue, updatedAt: now };
+                    // i435: a placeholder row (markOnly) still not started gets what a new row gets below
+                    if (existing.markOnly) {
+                        ppUpdate.markOnly = false;
+                        if ((existing.status || 'not-started') === 'not-started') ppUpdate.status = 'in-progress';
+                    }
+                    await db.submissions.update(existing.id, ppUpdate);
+                } else {
+                    await db.submissions.add({
+                        activityId: activityId,
+                        studentId: studentId,
+                        professionalPractice: ppValue,
+                        status: 'in-progress',
+                        submittedAt: now,
+                        updatedAt: now
+                    });
+                }
+                obsWritten = await this.writeProfessionalPracticeObservations(activityId, studentId, ppValue, ppSkillIds, now);
+            });
 
             driveSync.markDirty();
-            logAction('professional-practice', 'submission', activityId, level + ' for student ' + studentId);
-            ui.showToast('Professional Practice saved', 'success');
+            logAction('professional-practice', 'submission', activityId, level + ' for student ' + studentId + ` (${obsWritten} skill observation(s))`);
+            ui.showToast(ppValue && ppSkillIds.length ? `Professional Practice saved (${ppSkillIds.length} professional skill(s))` : 'Professional Practice saved', 'success');
 
         } catch (err) {
             console.error('Error saving professional practice:', err);
             ui.showToast('Failed to save', 'error');
         }
+    },
+
+    // s810: the Professional Practice skills a rating on this activity applies to: the professional
+    // skills in the class's opportunity set (the engine's §6, today), plus the professional skills
+    // the activity itself lists. Retired and merged skills, and skills closed for the student, are left out.
+    // THE ONE PLACE that decides which PP skills a rating reaches. As built: res.opportunity (the class's
+    // opportunity set today) plus the activity-named set (its skillsAssessed, its live skill links and its
+    // checkpoints' skillsAssessable). Under Amendment 6 (her answer D-044 B: a contract's holistic PP rating
+    // rates all 11 PP skills), s820 replaces this target with all 11 PP skills of the class's course when a
+    // course is set; with no course set, it stays as built. (Her D-043: a PP skill counts for a student only
+    // from its first rating in the school year, never as an unrated Beginning; that is s820's engine change.)
+    professionalPracticeSkillsFor: async function(activity, studentId) {
+        const [snap, config, overrides] = await Promise.all([
+            masteryEngine.snapshot(activity.classId), masteryEngine.configFor(activity.classId), masteryEngine.overridesFor(activity.classId)
+        ]);
+        snap.studentIds = [studentId];
+        const res = masteryEngine.compute(snap, activity.classId, { today: getTodayString(), config, mode: 'weighted-average', overrides });
+        const skillById = new Map(snap.skills.filter(s => !isSkillHidden(s)).map(s => [String(s.id), s]));
+        // The activity-named set: its skillsAssessed, its live skill links, and the skillsAssessable of its live checkpoints
+        const named = masteryEngine.activitySkillIds(snap, activity);
+        for (const c of snap.checkpoints) {
+            if (c.deletedAt || String(c.activityId) !== String(activity.id)) continue;
+            for (const id of (Array.isArray(c.skillsAssessable) ? c.skillsAssessable : [])) named.add(String(id));
+        }
+        const ids = new Set(res.opportunity);
+        for (const id of named) ids.add(id);
+        const so = (overrides.students && overrides.students[String(studentId)]) || {};
+        for (const id of [...(overrides.closed || []), ...(so.closed || [])]) ids.delete(String(id));
+        return [...ids].filter(id => masteryEngine.isProfessional(skillById.get(id), config))
+            .map(id => skillById.get(id).id)
+            .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
+    },
+
+    // One observation per skill for this student and activity, evidence 'professional-practice'.
+    // A new rating updates those observations (their createdAt stays, and so does their uid);
+    // clearing the rating removes them (deletedAt, never revived: rating again adds new ones).
+    // Two live ones on one skill (two devices rated before syncing; R6): the oldest is kept, the rest removed.
+    // Call inside a transaction over skillObservations. Returns the number of observations written.
+    writeProfessionalPracticeObservations: async function(activityId, studentId, level, skillIds, now) {
+        const S = x => String(x);
+        const mine = (await db.skillObservations.where('activityId').equals(activityId).toArray())
+            .filter(o => o.evidenceType === 'professional-practice' && S(o.studentId) === S(studentId) && !o.deletedAt)
+            .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')) || S(a.id).localeCompare(S(b.id), undefined, { numeric: true }));
+        let n = 0;
+        if (!level) {
+            for (const o of mine) { await db.skillObservations.update(o.id, { deletedAt: now, updatedAt: now }); n++; }
+            return n;
+        }
+        const wanted = new Set(skillIds.map(S));
+        for (const o of mine) {
+            if (!wanted.has(S(o.skillId))) { await db.skillObservations.update(o.id, { deletedAt: now, updatedAt: now }); n++; }
+        }
+        for (const skillId of skillIds) {
+            const matches = mine.filter(x => S(x.skillId) === S(skillId));
+            const o = matches[0];   // the oldest
+            for (const extra of matches.slice(1)) { await db.skillObservations.update(extra.id, { deletedAt: now, updatedAt: now }); n++; }
+            if (o) {
+                if (o.rating !== level) { await db.skillObservations.update(o.id, { rating: level, updatedAt: now }); n++; }
+            } else {
+                await db.skillObservations.add({
+                    studentId, skillId, activityId, checkpointId: null, rating: level, originalRating: level,
+                    evidenceType: 'professional-practice', note: 'From the Professional Practice rating',
+                    createdAt: now, updatedAt: now
+                });
+                n++;
+            }
+        }
+        return n;
     },
     
 };

@@ -86,6 +86,20 @@ const tableCounts = page => page.evaluate(async () => {
     return out;
 });
 
+// T4 (i627): every row of every table, so a copy-in of look-alike data (the golden file is the same
+// sample, built on another day, with the same counts) can never pass for "nothing changed". The
+// alerts and the activity log are left out: the app rebuilds and appends them by itself on each open.
+const tableRows = page => page.evaluate(async () => {
+    const out = {};
+    for (const t of db.tables) if (t.name !== 'alerts' && t.name !== 'activityLog') out[t.name] = JSON.stringify(await t.toArray());
+    return out;
+});
+function sameRows(got, want, label) {
+    const bad = Object.keys(want).filter(t => got[t] !== want[t]);
+    if (bad.length) throw new Error(`${label}: these tables' rows changed: ${bad.join(', ')}`);
+    return true;
+}
+
 // The Data check's counts as the screen shows them (Settings > Data)
 async function dataCheckCounts(page) {
     await page.evaluate(async () => {
@@ -197,7 +211,7 @@ export function b03Tests({ real }) {
                     await page.evaluate(() => driveSyncNow());   // Sync Now opens the sheet in the beta
                     await page.waitForFunction(() => !document.getElementById('beta-refresh-sheet').hidden);
                     const text = await page.textContent('#beta-refresh-text');
-                    assert(text === 'This replaces everything in the beta, including the 4 changes you made here.', 'sheet: ' + text);
+                    assert(text === 'This replaces everything in the beta, including the 4 changes you made here. Accommodation flags saved on this device stay.', 'sheet: ' + text);
                     const before = await tableCounts(page);
                     await page.click('#beta-refresh-cancel');
                     assert(await page.evaluate(() => document.getElementById('beta-refresh-sheet').hidden), 'Cancel did not close the sheet');
@@ -227,14 +241,21 @@ export function b03Tests({ real }) {
                     const reopen = async () => { await page.reload({ waitUntil: 'load' }); await waitForStartup(page); await page.waitForTimeout(1000); };
                     await reopen();
                     const before = await tableCounts(page);
+                    const beforeRows = await tableRows(page);
                     const name1 = await page.evaluate(async () => (await db.students.get(1)).name);
                     // (a) the replace throws half-way (after several tables were cleared and refilled)
                     await page.evaluate(() => { let n = 0; betaCopy._testHook = async () => { if (++n === 8) throw new Error('fake failure half-way'); }; });
                     const msg = await copyIn(page, 'PC');
                     assert(/Nothing was changed/.test(msg), 'no plain error line: ' + msg);
                     assert(JSON.stringify(await tableCounts(page)) === JSON.stringify(before), 'a failed replace changed the counts');
-                    // (b) the page closes half-way: reload in the middle of the transaction
-                    await page.evaluate(() => { let n = 0; betaCopy._testHook = async () => { if (++n === 8) { location.reload(); await new Promise(r => setTimeout(r, 5000)); } }; });
+                    assert(sameRows(await tableRows(page), beforeRows, 'after the error half-way'));
+                    // (b) the page closes half-way: reload in the middle of the transaction. T4 (i627): the hook
+                    // keeps the transaction busy with database reads until the page goes. It must never await a
+                    // timer: IndexedDB commits a transaction that has no request pending, so the old 5-second
+                    // wait committed the first eight tables (students to checkpoints) with the golden file's
+                    // rows before the reload. The golden file is this same sample built around Dec 14, so the
+                    // counts matched and only the date-based alerts showed it (4 before, 0 after from Dec 18).
+                    await page.evaluate(() => { let n = 0; betaCopy._testHook = async () => { if (++n === 8) { location.reload(); for (;;) await db.students.count(); } }; });
                     await openBetaTab(page);
                     await page.click('#beta-copy-btn');
                     await page.waitForEvent('load', { timeout: 30000 });
@@ -242,6 +263,7 @@ export function b03Tests({ real }) {
                     await page.waitForTimeout(1000);
                     const after = await tableCounts(page);
                     assert(JSON.stringify(after) === JSON.stringify(before), 'after closing half-way: ' + JSON.stringify({ before, after }));
+                    assert(sameRows(await tableRows(page), beforeRows, 'after closing half-way'));
                     assert(await page.evaluate(async () => (await db.students.get(1)).name) === name1, 'a record changed');
                     assert(await page.evaluate(async () => (await betaCopy.info()).route) === 'sample', 'the copy details changed');
                     assert(real(errors).filter(e => !/fake failure/.test(e)).length === 0, 'page errors: ' + real(errors).join(' | '));

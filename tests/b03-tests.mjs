@@ -211,7 +211,7 @@ export function b03Tests({ real }) {
                     await page.evaluate(() => driveSyncNow());   // Sync Now opens the sheet in the beta
                     await page.waitForFunction(() => !document.getElementById('beta-refresh-sheet').hidden);
                     const text = await page.textContent('#beta-refresh-text');
-                    assert(text === 'This replaces everything in the beta, including the 4 changes you made here.', 'sheet: ' + text);
+                    assert(text === 'This replaces everything in the beta, including the 4 changes you made here. Accommodation flags saved on this device stay.', 'sheet: ' + text);
                     const before = await tableCounts(page);
                     await page.click('#beta-refresh-cancel');
                     assert(await page.evaluate(() => document.getElementById('beta-refresh-sheet').hidden), 'Cancel did not close the sheet');

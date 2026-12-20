@@ -1099,6 +1099,7 @@ pages.studentDetail = {
                 </div>
 
                 <div>
+                    ${this.accommodationsHtml(student)}
                     ${pastEnrollments.length > 0 ? `
                     <details>
                         <summary style="cursor: pointer; font-weight: 600; margin-bottom: var(--space-sm);">Past Enrollments (${pastEnrollments.length})</summary>
@@ -1115,6 +1116,7 @@ pages.studentDetail = {
         `;
 
         container.innerHTML = html;
+        this.wireAccommodations(student);
 
         // Sprint 13.1: Load student team history
         try {
@@ -1142,6 +1144,73 @@ pages.studentDetail = {
         } catch (err) {
             console.error('Error loading student team history:', err);
         }
+    },
+
+    // ── B28 (i446): the Accommodations card, on this device only ──
+    // One self-contained block (#student-accommodations) at the top of the Overview's right-hand column,
+    // so B17 can move it into the new tabs as one piece. Built from ACCOMMODATION_FLAGS (a PLACEHOLDER
+    // list, js/core/utils.js); read and written only through accommodations (never the database).
+    // In Privacy mode nothing is drawn, not even the heading.
+    accommodationsHtml: function(student) {
+        if (typeof privacyMode !== 'undefined' && privacyMode.isOn()) return '';
+        const set = accommodations.flagsFor(student);   // keyed by the student's uid (id if none)
+        const rows = ACCOMMODATION_FLAGS.map(f => {
+            const on = set.find(x => x.flag === f.id);
+            const name = `accommodation-${f.id}`;
+            const days = f.days ? `<div class="accommodations__days"${on ? '' : ' hidden'}>
+                    <label for="${name}-days" class="card__label">School days added to this student's due dates</label>
+                    <input type="number" class="form-input accommodations__days-input" id="${name}-days" data-flag="${f.id}" min="1" max="${accommodations.MAX_DAYS}" step="1" inputmode="numeric" value="${on ? on.days : accommodations.DEFAULT_DAYS}">
+                </div>` : '';
+            return `<div class="card__row accommodations__row" data-flag="${f.id}">
+                <div class="accommodations__line">
+                    <span class="accommodations__name" id="${name}-label">${escapeHtml(f.label)}</span>
+                    <div class="filter-switch accommodations__switch" role="group" aria-labelledby="${name}-label">
+                        <button type="button" class="btn btn--secondary${on ? '' : ' active'}" data-flag="${f.id}" data-on="0" aria-pressed="${on ? 'false' : 'true'}">Off</button>
+                        <button type="button" class="btn btn--secondary${on ? ' active' : ''}" data-flag="${f.id}" data-on="1" aria-pressed="${on ? 'true' : 'false'}">On</button>
+                    </div>
+                </div>
+                ${days}
+            </div>`;
+        }).join('');
+        return `<section class="card accommodations" id="student-accommodations" aria-labelledby="student-accommodations-title">
+                <h4 class="card__title" id="student-accommodations-title">Accommodations</h4>
+                <p class="card__label accommodations__where">Saved on this device only. Your other device keeps its own list, and students never see it.</p>
+                ${rows}
+                <p class="card__label accommodations__status" id="student-accommodations-status" role="status" aria-live="polite"></p>
+            </section>`;
+    },
+
+    wireAccommodations: function(student) {
+        const who = { id: student.id, uid: student.uid };   // the flags are keyed by uid (id if none)
+        const box = document.getElementById('student-accommodations');
+        if (!box) return;
+        const status = msg => { const el = document.getElementById('student-accommodations-status'); if (el) el.textContent = msg; };
+        const redraw = () => {
+            const html = this.accommodationsHtml(who);
+            const now = document.getElementById('student-accommodations');
+            if (!now || !now.isConnected || !html) return;
+            const tmp = document.createElement('div');
+            tmp.innerHTML = html;
+            now.replaceWith(tmp.firstElementChild);
+            this.wireAccommodations(who);
+        };
+        box.querySelectorAll('.accommodations__switch button').forEach(btn => btn.addEventListener('click', () => {
+            const flag = btn.dataset.flag;
+            const on = btn.dataset.on === '1';
+            const daysEl = document.getElementById(`accommodation-${flag}-days`);
+            const ok = accommodations.set(who, flag, on, daysEl ? daysEl.value : undefined);
+            redraw();
+            status(ok ? 'Saved on this device.' : 'Not saved: this device would not keep it. Try again.');
+        }));
+        // The days field saves in place (no redraw): its change fires on blur, often inside a tap on a switch
+        box.querySelectorAll('.accommodations__days-input').forEach(input => input.addEventListener('change', () => {
+            const flag = input.dataset.flag;
+            if (!accommodations.flagsFor(who).some(x => x.flag === flag)) return;
+            const ok = accommodations.set(who, flag, true, input.value);
+            const kept = accommodations.flagsFor(who).find(x => x.flag === flag);
+            if (kept && kept.days != null) input.value = kept.days;
+            status(ok ? 'Saved on this device.' : 'Not saved: this device would not keep it. Try again.');
+        }));
     },
 
     // ── i430: ending an enrollment (her own action; nothing is deleted) ──

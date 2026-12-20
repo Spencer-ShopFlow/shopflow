@@ -8703,7 +8703,10 @@ const tests = [
                 update_classroom_coursework: 'classroom', create_classroom_rubric: 'classroom', push_to_classroom: 'classroom',
                 sync_to_hub_sheet: 'hub',
                 send_immediate: 'email', queue_absence: 'email', cancel_absence: 'email', update_absence_missed: 'email',
-                send_queued_now: 'email', send_absence_summary: 'email', send_roster_notifications: 'email', send_feedback: 'email'
+                send_queued_now: 'email', send_absence_summary: 'email', send_roster_notifications: 'email', send_feedback: 'email',
+                // Beta B12 (i597): W-2's planned absence-email timing (js/features/attendanceEmails.js; only with
+                // ATTENDANCE_TIMED_EMAILS on): the same absence emails, to the same people, at another time
+                queue_period_absence: 'email', cancel_period_absence: 'email', cancel_absences_today: 'email'
             };
             const NOT_WEBHOOK = { joined: 'teamHistory rows', left: 'teamHistory rows' };
             const unmapped = [...found.keys()].filter(a => !(a in DEST) && !(a in NOT_WEBHOOK));

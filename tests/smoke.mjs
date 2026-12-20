@@ -20314,6 +20314,9 @@ const tests = [
                     await pages.settings.applyRipple();
                     return id;
                 }, ids.classId);
+                // B08F: B08's Approve pushes the missing-work plan without waiting (i570); let its one automatic
+                // record land before the log is cleared, so it cannot fall into the Hub step's check (Tokyo raced it)
+                await page.waitForFunction(() => betaSend.readLog().some(r => r.automatic && r.action === 'queue_missing_plan'), null, { timeout: 8000 });
                 await b02Clear(page);
                 await page.evaluate(() => pages.settings.sendRippleToHub());
                 await page.waitForTimeout(300);

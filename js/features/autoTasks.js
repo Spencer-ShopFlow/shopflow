@@ -11,6 +11,120 @@
 // They auto-delete when the condition clears.
 // They do NOT go into the Tasks list.
 const alertsEngine = {
+    // The dashboard's "behind on checkpoints" rule (alert types 1 and 2), pure: reads only what it is given.
+    // d: { activities (active), checkpoints, completions, teamMembers, studentMap (id -> active student),
+    //      teams, submissions, todayStr, skipStudents (type 1 skips these: today's absences on the dashboard) }
+    // Returns, in the rule's own order (type 1 first, then type 2; activities, teams and members in the
+    // order given):
+    //   students: [{ studentId, student, team, activity, highest, pace, since }]  a student behind their team
+    //   teams:    [{ team, members (student ids), activity, highest, expected, since }]  a team behind the others
+    // highest is the highest checkpoint number ticked (by the student; for a team, by more than half of it).
+    checkpointBehind(d) {
+        const { activities, checkpoints: allCheckpoints, completions: allCompletions, teamMembers: allTeamMembers,
+            studentMap, teams: allTeams, submissions: allSubmissions, todayStr } = d;
+        const skip = d.skipStudents || new Set();
+        // Helper: returns true if this student has submitted/graded for this activity
+        const hasSubmitted = (studentId, activityId) => {
+            const sub = allSubmissions.find(s => s.studentId === studentId && s.activityId === activityId);
+            return sub && (sub.status === 'submitted' || sub.status === 'graded');
+        };
+        const out = { students: [], teams: [] };
+
+        // --- ALERT TYPE 1: Students behind their team on checkpoints ---
+        for (const activity of activities) {
+            const checkpoints = allCheckpoints.filter(cp => cp.activityId === activity.id).sort((a, b) => a.number - b.number);
+            if (checkpoints.length === 0) continue;
+            const teams = allTeams.filter(t => t.classId === activity.classId);
+
+            for (const team of teams) {
+                const members = allTeamMembers.filter(tm => tm.teamId === team.id)
+                    .map(tm => tm.studentId).filter(id => studentMap.has(id));
+                if (members.length < 2) continue;
+
+                // Team pace = highest checkpoint where >50% complete
+                let teamPace = 0;
+                for (const cp of checkpoints) {
+                    const doneCount = members.filter(sid =>
+                        allCompletions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed)
+                    ).length;
+                    if (doneCount > members.length / 2) teamPace = cp.number;
+                }
+                if (teamPace === 0) continue;
+
+                for (const studentId of members) {
+                    // Skip students who are absent today — they get handled by absence follow-up tasks
+                    if (skip.has(studentId)) continue;
+                    // Skip students who have already submitted/been graded — grade reflects what they did
+                    if (hasSubmitted(studentId, activity.id)) continue;
+
+                    let studentHighest = 0;
+                    for (const cp of checkpoints) {
+                        if (allCompletions.some(c => c.checkpointId === cp.id && c.studentId === studentId && c.completed)) {
+                            studentHighest = cp.number;
+                        }
+                    }
+                    if (studentHighest < teamPace) {
+                        const student = studentMap.get(studentId);
+                        if (!student) continue;
+                        // s910: "since" = when the team reached its pace (the newest tick on that checkpoint)
+                        const paceCp = checkpoints.find(cp => cp.number === teamPace);
+                        const since = allCompletions
+                            .filter(c => paceCp && c.checkpointId === paceCp.id && c.completed && members.includes(c.studentId))
+                            .map(c => String(c.completedAt || c.updatedAt || c.createdAt || ''))
+                            .sort().pop() || '';
+                        out.students.push({ studentId, student, team, activity, highest: studentHighest, pace: teamPace, since });
+                    }
+                }
+            }
+        }
+
+        // --- ALERT TYPE 2: Teams behind other teams on activities ---
+        for (const activity of activities) {
+            const checkpoints = allCheckpoints.filter(cp => cp.activityId === activity.id).sort((a, b) => a.number - b.number);
+            if (checkpoints.length === 0) continue;
+            const teams = allTeams.filter(t => t.classId === activity.classId);
+            if (teams.length < 2) continue;
+
+            // Determine highest "expected" checkpoint
+            let highestExpected = 0;
+            let expectedSince = '';
+            for (const cp of checkpoints) {
+                const isPastSuggestedDate = cp.suggestedDate && cp.suggestedDate <= todayStr;
+                let anyTeamCompleted = false;
+                for (const team of teams) {
+                    const members = allTeamMembers.filter(tm => tm.teamId === team.id)
+                        .map(tm => tm.studentId).filter(id => studentMap.has(id));
+                    if (members.length === 0) continue;
+                    const doneCount = members.filter(sid =>
+                        allCompletions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed)
+                    ).length;
+                    if (doneCount > members.length / 2) { anyTeamCompleted = true; break; }
+                }
+                if (isPastSuggestedDate && anyTeamCompleted) { highestExpected = cp.number; expectedSince = String(cp.suggestedDate).slice(0, 10); }
+            }
+            if (highestExpected === 0) continue;
+
+            for (const team of teams) {
+                const members = allTeamMembers.filter(tm => tm.teamId === team.id)
+                    .map(tm => tm.studentId).filter(id => studentMap.has(id));
+                if (members.length === 0) continue;
+                // Skip if all team members have submitted/been graded
+                if (members.every(sid => hasSubmitted(sid, activity.id))) continue;
+                let teamHighest = 0;
+                for (const cp of checkpoints) {
+                    const doneCount = members.filter(sid =>
+                        allCompletions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed)
+                    ).length;
+                    if (doneCount > members.length / 2) teamHighest = cp.number;
+                }
+                if (teamHighest < highestExpected) {
+                    out.teams.push({ team, members, activity, highest: teamHighest, expected: highestExpected, since: expectedSince });
+                }
+            }
+        }
+        return out;
+    },
+
     async refresh() {
         try {
             const now = new Date();
@@ -46,113 +160,33 @@ const alertsEngine = {
             // Build fresh alerts list
             const freshAlerts = [];
 
-            // --- ALERT TYPE 1: Students behind their team on checkpoints ---
-            for (const activity of activities) {
-                const checkpoints = allCheckpoints.filter(cp => cp.activityId === activity.id).sort((a, b) => a.number - b.number);
-                if (checkpoints.length === 0) continue;
-                const teams = allTeams.filter(t => t.classId === activity.classId);
-
-                for (const team of teams) {
-                    const members = allTeamMembers.filter(tm => tm.teamId === team.id)
-                        .map(tm => tm.studentId).filter(id => studentMap.has(id));
-                    if (members.length < 2) continue;
-
-                    // Team pace = highest checkpoint where >50% complete
-                    let teamPace = 0;
-                    for (const cp of checkpoints) {
-                        const doneCount = members.filter(sid =>
-                            allCompletions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed)
-                        ).length;
-                        if (doneCount > members.length / 2) teamPace = cp.number;
-                    }
-                    if (teamPace === 0) continue;
-
-                    for (const studentId of members) {
-                        // Skip students who are absent today — they get handled by absence follow-up tasks
-                        if (absentTodayStudentIds.has(studentId)) continue;
-                        // Skip students who have already submitted/been graded — grade reflects what they did
-                        if (hasSubmitted(studentId, activity.id)) continue;
-
-                        let studentHighest = 0;
-                        for (const cp of checkpoints) {
-                            if (allCompletions.some(c => c.checkpointId === cp.id && c.studentId === studentId && c.completed)) {
-                                studentHighest = cp.number;
-                            }
-                        }
-                        if (studentHighest < teamPace) {
-                            const student = studentMap.get(studentId);
-                            if (!student) continue;
-                            // s910: "since" = when the team reached its pace (the newest tick on that checkpoint)
-                            const paceCp = checkpoints.find(cp => cp.number === teamPace);
-                            const since = allCompletions
-                                .filter(c => paceCp && c.checkpointId === paceCp.id && c.completed && members.includes(c.studentId))
-                                .map(c => String(c.completedAt || c.updatedAt || c.createdAt || ''))
-                                .sort().pop() || '';
-                            freshAlerts.push({
-                                alertKey: `cp-behind-${studentId}-${activity.id}`,
-                                type: 'checkpoint',
-                                since,
-                                title: `${displayName(student)} is behind ${team.name}`,
-                                detail: `At Checkpoint ${studentHighest}, team is at ${teamPace} in ${activity.name}`,
-                                linkedEntityType: 'student',
-                                linkedEntityId: studentId
-                            });
-                        }
-                    }
-                }
+            // --- ALERT TYPES 1 and 2: students behind their team, teams behind other teams (checkpoints) ---
+            // B29 (R4 K1): the rule itself is checkpointBehind below, so End Class's Suggested groups use the same one
+            const behind = this.checkpointBehind({
+                activities, checkpoints: allCheckpoints, completions: allCompletions, teamMembers: allTeamMembers,
+                studentMap, teams: allTeams, submissions: allSubmissions, todayStr, skipStudents: absentTodayStudentIds
+            });
+            for (const e of behind.students) {
+                freshAlerts.push({
+                    alertKey: `cp-behind-${e.studentId}-${e.activity.id}`,
+                    type: 'checkpoint',
+                    since: e.since,
+                    title: `${displayName(e.student)} is behind ${e.team.name}`,
+                    detail: `At Checkpoint ${e.highest}, team is at ${e.pace} in ${e.activity.name}`,
+                    linkedEntityType: 'student',
+                    linkedEntityId: e.studentId
+                });
             }
-
-            // --- ALERT TYPE 2: Teams behind other teams on activities ---
-            for (const activity of activities) {
-                const checkpoints = allCheckpoints.filter(cp => cp.activityId === activity.id).sort((a, b) => a.number - b.number);
-                if (checkpoints.length === 0) continue;
-                const teams = allTeams.filter(t => t.classId === activity.classId);
-                if (teams.length < 2) continue;
-
-                // Determine highest "expected" checkpoint
-                let highestExpected = 0;
-                let expectedSince = '';
-                for (const cp of checkpoints) {
-                    const isPastSuggestedDate = cp.suggestedDate && cp.suggestedDate <= todayStr;
-                    let anyTeamCompleted = false;
-                    for (const team of teams) {
-                        const members = allTeamMembers.filter(tm => tm.teamId === team.id)
-                            .map(tm => tm.studentId).filter(id => studentMap.has(id));
-                        if (members.length === 0) continue;
-                        const doneCount = members.filter(sid =>
-                            allCompletions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed)
-                        ).length;
-                        if (doneCount > members.length / 2) { anyTeamCompleted = true; break; }
-                    }
-                    if (isPastSuggestedDate && anyTeamCompleted) { highestExpected = cp.number; expectedSince = String(cp.suggestedDate).slice(0, 10); }
-                }
-                if (highestExpected === 0) continue;
-
-                for (const team of teams) {
-                    const members = allTeamMembers.filter(tm => tm.teamId === team.id)
-                        .map(tm => tm.studentId).filter(id => studentMap.has(id));
-                    if (members.length === 0) continue;
-                    // Skip if all team members have submitted/been graded
-                    if (members.every(sid => hasSubmitted(sid, activity.id))) continue;
-                    let teamHighest = 0;
-                    for (const cp of checkpoints) {
-                        const doneCount = members.filter(sid =>
-                            allCompletions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed)
-                        ).length;
-                        if (doneCount > members.length / 2) teamHighest = cp.number;
-                    }
-                    if (teamHighest < highestExpected) {
-                        freshAlerts.push({
-                            alertKey: `team-behind-${team.id}-${activity.id}`,
-                            type: 'team',
-                            since: expectedSince,
-                            title: `${team.name} is behind`,
-                            detail: `At Checkpoint ${teamHighest}, should be at ${highestExpected} in ${activity.name}`,
-                            linkedEntityType: 'team',
-                            linkedEntityId: team.id
-                        });
-                    }
-                }
+            for (const e of behind.teams) {
+                freshAlerts.push({
+                    alertKey: `team-behind-${e.team.id}-${e.activity.id}`,
+                    type: 'team',
+                    since: e.since,
+                    title: `${e.team.name} is behind`,
+                    detail: `At Checkpoint ${e.highest}, should be at ${e.expected} in ${e.activity.name}`,
+                    linkedEntityType: 'team',
+                    linkedEntityId: e.team.id
+                });
             }
 
             // --- ALERT TYPE 3: Students with incomplete checkpoints on past-due activities ---

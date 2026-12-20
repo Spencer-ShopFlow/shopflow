@@ -106,7 +106,9 @@ const secureStorage = {
 // Keeps 14 snapshots (2 per day for 7 days), and at most MAX_TOTAL_CHARS of snapshot text (i297).
 // ============================================
 const autoBackup = {
-    MAX_BACKUPS: 14,
+    // B03: the beta keeps 6 (3 school days): its data is a practice copy she can copy in again, and
+    // the iPad now holds two copies of her data. The size cap below applies to the beta too.
+    MAX_BACKUPS: (typeof SHOPFLOW_BUILD !== 'undefined' && SHOPFLOW_BUILD.app.isBeta) ? 6 : 14,
     // i297: a second cap, on size, after the 7 Oct crash. Counted in characters of the snapshots'
     // JSON (about bytes). Measured on fake data sized like hers: a 20.8-million-character snapshot
     // is ~6.7 MB on disk in Chrome. 200 MB keeps 10 such snapshots (5 school days), and bounds what
@@ -553,7 +555,9 @@ const driveSync = {
                     timestamp: new Date().toISOString(),
                     schemaVersion: db.verno,
                     ...(data.syncFormat ? { syncFormat: data.syncFormat } : {})   // P20: the webhook's format guard
-                })
+                }),
+                // Beta B02: an upload no tap asked for (a change, a timer) is stopped silently in the beta
+                betaAutomatic: !(opts && opts.manual)
             });
 
             const result = await response.json();
@@ -562,7 +566,7 @@ const driveSync = {
                 ok = true;
                 // Only clean if nothing changed while uploading; otherwise the next cycle uploads the newer data
                 if (this._changeSeq === seqAtStart) this._dirty = false;
-                appStorage.local.setItem('last-drive-sync-push', new Date().toISOString());
+                if (!sendWords.off()) appStorage.local.setItem('last-drive-sync-push', new Date().toISOString());   // B2W (i615)
                 this.updateSyncStatusUI();
                 console.log('Drive sync: pushed successfully');
             } else {
@@ -923,7 +927,8 @@ const driveSync = {
         const lastPullEl = document.getElementById('drive-sync-last-pull');
         if (lastPushEl) {
             const lastPush = appStorage.local.getItem('last-drive-sync-push');
-            lastPushEl.textContent = lastPush ? formatTimeAgo(new Date(lastPush)) : 'Never';
+            // B2W (i615): with sending off nothing is ever pushed, so no time shows (not even one a stopped push left)
+            lastPushEl.textContent = sendWords.off() ? 'none (sending is off)' : (lastPush ? formatTimeAgo(new Date(lastPush)) : 'Never');
         }
         if (lastPullEl) {
             const lastPull = appStorage.local.getItem('last-drive-sync-received');
@@ -1038,6 +1043,8 @@ window.addEventListener('online', () => {
     }
 });
 async function driveSyncNow() {
+    // B03 (map row #260): in the beta, Sync Now opens the Refresh sheet instead of a merge
+    if (betaCopy.isBeta()) return betaCopy.openRefresh();
     ui.showToast('Syncing...', 'info');
     const resultEl = document.getElementById('drive-sync-now-result');
     if (resultEl) resultEl.textContent = 'Syncing…';
@@ -1104,6 +1111,7 @@ const driveSyncPull = {
      * Applies silently if app is idle, queues it if a form is open.
      */
     checkOnLoad: async function(opts) {
+        if (betaCopy.isBeta()) return 'disabled';   // B03: no pull in the beta; new data comes only by Copy in or Refresh
         if (driveSync._restoring) return 'disabled';   // 3-18: paused during a restore
         const syncEnabled = appStorage.local.getItem('drive-sync-enabled') === 'true';
         const syncPassword = appStorage.local.getItem('drive-sync-password');
@@ -1247,7 +1255,7 @@ async function driveSyncUploadOnly(options) {
             result = null;
         }
         if (result && result.status === 'success') {
-            appStorage.local.setItem('last-drive-sync-push', new Date().toISOString());
+            if (!sendWords.off()) appStorage.local.setItem('last-drive-sync-push', new Date().toISOString());   // B2W (i615): a stopped upload stores no push time
             show(sendWords.off() ? `Upload only (${stamp()}): Upload stopped: sending is off`
                 : `Upload only (${stamp()}): ✓ ${device} copy replaced${undo ? ' (cutover undone)' : ''} · sync-epoch: ${epoch || 'none'}`);
             return 'uploaded';

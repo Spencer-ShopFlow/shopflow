@@ -1395,7 +1395,7 @@ const modals = {
                             const result = await resp.json();
 
                             if (result.status === 'success') {
-                                links[courseId] = result.courseworkId;
+                                if (!betaSend.stopped(result)) links[courseId] = result.courseworkId;   // B2W (i615): no made-up link
                                 sendWords.toast('✓ Created "' + result.title + '" in Classroom (' + result.maxPoints + ' pts)' + hubSync.leftNote(linksLeft), 'success', 'not created in Classroom');
                             } else {
                                 ui.showToast('Classroom create failed: ' + (result.message || 'Unknown error'), 'error');
@@ -1870,6 +1870,7 @@ const modals = {
         document.getElementById('end-class-teams-list').innerHTML = '';
         document.getElementById('end-class-absent-list').innerHTML = '';
         document.getElementById('end-class-wildcat-list').innerHTML = '';
+        endClassKeepers.clear();   // B29 (R4): the Suggested groups and the win card go with the lists
     },
 
     loadEndClassTeams: async function() {
@@ -1918,6 +1919,8 @@ const modals = {
                 teamsContainer.innerHTML = '';
                 periodTeams.forEach(team => {
                     const div = document.createElement('div');
+                    div.className = 'end-class-station';   // B29 (R4 K3): the cleanup board counts these rows
+                    div.dataset.teamId = team.id;
                     div.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs);';
                     div.innerHTML = `
                         <span>${escapeHtml(team.name)}</span>
@@ -1950,6 +1953,8 @@ const modals = {
         await this.loadBorrowedTools();
         await this.loadEndClassAbsences();
         await this.loadEndClassHubActivities(period);
+        // B29 (R4 K1, K2): the Suggested groups in the Wildcat step and, on the wins day, This week's win
+        await endClassKeepers.render(period);
         } catch (error) {
             console.error('Error loading end class data:', error);
             ui.showToast('Failed to load period data', 'error');
@@ -2236,8 +2241,8 @@ const modals = {
                     const result = await response.json();
 
                     if (result.status === 'success') {
-                        // Log each email in db.notes for dashboard badges (Task 4.4)
-                        for (const cb of checkedAbsent) {
+                        // Log each email in db.notes for dashboard badges (Task 4.4); B2W (i615): not for a stopped send
+                        if (!betaSend.stopped(result)) for (const cb of checkedAbsent) {
                             const studentId = parseInt(cb.dataset.studentId);
                             await db.notes.add({
                                 entityType: 'email-log',
@@ -2288,7 +2293,8 @@ const modals = {
                         
                         if (result.status === 'success') {
                             const now = new Date().toISOString();
-                            await db.activities.update(activityId, { lastHubSync: now });
+                            // B2W (i615): a stopped send (sending off) stores no sync time
+                            if (!betaSend.stopped(result)) await db.activities.update(activityId, { lastHubSync: now });
                             syncCount++;
                         } else {
                             syncErrors++;

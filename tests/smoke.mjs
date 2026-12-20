@@ -19280,7 +19280,8 @@ const tests = [
                 await page.waitForTimeout(300);
                 const sheet = await b02Expect(page, stub, {
                     items: [{ action: 'send_absence_summary', kind: 'email', count: 3, has: ['Ada Tester', 'maya@example.test', 'Fake checkpoint 1'] },
-                        { action: 'sync_to_hub_sheet', kind: 'Hub', count: 1, has: ['Test Activity 1'] }]
+                        { action: 'sync_to_hub_sheet', kind: 'Hub', count: 1, has: ['Test Activity 1'] }],
+                    autoPlans: 1   // B08 (i435): End Class also pushes the missing-work plan, as one automatic record
                 });
                 assert(sheet.items.length === 2, 'one sheet, two kinds: ' + JSON.stringify(sheet.items.map(i => i.action)));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
@@ -21364,7 +21365,9 @@ async function b02Clear(page) {
 }
 // The checks every send path makes: the sheet (title, kind, recipient count, content), zero stopped
 // requests at the fake webhook, and one log record per item. Returns the sheet.
-async function b02Expect(page, stub, { items = null, anyOf = null, kind = null, minItems = 1, has = [] }) {
+// B08F (i635): autoPlans = how many automatic queue_missing_plan records (B08's i435 push, betaAutomatic, never on
+// the sheet) the step also writes; 0 (every other test) keeps the log equal to the sheet exactly.
+async function b02Expect(page, stub, { items = null, anyOf = null, kind = null, minItems = 1, has = [], autoPlans = 0 }) {
     const actions = items ? items.map(i => i.action) : anyOf;
     const left = stub.calls.filter(c => actions.includes(c.action));
     assert(left.length === 0, `${left.length} stopped request(s) left the page: ${left.map(c => c.action).join(', ')}`);
@@ -21384,8 +21387,11 @@ async function b02Expect(page, stub, { items = null, anyOf = null, kind = null, 
         assert(sheet.items.length >= minItems && sheet.items.every(i => anyOf.includes(i.action) && i.kind === kind), 'sheet items: ' + JSON.stringify(sheet.items.map(i => [i.kind, i.action])));
         for (const h of has) assert(sheet.items.some(i => i.content.includes(h)), `no item holds "${h}"`);
     }
-    const log = await page.evaluate(() => betaSend.readLog());
-    assert(log.length === sheet.items.length && log.every((r, i) => r.action === sheet.items[i].action && !r.automatic), 'log: ' + JSON.stringify(log.map(r => [r.action, r.automatic])));
+    const all = await page.evaluate(() => betaSend.readLog());
+    const auto = all.filter(r => r.automatic);
+    const log = all.filter(r => !r.automatic);
+    assert(auto.length === autoPlans && auto.every(r => r.action === 'queue_missing_plan'), 'log: ' + JSON.stringify(all.map(r => [r.action, r.automatic])));
+    assert(log.length === sheet.items.length && log.every((r, i) => r.action === sheet.items[i].action), 'log: ' + JSON.stringify(all.map(r => [r.action, r.automatic])));
     return sheet;
 }
 

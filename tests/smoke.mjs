@@ -14087,7 +14087,9 @@ const tests = [
                     if (hb.right - right > 2) bad.push(`buttons not on the right (${Math.round(hb.right - right)} px short)`);
                     if (tb.left - hb.left > 2) bad.push('title not on the left');
                 }
-                const tabsWithCount = [...document.querySelectorAll('.tab-btn')].filter(t => /\(\d+\)|\d+\s*$/.test(t.textContent.trim())).map(t => t.textContent.trim());
+                // Beta B11: a count inside the tab's count chip (.count-chip, the Alerts tab, board D1) is the chip this test asks for
+                const tabText = t => { const c = t.cloneNode(true); c.querySelectorAll('.count-chip').forEach(x => x.remove()); return c.textContent.trim(); };
+                const tabsWithCount = [...document.querySelectorAll('.tab-btn')].filter(t => /\(\d+\)|\d+\s*$/.test(tabText(t))).map(t => t.textContent.trim());
                 return { bad, rows: rows.length, tabsWithCount };
             });
             const bad = out.filter(o => o.r.bad.length).map(o => `${o.size} ${o.view}: ${o.r.bad.join(', ')}`);

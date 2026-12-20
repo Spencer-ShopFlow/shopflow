@@ -237,7 +237,7 @@ const studentAlertsTab = {
         if (!chip) return;
         let n = 0;
         try { const e = await studentAlerts.forStudent(studentId); n = e ? e.items.length : 0; } catch (err) { console.error('Alerts count:', err); }
-        chip.textContent = String(n);
+        chip.textContent = n ? String(n) : '';
         chip.hidden = n === 0;
         const btn = document.getElementById('sd-tab-btn-alerts');
         if (btn) btn.setAttribute('aria-label', `Alerts, ${n} open`);

@@ -2807,6 +2807,7 @@ const modals = {
 
     // Task modal functions
     showAddTask: function() {
+        this._taskForm(null);   // Beta B22: a new task (the same form opens an existing one: showEditTask)
         ui.showModal('modal-add-task');
         
         // Set default due date to tomorrow at 8am
@@ -2817,8 +2818,56 @@ const modals = {
         document.getElementById('task-due-date').value = formatted;
     },
 
+    // Beta B22 (i598, row #221): the Tasks page opens a task in this same form, filled in, with its sheet's
+    // extras (Open linked item, Snooze, Delete; wired in js/pages/tasks.js). Save writes to that task.
+    _taskEditingRow: null,
+    _taskEditing: null,
+    _taskForm: function(task) {
+        this._taskEditingRow = task ? task.id : null;
+        this._taskEditing = task ? { ...task } : null;
+        const title = document.getElementById('task-modal-title');
+        if (title) title.textContent = task ? 'Task' : 'Add Task';
+        const save = document.querySelector('#modal-add-task .modal__footer .btn--primary');
+        if (save) save.textContent = task ? 'Save task' : 'Add Task';
+        const more = document.getElementById('task-sheet-more');
+        if (more) more.hidden = !task;
+        const del = document.getElementById('task-delete-btn');
+        if (del) del.hidden = !task;
+    },
+    // The datetime-local value a stored due date shows as ('YYYY-MM-DD' shows as 8:00 AM that day)
+    _taskDueValue: function(due) {
+        if (!due) return '';
+        const s = String(due);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s + 'T08:00';
+        const d = parseDateString(s);
+        if (!d) return '';
+        return `${formatDateString(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    },
+    showEditTask: async function(task) {
+        this._taskForm(task);
+        ui.showModal('modal-add-task');
+        document.getElementById('task-description').value = task.description || '';
+        const due = this._taskDueValue(task.dueDate);
+        this._taskEditing._dueShown = due;
+        document.getElementById('task-due-date').value = due;
+        document.getElementById('task-priority').value = ['low', 'medium', 'high'].includes(task.priority) ? task.priority : 'medium';
+        const type = document.getElementById('task-link-type');
+        type.value = task.linkedEntityType && [...type.options].some(o => o.value === task.linkedEntityType) ? task.linkedEntityType : '';
+        if (type.value) {
+            await this.onTaskLinkTypeChange();
+            const sel = document.getElementById('task-link-entity-id');
+            if (task.linkedEntityId != null && ![...sel.options].some(o => o.value === String(task.linkedEntityId))) {
+                const o = document.createElement('option');
+                o.value = String(task.linkedEntityId); o.textContent = `Linked item #${task.linkedEntityId}`;
+                sel.appendChild(o);
+            }
+            sel.value = task.linkedEntityId != null ? String(task.linkedEntityId) : '';
+        }
+    },
+
     hideAddTask: function() {
         ui.hideModal('modal-add-task');
+        this._taskForm(null);
         document.getElementById('task-description').value = '';
         document.getElementById('task-due-date').value = '';
         document.getElementById('task-priority').value = 'medium';
@@ -2840,6 +2889,33 @@ const modals = {
 
         const linkType = document.getElementById('task-link-type').value || null;
         const linkId = document.getElementById('task-link-entity-id').value ? parseInt(document.getElementById('task-link-entity-id').value) : null;
+
+        // Beta B22: an open task's sheet saves to that task (its kind, status and links stay as they are)
+        const editing = this._taskEditing;
+        if (editing) {
+            try {
+                const changes = {
+                    // Privacy mode shows the words with ids for names: unchanged words keep the stored ones
+                    description: editing._shownDescription != null && description === editing._shownDescription.trim() ? editing.description : description,
+                    // An unchanged due date keeps its stored form (a date-only due date stays date-only)
+                    dueDate: dueDate === editing._dueShown ? (editing.dueDate || null) : (dueDate || null),
+                    priority: priority,
+                    linkedEntityType: linkType && linkId ? linkType : null,
+                    linkedEntityId: linkType && linkId ? linkId : null,
+                    updatedAt: new Date().toISOString()
+                };
+                await db.tasks.update(editing.id, changes);
+                driveSync.markDirty();
+                logAction('update', 'task', editing.id, changes.description);
+                ui.showToast('Task saved', 'success');
+                this.hideAddTask();
+                if (typeof pages !== 'undefined' && pages.tasks && !document.getElementById('page-tasks').classList.contains('hidden')) await pages.tasks.loadTasks();
+            } catch (error) {
+                console.error('Error saving task:', error);
+                ui.showToast('Failed to save task', 'error');
+            }
+            return;
+        }
 
         try {
             const taskData = {
@@ -2865,6 +2941,7 @@ const modals = {
             ui.showToast('Task added!', 'success');
             this.hideAddTask();
             pages.dashboard.loadTasks();
+            if (typeof pages !== 'undefined' && pages.tasks && !document.getElementById('page-tasks').classList.contains('hidden')) pages.tasks.loadTasks();   // Beta B22
         } catch (error) {
             console.error('Error saving task:', error);
             ui.showToast('Failed to save task', 'error');

@@ -170,6 +170,8 @@
     <script src="js/pages/settings.js"></script>
     <script src="js/pages/skills.js"></script>
     <script src="js/pages/misc.js"></script>
+    <script src="js/pages/calendar.js"></script>
+    <script src="js/pages/tasks.js"></script>
     <script src="js/ui/guards.js"></script>
 
     <!-- Router + Init -->
@@ -185,6 +187,7 @@
     <link rel="stylesheet" href="css/utilities.css">
     <link rel="stylesheet" href="css/blocks.css">
     <link rel="stylesheet" href="css/home.css">
+    <link rel="stylesheet" href="css/calendar-tasks.css">
 </head>
 
 <body>
@@ -535,7 +538,7 @@
 
                     <!-- B10-1: pieces whose new home a later job builds stay here, folded, until that job removes them:
                          #old-dashboard-alerts (row #45, B11), #old-dashboard-for-you (rows #53-#58, B11),
-                         #old-dashboard-stations (row #51, B21), #dashboard-wildcat-tasks (row #52, B22). B25 checks the card is gone. -->
+                         #old-dashboard-stations (row #51, B21). (#dashboard-wildcat-tasks, row #52, moved to Tasks in B22.) B25 checks the card is gone. -->
                     <details id="old-dashboard-card" class="card old-dashboard">
                         <summary class="old-dashboard__summary">From the old dashboard</summary>
                         <section id="old-dashboard-alerts" class="old-dashboard__piece">
@@ -549,10 +552,6 @@
                         <section id="old-dashboard-stations" class="old-dashboard__piece">
                             <h3 class="card__title">Station issues</h3>
                             <div id="station-issues-list"></div>
-                        </section>
-                        <section id="dashboard-wildcat-tasks" class="old-dashboard__piece">
-                            <h3 class="card__title"><span data-flex-label>Wildcat</span> emails</h3>
-                            <div id="wildcat-tasks-list"></div>
                         </section>
                     </details>
                 </section>
@@ -1562,47 +1561,75 @@
             <!-- ==================================== -->
             <!-- PAGE: CALENDAR                       -->
             <!-- ==================================== -->
+            <!-- Beta B22 (i598): Calendar, board I1, with i466's Month / Week / Day (js/pages/calendar.js). No inline handlers. -->
             <section id="page-calendar" class="page calendar-page hidden">
                 <header class="page-header">
-                    <h2 class="page-title">Calendar</h2>
-                    <div style="display: flex; gap: var(--space-sm);">
-                        <button class="btn btn--secondary" onclick="pages.calendar.previousMonth()">← Prev</button>
-                        <button class="btn btn--secondary" onclick="pages.calendar.nextMonth()">Next →</button>
-                        <button class="btn btn--secondary" onclick="pages.calendar.goToToday()">Today</button>
-                        <button class="btn btn--primary" onclick="modals.showAddEvent()">+ Add Event</button>                    
+                    <div class="page-header__title-group">
+                        <h2 class="page-title" id="calendar-month-year">Calendar</h2>
+                    </div>
+                    <div class="page-header__actions">
+                        <div id="calendar-views" class="filter-switch" role="group" aria-label="Calendar view">
+                            <button type="button" data-cal="view" data-view="month" aria-pressed="true">Month</button>
+                            <button type="button" data-cal="view" data-view="week" aria-pressed="false">Week</button>
+                            <button type="button" data-cal="view" data-view="day" aria-pressed="false">Day</button>
+                        </div>
+                        <button type="button" class="btn btn--secondary" id="calendar-prev" data-cal="prev" aria-label="Previous month">Previous</button>
+                        <button type="button" class="btn btn--secondary" id="calendar-today" data-cal="today">Today</button>
+                        <button type="button" class="btn btn--secondary" id="calendar-next" data-cal="next" aria-label="Next month">Next</button>
+                        <button type="button" class="btn btn--primary" id="calendar-add-event" data-cal="add-event">Add event</button>
                     </div>
                 </header>
-                
-                <!-- Month/Year Display -->
-                <div style="text-align: center; margin-bottom: var(--space-lg);">
-                    <h3 id="calendar-month-year" style="font-size: var(--font-size-h2);"></h3>
-                </div>
-                
-                <!-- Calendar Grid -->
-                <div id="calendar-grid" class="card" style="padding: var(--space-base);">
+
+                <div id="calendar-layout" class="cal-layout">
+                    <div class="cal-main">
+                        <div id="calendar-grid" class="card cal-grid"></div>
+                        <p id="calendar-legend" class="cal-legend">
+                            <span class="cal-legend__item"><span class="cal-legend__mark" style="--bar: var(--course-pe)" aria-hidden="true"></span>Pre-Engineering</span>
+                            <span class="cal-legend__item"><span class="cal-legend__mark" style="--bar: var(--course-e1)" aria-hidden="true"></span>Engineering 1</span>
+                            <span class="cal-legend__item"><span class="cal-legend__mark" style="--bar: var(--course-e2)" aria-hidden="true"></span>Engineering 2</span>
+                            <span class="cal-legend__item"><span class="cal-legend__mark" style="--bar: var(--course-e3)" aria-hidden="true"></span>Engineering 3</span>
+                            <span class="cal-legend__item">CP = checkpoint due</span>
+                        </p>
                     </div>
+                    <section id="calendar-day-panel" class="card cal-panel" aria-label="The chosen day"></section>
+                </div>
             </section>
             
             
             <!-- ==================================== -->
             <!-- PAGE: TASKS                          -->
             <!-- ==================================== -->
+            <!-- Beta B22 (i598): Tasks, board I2 (js/pages/tasks.js). Hers ("Mine") and the app's ("Automatic", with the
+                 reason), in Overdue / Today / This week / Later / No date. No inline handlers. -->
             <section id="page-tasks" class="page tasks-page hidden">
                 <header class="page-header">
                     <h2 class="page-title">Tasks</h2>
-                    <button class="btn btn--primary" id="add-task-btn">+ Add Task</button>
+                    <div class="page-header__actions">
+                    <div class="tasks-filters filter-switch" role="group" aria-label="Which tasks">
+                        <button type="button" class="active" data-filter="all" aria-pressed="true">Open</button>
+                        <button type="button" data-filter="today" aria-pressed="false">Today</button>
+                        <button type="button" data-filter="overdue" aria-pressed="false">Overdue</button>
+                        <button type="button" data-filter="completed" aria-pressed="false">Done</button>
+                    </div>
+                    <button type="button" class="btn btn--secondary" id="add-task-btn">Add with details</button>
+                    </div>
                 </header>
-                
-                <!-- Filters -->
-                <div class="tasks-filters filter-switch">
-                    <button class="btn btn--secondary active" data-filter="all">All</button>
-                    <button class="btn btn--secondary" data-filter="today">Today</button>
-                    <button class="btn btn--secondary" data-filter="overdue">Overdue</button>
-                    <button class="btn btn--secondary" data-filter="completed">Completed</button>
-                </div>
-                
-                <!-- Tasks List -->
-                <div class="tasks-list">
+
+                <div class="tasks-layout">
+                    <div class="tasks-main">
+                        <form id="task-quick-add" class="card task-quick-add" autocomplete="off">
+                            <label class="visually-hidden" for="task-quick-add-text">New task</label>
+                            <input type="text" id="task-quick-add-text" class="form-input" placeholder="Add a task, for example: order PLA filament Friday" data-no-dirty>
+                            <button type="submit" class="btn btn--primary" id="task-quick-add-btn">Add</button>
+                        </form>
+                        <!-- Tasks List -->
+                        <div class="tasks-list" aria-live="polite"></div>
+                    </div>
+                    <aside class="card tasks-side" aria-labelledby="tasks-side-title">
+                        <h3 class="card__title" id="tasks-side-title">Where tasks come from</h3>
+                        <p class="tasks-side__text">Yours, plus ones the app makes: absence follow-ups, grading reminders, low stock, tools not back and <span data-flex-label>Wildcat</span> emails. Automatic ones close themselves when the problem is fixed.</p>
+                        <p class="tasks-side__chips"><span class="task-chip task-chip--mine">Mine</span><span class="task-chip task-chip--auto">Automatic</span></p>
+                    </aside>
                 </div>
             </section>
             
@@ -3170,7 +3197,7 @@
     <div id="modal-add-task" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="modal">
             <div class="modal__header">
-                <h3>Add Task</h3>
+                <h3 id="task-modal-title">Add Task</h3>
                 <button class="modal__close" onclick="modals.hideAddTask()">&times;</button>
             </div>
             <div class="modal__body">
@@ -3210,10 +3237,26 @@
                         <option value="">-- Select --</option>
                     </select>
                 </div>
+                <!-- Beta B22 (i598): an open task's sheet (Tasks, I2): its linked item, Snooze (row 225). Wired in js/pages/tasks.js. -->
+                <div id="task-sheet-more" class="task-sheet-more" hidden>
+                    <p id="task-sheet-kind" class="task-sheet-kind"></p>
+                    <button type="button" class="btn btn--secondary" id="task-open-linked" hidden>Open linked item</button>
+                    <fieldset class="task-snooze" id="task-snooze">
+                        <legend class="form-label">Snooze</legend>
+                        <div class="task-snooze__row">
+                            <label class="visually-hidden" for="task-snooze-date">Snooze to</label>
+                            <input type="date" id="task-snooze-date" class="form-input" data-no-dirty>
+                            <button type="button" class="btn btn--secondary" id="task-snooze-go">Snooze</button>
+                            <button type="button" class="btn btn--secondary" id="task-snooze-tomorrow">Tomorrow</button>
+                            <button type="button" class="btn btn--secondary" id="task-snooze-monday">Mon</button>
+                        </div>
+                    </fieldset>
+                </div>
             </div>
             <div class="modal__footer save-bar">
                 <span class="save-bar__status" aria-live="polite"></span>
                 <button class="btn btn--secondary" onclick="modals.hideAddTask()">Cancel</button>
+                <button type="button" class="btn btn--danger" id="task-delete-btn" hidden>Delete</button>
                 <button class="btn btn--primary" onclick="modals.saveTask()">Add Task</button>
             </div>
         </div>

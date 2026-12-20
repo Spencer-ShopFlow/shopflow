@@ -36,6 +36,7 @@ const LOCAL_FILES = [
     './css/utilities.css',
     './css/blocks.css',
     './css/home.css',
+    './css/calendar-tasks.css',
     './fonts/dm-sans-latin-500-800.woff2',
     './js/ui/icons.js',
     './js/ui/blocks.js',
@@ -86,6 +87,8 @@ const LOCAL_FILES = [
     './js/pages/settings.js',
     './js/pages/skills.js',
     './js/pages/misc.js',
+    './js/pages/calendar.js',
+    './js/pages/tasks.js',
     './js/init.js',
 ];
 

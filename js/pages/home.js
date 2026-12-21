@@ -28,6 +28,15 @@ const homeView = {
         'add-task': () => modals.showAddTask()
     },
 
+    // Beta B30 (item i600): the Start prompt at the bell (i453) and the day's close-out (i454). Both are drawn by
+    // render(), which the dashboard's one-minute tick already calls (no timer of their own). The prompt never
+    // switches a screen by itself (META's call): it is a line and a Start button, or a toast on another page.
+    START_PROMPT_MINUTES: 15,
+    CLOSEOUT_TIME: '14:55',
+    CLOSEOUT_DONE_KEY: 'closeout-done-date',   // device-only (appStorage), 'YYYY-MM-DD'
+    _startDismissed: {},   // 'date|period' -> true: × on the Start line (this page only)
+    _bellToasted: {},      // 'date|period' -> true: the bell's prompt was shown (line or toast) once
+
     _manual: null,      // null, { kind: 'period', period, date } or { kind: 'all', date }
     _live: null,        // the period the bell says is now ('3', 'wildcat') or null
     _renderToken: 0,
@@ -199,6 +208,7 @@ const homeView = {
         c1.hidden = pick.screen !== 'c1';
         c2.hidden = pick.screen !== 'c2';
         this.renderHead(pick);
+        await this.maybeBellToast();
         await this.renderPeriodRow(pick);
         if (pick.screen === 'c1') await this.renderC1(pick.period, token);
         else await this.renderC2(pick, token);
@@ -338,6 +348,8 @@ const homeView = {
         hero.className = 'now-card__hero';
         hero.textContent = cls ? cls.name : `Period ${period}`;
         card.append(eyebrow, hero);
+        const prompt = await this.startPrompt(period);
+        if (prompt) card.appendChild(this.startLine(period, prompt));
         if (act) {
             const line = document.createElement('p');
             line.className = 'now-card__line';
@@ -575,8 +587,163 @@ const homeView = {
         this.tile('home-tile-behind', String(late + missing), [late ? `${late} team${late === 1 ? '' : 's'} late` : '', missing ? `${missing} missing work` : ''].filter(Boolean).join(', ') || 'nobody');
     },
 
+    // ---- B30 (i453): the Start prompt at the bell ----
+    hmNow: function() {
+        const now = new Date();
+        return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    },
+    addMinutes: function(hm, n) {
+        const [h, m] = String(hm).split(':').map(Number);
+        const t = h * 60 + m + n;
+        return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+    },
+    clock12: function(hm) {
+        const [h, m] = String(hm).split(':').map(Number);
+        return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')}`;
+    },
+    // Attendance counts as taken for a period once any mark is saved for it today (as the C1 attendance tile)
+    attendanceTaken: async function(period) {
+        const marks = await db.attendance.where('[date+period]').equals([this.today(), String(period)]).toArray();
+        return marks.some(r => !r.deletedAt && r.status && r.status !== 'unmarked');
+    },
+    // { start } when the period the bell says is now began less than START_PROMPT_MINUTES ago and still has no
+    // attendance; null otherwise (not a class period, Wildcat, planning, a no-school day, dismissed with ×)
+    startPrompt: async function(period) {
+        if (period == null || String(period) === 'wildcat' || String(period) !== String(this._live)) return null;
+        const today = this.today();
+        if (this._startDismissed[`${today}|${period}`]) return null;
+        if (!isSchoolDate(today, await getActiveNonInstructionalDays())) return null;
+        if (!(await this.classFor(period))) return null;
+        const row = (await this.bellTimes()).find(([p]) => String(p) === String(period));
+        if (!row || !row[1].start) return null;
+        const hm = this.hmNow();
+        if (hm < row[1].start || hm >= this.addMinutes(row[1].start, this.START_PROMPT_MINUTES)) return null;
+        if (await this.attendanceTaken(period)) return null;
+        this._bellToasted[`${today}|${period}`] = true;
+        return { start: row[1].start };
+    },
+    startLine: function(period, prompt) {
+        const line = document.createElement('div');
+        line.className = 'now-card__start';
+        line.id = 'home-start-prompt';
+        line.dataset.period = String(period);
+        const text = document.createElement('span');
+        text.className = 'now-card__start-text';
+        text.textContent = `Period ${period} started ${this.clock12(prompt.start)} · Start with attendance`;
+        const start = document.createElement('button');
+        start.type = 'button';
+        start.className = 'btn btn--secondary now-card__start-btn';
+        start.textContent = 'Start';
+        start.setAttribute('aria-label', `Start: take attendance for Period ${period}`);
+        start.addEventListener('click', () => this.openAttendance(period));
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'now-card__start-close';
+        close.textContent = '\u00d7';
+        close.setAttribute('aria-label', 'Dismiss the start prompt');
+        close.addEventListener('click', () => { this._startDismissed[`${this.today()}|${period}`] = true; line.remove(); });
+        line.append(text, start, close);
+        return line;
+    },
+    openAttendance: function(period) {
+        pages.attendance._openPeriod = String(period);
+        router.navigate('attendance');
+    },
+    // At the bell, on another page: one toast for 10 seconds; its button opens home for that period. Nothing
+    // else happens, and no page opens by itself.
+    maybeBellToast: async function() {
+        const p = this._live;
+        if (!p || p === 'wildcat') return;
+        const home = document.getElementById('page-dashboard');
+        if (!home || !home.classList.contains('hidden')) return;          // home shows the Start line itself
+        const att = document.getElementById('page-attendance');
+        if (att && !att.classList.contains('hidden')) return;              // already on Take attendance
+        const key = `${this.today()}|${p}`;
+        if (this._bellToasted[key]) return;
+        if (!(await this.startPrompt(p))) return;                          // marks it shown
+        ui.showActionToast(`Period ${p} started`, 'Go to it', () => this.backToNow(), 'info', 10000);
+    },
+
+    // ---- B30 (i454): "Before you go", the day's close-out on C2 ----
+    // From CLOSEOUT_TIME, or on an early-dismissal day from the end of its last class period when that is
+    // earlier, until midnight
+    closeoutFrom: async function() {
+        const sel = document.getElementById('schedule-selector');
+        if (!sel || sel.value !== 'early-dismissal') return this.CLOSEOUT_TIME;
+        let last = null;
+        for (const [p, t] of await this.bellTimes()) {
+            if (p === 'wildcat' || !t.end) continue;
+            if (await this.classFor(p) && (!last || t.end > last)) last = t.end;
+        }
+        return last && last < this.CLOSEOUT_TIME ? last : this.CLOSEOUT_TIME;
+    },
+    // What is still open today, one entry per kind with something open (counts first); each opens its screen
+    closeoutItems: async function() {
+        const today = this.today();
+        const hm = this.hmNow();
+        const items = [];
+        const missing = [];
+        for (const [p, t] of await this.dayPeriods()) {
+            if (p === 'wildcat' || (t.start && t.start > hm) || !(await this.classFor(p))) continue;
+            if (!(await this.attendanceTaken(p))) missing.push(String(p));
+        }
+        if (missing.length) items.push({ kind: 'attendance', count: missing.length, text: missing.length === 1 ? 'period without attendance' : 'periods without attendance',
+            meta: missing.map(p => `P${p}`).join(', '), open: () => this.openAttendance(missing[0]) });
+        const held = typeof heldSend !== 'undefined' ? heldSend.waiting().length : 0;
+        if (held) items.push({ kind: 'held', count: held, text: held === 1 ? 'email waiting to send' : 'emails waiting to send', meta: 'Send or Discard', open: () => heldSend.offerWaiting() });
+        const out = excludeDeleted(await db.checkouts.toArray()).filter(c => !c.returnedAt && (!c.dueDate || String(c.dueDate).slice(0, 10) <= today));
+        if (out.length) items.push({ kind: 'tools', count: out.length, text: out.length === 1 ? 'tool not back' : 'tools not back', meta: 'Inventory', open: () => router.navigate('inventory') });
+        const tasks = excludeDeleted(await db.tasks.toArray()).filter(t => !t.completed && t.dueDate && String(t.dueDate).slice(0, 10) === today);
+        if (tasks.length) items.push({ kind: 'tasks', count: tasks.length, text: tasks.length === 1 ? 'task due today' : 'tasks due today', meta: 'Tasks · Today',
+            open: () => { router.navigate('tasks'); pages.tasks.setFilter('today'); } });
+        return items;
+    },
+    closeoutDone: function() {
+        try { return appStorage.local.getItem(this.CLOSEOUT_DONE_KEY) === this.today(); } catch (e) { return false; }
+    },
+    doneForToday: function() {
+        try { appStorage.local.setItem(this.CLOSEOUT_DONE_KEY, this.today()); } catch (e) { /* device storage full: it hides for this page */ }
+        const card = document.getElementById('home-closeout');
+        if (card) card.hidden = true;
+    },
+    renderCloseout: async function(token) {
+        const card = document.getElementById('home-closeout');
+        if (!card) return;
+        const hide = () => { card.hidden = true; };
+        if (this.closeoutDone()) return hide();
+        if (this.hmNow() < await this.closeoutFrom()) return hide();
+        if (typeof quietDays !== 'undefined' && await quietDays.isTodayQuiet()) return hide();   // weekend, no school, her quiet grading days
+        const items = await this.closeoutItems();
+        if (token !== this._renderToken) return;
+        if (!items.length) return hide();                                                      // nothing open: a quiet day too
+        const total = items.reduce((n, it) => n + it.count, 0);
+        document.getElementById('home-closeout-count').textContent = `${total} ${total === 1 ? 'thing' : 'things'}`;
+        const body = card.querySelector('.home-card__body');
+        body.textContent = '';
+        items.forEach(it => {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'home-row home-closeout__row';
+            row.dataset.kind = it.kind;
+            const n = document.createElement('span');
+            n.className = 'home-closeout__n';
+            n.textContent = String(it.count);
+            const title = document.createElement('span');
+            title.className = 'home-row__title';
+            title.textContent = it.text;
+            const meta = document.createElement('span');
+            meta.className = 'home-row__meta';
+            meta.textContent = it.meta;
+            row.append(n, title, meta);
+            row.addEventListener('click', () => it.open());
+            body.appendChild(row);
+        });
+        card.hidden = false;
+    },
+
     // ---- C2 ----
     renderC2: async function(pick, token) {
+        await this.renderCloseout(token);
         const head = document.getElementById('home-c2-line');
         const times = await this.bellTimes();
         const now = new Date();
@@ -841,6 +1008,7 @@ const homeView = {
         on('wildcat-sheet-done', () => this.hideWildcat());
         on('btn-send-roster-emails', () => pages.dashboard.sendRosterNotifications());
         on('home-quick-note', () => this.showQuickNote());
+        on('home-closeout-done', () => this.doneForToday());
         on('quick-note-cancel', () => this.hideQuickNote());
         on('quick-note-close', () => this.hideQuickNote());
         on('quick-note-save', () => this.saveQuickNote());

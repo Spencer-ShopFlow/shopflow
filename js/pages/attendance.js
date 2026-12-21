@@ -48,6 +48,11 @@ pages.attendance = {
         if (state.currentPeriod && state.currentPeriod !== 'wildcat') {
             periodSelect.value = state.currentPeriod;
         }
+        // Beta B30 (i453, i454): home's Start button and "Before you go" open this page for one period
+        if (this._openPeriod) {
+            if ([...periodSelect.options].some(o => o.value === this._openPeriod)) periodSelect.value = this._openPeriod;
+            this._openPeriod = null;
+        }
 
         // Sprint 13.2: Fall back to default period if no auto-detection result
         if (!periodSelect.value || periodSelect.value === '') {

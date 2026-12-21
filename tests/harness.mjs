@@ -229,7 +229,9 @@ export function testTimeZone() { return process.env.SHOPFLOW_TEST_TZ || NEW_YORK
 // Opens the app with a fresh, empty database. Returns { page, errors, logs, stub }.
 // initScript (optional): a function run in the page before the app's scripts, e.g. to make a start-up step fail (i419)
 // timezoneId (optional): the browser's zone; testTimeZone() when not given (i564)
-export async function openApp(browser, base, { stub = new WebhookStub(), localStorageInit = {}, clockTime = null, initScript = null, timezoneId = null } = {}) {
+// holdSends (optional, B30 i600): true keeps undo-send's 30-second hold (heldSend.HOLD_SECONDS); by default a
+//   test page sends at the tap, as before B30, so tests that are not about the hold need no clock jumps
+export async function openApp(browser, base, { stub = new WebhookStub(), localStorageInit = {}, clockTime = null, initScript = null, timezoneId = null, holdSends = false } = {}) {
     const context = await browser.newContext({ serviceWorkers: 'block', timezoneId: timezoneId || testTimeZone() });
     await routeExternals(context, stub);
     // B01: a beta page keeps its settings under its namespace, so the seeded keys go there too
@@ -240,6 +242,9 @@ export async function openApp(browser, base, { stub = new WebhookStub(), localSt
         window.prompt = () => 'test-pass-1234';
         window.alert = () => {};
     }, { init: localStorageInit, prefix: keyPrefixFor(base) });
+    if (!holdSends) await context.addInitScript(() => {
+        document.addEventListener('DOMContentLoaded', () => { if (typeof heldSend !== 'undefined') heldSend.HOLD_SECONDS = 0; });
+    });
     if (initScript) await context.addInitScript(initScript);
     const page = await context.newPage();
     // Optional fixed wall-clock time (e.g. an evening in New York) for date tests

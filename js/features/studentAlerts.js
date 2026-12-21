@@ -32,6 +32,8 @@ const studentAlerts = {
     checkInKey: function(uid) { return this.CHECKIN_PREFIX + uid; },
 
     fmtDate: function(d) {
+        // A full timestamp (a note's createdAt) is shown on this device's own date; a plain date as written
+        if (/T\d/.test(String(d || ''))) { const t = new Date(d); if (!isNaN(t)) return t.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }
         const p = String(d || '').slice(0, 10).split('-').map(Number);
         if (!p[0]) return '';
         return new Date(p[0], p[1] - 1, p[2]).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -69,7 +71,7 @@ const studentAlerts = {
             period: p.period,
             rows: [...p.studentIds].map(id => byStudent.get(id)).filter(e => e && e.open).sort((a, b) => this.compareEntries(a, b))
         }));
-        const snoozed = [...byStudent.values()].filter(e => e.snoozed && e.items.length).sort((a, b) => sortByStudentName(a.student, b.student));
+        const snoozed = [...byStudent.values()].filter(e => e.snoozed).sort((a, b) => sortByStudentName(a.student, b.student));
         const other = items.filter(it => it.linkedEntityType !== 'student');
         return { today, niDays, keepers: k, byStudent, periods, snoozed, other };
     },

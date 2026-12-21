@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="ShopFlow for Teachers - Classroom management for engineering & CTE teachers">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://unpkg.com blob:; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com wss: ws:; img-src 'self' data:; object-src 'none'; worker-src 'self'; manifest-src 'self';">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com wss: ws:; img-src 'self' data:; object-src 'none'; worker-src 'self'; manifest-src 'self';">
     <title>ShopFlow for Teachers</title>
     <!-- 1-16 (s390): nothing but the PIN screen shows until the PIN lock has started (pinLock.showPanel removes the class) -->
     <style>html.pin-pending body > :not(#pin-lock-screen) { display: none !important; }</style>
@@ -114,7 +114,8 @@
             }
         }
     </script>
-    <script src="https://unpkg.com/dexie@4.0.8/dist/dexie.js" crossorigin="anonymous"></script>
+    <!-- Beta I609 (i609): Dexie 4.0.8 (dist/dexie.js, Apache-2.0) is carried inside the app, so a first launch needs no outside host -->
+    <script src="vendor/dexie-4.0.8.js"></script>
 
     <!-- Core -->
     <script src="js/ui/icons.js"></script>

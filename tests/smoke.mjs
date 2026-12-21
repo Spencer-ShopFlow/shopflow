@@ -13230,11 +13230,12 @@ const tests = [
                 }, { name: betaCache, file: 'js/init.js' });
                 assert(recached, `the beta did not re-cache (${betaCache} with js/init.js) on its next open`);
                 // Offline after the re-cache: the beta opens from its own cache again (Dexie included, which the
-                // beta's worker now keeps when it fetches it after a loss)
+                // beta's worker now keeps when it fetches it after a loss; I609: Dexie is the app's own
+                // vendor/dexie-4.0.8.js, cached with the local files)
                 const dexieBack = await B.evaluate(async name => {
                     for (let i = 0; i < 50; i++) {
                         const c = await caches.open(name);
-                        if ((await c.keys()).some(r => /unpkg\.com\/dexie@/.test(r.url))) return true;
+                        if ((await c.keys()).some(r => /\/vendor\/dexie-4\.0\.8\.js$/.test(r.url))) return true;
                         await new Promise(res => setTimeout(res, 100));
                     }
                     return false;
@@ -20278,6 +20279,51 @@ const tests = [
             } finally { await context.close(); }
         }
 
+    },
+    {
+        // Beta I609 (i609): Dexie is carried inside the app (vendor/dexie-4.0.8.js), so a first launch with no
+        // network, or with unpkg down, still has its database library. A cold load: a new profile, no service
+        // worker, and every request that leaves the site is refused and recorded.
+        name: 'beta I609 (i609) Dexie inside the app: a cold first launch of the beta with every request outside the site blocked opens, and the database writes and reads back one invented record',
+        fn: async ({ browser }) => {
+            const { server, origin, betaBase } = await startServer();
+            const context = await browser.newContext({ serviceWorkers: 'block', timezoneId: NEW_YORK });
+            watchContext(context);   // B02: the network watch covers this context too
+            const outside = [];
+            await context.route('**/*', route => {
+                const u = route.request().url();
+                if (u.startsWith(origin + '/')) return route.continue();
+                outside.push(u);
+                return route.abort('blockedbyclient');
+            });
+            await context.addInitScript(() => { window.confirm = () => true; window.prompt = () => 'test-pass-1234'; window.alert = () => {}; });
+            const page = await context.newPage();
+            const errors = [];
+            page.on('pageerror', e => errors.push(String(e && e.message || e)));
+            try {
+                await page.goto(betaBase, { waitUntil: 'load' });
+                await waitForStartup(page);
+                const got = await page.evaluate(async () => {
+                    const now = new Date().toISOString();
+                    const id = await db.students.add({ firstName: 'FakeI609', lastName: 'Vendored', name: 'FakeI609 Vendored', email: 'fake.i609@example.test', status: 'active', createdAt: now, updatedAt: now });
+                    const back = await db.students.get(id);
+                    return { id, name: back ? back.name : null, semVer: Dexie.semVer, dbName: db.name };
+                });
+                assert(got.semVer === '4.0.8', 'the page\'s Dexie is ' + got.semVer + ', not 4.0.8');
+                assert(got.name === 'FakeI609 Vendored', 'the invented record did not read back: ' + JSON.stringify(got));
+                assert(/^ShopFlowBeta/.test(got.dbName), 'the beta opened the database ' + got.dbName);
+                // Still there after a reload, with the outside still blocked
+                await page.reload({ waitUntil: 'load' });
+                await waitForStartup(page);
+                const again = await page.evaluate(id => db.students.get(id).then(s => s ? s.name : null), got.id);
+                assert(again === 'FakeI609 Vendored', 'after a reload the invented record reads ' + again);
+                assert(outside.length === 0, 'requests to outside the site on a cold load: ' + [...new Set(outside)].join(', '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally {
+                await context.close();
+                server.close();
+            }
+        }
     }
 ];
 

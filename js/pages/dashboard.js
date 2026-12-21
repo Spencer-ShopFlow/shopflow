@@ -229,17 +229,17 @@ renderSetupCard: async function() {
         {
             label: 'Create at least one class',
             done: classCount > 0,
-            action: () => { router.navigate('settings'); setTimeout(() => { const tab = document.querySelector('[data-tab="classes"]'); if (tab) tab.click(); }, 100); }
+            action: () => pages.settings.go('courses')   // Beta B24: the Settings section, not a removed tab
         },
         {
             label: 'Set school year dates',
             done: !!(yearStart && yearStart.value && yearStart.value.start),
-            action: () => { router.navigate('settings'); setTimeout(() => { const tab = document.querySelector('[data-tab="school-year"]'); if (tab) tab.click(); }, 100); }
+            action: () => pages.settings.go('calendar')   // Beta B24
         },
         {
             label: 'Map periods to classes',
             done: !!(periodMap && periodMap.value && Object.values(periodMap.value).some(v => v)),
-            action: () => { router.navigate('settings'); setTimeout(() => { const tab = document.querySelector('[data-tab="classes"]'); if (tab) tab.click(); }, 100); }
+            action: () => pages.settings.go('courses')   // Beta B24: the Settings section, not a removed tab
         },
         {
             label: 'Add students',
@@ -1544,7 +1544,7 @@ loadTasks: async function() {
         if (pendingTasks.length === 0) {
             const classCount = await db.classes.count();
             if (classCount === 0) {
-                container.innerHTML = '<p style="color: var(--color-text-secondary); padding: var(--space-sm);">No classes configured yet. <a href="#" onclick="router.navigate(\'settings\'); setTimeout(() => { const tab = document.querySelector(\'[data-tab=\\\'classes\\\']\'); if (tab) tab.click(); }, 100); return false;" style="color: var(--color-primary); text-decoration: underline;">Go to Settings → Classes</a> to create your first class.</p>';
+                container.innerHTML = '<p style="color: var(--color-text-secondary); padding: var(--space-sm);">No classes configured yet. <a href="#" data-settings-go="courses" style="color: var(--color-primary); text-decoration: underline;">Go to Settings, Courses and periods</a> to create your first course.</p>';
             } else {
                 container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">All caught up!</p>';
             }
@@ -1950,7 +1950,8 @@ syncLineState: function() {
     const get = k => { try { return appStorage.local.getItem(k); } catch (e) { return null; } };
     const fmt = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     if (get('drive-sync-enabled') !== 'true') return { kind: 'off', text: 'Sync is off on this device' };
-    const push = get('last-drive-sync-push');
+    // Beta B24 (B2W's review): with sending off nothing is pushed, so a push time left behind is not read
+    const push = sendWords.off() ? null : get('last-drive-sync-push');
     const pull = get('last-drive-sync-received');
     const last = [push, pull].filter(Boolean).sort().pop();
     if (get('drive-sync-paused') || get('drive-sync-format-refused')) {

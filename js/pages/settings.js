@@ -42,7 +42,7 @@ pages.settings = {
     // element, id and handler stays the same; the old tab names still open the section that now holds them.
     // The last section opened is remembered on this device (appStorage 'settings-section'); no stored field.
     SECTIONS: ['calendar', 'bells', 'courses', 'teachers', 'skills', 'standards', 'certs', 'endclass', 'emails', 'autotasks',
-        'drive', 'hub', 'classroom', 'backups', 'imports', 'deleted', 'pin', 'prefs', 'about', 'beta'],
+        'drive', 'hub', 'classroom', 'backups', 'imports', 'exports', 'deleted', 'pin', 'prefs', 'about', 'beta'],
     // Today's ten tabs (and Beta) -> the section that holds their controls now
     TAB_SECTION: { classes: 'courses', schedule: 'bells', calendar: 'calendar', periods: 'courses', email: 'emails',
         data: 'backups', pin: 'pin', deleted: 'deleted', about: 'about', preferences: 'prefs', beta: 'beta' },
@@ -146,7 +146,188 @@ pages.settings = {
             };
             guards.confirmLeave.__b23 = true;
         }
+        this.initJ2();
         this.showBetaGroup();
+    },
+
+    // ---- Beta B24 (i606, board J2): Connections, Safety and data, You. Written without inline handlers;
+    // each button calls today's code for it (same functions, same ids, same results). ----
+    initJ2: function() {
+        const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
+        const pick = (btnId, inputId, fn) => {
+            on(btnId, () => { const f = document.getElementById(inputId); if (f) f.click(); });
+            const f = document.getElementById(inputId);
+            if (f) f.addEventListener('change', e => fn(e));
+        };
+        // Connections > Google Drive sync (rows #260-#262): today's calls; in the beta they end where B02/B03 made them end
+        on('drive-sync-now-btn', () => driveSyncNow());
+        on('drive-sync-check-btn', () => driveSyncPull.checkOnLoad({ manual: true }));
+        on('drive-sync-save-password', () => this.saveSyncPassword());
+        on('drive-sync-paused-clear', () => driveSync.clearSyncPaused());
+        on('drive-upload-only-btn', () => driveSyncUploadOnly());
+        on('drive-upload-undo-btn', () => driveSyncUploadOnly({ formatReset: true }));
+        // Student Hub and widget (rows #256, #257): today's saveWebhook
+        const hub = document.getElementById('webhook-config-section');
+        if (hub) hub.addEventListener('click', e => { const b = e.target.closest('button[data-webhook]'); if (b) this.saveWebhook(b.dataset.webhook); });
+        // Backups and data check (J2)
+        on('backup-now-btn', () => this.backUpNow());
+        on('backup-choose-btn', () => this.toggleBackupList());
+        on('backup-export-btn', () => this.exportData());
+        on('data-check-again', () => this.checkAgain());
+        on('data-check-copy', () => this.copyDataCheck());
+        on('drive-look-btn', () => driveSyncLook.run());
+        on('release-check-record-btn', () => releaseCheck.recordNow());
+        on('clear-today-attendance-btn', () => this.clearTodayAttendance());
+        // Imports (rows #270, #274, #275, #277, #278)
+        pick('import-json-btn', 'import-file-input', e => this.importData(e));
+        pick('import-skills-btn', 'import-skills-file', e => this.importSkillsLibrary(e));
+        pick('import-equipment-btn', 'import-equipment-file', e => this.importEquipment(e));
+        pick('update-equipment-btn', 'update-equipment-file', e => this.updateEquipmentPreview(e));
+        pick('import-standards-btn', 'import-standards-file', e => this.importStandards(e));
+        on('import-contract-paste-btn', () => this.importContractGuide('paste'));
+        pick('import-contract-file-btn', 'import-contract-file', e => this.importContractGuide('file', e));
+        // Exports (rows #90, #91, #271-#273): today's export step (row #25) and today's files
+        on('export-attendance-daily-btn', () => exportManager.prompt(ferpa => pages.attendance.exportAttendanceCSV('daily', ferpa)));
+        on('export-attendance-summary-btn', () => exportManager.prompt(ferpa => pages.attendance.exportAttendanceCSV('summary', ferpa)));
+        on('export-analytics-btn', () => this.exportStudentAnalytics());
+        on('ratings-export-btn', () => ratingsExport.open());
+        // PIN lock (row #283) and You (rows #284, #285)
+        on('settings-pin-update', () => pinLock.changePin());
+        const dp = document.getElementById('setting-default-period');
+        if (dp) dp.addEventListener('change', () => this.saveDefaultPeriod());
+        const br = document.getElementById('setting-backup-reminder-days');
+        if (br) br.addEventListener('change', () => this.saveBackupReminderDays());
+        // Section save bars (from B23's review): School year and Bell schedules count unsaved changes
+        const cal = document.getElementById('settings-tab-calendar');
+        if (cal) cal.addEventListener('input', e => { if (e.target.matches('#school-year-start, #school-year-end')) this._markSection('calendar'); });
+        const bells = document.getElementById('settings-tab-schedule');
+        if (bells) {
+            const mark = e => { if (this.isEditingSchedules && e.target.matches('#bell-schedule-inputs input, #num-periods')) this._markSection('bells'); };
+            bells.addEventListener('input', mark);
+            bells.addEventListener('change', mark);
+        }
+        on('settings-calendar-cancel', () => { this._cleanSection('calendar'); this.loadSchoolCalendar(); });
+        on('settings-bells-cancel', () => { this._cleanSection('bells'); this.updatePeriodInputs(); });
+        on('settings-bells-save', () => this.saveCurrentScheduleTab());
+    },
+
+    // Beta B24: open Settings at one section from anywhere (home's openCalendarSettings does the same).
+    // Links elsewhere carry data-settings-go="<section>"; one listener on the document opens them.
+    go: function(key) {
+        this._keepSection = true;
+        this.currentSection = key;
+        router.navigate('settings');
+        this.openSection(key, { force: true });
+    },
+    _goWired: false,
+    wireGoLinks: function() {
+        if (this._goWired) return;
+        this._goWired = true;
+        document.addEventListener('click', e => {
+            const a = e.target.closest && e.target.closest('[data-settings-go]');
+            if (!a) return;
+            e.preventDefault();
+            this.go(a.dataset.settingsGo);
+        });
+    },
+
+    // Save Password (row #260), as today's inline button did
+    saveSyncPassword: function() {
+        const newPass = document.getElementById('drive-sync-password-input').value.trim();
+        if (!newPass) { ui.showToast('Enter a password first', 'error'); return; }
+        appStorage.local.setItem('drive-sync-password', newPass);
+        ui.showToast('Sync password saved!', 'success');
+    },
+
+    // The status card (rows #36, #22, #261) and the four tiles. In the beta it says what the copy is
+    // (B03's line) and never claims "in sync"; after switch-over it shows the real state.
+    _fmtWhen: function(iso) {
+        if (!iso) return null;
+        const d = new Date(iso);
+        if (isNaN(d)) return null;
+        const t = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+        return getTodayString() === formatDateString(d) ? `${t} today` : `${t} on ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+    },
+    backupStatus: async function() {
+        const device = syncThisDevice();
+        const other = device === 'iPad' ? 'PC' : 'iPad';
+        const version = await releaseCheck._newestVersion();
+        const all = await backupDb.backups.orderBy('createdAt').toArray();
+        const last = all.length ? all[all.length - 1] : null;
+        const lastWhen = last ? this._fmtWhen(last.createdAt) : null;
+        const backupLine = lastWhen ? `Last backup ${lastWhen} on this ${device}` : `No backup on this ${device} yet`;
+        if (betaCopy.isBeta()) {
+            const build = SHOPFLOW_BUILD.buildNumber ? `ShopFlow Beta, build ${SHOPFLOW_BUILD.buildNumber}` : 'ShopFlow Beta';
+            return { state: 'beta', title: betaCopy.copiedLine(await betaCopy.info()),
+                line: `${backupLine} · ${build} (${version}) · The beta never uploads, so it is never in sync with your app.` };
+        }
+        const get = k => { try { return appStorage.local.getItem(k); } catch (e) { return null; } };
+        const syncOn = get('drive-sync-enabled') === 'true';
+        const paused = get('drive-sync-paused') || get('drive-sync-format-refused');
+        const failed = get('auto-backup-last-failure');
+        const pulled = this._fmtWhen(get('last-drive-sync-received'));
+        const parts = [backupLine, pulled ? `${other} synced ${pulled}` : `nothing from the ${other} yet`, `this ${device} on version ${version}`];
+        let title;
+        if (failed) title = 'The last automatic backup failed: Back up now, or Export';
+        else if (!syncOn) title = 'Drive sync is off on this device';
+        else if (paused) title = 'Sync paused: see Google Drive sync';
+        else if (!last) title = 'In sync, but no backup on this device yet';
+        else title = 'Everything is backed up and in sync';
+        return { state: title.startsWith('Everything') ? 'ok' : 'warn', title, line: parts.join(' · ') };
+    },
+    renderBackupStatus: async function() {
+        const card = document.getElementById('settings-backup-status');
+        if (!card) return;
+        try {
+            const s = await this.backupStatus();
+            card.dataset.state = s.state;
+            document.getElementById('settings-backup-status-title').textContent = s.title;
+            document.getElementById('settings-backup-status-line').textContent = s.line;
+        } catch (e) {
+            console.error('Backup status failed:', e);
+            document.getElementById('settings-backup-status-title').textContent = 'Could not read the backup status. Close and reopen the app.';
+        }
+        // The tiles are the Data check's counts (all records, as its table shows them)
+        for (const el of document.querySelectorAll('#settings-backup-tiles [data-tile]')) {
+            try { el.textContent = (await db.table(el.dataset.tile).count()).toLocaleString('en-US'); } catch (e) { el.textContent = '?'; }
+        }
+        const keep = document.getElementById('auto-backup-keep');
+        if (keep) keep.textContent = autoBackup.MAX_BACKUPS;
+        const lastEl = document.getElementById('settings-last-backup');
+        if (lastEl) {
+            const all = await backupDb.backups.orderBy('createdAt').toArray();
+            lastEl.textContent = all.length ? (this._fmtWhen(all[all.length - 1].createdAt) || 'unknown time') : 'None yet';
+        }
+    },
+    // Back up now: one snapshot in this browser, as the noon and 4 PM ones (nothing leaves the device)
+    backUpNow: async function() {
+        const ok = await autoBackup.save('manual');
+        if (ok) ui.showToast('Backup saved on this device', 'success');
+        await autoBackup.renderList('auto-backup-list');
+        await this.renderBackupStatus();
+        return ok;
+    },
+    toggleBackupList: async function() {
+        const list = document.getElementById('auto-backup-list');
+        const btn = document.getElementById('backup-choose-btn');
+        if (!list || !btn) return;
+        const open = list.hidden;
+        if (open) await autoBackup.renderList('auto-backup-list');
+        list.hidden = !open;
+        btn.setAttribute('aria-expanded', String(open));
+    },
+    checkAgain: async function() {
+        await this.renderDataCheck();
+        await this.renderBackupStatus();
+    },
+    renderAbout: async function() {
+        const v = document.getElementById('about-app-version');
+        if (v) v.textContent = await releaseCheck._newestVersion();
+        const build = document.getElementById('about-build-number');
+        const row = document.getElementById('about-build-row');
+        if (row && build) row.hidden = build.hidden;
+        const pin = document.getElementById('about-pin-status');
+        if (pin) pin.textContent = pinLock.isConfigured() ? 'Active on this device' : 'Not set up';
     },
     showBetaGroup: function() {
         const btn = document.getElementById('settings-tab-btn-beta');
@@ -174,6 +355,8 @@ pages.settings = {
         if (!confirm('Leave without saving? What you changed here will be lost.')) return false;
         [...this._dirty].forEach(k => this._cleanSection(k));
         if (this.currentSection === 'courses') this.loadPeriodMappings();
+        if (this.currentSection === 'calendar') this.loadSchoolCalendar();
+        if (this.currentSection === 'bells') this.updatePeriodInputs();
         return true;
     },
     sectionToOpen: function() {
@@ -222,7 +405,9 @@ pages.settings = {
         if ((key === 'emails' || key === 'autotasks' || key === 'hub') && !fromRender) this.loadWebhooks();
         if (key === 'autotasks' && typeof homeView !== 'undefined') homeView.loadBehindSwitch();   // Beta B10 (Decisions v2 answer 3)
         if (key === 'deleted') this.renderDeletedItems();
-        if (key === 'backups') { this.renderDataCheck(); this.renderActivityLog(); skillsMigration.initCard(); identityMigration.initCard(); releaseCheck.render(); }
+        if (key === 'backups') { this.renderBackupStatus(); this.renderDataCheck(); this.renderActivityLog(); skillsMigration.initCard(); releaseCheck.render(); }
+        if (key === 'drive' && !fromRender) this.initDriveSyncToggle();
+        if (key === 'about') this.renderAbout();
         if (key === 'beta') betaCopy.renderPanel();   // B03: copy in, refresh, sample data, storage
         if (key === 'prefs') { this.loadDefaultPeriod(); this.loadBackupReminderDays(); this.loadQuickActions(); }
     },
@@ -440,16 +625,24 @@ pages.settings = {
             actionConfig = QUICK_ACTION_REGISTRY.map(a => ({ id: a.id, label: a.label, enabled: true }));
         }
 
+        // Beta B24 (row #288): rows with a labelled switch and Move up / Move down, no inline handlers
         container.innerHTML = actionConfig.map(action => `
-            <div style="display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-background-secondary);" data-action-id="${escapeHtml(action.id)}">
-                <button class="btn btn--secondary" style="padding: 4px 8px; min-width: var(--touch-min);" onclick="pages.settings.moveQuickAction('${action.id}', -1)" title="Move up">▲</button>
-                <button class="btn btn--secondary" style="padding: 4px 8px; min-width: var(--touch-min);" onclick="pages.settings.moveQuickAction('${action.id}', 1)" title="Move down">▼</button>
-                <label style="flex: 1; display: flex; align-items: center; gap: var(--space-sm); cursor: pointer;">
-                    <input type="checkbox" ${action.enabled ? 'checked' : ''} onchange="pages.settings.toggleQuickAction('${action.id}', this.checked)">
+            <div class="settings-row settings-quick" data-action-id="${escapeHtml(action.id)}">
+                <label class="settings-switch settings-quick__name">
+                    <input type="checkbox" role="switch" data-qa-toggle="${escapeHtml(action.id)}" ${action.enabled ? 'checked' : ''}>
                     <span>${escapeHtml(action.label)}</span>
                 </label>
+                <span class="settings-row__actions">
+                    <button type="button" class="btn btn--secondary" data-qa-move="-1" data-qa-id="${escapeHtml(action.id)}" aria-label="Move ${escapeHtml(action.label)} up">Up</button>
+                    <button type="button" class="btn btn--secondary" data-qa-move="1" data-qa-id="${escapeHtml(action.id)}" aria-label="Move ${escapeHtml(action.label)} down">Down</button>
+                </span>
             </div>
         `).join('');
+        if (!container.dataset.wired) {
+            container.dataset.wired = '1';
+            container.addEventListener('click', e => { const b = e.target.closest('button[data-qa-move]'); if (b) this.moveQuickAction(b.dataset.qaId, Number(b.dataset.qaMove)); });
+            container.addEventListener('change', e => { const i = e.target.closest('input[data-qa-toggle]'); if (i) this.toggleQuickAction(i.dataset.qaToggle, i.checked); });
+        }
     },
 
     toggleQuickAction: async function(actionId, enabled) {
@@ -557,7 +750,7 @@ pages.settings = {
         const enabled = appStorage.local.getItem('drive-sync-enabled') === 'true';
         toggle.checked = enabled;
         label.textContent = enabled ? 'On' : 'Off';
-        config.style.display = 'block';
+        config.style.display = '';
         // B03 (map row #260): in the beta the switch is shown off and disabled, with one line saying why
         if (betaCopy.isBeta()) {
             toggle.disabled = true;
@@ -602,7 +795,7 @@ pages.settings = {
                 appStorage.local.setItem('drive-sync-password', pass);
                 appStorage.local.setItem('drive-sync-enabled', 'true');
                 label.textContent = 'On';
-                config.style.display = 'block';
+                config.style.display = '';
                 ui.showToast('Drive sync enabled! First push in 30 seconds.', 'success');
                 driveSync.markDirty();
             } else {
@@ -631,69 +824,32 @@ pages.settings = {
                 return;
             }
 
+            // Beta B24 (rows #290, #71, #103): rows divided by line, no inline handlers (one listener on the list),
+            // no red (Permanently Delete is secondary, behind today's confirm), and in Privacy mode a student
+            // shows by id only
+            const hide = typeof privacyMode !== 'undefined' && privacyMode.isOn();
+            const row = (table, id, name, at) => `<div class="settings-row" data-deleted-row="${table}-${id}">
+                        <div class="settings-row__main"><span class="settings-row__name">${escapeHtml(name)}</span>
+                            <span class="settings-row__meta">Deleted ${escapeHtml(new Date(at).toLocaleDateString())}</span></div>
+                        <span class="settings-row__actions">
+                            <button type="button" class="btn btn--secondary" data-deleted-act="restore" data-table="${table}" data-id="${id}">Restore</button>
+                            <button type="button" class="btn btn--secondary" data-deleted-act="purge" data-table="${table}" data-id="${id}">Permanently Delete</button>
+                        </span>
+                    </div>`;
+            const group = (title, items) => items.length ? `<h4 class="settings-rows__group">${title}</h4><div class="settings-rows">${items.join('')}</div>` : '';
             let html = '';
-
-            if (deletedStudents.length > 0) {
-                html += '<h4 style="margin: var(--space-base) 0 var(--space-sm);">Students</h4>';
-                deletedStudents.forEach(s => {
-                    html += `<div style="display: flex; justify-content: space-between; align-items: center; padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs);">
-                        <div>
-                            <span style="font-weight: 500;">${escapeHtml(displayName(s))}</span>
-                            <span style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-left: var(--space-sm);">Deleted ${new Date(s.deletedAt).toLocaleDateString()}</span>
-                        </div>
-                        <div style="display: flex; gap: var(--space-xs);">
-                            <button class="btn btn--secondary" style="font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm);" onclick="pages.settings.restoreItem('students', ${s.id})">Restore</button>
-                            <button class="btn btn--danger" style="font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm);" onclick="pages.settings.permanentlyDelete('students', ${s.id})">Permanently Delete</button>
-                        </div>
-                    </div>`;
-                });
-            }
-
-            if (deletedTeams.length > 0) {
-                html += '<h4 style="margin: var(--space-base) 0 var(--space-sm);">Teams</h4>';
-                deletedTeams.forEach(t => {
-                    html += `<div style="display: flex; justify-content: space-between; align-items: center; padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs);">
-                        <div>
-                            <span style="font-weight: 500;">${escapeHtml(t.name)}</span>
-                            <span style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-left: var(--space-sm);">Deleted ${new Date(t.deletedAt).toLocaleDateString()}</span>
-                        </div>
-                        <div style="display: flex; gap: var(--space-xs);">
-                            <button class="btn btn--secondary" style="font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm);" onclick="pages.settings.restoreItem('teams', ${t.id})">Restore</button>
-                            <button class="btn btn--danger" style="font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm);" onclick="pages.settings.permanentlyDelete('teams', ${t.id})">Permanently Delete</button>
-                        </div>
-                    </div>`;
-                });
-            }
-
-            if (deletedActivities.length > 0) {
-                html += '<h4 style="margin: var(--space-base) 0 var(--space-sm);">Assignments</h4>';
-                deletedActivities.forEach(a => {
-                    html += `<div style="display: flex; justify-content: space-between; align-items: center; padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs);">
-                        <div>
-                            <span style="font-weight: 500;">${escapeHtml(a.name)}</span>
-                            <span style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-left: var(--space-sm);">Deleted ${new Date(a.deletedAt).toLocaleDateString()}</span>
-                        </div>
-                        <div style="display: flex; gap: var(--space-xs);">
-                            <button class="btn btn--secondary" style="font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm);" onclick="pages.settings.restoreItem('activities', ${a.id})">Restore</button>
-                            <button class="btn btn--danger" style="font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm);" onclick="pages.settings.permanentlyDelete('activities', ${a.id})">Permanently Delete</button>
-                        </div>
-                    </div>`;
-                });
-            }
-
-            if (deletedInventory.length > 0) {
-                html += '<h4 style="margin: var(--space-base) 0 var(--space-sm);">Inventory</h4>';
-                deletedInventory.forEach(i => {
-                    html += `<div style="display: flex; justify-content: space-between; align-items: center; padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs);">
-                        <div>
-                            <span style="font-weight: 500;">${escapeHtml(i.name)}</span>
-                            <span style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-left: var(--space-sm);">Deleted ${new Date(i.deletedAt).toLocaleDateString()}</span>
-                        </div>
-                        <div style="display: flex; gap: var(--space-xs);">
-                            <button class="btn btn--secondary" style="font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm);" onclick="pages.settings.restoreItem('inventory', ${i.id})">Restore</button>
-                            <button class="btn btn--danger" style="font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm);" onclick="pages.settings.permanentlyDelete('inventory', ${i.id})">Permanently Delete</button>
-                        </div>
-                    </div>`;
+            html += group('Students', deletedStudents.map(s => row('students', s.id, hide ? `Student ${s.id}` : displayName(s), s.deletedAt)));
+            html += group('Teams', deletedTeams.map(t => row('teams', t.id, t.name, t.deletedAt)));
+            html += group('Assignments', deletedActivities.map(a => row('activities', a.id, a.name, a.deletedAt)));
+            html += group('Inventory', deletedInventory.map(i => row('inventory', i.id, i.name, i.deletedAt)));
+            if (!container.dataset.wired) {
+                container.dataset.wired = '1';
+                container.addEventListener('click', e => {
+                    const btn = e.target.closest('button[data-deleted-act]');
+                    if (!btn) return;
+                    const id = Number(btn.dataset.id);
+                    if (btn.dataset.deletedAct === 'restore') this.restoreItem(btn.dataset.table, id);
+                    else this.permanentlyDelete(btn.dataset.table, id);
                 });
             }
 
@@ -727,6 +883,8 @@ pages.settings = {
                 return isNaN(d) ? 'never' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
             };
             const syncOn = appStorage.local.getItem('drive-sync-enabled') === 'true';
+            // Beta B24 (B2W's review): with sending off nothing is ever uploaded, so no upload time shows (not even one left over)
+            const lastUpload = sendWords.off() ? 'none (sending is off)' : when('last-drive-sync-push');
             // P16 C4.2: one line saying whether the skills migration has run on this device
             const epochRow = await db.settings.get('sync-epoch');
             const epochVal = epochRow && epochRow.value;
@@ -757,7 +915,7 @@ pages.settings = {
             const lines = [
                 `ShopFlow data check (counts only) · ${device} · ${new Date().toLocaleString('en-US')}`,
                 `App version: ${appVersion} · Database version: ${db.verno} · Sync: ${syncOn ? 'on' : 'off'}`,
-                `Last upload: ${when('last-drive-sync-push')} · Last download: ${when('last-drive-sync-received')}`,
+                `Last upload: ${lastUpload} · Last download: ${when('last-drive-sync-received')}`,
                 `${epochLabel}: ${epochText}`,
                 ...identityLines,
                 ...(pausedMsg ? [pausedMsg] : []),
@@ -774,7 +932,7 @@ pages.settings = {
                     <div><strong>App version:</strong> ${escapeHtml(appVersion)}</div>
                     <div><strong>Database version:</strong> ${db.verno}</div>
                     <div><strong>Sync:</strong> ${syncOn ? 'on' : 'off'}</div>
-                    <div><strong>Last upload:</strong> <span id="data-check-last-upload">${escapeHtml(when('last-drive-sync-push'))}</span></div>
+                    <div><strong>Last upload:</strong> <span id="data-check-last-upload">${escapeHtml(lastUpload)}</span></div>
                     <div><strong>Last download:</strong> <span id="data-check-last-download">${escapeHtml(when('last-drive-sync-received'))}</span></div>
                     <div><strong>${epochLabel}:</strong> <span id="data-check-epoch">${escapeHtml(epochText)}</span></div>
                 </div>
@@ -853,7 +1011,8 @@ pages.settings = {
 
             // s1070 (i473): rows name a student, group or assignment by id; this screen (on this device
             // only) looks the name up as it draws. Rows are never rewritten.
-            const nameOf = await this._activityLogNames(logs);
+            // Beta B24: in Privacy mode the log shows no names (its rows name ids only)
+            const nameOf = (typeof privacyMode !== 'undefined' && privacyMode.isOn()) ? () => '' : await this._activityLogNames(logs);
 
             let html = '<div style="max-height: 400px; overflow-y: auto;">';
             for (const log of logs) {
@@ -1131,7 +1290,7 @@ pages.settings = {
     showAddClassModal: async function() {
         state.editingClassId = null;
         modals._openCreate('class');   // s360 (i115): Save decides by the form's own record, as Full Edit does
-        document.getElementById('class-modal-title').textContent = 'Add Class';
+        document.getElementById('class-modal-title').textContent = 'Add course';
         document.getElementById('class-name').value = '';
         // Beta B05: a new class starts on the accent's value (read from the tokens; offered with the four course shades)
         courseShadeOptions.fill();
@@ -1146,7 +1305,7 @@ pages.settings = {
     showEditClassModal: async function(id) {
         state.editingClassId = id;
         const openToken = modals._beginEdit('class');   // s360
-        document.getElementById('class-modal-title').textContent = 'Edit Class';
+        document.getElementById('class-modal-title').textContent = 'Edit course';
         document.getElementById('delete-class-btn').style.display = 'inline-flex';
         const cls = await db.classes.get(id);
         document.getElementById('class-name').value = cls.name;
@@ -1161,6 +1320,7 @@ pages.settings = {
     },
 
     renderClassPeriodCheckboxes: async function(selectedPeriods) {
+        selectedPeriods = (selectedPeriods || []).map(String);   // Beta B24 (i637): [1] ticks Period 1, as ['1'] does
         const container = document.getElementById('class-period-checkboxes');
         const numPeriodsData = await db.settings.get('num-periods');
         const numPeriods = numPeriodsData?.value || 8;
@@ -1178,7 +1338,7 @@ pages.settings = {
         const wildcatChecked = selectedPeriods.includes('wildcat') ? 'checked' : '';
         const wildcatLabel = document.createElement('label');
         wildcatLabel.style.cssText = 'display: flex; align-items: center; gap: var(--space-xs); cursor: pointer; padding: var(--space-xs) var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-sm);';
-        wildcatLabel.innerHTML = `<input type="checkbox" value="wildcat" ${wildcatChecked}> Wildcat`;
+        wildcatLabel.innerHTML = `<input type="checkbox" value="wildcat" ${wildcatChecked}> <span data-flex-label>${escapeHtml(state.flexPeriodName || 'Wildcat')}</span>`;
         container.appendChild(wildcatLabel);
     },
 
@@ -1193,7 +1353,7 @@ pages.settings = {
         const color = document.getElementById('class-color').value;
 
         if (!name) {
-            ui.showToast('Class name is required', 'error');
+            ui.showToast('Course name is required', 'error');
             return;
         }
 
@@ -3131,6 +3291,7 @@ pages.settings = {
             });
             
             driveSync.markDirty(); ui.showToast('School calendar saved!', 'success');
+            this._cleanSection('calendar');   // Beta B24: the section's save bar
         } catch (error) {
             console.error('Error saving school year:', error);
             ui.showToast('Failed to save school year', 'error');
@@ -3379,6 +3540,7 @@ pages.settings = {
             });
             
             driveSync.markDirty(); ui.showToast('Schedule saved', 'success');
+            this._cleanSection('bells');   // Beta B24: the section's save bar
             
         } catch (error) {
             console.error('Error saving schedule tab:', error);
@@ -4865,3 +5027,6 @@ pages.settings = {
         }
     },
 };
+
+// Beta B24: links elsewhere that open one Settings section (data-settings-go)
+pages.settings.wireGoLinks();

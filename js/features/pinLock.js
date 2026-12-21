@@ -256,12 +256,28 @@
 
             // Check on app load — show setup or lock screen
             async init() {
+                this.wireButtons();
                 if (!this.isConfigured()) {
                     this.showPanel('setup');
                 } else {
                     this.showPanel('unlock');
                 }
                 this.startInactivityWatcher();
+            },
+
+            // Beta B24 (rows #1-#4): the lock screens' buttons, wired once (no inline handlers)
+            wireButtons() {
+                const screen = document.getElementById('pin-lock-screen');
+                if (!screen || screen.dataset.wired === '1') return;
+                screen.dataset.wired = '1';
+                const acts = {
+                    unlock: () => this.attemptUnlock(), forgot: () => this.showPanel('forgot'), setup: () => this.saveNewPin(),
+                    verify: () => this.verifyRecovery(), back: () => this.showPanel('unlock'), reset: () => this.saveResetPin()
+                };
+                screen.addEventListener('click', e => {
+                    const b = e.target.closest('button[data-pin-act]');
+                    if (b && !b.disabled && acts[b.dataset.pinAct]) acts[b.dataset.pinAct]();
+                });
             },
 
             // Attempt to unlock with entered PIN

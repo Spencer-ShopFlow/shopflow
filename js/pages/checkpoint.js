@@ -82,7 +82,7 @@ pages.checkpoint = {
         container.innerHTML = '';
 
         if (classes.length === 0) {
-            container.innerHTML = '<p style="color: var(--color-text-secondary); padding: var(--space-base);">No classes found. <a href="#" onclick="router.navigate(\'settings\'); setTimeout(() => { const tab = document.querySelector(\'[data-tab=\\\'classes\\\']\'); if (tab) tab.click(); }, 100); return false;" style="color: var(--color-primary); text-decoration: underline;">Go to Settings → Classes</a> to create your first class.</p>';
+            container.innerHTML = '<p style="color: var(--color-text-secondary); padding: var(--space-base);">No classes found. <a href="#" data-settings-go="courses" style="color: var(--color-primary); text-decoration: underline;">Go to Settings, Courses and periods</a> to create your first course.</p>';
             return;
         }
 

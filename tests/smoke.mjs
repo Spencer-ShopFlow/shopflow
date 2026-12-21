@@ -3692,11 +3692,21 @@ const tests = [
         fn: async ({ browser, base }) => {
             // 9 AM: no auto-backup runs on open, so the test controls every snapshot
             const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-10-08T09:00:00-04:00' });
-            const indexNames = () => page.evaluate(() => new Promise((res, rej) => {
-                const q = indexedDB.open('EngineeringSecondBrain_Backups');
-                q.onsuccess = () => { const d = q.result; const s = d.transaction('backups').objectStore('backups'); const out = { version: d.version, indexes: [...s.indexNames].sort() }; d.close(); res(out); };
+            // i634: the app's own backups database name (the beta's is ShopFlowBeta_EngineeringSecondBrain_Backups
+            // under SHOPFLOW_BUILD=beta). The old fixed name opened a second, empty database there and hung.
+            const backupsName = await page.evaluate(() => backupDb.name);
+            const expectedName = process.env.SHOPFLOW_BUILD === 'beta' ? 'ShopFlowBeta_EngineeringSecondBrain_Backups' : 'EngineeringSecondBrain_Backups';
+            assert(backupsName === expectedName, `backups database name: ${backupsName}, expected ${expectedName}`);
+            const indexNames = () => page.evaluate(name => new Promise((res, rej) => {
+                const q = indexedDB.open(name);
+                q.onsuccess = () => {
+                    const d = q.result;
+                    try { const s = d.transaction('backups').objectStore('backups'); const out = { version: d.version, indexes: [...s.indexNames].sort() }; d.close(); res(out); }
+                    catch (e) { d.close(); rej(new Error(`${name} has no backups store (version ${d.version}): ${e.message}`)); }   // i634: fail, never hang
+                };
                 q.onerror = () => rej(q.error);
-            }));
+                q.onblocked = () => rej(new Error(name + ': open blocked'));
+            }), backupsName);
             await page.evaluate(() => backupDb.backups.count());
             const fresh = await indexNames();
             assert(!fresh.indexes.includes('data'), 'a fresh backups database still indexes data: ' + JSON.stringify(fresh));
@@ -3704,10 +3714,10 @@ const tests = [
 
             // Rebuild the backups database as the old version 2 (with the data index), holding 3 snapshots
             const { studentIds } = await seedFakeData(page);
-            await page.evaluate(async () => {
+            await page.evaluate(async name => {
                 backupDb.close();
-                await Dexie.delete('EngineeringSecondBrain_Backups');
-                const old = new Dexie('EngineeringSecondBrain_Backups');
+                await Dexie.delete(name);
+                const old = new Dexie(name);
                 old.version(1).stores({ backups: '++id, createdAt, label' });
                 old.version(2).stores({ backups: '++id, createdAt, label, slot, data' });
                 await old.open();
@@ -3718,7 +3728,7 @@ const tests = [
                     await old.backups.add({ createdAt: new Date(Date.now() - (3 - i) * 3600e3).toISOString(), localDate: getTodayString(), label: 'Fake snapshot ' + i, slot: i ? 'noon' : '4pm', data: JSON.stringify(data) });
                 }
                 old.close();
-            });
+            }, backupsName);
             const old = await indexNames();
             assert(old.version === 20 && old.indexes.includes('data'), 'the old v2 database was not set up: ' + JSON.stringify(old));
             // A change after the snapshots, which Restore must undo
@@ -19661,7 +19671,12 @@ const tests = [
                 const planned = await page.evaluate(() => teamBuilder.state.teams.map(t => t.slice()));
                 const mover = await page.$('#modal-team-builder .team-builder__move');
                 const from = await mover.evaluate(s => s.value);
+                // i634: ui.showModal moves focus to the sheet's first control on a 50 ms timer (js/ui/toasts.js);
+                // wait until that first focus has happened, then focus the move control and wait until it has
+                // the focus, so the key press below always reaches it (no fixed sleep)
+                await page.waitForFunction(() => document.getElementById('modal-team-builder').contains(document.activeElement), null, { timeout: 8000 });
                 await mover.focus();
+                await page.waitForFunction(el => document.activeElement === el, mover, { timeout: 8000 });
                 await page.keyboard.press(from === '0' ? 'ArrowDown' : 'ArrowUp');
                 await page.waitForTimeout(150);
                 b = await bar();
@@ -21772,8 +21787,35 @@ async function b01Open(page, url) {
 }
 // Which PIN panel shows: 'setup', 'unlock' or 'none'
 const b01PinPanel = page => page.evaluate(() => ['setup', 'unlock'].find(p => { const el = document.getElementById('pin-panel-' + p); return el && el.style.display === 'block'; }) || 'none');
+// i634: before typing, wait for the real condition the PIN field needs: the lock screen and the wanted panel
+// drawn (pinLock.showPanel), the field shown and on (no wrong-PIN wait running), and the page done loading.
+// Under load the bare page.fill used to wait its 30 s for a field that was not ready; now the wait names
+// what was missing (the panel shown, the field's state) if it never comes.
+async function b01PinField(page, panel, id) {
+    const state = () => page.evaluate(({ panel, id }) => {
+        const screen = document.getElementById('pin-lock-screen');
+        const p = document.getElementById('pin-panel-' + panel);
+        const f = document.getElementById(id);
+        return { readyState: document.readyState, screen: screen ? screen.style.display : null,
+            panels: ['unlock', 'setup', 'forgot', 'reset'].filter(x => { const el = document.getElementById('pin-panel-' + x); return el && el.style.display === 'block'; }),
+            panel: p ? p.style.display : null, field: !!f, shown: !!f && f.getClientRects().length > 0, disabled: !!f && f.disabled };
+    }, { panel, id }).catch(e => ({ error: String(e && e.message || e) }));
+    try {
+        await page.waitForFunction(({ panel, id }) => {
+            if (document.readyState !== 'complete') return false;
+            const screen = document.getElementById('pin-lock-screen');
+            const p = document.getElementById('pin-panel-' + panel);
+            const f = document.getElementById(id);
+            return !!(screen && screen.style.display && screen.style.display !== 'none' && p && p.style.display === 'block'
+                && f && !f.disabled && !f.readOnly && f.getClientRects().length > 0);
+        }, { panel, id }, { timeout: 30000 });
+    } catch (e) {
+        throw new Error(`the PIN field #${id} (panel ${panel}) never became ready: ${JSON.stringify(await state())}`);
+    }
+}
 // A PIN set through the first-run panel (the app's own path)
 async function b01SetPin(page, pin, phrase) {
+    await b01PinField(page, 'setup', 'pin-setup-pin');
     await page.fill('#pin-setup-pin', pin);
     await page.fill('#pin-setup-confirm', pin);
     await page.fill('#pin-setup-recovery', phrase);
@@ -21781,6 +21823,7 @@ async function b01SetPin(page, pin, phrase) {
 }
 // Types a PIN on the lock screen; true if the app unlocked
 async function b01TryPin(page, pin) {
+    await b01PinField(page, 'unlock', 'pin-input');
     await page.fill('#pin-input', pin);
     await page.evaluate(() => pinLock.attemptUnlock());
     await page.waitForTimeout(150);

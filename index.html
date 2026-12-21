@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="ShopFlow for Teachers - Classroom management for engineering & CTE teachers">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://unpkg.com blob:; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com wss: ws:; img-src 'self' data:; object-src 'none'; worker-src 'self'; manifest-src 'self';">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com wss: ws:; img-src 'self' data:; object-src 'none'; worker-src 'self'; manifest-src 'self';">
     <title>ShopFlow for Teachers</title>
     <!-- 1-16 (s390): nothing but the PIN screen shows until the PIN lock has started (pinLock.showPanel removes the class) -->
     <style>html.pin-pending body > :not(#pin-lock-screen) { display: none !important; }</style>
@@ -114,7 +114,8 @@
             }
         }
     </script>
-    <script src="https://unpkg.com/dexie@4.0.8/dist/dexie.js" crossorigin="anonymous"></script>
+    <!-- Beta I609 (i609): Dexie 4.0.8 (dist/dexie.js, Apache-2.0) is carried inside the app, so a first launch needs no outside host -->
+    <script src="vendor/dexie-4.0.8.js"></script>
 
     <!-- Core -->
     <script src="js/ui/icons.js"></script>
@@ -157,6 +158,7 @@
     <script src="js/features/behindList.js"></script>
     <script src="js/features/dashKeepers.js"></script>
     <script src="js/features/endClassKeepers.js"></script>
+    <script src="js/features/attendanceEmails.js"></script>
 
     <!-- Pages -->
     <script src="js/pages/dashboard.js"></script>
@@ -170,6 +172,8 @@
     <script src="js/pages/settings.js"></script>
     <script src="js/pages/skills.js"></script>
     <script src="js/pages/misc.js"></script>
+    <script src="js/pages/calendar.js"></script>
+    <script src="js/pages/tasks.js"></script>
     <script src="js/ui/guards.js"></script>
 
     <!-- Router + Init -->
@@ -185,6 +189,7 @@
     <link rel="stylesheet" href="css/utilities.css">
     <link rel="stylesheet" href="css/blocks.css">
     <link rel="stylesheet" href="css/home.css">
+    <link rel="stylesheet" href="css/calendar-tasks.css">
 </head>
 
 <body>
@@ -201,7 +206,8 @@
                 <input type="password" id="pin-input" class="form-input" placeholder="Enter PIN" style="font-size: var(--type-big-number-size); letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
             </div>
             <p id="pin-error-msg" style="color: var(--color-error); font-size: var(--font-size-body-small); min-height: 20px; margin-bottom: var(--space-sm);"></p>
-            <button onclick="pinLock.attemptUnlock()" class="btn btn--primary" style="width: 100%; margin-bottom: var(--space-md);">Unlock</button>
+            <p id="pin-wait-note" role="status" aria-live="polite" style="font-size: var(--font-size-body-small); margin-bottom: var(--space-sm);"></p>
+            <button id="pin-unlock-btn" onclick="pinLock.attemptUnlock()" class="btn btn--primary" style="width: 100%; margin-bottom: var(--space-md);">Unlock</button>
             <button onclick="pinLock.showPanel('forgot')" class="btn btn--secondary" style="width: 100%; border: none; background: transparent;">Forgot PIN?</button>
         </div>
 
@@ -236,7 +242,8 @@
                 <input type="text" id="pin-recovery-input" class="form-input" placeholder="Enter recovery phrase">
             </div>
             <p id="pin-recovery-error" style="color: var(--color-error); font-size: var(--font-size-body-small); min-height: 20px; margin-bottom: var(--space-sm);"></p>
-            <button onclick="pinLock.verifyRecovery()" class="btn btn--primary" style="width: 100%; margin-bottom: var(--space-md);">Verify</button>
+            <p id="pin-recovery-wait-note" role="status" aria-live="polite" style="font-size: var(--font-size-body-small); margin-bottom: var(--space-sm);"></p>
+            <button id="pin-recovery-verify-btn" onclick="pinLock.verifyRecovery()" class="btn btn--primary" style="width: 100%; margin-bottom: var(--space-md);">Verify</button>
             <button onclick="pinLock.showPanel('unlock')" class="btn btn--secondary" style="width: 100%; border: none; background: transparent;">← Back</button>
         </div>
 
@@ -473,6 +480,9 @@
 
                 <!-- ============ C2: home with no class running (all classes) ============ -->
                 <section id="home-c2" class="home-c2" aria-label="All classes" hidden>
+                    <!-- Beta B12 (B12-1): "Absence emails for Period n were not sent · Review", one line each, dated;
+                         they carry over until she reviews them and never send by themselves -->
+                    <div id="home-absence-offers" class="home-offers" hidden></div>
                     <!-- Fix 5: two columns as the board: left Today's classes, Active assignments; right the Morning list
                          (only with items), Follow-ups, Behind, then the tiles. A hidden card takes no space. -->
                     <div class="home-c2-cols">
@@ -535,8 +545,8 @@
 
                     <!-- B10-1: pieces whose new home a later job builds stay here, folded, until that job removes them:
                          #old-dashboard-alerts (row #45, B11), #old-dashboard-for-you (rows #53-#58, B11),
-                         #dashboard-wildcat-tasks (row #52, B22). B21 moved #old-dashboard-stations (row #51) to Inventory's
-                         Stations card. B25 checks the card is gone. -->
+                         #old-dashboard-stations (row #51) moved to Inventory's Stations card in B21; #dashboard-wildcat-tasks (row #52)
+                         moved to Tasks in B22. B25 checks the card is gone. -->
                     <details id="old-dashboard-card" class="card old-dashboard">
                         <summary class="old-dashboard__summary">From the old dashboard</summary>
                         <section id="old-dashboard-alerts" class="old-dashboard__piece">
@@ -547,10 +557,6 @@
                             <!-- R2 keepers K1-K4: "For you", drawn only when privacy mode is off (K0) -->
                             <div id="dashboard-for-you-slot"></div>
                         </div>
-                        <section id="dashboard-wildcat-tasks" class="old-dashboard__piece">
-                            <h3 class="card__title"><span data-flex-label>Wildcat</span> emails</h3>
-                            <div id="wildcat-tasks-list"></div>
-                        </section>
                     </details>
                 </section>
             </section>
@@ -653,47 +659,55 @@
             <!-- PAGE: ATTENDANCE ENTRY               -->
             <!-- ==================================== -->
             <section id="page-attendance" class="page attendance-page hidden">
-                <header class="page-header" style="display: flex; justify-content: space-between; align-items: center;">
-                    <h2 class="page-title">Take Attendance</h2>
-                    <div style="display: flex; gap: var(--space-sm);">
-                        <button class="btn btn--secondary" onclick="exportManager.prompt((ferpa) => pages.attendance.exportAttendanceCSV('daily', ferpa))" style="font-size: var(--font-size-body-small);">
-                            <span data-icon="download"></span>Export Today
-                        </button>
-                        <button class="btn btn--secondary" onclick="exportManager.prompt((ferpa) => pages.attendance.exportAttendanceCSV('summary', ferpa))" style="font-size: var(--font-size-body-small);">
-                            <span data-icon="chart"></span>Export Summary
-                        </button>
+                <!-- Beta B12 (i597): board E1, Take attendance. Each tap saves (row #95): no Save button.
+                     Where you are: the period (row #92; opens the period sheet), the date chip (row #93),
+                     Back to today and Back to now. No inline handlers (js/pages/attendance.js wires them). -->
+                <div class="att-where">
+                    <span id="attendance-shade" class="shade-bar att-where__shade" aria-hidden="true"></span>
+                    <button type="button" id="attendance-period-btn" class="btn btn--secondary att-where__period" aria-haspopup="dialog">Choose a period</button>
+                    <button type="button" id="attendance-date-chip" class="att-date-chip" aria-haspopup="dialog">Today</button>
+                    <button type="button" id="attendance-back-today" class="btn btn--secondary" hidden>Back to today</button>
+                    <button type="button" id="attendance-back-now" class="btn btn--secondary att-where__now" hidden>Back to now</button>
+                </div>
+                <header class="page-header att-head">
+                    <div class="page-header__title-group">
+                        <h2 class="page-title">Take attendance</h2>
+                        <p class="att-head__sub">Tap a student to change: present, absent, late. Each tap saves.</p>
+                    </div>
+                    <div class="page-header__actions">
+                        <div class="filter-switch" role="group" aria-label="Show students">
+                            <button type="button" id="attendance-view-team" data-filter="team" aria-pressed="true" class="active">By team</button>
+                            <button type="button" id="attendance-view-az" data-filter="az" aria-pressed="false">A to Z</button>
+                        </div>
+                        <button type="button" id="attendance-more-btn" class="btn btn--secondary" aria-haspopup="dialog">More</button>
+                        <button type="button" id="attendance-mark-rest" class="btn btn--primary att-main">Mark the rest present</button>
                     </div>
                 </header>
-                
-                <!-- Period Selector -->
-                <div class="attendance__period-select" style="display: flex; gap: 1rem; flex-wrap: wrap;">
-                    <div class="form-group">
-                        <label class="form-label" for="attendance-period">Select Period:</label>
-                        <select id="attendance-period" class="form-select">
-                            <option value="">Choose a period...</option>
-                            <option value="1">Period 1</option>
-                            <option value="2">Period 2</option>
-                            <option value="3">Period 3</option>
-                            <option value="4">Period 4</option>
-                            <option value="5">Period 5</option>
-                            <option value="6">Period 6</option>
-                            <option value="7">Period 7</option>
-                            <option value="8">Period 8</option>
-                            <option value="wildcat" data-flex-label>Wildcat</option>
-                        </select>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label class="form-label" for="attendance-date">Select Date:</label>
-                        <input type="date" id="attendance-date" class="form-select" style="font-family: inherit; padding: 0.5rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border);">
-                    </div>
+
+                <!-- Counts first: Present, Absent, Late, Not marked (they follow each tap) -->
+                <div id="attendance-counts" class="att-counts">
+                    <div class="card stat-tile" data-count="present"><span class="stat-tile__label">Present</span><span class="stat-tile__number">0</span></div>
+                    <div class="card stat-tile att-count--absent" data-count="absent"><span class="stat-tile__label">Absent</span><span class="stat-tile__number">0</span></div>
+                    <div class="card stat-tile att-count--late" data-count="late"><span class="stat-tile__label">Late</span><span class="stat-tile__number">0</span></div>
+                    <div class="card stat-tile att-count--unmarked" data-count="unmarked"><span class="stat-tile__label">Not marked</span><span class="stat-tile__number">0</span></div>
                 </div>
-                
-                <!-- Student List -->
-                <div class="attendance__student-list" id="attendance-student-list">
-                    <p style="text-align: center; color: var(--color-text-tertiary); padding: var(--space-2xl);">
-                        Please select a period to take attendance.
-                    </p>
+
+                <!-- The student tiles (row #94: tap, Enter or Space to change) -->
+                <div class="attendance__student-list att-list" id="attendance-student-list"></div>
+
+                <!-- Students not in this period (today's "Other Students" rows), folded -->
+                <details id="attendance-others" class="card att-others" hidden>
+                    <summary class="att-others__summary">Other students (<span id="attendance-others-count">0</span>): not in this period</summary>
+                    <div id="attendance-others-list"></div>
+                </details>
+
+                <!-- The status bar: "Saved <time>", or a failed write with Try again -->
+                <div id="attendance-status" class="att-status" data-kind="ok" role="status">
+                    <span class="att-status__dot" aria-hidden="true"></span>
+                    <span id="attendance-status-text" class="att-status__text">Each tap saves</span>
+                    <button type="button" id="attendance-retry" class="btn btn--secondary" hidden>Try again</button>
+                    <span class="att-status__note">Absence emails go out when you tap End class. Wildcat drop-ins are on the Wildcat list.</span>
+                    <button type="button" id="attendance-open-wildcat" class="btn btn--secondary" hidden>Open the <span data-flex-label>Wildcat</span> list</button>
                 </div>
             </section>
             
@@ -704,7 +718,11 @@
             <section id="page-teams" class="page teams-page hidden">
                 <header class="page-header">
                     <h2 class="page-title">Teams</h2>
-                    <button class="btn btn--primary" onclick="modals.showAddTeam()">+ Create Team</button>
+                    <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap;">
+                        <!-- i460 (q08): teacher-only team builder; needs one period chosen in the header -->
+                        <button class="btn btn--secondary" id="suggest-teams-btn" onclick="teamBuilder.open()" disabled>Choose a period first</button>
+                        <button class="btn btn--primary" onclick="modals.showAddTeam()">+ Create Team</button>
+                    </div>
                 </header>
                 
                 <!-- Teams Grid -->
@@ -1403,7 +1421,7 @@
                             <div class="form-group">
                                 <label class="form-label">Linked Skills</label>
                                 <div id="fe-skills-checkboxes" style="max-height: 150px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm);"></div>
-                                <p class="form-helper">Skills will be added to the rubric as assessment criteria (not graded)</p>
+                                <p class="form-helper">The skills this assignment assesses. Once its due date passes, each ticked skill counts in skills grading. The contract guide's level lines for each skill are kept.</p>
                             </div>
                         </div>
                     </div>
@@ -1615,47 +1633,75 @@
             <!-- ==================================== -->
             <!-- PAGE: CALENDAR                       -->
             <!-- ==================================== -->
+            <!-- Beta B22 (i598): Calendar, board I1, with i466's Month / Week / Day (js/pages/calendar.js). No inline handlers. -->
             <section id="page-calendar" class="page calendar-page hidden">
                 <header class="page-header">
-                    <h2 class="page-title">Calendar</h2>
-                    <div style="display: flex; gap: var(--space-sm);">
-                        <button class="btn btn--secondary" onclick="pages.calendar.previousMonth()">← Prev</button>
-                        <button class="btn btn--secondary" onclick="pages.calendar.nextMonth()">Next →</button>
-                        <button class="btn btn--secondary" onclick="pages.calendar.goToToday()">Today</button>
-                        <button class="btn btn--primary" onclick="modals.showAddEvent()">+ Add Event</button>                    
+                    <div class="page-header__title-group">
+                        <h2 class="page-title" id="calendar-month-year">Calendar</h2>
+                    </div>
+                    <div class="page-header__actions">
+                        <div id="calendar-views" class="filter-switch" role="group" aria-label="Calendar view">
+                            <button type="button" data-cal="view" data-view="month" aria-pressed="true">Month</button>
+                            <button type="button" data-cal="view" data-view="week" aria-pressed="false">Week</button>
+                            <button type="button" data-cal="view" data-view="day" aria-pressed="false">Day</button>
+                        </div>
+                        <button type="button" class="btn btn--secondary" id="calendar-prev" data-cal="prev" aria-label="Previous month">Previous</button>
+                        <button type="button" class="btn btn--secondary" id="calendar-today" data-cal="today">Today</button>
+                        <button type="button" class="btn btn--secondary" id="calendar-next" data-cal="next" aria-label="Next month">Next</button>
+                        <button type="button" class="btn btn--primary" id="calendar-add-event" data-cal="add-event">Add event</button>
                     </div>
                 </header>
-                
-                <!-- Month/Year Display -->
-                <div style="text-align: center; margin-bottom: var(--space-lg);">
-                    <h3 id="calendar-month-year" style="font-size: var(--font-size-h2);"></h3>
-                </div>
-                
-                <!-- Calendar Grid -->
-                <div id="calendar-grid" class="card" style="padding: var(--space-base);">
+
+                <div id="calendar-layout" class="cal-layout">
+                    <div class="cal-main">
+                        <div id="calendar-grid" class="card cal-grid"></div>
+                        <p id="calendar-legend" class="cal-legend">
+                            <span class="cal-legend__item"><span class="cal-legend__mark" style="--bar: var(--course-pe)" aria-hidden="true"></span>Pre-Engineering</span>
+                            <span class="cal-legend__item"><span class="cal-legend__mark" style="--bar: var(--course-e1)" aria-hidden="true"></span>Engineering 1</span>
+                            <span class="cal-legend__item"><span class="cal-legend__mark" style="--bar: var(--course-e2)" aria-hidden="true"></span>Engineering 2</span>
+                            <span class="cal-legend__item"><span class="cal-legend__mark" style="--bar: var(--course-e3)" aria-hidden="true"></span>Engineering 3</span>
+                            <span class="cal-legend__item">CP = checkpoint due</span>
+                        </p>
                     </div>
+                    <section id="calendar-day-panel" class="card cal-panel" aria-label="The chosen day"></section>
+                </div>
             </section>
             
             
             <!-- ==================================== -->
             <!-- PAGE: TASKS                          -->
             <!-- ==================================== -->
+            <!-- Beta B22 (i598): Tasks, board I2 (js/pages/tasks.js). Hers ("Mine") and the app's ("Automatic", with the
+                 reason), in Overdue / Today / This week / Later / No date. No inline handlers. -->
             <section id="page-tasks" class="page tasks-page hidden">
                 <header class="page-header">
                     <h2 class="page-title">Tasks</h2>
-                    <button class="btn btn--primary" id="add-task-btn">+ Add Task</button>
+                    <div class="page-header__actions">
+                    <div class="tasks-filters filter-switch" role="group" aria-label="Which tasks">
+                        <button type="button" class="active" data-filter="all" aria-pressed="true">Open</button>
+                        <button type="button" data-filter="today" aria-pressed="false">Today</button>
+                        <button type="button" data-filter="overdue" aria-pressed="false">Overdue</button>
+                        <button type="button" data-filter="completed" aria-pressed="false">Done</button>
+                    </div>
+                    <button type="button" class="btn btn--secondary" id="add-task-btn">Add with details</button>
+                    </div>
                 </header>
-                
-                <!-- Filters -->
-                <div class="tasks-filters filter-switch">
-                    <button class="btn btn--secondary active" data-filter="all">All</button>
-                    <button class="btn btn--secondary" data-filter="today">Today</button>
-                    <button class="btn btn--secondary" data-filter="overdue">Overdue</button>
-                    <button class="btn btn--secondary" data-filter="completed">Completed</button>
-                </div>
-                
-                <!-- Tasks List -->
-                <div class="tasks-list">
+
+                <div class="tasks-layout">
+                    <div class="tasks-main">
+                        <form id="task-quick-add" class="card task-quick-add" autocomplete="off">
+                            <label class="visually-hidden" for="task-quick-add-text">New task</label>
+                            <input type="text" id="task-quick-add-text" class="form-input" placeholder="Add a task, for example: order PLA filament Friday" data-no-dirty>
+                            <button type="submit" class="btn btn--primary" id="task-quick-add-btn">Add</button>
+                        </form>
+                        <!-- Tasks List -->
+                        <div class="tasks-list" aria-live="polite"></div>
+                    </div>
+                    <aside class="card tasks-side" aria-labelledby="tasks-side-title">
+                        <h3 class="card__title" id="tasks-side-title">Where tasks come from</h3>
+                        <p class="tasks-side__text">Yours, plus ones the app makes: absence follow-ups, grading reminders, low stock, tools not back and <span data-flex-label>Wildcat</span> emails. Automatic ones close themselves when the problem is fixed.</p>
+                        <p class="tasks-side__chips"><span class="task-chip task-chip--mine">Mine</span><span class="task-chip task-chip--auto">Automatic</span></p>
+                    </aside>
                 </div>
             </section>
             
@@ -2773,6 +2819,41 @@
         </div>
     </div>
     
+    <!-- i460 (q08): Suggest teams (teacher-only). Names only: no level or absence number is shown -->
+    <div id="modal-team-builder" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="team-builder-title">
+        <div class="modal">
+            <div class="modal__header">
+                <h3 id="team-builder-title">Suggest teams</h3>
+                <button class="modal__close" onclick="teamBuilder.close()" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p id="team-builder-context" style="color: var(--color-text-secondary);"></p>
+                <div class="form-group">
+                    <label class="form-label" for="team-builder-size">Team size</label>
+                    <select id="team-builder-size" class="form-select" style="min-height: 44px;">
+                        <option value="2">2</option>
+                        <option value="3">3</option>
+                        <option value="4" selected>4</option>
+                        <option value="5">5</option>
+                        <option value="6">6</option>
+                    </select>
+                    <p class="form-helper">When the class doesn't divide evenly, some teams get one more student. Teams mix levels, repeat no pair from the last 3 assignments, and spread absences out.</p>
+                </div>
+                <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap;">
+                    <button class="btn btn--primary" id="team-builder-suggest" onclick="teamBuilder.runSuggest()">Suggest</button>
+                    <button class="btn btn--secondary" id="team-builder-shuffle" onclick="teamBuilder.shuffle()" disabled>Shuffle</button>
+                </div>
+                <p id="team-builder-summary" role="status" style="margin-top: var(--space-sm);"></p>
+                <div id="team-builder-teams"></div>
+            </div>
+            <div class="modal__footer save-bar">
+                <span class="save-bar__status" aria-live="polite"></span>
+                <button class="btn btn--secondary" onclick="teamBuilder.close()">Cancel</button>
+                <button class="btn btn--primary" id="team-builder-save" onclick="teamBuilder.save()" disabled>Save these teams</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Add/Edit Activity Modal -->
     <div id="modal-activity" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="modal">
@@ -3057,7 +3138,8 @@
     
     <!-- End Class Modal -->
     <!-- i335: at the start of a class period, that period's behind list (counts first) -->
-    <!-- Beta B10 (i586): the Wildcat list (row 50; also the home of rows 96 and 201 once B12 and B14 move them) -->
+    <!-- Beta B10 (i586): the Wildcat list (row 50; also the home of rows 96 and 201 once B12 and B14 move them).
+         Beta B12 (i597): row 96 is here: each drop-in's remove (x) and "Send no-show emails". -->
     <div id="modal-wildcat" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="wildcat-sheet-title">
         <div class="modal" style="max-width: 560px;">
             <div class="modal__header">
@@ -3071,7 +3153,115 @@
             </div>
             <div class="modal__footer">
                 <button type="button" id="wildcat-sheet-done" class="btn btn--secondary">Close</button>
+                <!-- Beta B12 (row #96): the drop-ins' no-show email step, moved here from the attendance page's Save -->
+                <button type="button" id="btn-wildcat-noshow-emails" class="btn btn--secondary" hidden>Send no-show emails</button>
                 <button type="button" id="btn-send-roster-emails" class="btn btn--dark" style="display: none;">Notify teachers</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Beta B12 (i597): Take attendance's sheets. The period picker (row #92) and the date picker (row #93)
+         are today's controls, in sheets opened from E1's header. -->
+    <div id="modal-attendance-period" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="attendance-period-title">
+        <div class="modal" style="max-width: 420px;">
+            <div class="modal__header">
+                <h3 id="attendance-period-title">Choose a period</h3>
+                <button type="button" class="modal__close" id="attendance-period-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <div class="form-group">
+                    <label class="form-label" for="attendance-period">Period</label>
+                    <select id="attendance-period" class="form-select" data-no-dirty>
+                        <option value="">Choose a period...</option>
+                        <option value="1">Period 1</option>
+                        <option value="2">Period 2</option>
+                        <option value="3">Period 3</option>
+                        <option value="4">Period 4</option>
+                        <option value="5">Period 5</option>
+                        <option value="6">Period 6</option>
+                        <option value="7">Period 7</option>
+                        <option value="8">Period 8</option>
+                        <option value="wildcat" data-flex-label>Wildcat</option>
+                    </select>
+                </div>
+            </div>
+            <div class="modal__footer">
+                <button type="button" id="attendance-period-done" class="btn btn--secondary">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-attendance-date" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="attendance-date-title">
+        <div class="modal" style="max-width: 420px;">
+            <div class="modal__header">
+                <h3 id="attendance-date-title">Take or fix attendance for another day</h3>
+                <button type="button" class="modal__close" id="attendance-date-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <div class="form-group">
+                    <label class="form-label" for="attendance-date">Day</label>
+                    <input type="date" id="attendance-date" class="form-select" data-no-dirty>
+                </div>
+                <p class="card__label">Every tap on another day saves at once too.</p>
+            </div>
+            <div class="modal__footer">
+                <button type="button" id="attendance-date-today" class="btn btn--secondary">Back to today</button>
+                <button type="button" id="attendance-date-done" class="btn btn--secondary">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- E1's "More" (Decisions v2): the two exports (rows 90 and 91, through the Full / FERPA-Safe choice,
+         row 25) and Clear today's attendance (row 281; Settings > Data keeps its own until B24) -->
+    <div id="modal-attendance-more" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="attendance-more-title">
+        <div class="modal" style="max-width: 420px;">
+            <div class="modal__header">
+                <h3 id="attendance-more-title">More</h3>
+                <button type="button" class="modal__close" id="attendance-more-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body att-more">
+                <button type="button" id="attendance-export-daily" class="btn btn--secondary">Export daily attendance CSV</button>
+                <button type="button" id="attendance-export-summary" class="btn btn--secondary">Export attendance summary CSV</button>
+                <button type="button" id="attendance-clear-today" class="btn btn--secondary att-more__danger">Clear today's attendance</button>
+            </div>
+            <div class="modal__footer">
+                <button type="button" id="attendance-more-cancel" class="btn btn--secondary">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-attendance-clear" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="attendance-clear-title">
+        <div class="modal" style="max-width: 460px;">
+            <div class="modal__header">
+                <h3 id="attendance-clear-title">Clear today's attendance?</h3>
+                <button type="button" class="modal__close" id="attendance-clear-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p id="attendance-clear-text"></p>
+            </div>
+            <div class="modal__footer">
+                <button type="button" id="attendance-clear-confirm" class="btn btn--danger">Clear marks</button>
+                <button type="button" id="attendance-clear-cancel" class="btn btn--secondary">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- B12-1: C2's "Absence emails for Period n were not sent · Review" opens End class's absence step for that
+         period and day (modals.loadEndClassAbsences). Nothing here sends by itself. -->
+    <div id="modal-absence-review" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="absence-review-title">
+        <div class="modal" style="max-width: 640px;">
+            <div class="modal__header">
+                <h3 id="absence-review-title">Absence emails</h3>
+                <button type="button" class="modal__close" id="absence-review-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p class="card__label">These absences were not emailed. Tick who gets an absence email, or choose Don't send.</p>
+                <div id="absence-review-list"></div>
+            </div>
+            <div class="modal__footer">
+                <button type="button" id="absence-review-later" class="btn btn--secondary">Not now</button>
+                <button type="button" id="absence-review-skip" class="btn btn--secondary">Don't send</button>
+                <button type="button" id="absence-review-send" class="btn btn--primary">Send absence emails</button>
             </div>
         </div>
     </div>
@@ -3234,7 +3424,7 @@
     <div id="modal-add-task" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="modal">
             <div class="modal__header">
-                <h3>Add Task</h3>
+                <h3 id="task-modal-title">Add Task</h3>
                 <button class="modal__close" onclick="modals.hideAddTask()">&times;</button>
             </div>
             <div class="modal__body">
@@ -3274,10 +3464,26 @@
                         <option value="">-- Select --</option>
                     </select>
                 </div>
+                <!-- Beta B22 (i598): an open task's sheet (Tasks, I2): its linked item, Snooze (row 225). Wired in js/pages/tasks.js. -->
+                <div id="task-sheet-more" class="task-sheet-more" hidden>
+                    <p id="task-sheet-kind" class="task-sheet-kind"></p>
+                    <button type="button" class="btn btn--secondary" id="task-open-linked" hidden>Open linked item</button>
+                    <fieldset class="task-snooze" id="task-snooze">
+                        <legend class="form-label">Snooze</legend>
+                        <div class="task-snooze__row">
+                            <label class="visually-hidden" for="task-snooze-date">Snooze to</label>
+                            <input type="date" id="task-snooze-date" class="form-input" data-no-dirty>
+                            <button type="button" class="btn btn--secondary" id="task-snooze-go">Snooze</button>
+                            <button type="button" class="btn btn--secondary" id="task-snooze-tomorrow">Tomorrow</button>
+                            <button type="button" class="btn btn--secondary" id="task-snooze-monday">Mon</button>
+                        </div>
+                    </fieldset>
+                </div>
             </div>
             <div class="modal__footer save-bar">
                 <span class="save-bar__status" aria-live="polite"></span>
                 <button class="btn btn--secondary" onclick="modals.hideAddTask()">Cancel</button>
+                <button type="button" class="btn btn--danger" id="task-delete-btn" hidden>Delete</button>
                 <button class="btn btn--primary" onclick="modals.saveTask()">Add Task</button>
             </div>
         </div>

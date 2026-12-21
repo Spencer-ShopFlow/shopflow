@@ -134,7 +134,7 @@ const formImport = {
                 archivedAt: now
             });
             await db.submissions.update(existing.id, {
-                attempts, status: 'submitted', gradedAt: null, gradedBy: null, statusSetBy: null,
+                attempts, status: 'submitted', gradedAt: null, gradedBy: null, statusSetBy: null, markOnly: false,
                 score: null, rubricScores: {}, feedback: '',
                 formResponses, formFeedback, submittedAt: ts, updatedAt: now
             });
@@ -146,6 +146,7 @@ const formImport = {
             updates.status = 'submitted';
             updates.submittedAt = ts || now;
             updates.statusSetBy = null;   // the form is new evidence
+            if (existing.markOnly) updates.markOnly = false;   // i435: a placeholder row becomes real
         } else if (isNewer) {
             updates.submittedAt = ts;
         }
@@ -183,7 +184,7 @@ const formImport = {
     autoGradeIfReady: async function(activity, sub) {
         if (await this.autoGradeBlocker(activity, sub)) return false;
         const now = new Date().toISOString();
-        await db.submissions.update(sub.id, { status: 'graded', gradedAt: now, gradedBy: 'auto', updatedAt: now });
+        await db.submissions.update(sub.id, { status: 'graded', gradedAt: now, gradedBy: 'auto', updatedAt: now, ...(sub.markOnly ? { markOnly: false } : {}) });
         sub.status = 'graded';
         return true;
     },

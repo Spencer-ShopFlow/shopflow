@@ -7535,6 +7535,9 @@ const tests = [
                     await add('tasks', { description: 'Fake RT ' + type, linkedEntityType: type, linkedEntityId: id });
                 for (const k of ['absence-followup-' + st, 'low-inv-' + inv, 'overdue-co-' + co, 'grading-needed-' + act])
                     await add('tasks', { description: 'Fake RT key', type: 'auto', autoKey: k });
+                // Beta B33 (i461): a contact and its follow-up task, linked back by contactNoteId
+                const cn = await add('notes', { entityType: 'student', entityId: st, noteType: 'contact', contactWho: 'Family', contactHow: 'Phone', contactOn: '2026-11-25', content: 'Fake RT contact', followUpOn: '2026-11-27', followUpDoneAt: null });
+                await add('tasks', { description: 'Fake RT contact follow-up', linkedEntityType: 'student', linkedEntityId: st, subtype: 'contact-followup', dueDate: '2026-11-27', contactNoteId: cn });
                 return { cls };
             });
             // The fields each row's references resolve to, as uids, by row uid (the same on both devices if translation is right)

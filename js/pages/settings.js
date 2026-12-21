@@ -291,6 +291,8 @@ pages.settings = {
         for (const el of document.querySelectorAll('#settings-backup-tiles [data-tile]')) {
             try { el.textContent = (await db.table(el.dataset.tile).count()).toLocaleString('en-US'); } catch (e) { el.textContent = '?'; }
         }
+        const checked = document.getElementById('data-check-checked');
+        if (checked) checked.textContent = 'Checked ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
         const keep = document.getElementById('auto-backup-keep');
         if (keep) keep.textContent = autoBackup.MAX_BACKUPS;
         const lastEl = document.getElementById('settings-last-backup');

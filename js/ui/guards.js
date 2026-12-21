@@ -202,7 +202,7 @@ guards.BUSY = [
         'saveTask', 'saveEvent', 'completeEndClass', 'addTeacher', 'updateClassroomCoursework']],
     [() => pages.activityEdit, 'activityEdit', ['save', 'syncToHub', 'updateCoursework', 'createTopic']],
     [() => pages.activityDetail, 'activityDetail', ['sendAllFeedback', 'sendStudentFeedback', 'pushToClassroom', 'checkFormSubmissions', 'saveFormMapping']],
-    [() => pages.attendance, 'attendance', ['saveAttendance']],
+    [() => pages.attendance, 'attendance', ['markRestPresent', 'sendWildcatNoShows', 'clearPeriodToday']],
     [() => pages.students, 'students', ['importFromCSV', 'applyRosterImport']],
     [() => pages.studentDetail, 'studentDetail', ['saveNote', 'confirmEndEnrollment', 'undoEndEnrollment']],
     [() => pages.settings, 'settings', ['saveClass', 'saveNonInstructionalDay', 'importContractGuide', 'importData', 'importEquipment', 'importSkillsLibrary', 'importStandards', 'archiveSchoolYear', 'updateEquipmentPreview', 'applyEquipmentUpdate']],

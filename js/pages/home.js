@@ -612,6 +612,42 @@ const homeView = {
         this.renderMorningList();
         await this.renderFollowUps();
         await this.renderWildcatTile();
+        await this.renderAbsenceOffers();
+    },
+
+    // Beta B12 (B12-1): "Absence emails for Period n were not sent · Review", one dated line per period
+    // (js/features/attendanceEmails.js decides which). Review opens End class's absence step for that
+    // period and day (a Wildcat line opens the Wildcat list). Nothing here sends by itself.
+    renderAbsenceOffers: async function() {
+        const slot = document.getElementById('home-absence-offers');
+        if (!slot || typeof attendanceEmails === 'undefined') return;
+        let offers = [];
+        try { offers = await attendanceEmails.offers(); } catch (e) { console.error('Absence email offers:', e); }
+        slot.textContent = '';
+        slot.hidden = !offers.length;
+        const today = this.today();
+        const flex = state.flexPeriodName || 'Wildcat';
+        offers.forEach(o => {
+            const line = document.createElement('div');
+            line.className = 'home-offer';
+            line.dataset.kind = o.kind;
+            line.dataset.date = o.date;
+            line.dataset.period = o.period;
+            const text = document.createElement('span');
+            text.className = 'home-offer__text';
+            text.textContent = o.kind === 'wildcat' ? `No-show emails for ${flex} were not sent` : `Absence emails for Period ${o.period} were not sent`;
+            const when = document.createElement('span');
+            when.className = 'badge home-offer__date';
+            when.textContent = o.date === today ? 'Today' : pages.attendance.dayLabel(o.date);
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'btn btn--secondary home-offer__review';
+            b.textContent = 'Review';
+            b.setAttribute('aria-label', `Review ${o.kind === 'wildcat' ? 'no-show' : 'absence'} emails for ${o.kind === 'wildcat' ? flex : 'Period ' + o.period}, ${when.textContent}`);
+            b.addEventListener('click', () => (o.kind === 'wildcat' ? this.showWildcat() : attendanceEmails.showReview(o.period, o.date)));
+            line.append(text, when, b);
+            slot.appendChild(line);
+        });
     },
 
     renderTodaysClasses: async function(times, hm) {

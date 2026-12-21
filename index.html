@@ -158,6 +158,7 @@
     <script src="js/features/dashKeepers.js"></script>
     <script src="js/features/studentAlerts.js"></script>
     <script src="js/features/endClassKeepers.js"></script>
+    <script src="js/features/pacePatterns.js"></script>
 
     <!-- Pages -->
     <script src="js/pages/dashboard.js"></script>
@@ -3151,6 +3152,14 @@
                 <!-- B29 (R4 K3): the cleanup board, counts only, opened by this button and nothing else -->
                 <div class="end-class-board-row" id="end-class-board-row">
                     <button type="button" id="end-class-cleanup-btn" class="btn btn--secondary">Show cleanup board</button>
+                </div>
+                <!-- Beta B31 (i451, app half): the guide day, saved with Complete End of Class for this period and date (js/features/pacePatterns.js) -->
+                <div class="guide-day-row" id="end-class-guide-day" role="group" aria-labelledby="end-class-guide-day-label" hidden>
+                    <p class="guide-day-row__label" id="end-class-guide-day-label">Where the class got to in the guide: <span class="guide-day-row__value" aria-live="polite">Day <span id="end-class-guide-day-n">1</span> of <span id="end-class-guide-day-m">1</span></span></p>
+                    <span class="guide-day-row__stepper">
+                        <button type="button" id="end-class-guide-day-down" class="btn btn--secondary" aria-label="One guide day back">&minus;</button>
+                        <button type="button" id="end-class-guide-day-up" class="btn btn--secondary" aria-label="One guide day on">+</button>
+                    </span>
                 </div>
                 
                 <!-- Step 1: Team Station Checkout -->

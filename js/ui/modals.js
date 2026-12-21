@@ -1883,6 +1883,8 @@ const modals = {
         document.getElementById('end-class-absent-list').innerHTML = '';
         document.getElementById('end-class-wildcat-list').innerHTML = '';
         endClassKeepers.clear();   // B29 (R4): the Suggested groups and the win card go with the lists
+        wildcatSuggest.clear();    // B31 (i452): Behind on checkpoints goes with them
+        guideDay.clear();          // B31 (i451): the guide-day line
     },
 
     loadEndClassTeams: async function() {
@@ -1967,6 +1969,9 @@ const modals = {
         await this.loadEndClassHubActivities(period);
         // B29 (R4 K1, K2): the Suggested groups in the Wildcat step and, on the wins day, This week's win
         await endClassKeepers.render(period);
+        // B31 (i452, i451): Behind on checkpoints beside K1's groups (same pick list), and the guide-day line
+        await wildcatSuggest.render(period);
+        await guideDay.render(period);
         } catch (error) {
             console.error('Error loading end class data:', error);
             ui.showToast('Failed to load period data', 'error');
@@ -2210,6 +2215,8 @@ const modals = {
             console.error('Error saving Wildcat attendees during End Class:', err);
             ui.showToast('Warning: Wildcat save failed — check console', 'error');
         }
+        // B31 (i451, app half): the guide day for this class period and date (a settings row; nothing is sent)
+        try { await guideDay.save(period); } catch (err) { console.error('Error saving the guide day:', err); }
 
         // Steps turned off in Settings are skipped, even if their boxes are ticked
         const endClassSteps = (await db.settings.get('end-class-steps'))?.value || {};

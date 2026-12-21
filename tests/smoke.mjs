@@ -1945,12 +1945,12 @@ const tests = [
                 const host = document.createElement('div'); const row = document.createElement('div'); host.appendChild(row); document.body.appendChild(host);
                 pages.tasks.showSnoozeUI(1, row);
                 const ui = host.querySelector('.snooze-ui');
-                const out = { value: ui.querySelector('input').value, html: ui.innerHTML };
+                const out = { value: ui.querySelector('input').value, mon: ([...ui.querySelectorAll('button')].find(b => b.textContent === 'Mon') || { dataset: {} }).dataset.date };
                 host.remove();
                 return out;
             });
             assert(snooze.value === '2026-12-11', `Snooze's Tomorrow at 8:30 PM Thu Dec 10: ${snooze.value}`);
-            assert(/'2026-12-14'/.test(snooze.html), 'Snooze\'s Mon is not Mon Dec 14');
+            assert(snooze.mon === '2026-12-14', 'Snooze\'s Mon is not Mon Dec 14');   // Beta B22: read from the button's date (no inline handler now)
 
             // Classroom update: an end date of tomorrow is still in the future, so the due date is sent
             await page.evaluate(async () => {
@@ -1970,11 +1970,13 @@ const tests = [
             const tasks = await page.evaluate(async () => {
                 await db.tasks.add({ description: 'Fake task due today', dueDate: '2026-12-10', status: 'pending', priority: 'medium', type: 'manual', completed: false, createdAt: new Date().toISOString() });
                 const read = async f => { pages.tasks.currentFilter = f; await pages.tasks.loadTasks(); return document.querySelector('.tasks-list').textContent; };
-                return { today: await read('today'), overdue: await read('overdue'), all: await read('all') };
+                const out = { today: await read('today'), overdue: await read('overdue'), all: await read('all') };
+                out.all += ' ' + [...document.querySelectorAll('.tasks-list time')].map(t => t.dateTime).join(' ');   // Beta B22: the row shows "Today"; its date is the time element's
+                return out;
             });
             assert(/Fake task due today/.test(tasks.today), 'a task due today is missing from Today after 8 PM');
             assert(!/Fake task due today/.test(tasks.overdue), 'a task due today shows as Overdue before the day ends');
-            assert(/Dec 10/.test(tasks.all) && !/Dec 9/.test(tasks.all), 'the task\'s due date is not shown as Dec 10');
+            assert(/2026-12-10/.test(tasks.all) && !/2026-12-09/.test(tasks.all) && /Today/.test(tasks.all), 'the task\'s due date is not shown as Dec 10 (Today)');
 
             // A checkout due today: shown as Dec 10, not overdue yet
             const co = await page.evaluate(async sid => {
@@ -2358,18 +2360,20 @@ const tests = [
             // Automations off, so the dashboard shows the manual Wildcat email list
             const { page, errors, logs, context } = await openApp(browser, base);
             const { studentIds } = await seedFakeData(page);
+            // Beta B22 (row #52): the Wildcat email to-dos are rows on the Tasks page now (Automatic · Wildcat)
             await page.evaluate(async sid => {
                 await db.wildcatSchedule.add({ studentId: sid, targetDate: getTodayString(), status: 'pending', createdAt: new Date().toISOString() });
-                await pages.dashboard.loadWildcatTasks();
+                router.navigate('tasks');
+                await pages.tasks.loadTasks();
             }, studentIds[0]);
-            const withTask = await page.textContent('#wildcat-tasks-list');
-            assert(!/Error loading tasks/.test(withTask), 'the Wildcat Emails box shows "Error loading tasks"');
-            assert(/Ada Tester/.test(withTask) && /Sign-up Notification/.test(withTask), 'the pending sign-up email for the fake student is not listed');
+            const withTask = await page.textContent('.tasks-list');
+            assert(!/Error loading tasks|Failed to load tasks/.test(withTask), 'the Wildcat email to-dos show "Error loading tasks"');
+            assert(/Ada Tester/.test(withTask) && /Sign-up email/.test(withTask), 'the pending sign-up email for the fake student is not listed');
 
-            // With nothing pending, the box says so
-            await page.evaluate(async () => { await db.wildcatSchedule.clear(); await pages.dashboard.loadWildcatTasks(); });
-            const empty = await page.textContent('#wildcat-tasks-list');
-            assert(/No pending .* emails/.test(empty), `expected the "No pending … emails" message, got: ${empty.trim().slice(0, 80)}`);
+            // With nothing pending, no Wildcat row
+            await page.evaluate(async () => { await db.wildcatSchedule.clear(); await pages.tasks.loadTasks(); });
+            const empty = await page.evaluate(() => document.querySelectorAll('.tasks-list .task-row--wildcat').length);
+            assert(empty === 0, `expected no Wildcat email row, got ${empty}`);
 
             const logged = logs.filter(l => /Error loading wildcat tasks/.test(l));
             assert(logged.length === 0, 'console: ' + logged.join(' | '));
@@ -2382,23 +2386,22 @@ const tests = [
         fn: async ({ browser, base }) => {
             const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
             const { page, errors, context } = await openApp(browser, base, { localStorageInit: ls });
-            await seedFakeData(page);
-            const isHidden = () => page.evaluate(() => {
-                const s = document.getElementById('wildcat-tasks-list').closest('section');
-                return !!s && s.classList.contains('hidden');
-            });
-            // Automations on: the dashboard opens with the box hidden
-            await page.evaluate(() => router.navigate('dashboard'));
+            const { studentIds } = await seedFakeData(page);
+            // Beta B22 (row #52): the Wildcat email to-dos are rows on the Tasks page now; the same rule shows them
+            await page.evaluate(async sid => { await db.wildcatSchedule.add({ studentId: sid, targetDate: getTodayString(), status: 'pending', createdAt: new Date().toISOString() }); }, studentIds[0]);
+            const isHidden = () => page.evaluate(async () => { await pages.tasks.loadTasks(); return document.querySelectorAll('.tasks-list .task-row--wildcat').length === 0; });
+            // Automations on: Tasks opens with no Wildcat email row
+            await page.evaluate(() => router.navigate('tasks'));
             await page.waitForTimeout(500);
-            assert(await isHidden(), 'automations on, but the Wildcat Emails box is showing');
+            assert(await isHidden(), 'automations on, but the Wildcat email to-dos are showing');
 
-            // Automations off: the box shows
-            await page.evaluate(async () => { localStorage.setItem('automations-enabled', 'false'); await pages.dashboard.loadWildcatTasks(); });
-            assert(!(await isHidden()), 'automations off, but the Wildcat Emails box is hidden');
+            // Automations off: they show
+            await page.evaluate(() => { localStorage.setItem('automations-enabled', 'false'); });
+            assert(!(await isHidden()), 'automations off, but the Wildcat email to-dos are hidden');
 
             // And back on: hidden again
-            await page.evaluate(async () => { localStorage.setItem('automations-enabled', 'true'); await pages.dashboard.loadWildcatTasks(); });
-            assert(await isHidden(), 'automations switched back on, but the Wildcat Emails box is showing');
+            await page.evaluate(() => { localStorage.setItem('automations-enabled', 'true'); });
+            assert(await isHidden(), 'automations switched back on, but the Wildcat email to-dos are showing');
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -2421,8 +2424,12 @@ const tests = [
                 await new Promise(res => setTimeout(res, 400));
                 await pages.dashboard.loadWildcatRoster();
                 const roster = document.getElementById('wildcat-noshows-list').textContent;
-                await pages.dashboard.loadWildcatTasks();
-                const tasks = document.getElementById('wildcat-tasks-list').textContent;
+                // Beta B22 (row #52): the Wildcat email to-dos are on the Tasks page (read with automations off)
+                router.navigate('tasks');
+                await pages.tasks.loadTasks();
+                const tasks = document.querySelector('.tasks-list').textContent;
+                router.navigate('dashboard');
+                await new Promise(res => setTimeout(res, 400));
                 // Notify Teachers: read the confirm text, send nothing
                 localStorage.setItem('automations-enabled', 'true');
                 localStorage.setItem('webhook_wildcat', 'https://script.google.com/macros/s/TEST/exec');
@@ -13999,7 +14006,7 @@ const tests = [
                 const inv = await page.evaluate(() => document.getElementById('inventory-grid') ? document.getElementById('inventory-grid').textContent : document.getElementById('page-inventory').textContent);
                 assert(/Fake Saw/.test(inv) && !/Fake Glue/.test(inv), 'Inventory: Tools still lists materials');
                 await b06Go(page, 'tasks', ids);
-                await check('Tasks (#222)', '.tasks-filters button', '.tasks-filters button[data-filter="completed"]', 'Completed');
+                await check('Tasks (#222)', '.tasks-filters button', '.tasks-filters button[data-filter="completed"]', 'Done');   // Beta B22: today's Completed is Done
                 assert(await page.evaluate(() => pages.tasks.currentFilter) === 'completed', 'Tasks: the filter did not change');
                 assert(!bad.length, 'filter switches: ' + bad.join(' | '));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
@@ -14650,7 +14657,7 @@ const tests = [
                     sync: !!document.getElementById('dashboard-sync-line'), backup: !!document.getElementById('dashboard-backup-failure'),
                     pull: !!document.getElementById('dashboard-pull-indicator'), privacy: !!document.getElementById('privacy-toggle'),
                     schedule: !!document.querySelector('#app-menu #schedule-selector'),
-                    old: ['old-dashboard-alerts', 'old-dashboard-for-you', 'old-dashboard-stations', 'dashboard-wildcat-tasks'].map(id => !!document.querySelector('#old-dashboard-card #' + id)),
+                    old: ['old-dashboard-alerts', 'old-dashboard-for-you', 'old-dashboard-stations'].map(id => !!document.querySelector('#old-dashboard-card #' + id)).concat(!document.getElementById('dashboard-wildcat-tasks')),   // Beta B22: row #52 moved to Tasks
                     oldClosed: !document.getElementById('old-dashboard-card').open,
                     gone: ['dashboard-tasks-list', 'dashboard-setup-card', 'setup-card', 'current-period-indicator', 'sidebar'].filter(id => document.getElementById(id)),
                     getting: /Getting started/i.test(document.getElementById('page-dashboard').textContent),
@@ -20952,6 +20959,529 @@ const tests = [
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
+    },
+    {
+        name: 'beta B22 (i598) 1 school days only: December 2026 shows Mon-Fri columns only, a seeded break week is dimmed with its name, and today is outlined (New York and Tokyo)',
+        fn: async ({ browser, base }) => {
+            for (const zone of [NEW_YORK, 'Asia/Tokyo']) {
+                const { page, errors, context } = await b22Open(browser, base, { zone });
+                try {
+                    await b22Seed(page);
+                    const r = await b22Calendar(page, 'month', '2026-12-16');
+                    const g = await page.evaluate(() => {
+                        const cells = [...document.querySelectorAll('#calendar-grid .cal-day')];
+                        return {
+                            head: [...document.querySelectorAll('#calendar-grid .cal-month__head span')].map(s => s.textContent),
+                            dates: cells.map(c => c.dataset.date),
+                            days: cells.map(c => new Date(c.dataset.date + 'T12:00:00').getDay()),
+                            off: cells.filter(c => c.classList.contains('cal-day--off')).map(c => c.dataset.date),
+                            breakChips: cells.filter(c => c.dataset.date >= '2026-12-21').map(c => (c.querySelector('.cal-chip--off') || {}).textContent || ''),
+                            today: cells.filter(c => c.classList.contains('cal-day--today')).map(c => c.dataset.date + '|' + c.getAttribute('aria-current')),
+                            todayBorder: getComputedStyle(document.querySelector('.cal-day--today')).borderTopColor,
+                            accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
+                            first: cells[0].querySelector('.cal-day__num').textContent, jan: cells[cells.length - 1].querySelector('.cal-day__num').textContent
+                        };
+                    });
+                    assert(r.title === 'December 2026', zone + ': title ' + r.title);
+                    assert(JSON.stringify(g.head) === JSON.stringify(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']), zone + ': columns ' + g.head);
+                    assert(g.dates.length === 25 && g.dates[0] === '2026-11-30' && g.dates[24] === '2027-01-01', zone + ': cells ' + g.dates.join());
+                    assert(g.days.every(d => d >= 1 && d <= 5), zone + ': a weekend day is in the grid');
+                    assert(g.first === 'Nov 30' && g.jan === 'Jan 1', zone + ': the first cell and the first of a month carry the month: ' + g.first + ' / ' + g.jan);
+                    assert(JSON.stringify(g.off) === JSON.stringify(g.dates.filter(d => d >= '2026-12-21')), zone + ': dimmed days ' + g.off.join());
+                    assert(g.breakChips.length === 10 && g.breakChips.every(t => /Break/.test(t)), zone + ': break chips ' + g.breakChips.join());
+                    assert(JSON.stringify(g.today) === JSON.stringify(['2026-12-16|date']), zone + ': today ' + g.today.join());
+                    assert(/rgb\(34, 211, 238\)/.test(g.todayBorder), zone + ': today is not outlined in accent: ' + g.todayBorder);
+                    assert(real(errors).length === 0, zone + ': page errors: ' + real(errors).join(' | '));
+                } finally { await context.close(); }
+            }
+        }
+    },
+    {
+        name: 'beta B22 (i598) 2 bars and tags: an assignment active Dec 1-11 draws a bar in its course shade on each school day in range only; CP3 shows on its day, two the same day read "CP3 · CP5"; the 1:30 dismissal day carries its schedule chip',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b22Seed(page);
+                await page.evaluate(async ids => { await db.checkpoints.add({ activityId: ids.activityId, number: 5, title: 'Fake CP 5', suggestedDate: '2026-12-09', createdAt: new Date().toISOString() }); }, ids);
+                await b22Calendar(page, 'month', '2026-12-16');
+                const g = await page.evaluate(() => {
+                    const out = {};
+                    for (const c of document.querySelectorAll('#calendar-grid .cal-day')) {
+                        out[c.dataset.date] = {
+                            bars: [...c.querySelectorAll('.cal-bar')].map(b => b.getAttribute('aria-label') + '|' + b.getAttribute('style')),
+                            cp: (c.querySelector('.cal-cp') || {}).textContent || '',
+                            sched: [...c.querySelectorAll('.cal-chip--schedule')].map(s => s.textContent + '|' + getComputedStyle(s).color),
+                            label: c.getAttribute('aria-label')
+                        };
+                    }
+                    out.caution = getComputedStyle(document.documentElement).getPropertyValue('--caution').trim();
+                    return out;
+                });
+                const range = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11'];
+                for (const d of Object.keys(g).filter(k => /^\d{4}/.test(k))) {
+                    const has = g[d].bars.filter(b => b.startsWith('Fake Bridge Build|'));
+                    if (range.includes(d)) assert(has.length === 1 && /var\(--course-e1\)/.test(has[0]), `${d}: no E1 bar for Fake Bridge Build: ${g[d].bars.join()}`);
+                    else assert(has.length === 0, `${d}: a bar outside the assignment's dates: ${g[d].bars.join()}`);
+                }
+                assert(g['2026-12-16'].bars.some(b => /^Fake Mini Factory A\|.*var\(--course-e3\)/.test(b)), 'Dec 16: no E3 bar: ' + g['2026-12-16'].bars.join());
+                assert(g['2026-12-09'].cp === 'CP3 · CP5' && /checkpoint 3 due, checkpoint 5 due/.test(g['2026-12-09'].label), 'Dec 9 tags: ' + JSON.stringify(g['2026-12-09']));
+                assert(g['2026-12-08'].cp === '', 'a checkpoint tag on a day with none');
+                assert(g['2026-12-17'].sched.length === 1 && /^Early dismissal\|rgb\(252, 213, 138\)/.test(g['2026-12-17'].sched[0]) && /Early dismissal: 1:30 dismissal/.test(g['2026-12-17'].label), 'Dec 17 chip: ' + JSON.stringify(g['2026-12-17']));
+                assert(g['2026-12-16'].sched.length === 0, 'a normal day carries a schedule chip');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B22 (i598) 3 views (i466): Month, Week and Day show the same day\'s assignments, periods and events; Previous, Today and Next move by a month, a week or a school day; the view is remembered on this device',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                await b22Seed(page);
+                const m = await b22Calendar(page, 'month', '2026-12-16');
+                const w = await b22Calendar(page, 'week');
+                const weekCols = await page.evaluate(() => [...document.querySelectorAll('#calendar-grid .cal-week__day')].map(s => s.getAttribute('aria-label')));
+                const wed = await page.evaluate(() => document.querySelectorAll('#calendar-grid .cal-week__day')[2].innerText);
+                const d = await b22Calendar(page, 'day');
+                assert(m.panel.includes('Fake Assembly') && m.panel.includes('Fake Mini Factory A · Day 3 of 5') && m.panel.includes('Planning'), 'Month panel: ' + m.panel);
+                assert(weekCols.length === 5 && /Monday, December 14/.test(weekCols[0]) && /Friday, December 18/.test(weekCols[4]), 'Week columns: ' + weekCols.join(' / '));
+                assert(wed.includes('Fake Assembly') && wed.includes('Fake Mini Factory A · Day 3 of 5') && wed.includes('Planning'), 'Week, Wednesday: ' + wed);
+                assert(d.title === 'Wednesday, December 16' && d.panel.includes('Fake Assembly') && d.panel.includes('Fake Mini Factory A · Day 3 of 5'), 'Day: ' + JSON.stringify(d));
+                await page.click('#calendar-views [data-view="week"]'); await page.waitForTimeout(200);
+                await page.click('#calendar-views [data-view="day"]'); await page.waitForTimeout(200);
+                const stored = await page.evaluate(() => appStorage.local.getItem('calendar-view'));
+                assert(stored === 'day', 'the view is not remembered: ' + stored);
+                const click = async sel => { await page.click(sel); await page.waitForTimeout(250); return page.evaluate(() => document.getElementById('calendar-month-year').textContent); };
+                assert(await click('#calendar-prev') === 'Tuesday, December 15', 'Day: Previous');
+                assert(await click('#calendar-next') === 'Wednesday, December 16', 'Day: Next');
+                await page.evaluate(() => pages.calendar.openDay('2026-12-14', 'day'));
+                await page.waitForTimeout(300);
+                assert(await click('#calendar-prev') === 'Friday, December 11', 'Day: Previous from Monday skips the weekend');
+                await page.click('#calendar-views [data-view="week"]'); await page.waitForTimeout(250);
+                assert(await click('#calendar-next') === 'Week of Dec 14, 2026', 'Week: Next');
+                assert(await click('#calendar-prev') === 'Week of Dec 7, 2026', 'Week: Previous');
+                await page.click('#calendar-views [data-view="month"]'); await page.waitForTimeout(250);
+                assert(await click('#calendar-next') === 'January 2027', 'Month: Next');
+                assert(await click('#calendar-prev') === 'December 2026', 'Month: Previous');
+                await click('#calendar-prev');
+                assert(await click('#calendar-today') === 'December 2026', 'Month: Today');
+                const pressed = await page.evaluate(() => [...document.querySelectorAll('#calendar-views button')].map(b => b.getAttribute('aria-pressed')).join());
+                assert(pressed === 'true,false,false', 'the switch shows Month chosen: ' + pressed);
+                // A fresh page opens in the remembered view
+                await page.evaluate(() => { pages.calendar.view = null; appStorage.local.setItem('calendar-view', 'week'); router.navigate('calendar'); });
+                await page.waitForTimeout(400);
+                assert(await page.evaluate(() => document.querySelectorAll('#calendar-grid .cal-week__day').length) === 5, 'the remembered Week view did not open');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B22 (i598) 4 day panel: one row per period of the day\'s schedule with course, assignment and "Day n of m", the planning period and the Wildcat count; an event opens its form; an assignment opens it',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b22Seed(page);
+                const r = await b22Calendar(page, 'month', '2026-12-16');
+                const rows = await page.evaluate(() => [...document.querySelectorAll('#calendar-day-panel .cal-period')].map(x => x.innerText.replace(/\s+/g, ' ').trim()));
+                assert(rows.length === 4, 'rows: ' + rows.join(' | '));
+                assert(/^P1 Test Engineering 1 No assignment today$/.test(rows[0]), 'P1: ' + rows[0]);
+                assert(/^P2 Engineering 3 Fake Mini Factory A · Day 3 of 5$/.test(rows[1]), 'P2: ' + rows[1]);
+                assert(/^P5 Planning$/.test(rows[2]), 'P5: ' + rows[2]);
+                assert(/^WC Wildcat 2 drop-ins$/.test(rows[3]), 'WC: ' + rows[3]);
+                assert(/Normal schedule/.test(r.panel) && /1 event · nothing due/.test(r.panel), 'panel head: ' + r.panel);
+                // The 1:30 dismissal day reads the early-dismissal bell schedule (no P5 there)
+                await page.click('.cal-day[data-date="2026-12-17"]'); await page.waitForTimeout(250);
+                const thu = await page.evaluate(() => ({ head: document.querySelector('#calendar-day-panel .cal-panel__schedule').textContent, rows: [...document.querySelectorAll('#calendar-day-panel .cal-period')].map(x => x.innerText.replace(/\s+/g, ' ').trim()) }));
+                assert(thu.head === 'Early dismissal · 1:30 dismissal' && thu.rows.length === 3 && /Day 4 of 5/.test(thu.rows[1]), 'Thu: ' + JSON.stringify(thu));
+                // Checkpoint due on Dec 9: listed, and it opens its assignment
+                await page.click('.cal-day[data-date="2026-12-09"]'); await page.waitForTimeout(250);
+                const due = await page.evaluate(() => document.querySelector('#calendar-day-panel [aria-label="Checkpoints due"]').innerText);
+                assert(/CP3/.test(due) && /Fake Bridge Build/.test(due), 'due: ' + due);
+                await page.click('.cal-day[data-date="2026-12-16"]'); await page.waitForTimeout(250);
+                await page.click('#calendar-day-panel [data-cal="event"]'); await page.waitForTimeout(300);
+                const ev = await page.evaluate(() => ({ open: !document.getElementById('modal-event').classList.contains('hidden'), title: document.getElementById('event-title').value, date: document.getElementById('event-date').value }));
+                assert(ev.open && ev.title === 'Fake Assembly' && ev.date === '2026-12-16', 'the event form: ' + JSON.stringify(ev));
+                await page.evaluate(() => modals.hideEventModal());
+                await page.click('#calendar-day-panel button.cal-period'); await page.waitForTimeout(400);
+                const nav = await page.evaluate(() => ({ sel: state.selectedActivity, shown: !document.getElementById('page-activity-detail').classList.contains('hidden') }));
+                assert(nav.shown && nav.sel === ids.e3Activity, 'the assignment did not open: ' + JSON.stringify(nav));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B22 (i598) 5 Add event and Change this day: an event added on a chosen day shows there and on home\'s Today strip on its date; a new day off dims the day and offers today\'s snow-day shift exactly as Settings\' Add Day does; Skip shifts nothing; the shift\'s Classroom and Hub steps end in would-send records',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context, stub } = await b22Open(browser, base, { ls: { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'ferpa-webhook-acknowledged': 'true' } });
+            try {
+                const ids = await b22Seed(page);
+                await b22Calendar(page, 'month', '2026-12-16');
+                // Add event on Fri Dec 18 (the title row's primary, date set to the chosen day)
+                await page.click('.cal-day[data-date="2026-12-18"]'); await page.waitForTimeout(250);
+                await page.click('#calendar-add-event'); await page.waitForTimeout(250);
+                assert(await page.inputValue('#event-date') === '2026-12-18', 'Add event: the date is not the chosen day');
+                await page.fill('#event-title', 'Fake Field Trip');
+                await page.click('#modal-event .btn--primary'); await page.waitForTimeout(600);
+                const cell = await page.getAttribute('.cal-day[data-date="2026-12-18"]', 'aria-label');
+                assert(/1 event/.test(cell) && /Fake Field Trip/.test(await page.textContent('#calendar-day-panel')), 'the new event is not on Dec 18: ' + cell);
+                // The panel's Add event (a secondary) on today: it reaches home's Today strip
+                await page.click('.cal-day[data-date="2026-12-16"]'); await page.waitForTimeout(250);
+                await page.click('#calendar-panel-add-event'); await page.waitForTimeout(250);
+                await page.fill('#event-title', 'Fake Pep Rally');
+                await page.click('#modal-event .btn--primary'); await page.waitForTimeout(600);
+                await b10Home(page);
+                const strip = await page.textContent('#home-today-strip');
+                assert(/Fake Pep Rally/.test(strip) && !/Fake Field Trip/.test(strip), 'Today strip: ' + strip);
+                await page.click('#home-today-strip .today-strip__open'); await page.waitForTimeout(400);
+                const opened = await page.evaluate(() => ({ shown: !document.getElementById('page-calendar').classList.contains('hidden'), view: pages.calendar.view, title: document.getElementById('calendar-month-year').textContent }));
+                assert(opened.shown && opened.view === 'day' && opened.title === 'Wednesday, December 16', 'the strip did not open today in Day view: ' + JSON.stringify(opened));
+                // Change this day on a day with a row: today's form, to edit it
+                await page.evaluate(() => pages.calendar.openDay('2026-12-17', 'month')); await page.waitForTimeout(300);
+                await page.click('#calendar-change-day'); await page.waitForTimeout(300);
+                const edit = await page.evaluate(() => ({ open: !document.getElementById('modal-non-instructional-day').classList.contains('hidden'), title: document.getElementById('non-instructional-modal-title').textContent, name: document.getElementById('non-instructional-name').value, del: document.getElementById('delete-non-instructional-btn').style.display }));
+                assert(edit.open && edit.title === 'Edit Non-Instructional Day' && edit.name === '1:30 dismissal' && edit.del !== 'none', 'Change this day (a day with a row): ' + JSON.stringify(edit));
+                await page.evaluate(() => pages.settings.hideNonInstructionalDayModal());
+                // A past day off (Tue Dec 15): no shift is offered, as Add Day offers none for a past day
+                await page.click('.cal-day[data-date="2026-12-15"]'); await page.waitForTimeout(250);
+                await page.click('#calendar-change-day'); await page.waitForTimeout(250);
+                assert(await page.inputValue('#non-instructional-start') === '2026-12-15', 'Change this day: the start is not the chosen day');
+                await page.fill('#non-instructional-name', 'Fake past day off');
+                await page.selectOption('#non-instructional-type', 'no-school');
+                await page.evaluate(() => pages.settings.saveNonInstructionalDay()); await page.waitForTimeout(500);
+                assert(await page.evaluate(() => document.getElementById('modal-snow-day-ripple').classList.contains('hidden')), 'a shift was offered for a past day');
+                assert(await page.evaluate(() => document.querySelector('.cal-day[data-date="2026-12-15"]').classList.contains('cal-day--off')), 'the past day off is not dimmed');
+                // A snow day on Fri Dec 18: dimmed, and the shift is offered; Skip shifts nothing
+                await page.click('.cal-day[data-date="2026-12-18"]'); await page.waitForTimeout(250);
+                await page.click('#calendar-change-day'); await page.waitForTimeout(250);
+                await page.fill('#non-instructional-name', 'Fake snow day');
+                await page.selectOption('#non-instructional-type', 'no-school');
+                await page.evaluate(() => pages.settings.saveNonInstructionalDay()); await page.waitForTimeout(600);
+                const offer = await page.evaluate(() => ({ open: !document.getElementById('modal-snow-day-ripple').classList.contains('hidden'), text: document.getElementById('ripple-body').textContent, off: document.querySelector('.cal-day[data-date="2026-12-18"]').classList.contains('cal-day--off') }));
+                assert(offer.open && /1 school day/.test(offer.text) && offer.off, 'the snow day: ' + JSON.stringify(offer));
+                await page.click('#ripple-footer button:has-text("Skip")'); await page.waitForTimeout(300);
+                const kept = await page.evaluate(async id => (await db.activities.get(id)).endDate, ids.e3Activity);
+                assert(kept === '2026-12-18', 'Skip shifted a date: ' + kept);
+                // The same day through Settings' Add Day offers the same (the rule is Settings' own)
+                const viaSettings = await page.evaluate(async () => {
+                    const all = (await db.settings.get('non-instructional-days')).value.filter(d => d.name !== 'Fake snow day');
+                    await db.settings.put({ key: 'non-instructional-days', value: all });
+                    pages.settings.showAddNonInstructionalDay();
+                    document.getElementById('non-instructional-name').value = 'Fake snow day';
+                    document.getElementById('non-instructional-type').value = 'no-school';
+                    document.getElementById('non-instructional-start').value = '2026-12-18';
+                    await pages.settings.saveNonInstructionalDay();
+                    await new Promise(r => setTimeout(r, 300));
+                    return { open: !document.getElementById('modal-snow-day-ripple').classList.contains('hidden'), text: document.getElementById('ripple-body').textContent };
+                });
+                assert(viaSettings.open && viaSettings.text === offer.text, 'Settings\' Add Day differs: ' + JSON.stringify(viaSettings) + ' vs ' + offer.text);
+                // Show the shifts, Approve, then the two sends: would-send records, nothing on the network
+                await page.click('#ripple-preview-btn'); await page.waitForTimeout(400);
+                await page.click('#ripple-approve-btn'); await page.waitForTimeout(800);
+                const moved = await page.evaluate(async id => (await db.activities.get(id)).endDate, ids.e3Activity);
+                assert(moved === '2027-01-04', 'Approve did not shift the due date past the break: ' + moved);
+                await page.click('#ripple-classroom-btn'); await page.waitForTimeout(600);
+                await page.evaluate(() => ui.hideModal('modal-beta-would-send'));
+                await page.click('#ripple-hub-btn'); await page.waitForTimeout(800);
+                await page.evaluate(() => ui.hideModal('modal-beta-would-send'));
+                const log = await page.evaluate(() => JSON.parse(appStorage.local.getItem('beta-would-send-log') || '[]').map(x => x.action));
+                assert(log.some(a => /update_classroom_coursework/.test(a)), 'no would-send record for the Classroom step: ' + log.join());
+                assert(log.length >= 2, 'no would-send record for the Hub step: ' + log.join());
+                assert(stub.calls.filter(c => c.action === 'update_classroom_coursework').length === 0, 'a Classroom update reached the webhook');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B22 (i598) 6 Tasks filters and groups: seeded tasks land in Overdue, Today, This week, Later and No date as their dates say; the switch\'s counts match; Today and Overdue show only their group; Done shows done tasks newest first',
+        fn: async ({ browser, base }) => {
+            for (const zone of [NEW_YORK, 'Asia/Tokyo']) {
+                const { page, errors, context } = await b22Open(browser, base, { zone });
+                try {
+                    await b22Seed(page);
+                    await b22Tasks(page);
+                    const groups = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.tasks-list .task-group')].map(g => [g.dataset.group, [...g.querySelectorAll('.task-row__text')].map(t => t.textContent)])));
+                    const g = await groups();
+                    const want = { overdue: ['Fake overdue task'], today: ['Fake task due today'], week: ['Fake task Friday'], later: ['Fake task after the break'], none: ['Fake task with no date'] };
+                    assert(JSON.stringify(g) === JSON.stringify(want), zone + ': groups ' + JSON.stringify(g));
+                    const sw = await page.evaluate(() => [...document.querySelectorAll('.tasks-filters button')].map(b => b.textContent));
+                    assert(JSON.stringify(sw) === JSON.stringify(['Open (5)', 'Today (1)', 'Overdue (1)', 'Done']), zone + ': switch ' + sw.join());
+                    const due = await page.evaluate(() => [...document.querySelectorAll('.tasks-list .task-row__due')].map(t => t.textContent + '|' + t.getAttribute('datetime')));
+                    assert(due.join() === 'Dec 14|2026-12-14,Today|2026-12-16,Fri|2026-12-18,Jan 4|2027-01-04', zone + ': due dates ' + due.join());
+                    const warn = await page.evaluate(() => getComputedStyle(document.querySelector('.task-group--overdue .task-group__title')).color);
+                    assert(/rgb\(253, 186, 140\)/.test(warn), zone + ': the Overdue heading is not warn: ' + warn);
+                    await page.click('.tasks-filters [data-filter="today"]'); await page.waitForTimeout(300);
+                    assert(JSON.stringify(await groups()) === JSON.stringify({ today: ['Fake task due today'] }), zone + ': Today filter');
+                    await page.click('.tasks-filters [data-filter="overdue"]'); await page.waitForTimeout(300);
+                    assert(JSON.stringify(await groups()) === JSON.stringify({ overdue: ['Fake overdue task'] }), zone + ': Overdue filter');
+                    await page.click('.tasks-filters [data-filter="completed"]'); await page.waitForTimeout(300);
+                    assert(JSON.stringify(await groups()) === JSON.stringify({ done: ['Fake done later', 'Fake done earlier'] }), zone + ': Done filter ' + JSON.stringify(await groups()));
+                    assert(await page.evaluate(() => document.querySelector('.tasks-filters [data-filter="completed"]').getAttribute('aria-pressed')) === 'true', zone + ': Done not pressed');
+                    assert(real(errors).length === 0, zone + ': page errors: ' + real(errors).join(' | '));
+                } finally { await context.close(); }
+            }
+        }
+    },
+    {
+        name: 'beta B22 (i598) 7 quick-add: "order PLA filament Friday" makes "order PLA filament" due the next school Friday, tagged Mine; today, tomorrow and a weekday in a break; no date word, no date; Enter and Add both add; the Add task quick action opens Tasks with the field ready',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                await b22Seed(page);
+                await page.evaluate(() => db.tasks.clear());
+                await b22Tasks(page);
+                const add = async (text, how) => {
+                    await page.fill('#task-quick-add-text', text);
+                    if (how === 'enter') await page.press('#task-quick-add-text', 'Enter'); else await page.click('#task-quick-add-btn');
+                    await page.waitForTimeout(400);
+                    return page.evaluate(async () => { const t = (await db.tasks.toArray()).pop(); return { d: t.description, due: t.dueDate, type: t.type }; });
+                };
+                const fri = await add('order PLA filament Friday', 'enter');
+                assert(fri.d === 'order PLA filament' && fri.due === '2026-12-18' && fri.type === 'manual', 'Friday: ' + JSON.stringify(fri));
+                const chip = await page.evaluate(() => [...document.querySelectorAll('.task-row')].find(r => /order PLA filament/.test(r.textContent)).querySelector('.task-chip').textContent);
+                assert(chip === 'Mine', 'chip ' + chip);
+                assert(JSON.stringify(await add('sharpen chisels today', 'click')) === JSON.stringify({ d: 'sharpen chisels', due: '2026-12-16', type: 'manual' }), 'today');
+                assert((await add('email the office tomorrow', 'click')).due === '2026-12-17', 'tomorrow');
+                const mon = await add('check saw blades mon', 'enter');
+                assert(mon.d === 'check saw blades' && mon.due === '2027-01-04', 'Mon in the break week goes to the next school Monday: ' + JSON.stringify(mon));
+                const none = await add('Fake task Friday notes for later', 'enter');
+                assert(none.d === 'Fake task Friday notes for later' && none.due === null, 'no date word at the end: ' + JSON.stringify(none));
+                assert(await page.inputValue('#task-quick-add-text') === '', 'the field did not clear');
+                // The Add task quick action (row #38)
+                await page.evaluate(() => { router.navigate('dashboard'); homeView.ACTIONS['add-task'](); });
+                await page.waitForTimeout(400);
+                const q = await page.evaluate(() => ({ shown: !document.getElementById('page-tasks').classList.contains('hidden'), focus: document.activeElement && document.activeElement.id }));
+                assert(q.shown && q.focus === 'task-quick-add-text', 'the quick action: ' + JSON.stringify(q));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B22 (i598) 8 rows: the tick marks done and Undo restores; a row opens today\'s full form and saves due date, priority and link; Snooze to Tomorrow and Mon; Delete with today\'s confirm; Open linked item opens it',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b22Seed(page);
+                await b22Tasks(page);
+                const row = text => `.task-row:has(.task-row__text:text-is("${text}"))`;
+                const task = text => page.evaluate(async t => (await db.tasks.toArray()).find(x => x.description === t), text);
+                // Tick, then Undo
+                await page.check(`${row('Fake task Friday')} input[type=checkbox]`); await page.waitForTimeout(400);
+                assert((await task('Fake task Friday')).completed === true, 'the tick did not mark it done');
+                await page.click('#toast-container button:has-text("Undo")'); await page.waitForTimeout(400);
+                assert((await task('Fake task Friday')).completed === false, 'Undo did not restore it');
+                // Open: today's form, filled in
+                await page.click(`${row('Fake task with no date')} .task-row__open`); await page.waitForTimeout(400);
+                const form = await page.evaluate(() => ({ open: !document.getElementById('modal-add-task').classList.contains('hidden'), title: document.getElementById('task-modal-title').textContent, d: document.getElementById('task-description').value, save: document.querySelector('#modal-add-task .modal__footer .btn--primary').textContent, del: !document.getElementById('task-delete-btn').hidden, more: !document.getElementById('task-sheet-more').hidden }));
+                assert(form.open && form.title === 'Task' && form.d === 'Fake task with no date' && form.save === 'Save task' && form.del && form.more, 'the sheet: ' + JSON.stringify(form));
+                await page.fill('#task-due-date', '2026-12-22T09:30');
+                await page.selectOption('#task-priority', 'high');
+                await page.selectOption('#task-link-type', 'activity'); await page.waitForTimeout(300);
+                await page.selectOption('#task-link-entity-id', String(ids.e3Activity));
+                await page.click('#modal-add-task .modal__footer .btn--primary'); await page.waitForTimeout(500);
+                const saved = await task('Fake task with no date');
+                assert(saved.priority === 'high' && saved.dueDate === '2026-12-22T09:30' && saved.linkedEntityType === 'activity' && saved.linkedEntityId === ids.e3Activity && saved.type === 'manual', 'saved: ' + JSON.stringify(saved));
+                const high = await page.evaluate(() => [...document.querySelectorAll('.task-row')].find(r => /Fake task with no date/.test(r.textContent)).querySelectorAll('.task-chip')[1].textContent);
+                assert(high === 'High', 'no High chip: ' + high);
+                // An unchanged due date stays date-only
+                await page.click(`${row('Fake task Friday')} .task-row__open`); await page.waitForTimeout(400);
+                await page.click('#modal-add-task .modal__footer .btn--primary'); await page.waitForTimeout(400);
+                assert((await task('Fake task Friday')).dueDate === '2026-12-18', 'an unchanged date-only due date changed');
+                // Snooze: Tomorrow, then Mon
+                await page.click(`${row('Fake task Friday')} .task-row__open`); await page.waitForTimeout(400);
+                await page.click('#task-snooze-tomorrow'); await page.waitForTimeout(400);
+                const t1 = await task('Fake task Friday');
+                assert(t1.dueDate === '2026-12-17' && t1.status === 'snoozed', 'Snooze Tomorrow: ' + JSON.stringify(t1));
+                await page.click(`${row('Fake task Friday')} .task-row__open`); await page.waitForTimeout(400);
+                await page.click('#task-snooze-monday'); await page.waitForTimeout(400);
+                assert((await task('Fake task Friday')).dueDate === '2026-12-21', 'Snooze Mon');
+                // Open linked item
+                await page.click(`${row('Fake task with no date')} .task-row__open`); await page.waitForTimeout(400);
+                await page.click('#task-open-linked'); await page.waitForTimeout(500);
+                const nav = await page.evaluate(() => ({ sel: state.selectedActivity, shown: !document.getElementById('page-activity-detail').classList.contains('hidden') }));
+                assert(nav.shown && nav.sel === ids.e3Activity, 'Open linked item: ' + JSON.stringify(nav));
+                // Delete with today's confirm (answered no, then yes)
+                await b22Tasks(page);
+                await page.evaluate(() => { window.__asked = []; window.confirm = m => { window.__asked.push(m); return window.__answer; }; window.__answer = false; });
+                await page.click(`${row('Fake task after the break')} .task-row__open`); await page.waitForTimeout(400);
+                await page.click('#task-delete-btn'); await page.waitForTimeout(300);
+                assert(!!(await task('Fake task after the break')), 'Delete went ahead when the confirm said no');
+                await page.evaluate(() => { window.__answer = true; });
+                await page.click('#task-delete-btn'); await page.waitForTimeout(400);
+                const asked = await page.evaluate(() => window.__asked);
+                assert(!(await task('Fake task after the break')) && asked.length === 2 && /delete this task/.test(asked[0]), 'Delete: ' + JSON.stringify(asked));
+                assert(await page.evaluate(() => document.getElementById('modal-add-task').classList.contains('hidden')), 'the sheet stayed open after Delete');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B22 (i598) 9 automatic tasks carry "Automatic · <reason>" (absence, grading, low stock, tool not back, Wildcat) and close themselves when fixed: a returned tool, stock back above its level, the work graded; an absence follow-up stays for her',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base, { ls: { 'automations-enabled': 'false' } });
+            try {
+                const ids = await b22Seed(page);
+                const auto = await page.evaluate(async ids => {
+                    const now = new Date().toISOString();
+                    await db.tasks.clear();
+                    const tool = await db.inventory.add({ name: 'Fake Coping Saw', category: 'tools', quantity: 5, threshold: 0, unit: 'each', createdAt: now, updatedAt: now });
+                    const glue = await db.inventory.add({ name: 'Fake Glue', category: 'materials', quantity: 1, threshold: 2, unit: 'each', createdAt: now, updatedAt: now });
+                    const co = await db.checkouts.add({ itemId: tool, studentId: ids.studentIds[1], quantity: 1, checkedOutAt: '2026-12-10T14:00:00.000Z', createdAt: now });
+                    await db.submissions.add({ activityId: ids.e3Activity, studentId: ids.studentIds[2], status: 'submitted', submittedAt: now, updatedAt: now });
+                    await db.tasks.add({ description: 'Ada Tester was absent 2026-12-15', type: 'auto', subtype: 'absence-followup', autoKey: `absence-followup-${ids.studentIds[0]}`, linkedEntityType: 'student', linkedEntityId: ids.studentIds[0], absenceDates: ['2026-12-15'], completed: false, status: 'pending', priority: 'high', createdAt: now });
+                    await db.wildcatSchedule.add({ studentId: ids.studentIds[3], targetDate: '2026-12-16', status: 'pending', createdAt: now });
+                    await autoTasks.generate();
+                    return { tool, glue, co };
+                }, ids);
+                await b22Tasks(page);
+                const chips = await page.evaluate(() => [...document.querySelectorAll('.tasks-list .task-row')].map(r => r.querySelector('.task-chip').textContent).sort());
+                for (const want of ['Automatic · absence', 'Automatic · grading', 'Automatic · low stock', 'Automatic · tool not back', 'Automatic · Wildcat'])
+                    assert(chips.includes(want), `no "${want}" chip: ${chips.join(', ')}`);
+                const side = await page.textContent('.tasks-side');
+                assert(/Where tasks come from/.test(side) && /close themselves when the problem is fixed/.test(side), 'side card: ' + side);
+                // Fix each problem; the app closes its task
+                await page.evaluate(async a => {
+                    await db.checkouts.update(a.co, { returnedAt: new Date().toISOString() });
+                    await db.inventory.update(a.glue, { quantity: 9 });
+                    await db.submissions.toCollection().modify({ status: 'graded' });
+                }, auto);
+                await page.evaluate(() => router.navigate('tasks'));
+                await page.waitForTimeout(900);
+                const left = await page.evaluate(async () => ({ keys: (await db.tasks.toArray()).filter(t => t.type === 'auto' && !t.completed).map(t => t.autoKey), chips: [...document.querySelectorAll('.tasks-list .task-row .task-chip:first-child')].map(c => c.textContent) }));
+                assert(left.keys.length === 1 && /^absence-followup-/.test(left.keys[0]), 'automatic tasks left open: ' + left.keys.join());
+                assert(!left.chips.some(c => /grading|low stock|tool not back/.test(c)), 'the list still shows a fixed task: ' + left.chips.join());
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B22 (i598) 10 Wildcat email to-dos: Automatic rows read from today\'s to-do source, no task record written; tick and Cancel work as today and send nothing; shown only with automations off (i148); their piece is gone from the old-dashboard card',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context, stub } = await b22Open(browser, base, { ls: { 'automations-enabled': 'false', webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' } });
+            try {
+                const ids = await b22Seed(page);
+                const [ada, liam, maya, noah] = ids.studentIds;
+                const recs = await page.evaluate(async ([liam, maya, noah]) => {
+                    const now = new Date().toISOString();
+                    await db.wildcatSchedule.clear();
+                    const a = await db.wildcatSchedule.add({ studentId: liam, targetDate: '2026-12-16', status: 'pending', createdAt: now });
+                    const b = await db.wildcatSchedule.add({ studentId: noah, targetDate: '2026-12-18', status: 'pending', createdAt: now });
+                    const c = await db.wildcatSchedule.add({ studentId: maya, targetDate: '2026-12-16', status: 'emailed', createdAt: now });
+                    await db.attendance.add({ studentId: String(maya), date: '2026-12-16', period: 'wildcat', status: 'absent', createdAt: now });
+                    return { a, b, c, tasks: await db.tasks.count() };
+                }, [liam, maya, noah]);
+                await b22Tasks(page);
+                const rows = await page.evaluate(() => [...document.querySelectorAll('.task-row--wildcat')].map(r => r.dataset.wildcat + '|' + r.innerText.replace(/\s+/g, ' ')));
+                assert(rows.length === 3, 'Wildcat rows: ' + rows.join(' / '));
+                assert(rows.some(r => r.startsWith(`signup-${recs.a}|`) && /Liam O'Brien/.test(r) && /Automatic · Wildcat/.test(r) && /Today/.test(r)), 'sign-up today: ' + rows.join(' / '));
+                assert(rows.some(r => r.startsWith(`signup-${recs.b}|`) && /Fri/.test(r)), 'sign-up Friday: ' + rows.join(' / '));
+                assert(rows.some(r => r.startsWith(`noshow-${maya}|`) && /did not come/.test(r)), 'no-show: ' + rows.join(' / '));
+                assert(await page.evaluate(() => db.tasks.count()) === recs.tasks, 'a task record was written for a Wildcat to-do');
+                // Tick (today's "Email Sent") and Cancel (today's confirm)
+                await page.check(`.task-row[data-wildcat="signup-${recs.a}"] input`); await page.waitForTimeout(500);
+                await page.check(`.task-row[data-wildcat="noshow-${maya}"] input`); await page.waitForTimeout(500);
+                await page.click(`.task-row[data-wildcat="signup-${recs.b}"] [data-wildcat-cancel]`); await page.waitForTimeout(500);
+                const st = await page.evaluate(async r => ({ a: (await db.wildcatSchedule.get(r.a)).status, b: (await db.wildcatSchedule.get(r.b)).status, c: (await db.wildcatSchedule.get(r.c)).status, rows: document.querySelectorAll('.task-row--wildcat').length, tasks: await db.tasks.count() }), recs);
+                assert(st.a === 'emailed' && st.b === 'cancelled' && st.c === 'noshow-emailed' && st.rows === 0, 'tick and Cancel: ' + JSON.stringify(st));
+                assert(st.tasks === recs.tasks, 'a task record was written');
+                assert(stub.calls.length === 0, 'the Wildcat to-dos reached the webhook: ' + stub.calls.map(c => c.action).join());
+                // Automations on: none show (i148's rule)
+                await page.evaluate(async now => { await db.wildcatSchedule.add({ studentId: 1, targetDate: '2026-12-16', status: 'pending', createdAt: now }); }, new Date().toISOString());
+                await page.evaluate(() => appStorage.local.setItem('automations-enabled', 'true'));
+                await b22Tasks(page);
+                assert(await page.evaluate(() => document.querySelectorAll('.task-row--wildcat').length) === 0, 'automations on, but Wildcat to-dos show');
+                await page.evaluate(() => appStorage.local.setItem('automations-enabled', 'false'));
+                await b22Tasks(page);
+                assert(await page.evaluate(() => document.querySelectorAll('.task-row--wildcat').length) === 1, 'automations off, but no Wildcat to-do shows');
+                const old = await page.evaluate(() => ({ piece: !!document.getElementById('dashboard-wildcat-tasks'), list: !!document.getElementById('wildcat-tasks-list'), others: ['old-dashboard-alerts', 'old-dashboard-for-you', 'old-dashboard-stations'].map(id => !!document.querySelector('#old-dashboard-card #' + id)) }));
+                assert(!old.piece && !old.list && old.others.every(Boolean), 'the old-dashboard card: ' + JSON.stringify(old));
+                await b10Home(page);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B22 (i598) 11 nothing lost: the menu\'s Calendar and Tasks open I1 and I2 (#16, #17); the event and day forms, the task form and Add with details (#217-#221, #248, #249); the empty Tasks page is the old "set up classes" hint (#46); no inline handlers in the new code',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                await b22Seed(page);
+                await b10Home(page);
+                for (const [p, title] of [['calendar', 'December 2026'], ['tasks', 'Tasks']]) {
+                    await page.evaluate(() => menuSheet.open()); await page.waitForTimeout(300);
+                    await page.click(`#app-menu [data-page="${p}"]`); await page.waitForTimeout(500);
+                    const r = await page.evaluate(p => ({ shown: !document.getElementById('page-' + p).classList.contains('hidden'), where: document.getElementById('header-where').textContent, title: document.querySelector('#page-' + p + ' .page-title').textContent }), p);
+                    assert(r.shown && r.title === title && r.where === (p === 'calendar' ? 'Calendar' : 'Tasks'), p + ': ' + JSON.stringify(r));
+                }
+                // Add with details: today's full form, new
+                await page.click('#add-task-btn'); await page.waitForTimeout(300);
+                const f = await page.evaluate(() => ({ open: !document.getElementById('modal-add-task').classList.contains('hidden'), title: document.getElementById('task-modal-title').textContent, more: document.getElementById('task-sheet-more').hidden, del: document.getElementById('task-delete-btn').hidden, fields: ['task-description', 'task-due-date', 'task-priority', 'task-link-type'].every(id => document.getElementById(id)) }));
+                assert(f.open && f.title === 'Add Task' && f.more && f.del && f.fields, 'Add with details: ' + JSON.stringify(f));
+                await page.fill('#task-description', 'Fake detailed task');
+                await page.click('#modal-add-task .modal__footer .btn--primary'); await page.waitForTimeout(500);
+                assert(/Fake detailed task/.test(await page.textContent('.tasks-list')), 'the detailed task is not listed');
+                // Empty state (row #46)
+                await page.evaluate(() => db.tasks.clear());
+                await b22Tasks(page);
+                const empty = await page.textContent('.tasks-list');
+                assert(/Nothing to do\. Add a task above\./.test(empty) && /Set up your classes/.test(empty), 'empty state: ' + empty);
+                await page.click('[data-task-setup]'); await page.waitForTimeout(400);
+                assert(await page.evaluate(() => !document.getElementById('page-settings').classList.contains('hidden')), 'the set-up link did not open Settings');
+                // One primary per screen: Calendar's Add event, Tasks' Add
+                await b22Calendar(page, 'month', '2026-12-16');
+                const cal = await page.evaluate(() => [...document.querySelectorAll('#page-calendar .btn--primary')].filter(b => b.getClientRects().length).map(b => b.textContent));
+                await b22Tasks(page);
+                const tsk = await page.evaluate(() => [...document.querySelectorAll('#page-tasks .btn--primary')].filter(b => b.getClientRects().length).map(b => b.textContent));
+                assert(cal.join() === 'Add event' && tsk.join() === 'Add', 'primaries: ' + cal.join() + ' / ' + tsk.join());
+                // No inline handlers in what B22 writes: the two pages' markup and the two new files
+                const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+                const cut = (from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
+                const parts = [cut('<section id="page-calendar"', '<!-- PAGE: TASKS'), cut('<section id="page-tasks"', '<!-- PAGE: SETTINGS'), cut('<div id="task-sheet-more"', '<div class="modal__footer')];
+                const inline = parts.map((m, i) => (m.length < 200 ? 'part ' + i + ' not found' : (m.match(/\son[a-z]+="[^"]*"/g) || []).join(' '))).filter(Boolean);
+                for (const fl of ['js/pages/calendar.js', 'js/pages/tasks.js']) if (/\son[a-z]+=["'`\\]|\.onclick\s*=/.test(fs.readFileSync(path.join(ROOT, fl), 'utf8'))) inline.push(fl);
+                assert(!inline.length, 'inline handlers: ' + inline.join(' | '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B22 (i598) 12 Privacy mode: Calendar and Tasks show no student names (a task that names a student shows the student\'s id; Wildcat rows too); the open task sheet saves the stored words',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base, { ls: { 'automations-enabled': 'false' } });
+            try {
+                const ids = await b22Seed(page);
+                await page.evaluate(async ids => {
+                    const now = new Date().toISOString();
+                    await db.tasks.add({ description: 'Ada Tester was absent 2026-12-15', type: 'auto', subtype: 'absence-followup', autoKey: `absence-followup-${ids.studentIds[0]}`, linkedEntityType: 'student', linkedEntityId: ids.studentIds[0], completed: false, status: 'pending', createdAt: now });
+                    await db.tasks.add({ description: 'Call Liam\'s family', type: 'manual', completed: false, status: 'pending', createdAt: now });
+                    privacyMode.set(true);
+                }, ids);
+                const names = ['Ada', 'Tester', 'Liam', "O'Brien", 'Maya', 'Sample', 'Noah', 'Fixture'];
+                await b22Tasks(page);
+                const t = await page.evaluate(() => document.getElementById('page-tasks').innerText + ' ' + [...document.querySelectorAll('#page-tasks [aria-label]')].map(e => e.getAttribute('aria-label')).join(' '));
+                const hits = names.filter(n => t.includes(n));
+                assert(!hits.length, 'Tasks shows names in Privacy mode: ' + hits.join());
+                assert(/STU-TEST-1 was absent/.test(t) && /Call STU-TEST-2's family/.test(t) && /STU-TEST-/.test(t), 'no ids: ' + t.slice(0, 400));
+                // The open sheet shows ids, and Save keeps the stored words
+                await page.click('.task-row:has(.task-row__text:text-is("Call STU-TEST-2\'s family")) .task-row__open'); await page.waitForTimeout(400);
+                assert(await page.inputValue('#task-description') === "Call STU-TEST-2's family", 'the sheet shows a name');
+                await page.click('#modal-add-task .modal__footer .btn--primary'); await page.waitForTimeout(400);
+                assert(await page.evaluate(async () => (await db.tasks.toArray()).some(x => x.description === "Call Liam's family")), 'Save wrote the ids over the stored words');
+                // The absence task's sheet: its "Link to" student list shows ids too
+                await page.click('.task-row:has(.task-row__text:text-is("STU-TEST-1 was absent 2026-12-15")) .task-row__open'); await page.waitForTimeout(500);
+                const sheet = await page.evaluate(() => document.getElementById('modal-add-task').innerText + ' ' + [...document.querySelectorAll('#task-link-entity-id option')].map(o => o.textContent).join(' '));
+                const sh = names.filter(n => sheet.includes(n));
+                assert(!sh.length && /STU-TEST-1/.test(sheet), 'the task sheet shows names in Privacy mode: ' + sh.join());
+                await page.evaluate(() => modals.hideAddTask());
+                for (const v of ['month', 'week', 'day']) {
+                    await b22Calendar(page, v, '2026-12-16');
+                    const c = await page.evaluate(() => document.getElementById('page-calendar').innerText + ' ' + [...document.querySelectorAll('#page-calendar [aria-label]')].map(e => e.getAttribute('aria-label')).join(' '));
+                    const h = names.filter(n => c.includes(n));
+                    assert(!h.length, v + ': the calendar shows names in Privacy mode: ' + h.join());
+                    assert(/Wildcat/.test(c) && /drop-in/.test(c), v + ': no Wildcat count');
+                }
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
     }
 ];
 
@@ -21705,7 +22235,7 @@ const B06_SHEETS = [
     { id: 'modal-checkout', row: '#212', page: 'inventory', tap: 'button[onclick^="pages.inventory.showCheckoutModal"]' },
     { id: 'modal-shopping-list', row: '#207', page: 'inventory', tap: '#inventory-shopping-list-btn' },
     { id: 'modal-add-task', row: '#221', page: 'tasks', tap: '#add-task-btn' },
-    { id: 'modal-event', row: '#218', page: 'calendar', tap: 'button[onclick="modals.showAddEvent()"]' },
+    { id: 'modal-event', row: '#218', page: 'calendar', tap: '#calendar-add-event' },   // Beta B22: the title row's Add event
     { id: 'modal-progressbook', row: '#63', page: 'students', tap: 'button[onclick="pages.students.openProgressbookNumbers()"]' },
     { id: 'modal-export-options', row: '#25', noOwn: true, page: 'students', tap: 'button[onclick^="exportManager.prompt((ferpa) => pages.students.exportToCSV"]' },
     { id: 'modal-roster-import', row: '#61', page: 'students', file: ['#csv-file-input', 'roster'] },
@@ -21990,4 +22520,64 @@ async function i445Grading(page, activityId) {
         pages.activityDetail.setTab('grading', document.querySelector('.tab-btn[onclick*="grading"]'));
         await new Promise(r => setTimeout(r, 400));
     }, activityId);
+}
+
+// ---- Beta B22 (i598) helpers ----
+// The beta on Wed 16 Dec 2026 at 10:00 AM (B10's day), in the given zone
+function b22Open(browser, base, { zone = NEW_YORK, ls = {} } = {}) {
+    return b10Open(browser, base, { zone, at: '10:00', ls: { 'automations-enabled': 'true', ...ls } });
+}
+// seedFakeData (Test Engineering 1 in period 1; Ada, Liam, Maya, Noah), plus: a bell schedule (normal: P1, P2, P5,
+// Wildcat; early dismissal: P1, P2, Wildcat), Engineering 3 in period 2, "Fake Bridge Build" (E1) Dec 1-11 with CP3
+// due Dec 9, "Fake Mini Factory A" (E3) Dec 14-18 linked to Classroom and on the Hub, a winter break Dec 21 - Jan 1,
+// a 1:30 early dismissal on Thu Dec 17, an event today and on Saturday, two Wildcat drop-ins today, and six tasks
+// (overdue, today, Friday, after the break, no date, and two done). Every name is invented.
+async function b22Seed(page) {
+    const ids = await seedFakeData(page);
+    const more = await page.evaluate(async ids => {
+        const now = new Date().toISOString();
+        await db.settings.put({ key: 'bell-schedules', value: {
+            normal: { 1: { start: '07:50', end: '08:38' }, 2: { start: '08:42', end: '09:30' }, 5: { start: '11:18', end: '12:06' }, wildcat: { start: '14:46', end: '15:15' } },
+            'early-dismissal': { 1: { start: '07:50', end: '08:20' }, 2: { start: '08:24', end: '08:54' }, wildcat: { start: '12:40', end: '13:10' } } } });
+        const e3 = await db.classes.add({ name: 'Engineering 3', periods: [2], createdAt: now });
+        await db.settings.put({ key: 'period-year-map', value: { 1: ids.classId, 2: e3 } });
+        await db.activities.update(ids.activityId, { name: 'Fake Bridge Build', startDate: '2026-12-01', endDate: '2026-12-11' });
+        await db.checkpoints.update(ids.checkpointIds[0], { number: 3, suggestedDate: '2026-12-09' });
+        const e3Activity = await db.activities.add({ name: 'Fake Mini Factory A', classId: e3, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active',
+            scoringType: 'complete-incomplete', classroomLinks: { 'FAKE-COURSE': 'FAKE-CW' }, lastHubSync: '2026-12-14T15:00:00.000Z', createdAt: now, updatedAt: now });
+        await db.settings.put({ key: 'non-instructional-days', value: [
+            { name: 'Winter Break', type: 'break', start: '2026-12-21', end: '2027-01-01' },
+            { name: '1:30 dismissal', type: 'early-dismissal', start: '2026-12-17', end: null }] });
+        await db.events.add({ title: 'Fake Assembly', date: '2026-12-16', category: 'assembly', createdAt: now });
+        await db.events.add({ title: 'Fake Saturday Fair', date: '2026-12-19', category: 'general', createdAt: now });
+        for (const sid of ids.studentIds.slice(1, 3)) await db.wildcatSchedule.add({ studentId: sid, targetDate: '2026-12-16', status: 'pending', createdAt: now });
+        const t = (description, dueDate, extra = {}) => db.tasks.add({ description, dueDate, priority: 'medium', status: 'pending', completed: false, type: 'manual', createdAt: now, ...extra });
+        await t('Fake overdue task', '2026-12-14');
+        await t('Fake task due today', '2026-12-16');
+        await t('Fake task Friday', '2026-12-18');
+        await t('Fake task after the break', '2027-01-04');
+        await t('Fake task with no date', null);
+        await t('Fake done earlier', '2026-12-10', { completed: true, status: 'completed', completedAt: '2026-12-10T15:00:00.000Z' });
+        await t('Fake done later', '2026-12-11', { completed: true, status: 'completed', completedAt: '2026-12-15T15:00:00.000Z' });
+        return { e3, e3Activity };
+    }, ids);
+    return { ...ids, ...more };
+}
+// The calendar in a view, on a day: { title, panel }
+async function b22Calendar(page, view, date) {
+    await page.evaluate(async ({ view, date }) => {
+        menuSheet.close();
+        if (date) pages.calendar.selected = date;
+        if (date) pages.calendar.syncMonth();
+        pages.calendar.view = view;
+        router.navigate('calendar');
+        await pages.calendar.render();
+    }, { view, date });
+    await page.waitForTimeout(250);
+    return page.evaluate(() => ({ title: document.getElementById('calendar-month-year').textContent, panel: document.getElementById('calendar-day-panel').innerText }));
+}
+// The Tasks page, drawn
+async function b22Tasks(page) {
+    await page.evaluate(async () => { menuSheet.close(); ui.hideModal('modal-add-task'); router.navigate('tasks'); await pages.tasks.loadTasks(); });
+    await page.waitForTimeout(600);
 }

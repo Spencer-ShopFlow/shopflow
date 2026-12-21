@@ -25,7 +25,7 @@ const homeView = {
         'mark-checkpoints': () => state.updateCurrentPage('checkpoint'),
         'end-class': () => modals.showEndClass(),
         'check-inventory': () => router.navigate('inventory'),
-        'add-task': () => modals.showAddTask()
+        'add-task': () => pages.tasks.openQuickAdd()   // Beta B22 (row #38): Tasks, with the quick-add field ready
     },
 
     _manual: null,      // null, { kind: 'period', period, date } or { kind: 'all', date }
@@ -274,9 +274,13 @@ const homeView = {
         strip.textContent = '';
         strip.hidden = !events.length;
         if (!events.length) return;
-        const label = document.createElement('span');
-        label.className = 'today-strip__label';
+        // Beta B22 (row #49): the strip's "Today" opens the calendar on today, in Day view
+        const label = document.createElement('button');
+        label.type = 'button';
+        label.className = 'today-strip__label today-strip__open';
         label.textContent = 'Today';
+        label.setAttribute('aria-label', 'Today: open the calendar on today');
+        label.addEventListener('click', () => pages.calendar.openDay(today, 'day'));
         strip.appendChild(label);
         events.forEach(ev => {
             const b = document.createElement('button');

@@ -30,7 +30,8 @@ const WEBHOOK_EMAIL_ACTIONS = {
     send_queued_now: 'sending the queued no-show emails',
     send_absence_summary: 'the absence summary emails',
     send_roster_notifications: 'the roster emails',
-    send_feedback: 'the feedback emails'
+    send_feedback: 'the feedback emails',
+    send_team_email: 'the team email'
 };
 
 function webhookActionOf(options) {

@@ -189,11 +189,14 @@ pages.students = {
             </div>
             <div class="card__footer">
                 <button class="btn btn--secondary" onclick="window.viewStudent(${student.id})">View</button>
+                ${typeof quickLook !== 'undefined' ? quickLook.buttonHtml(student) : ''}
                 <button class="btn btn--secondary" onclick="modals.showEditStudent(${student.id})">Edit</button>
                 <button class="btn btn--secondary" onclick="pages.students.toggleArchiveStatus(${student.id}, '${escapeHtml(student.status) || 'active'}')">${escapeHtml(archiveBtnText)}</button>
                 <button class="btn btn--danger" onclick="pages.students.deleteStudent(${student.id})">Delete</button>
             </div>
         `;
+
+        if (typeof quickLook !== 'undefined') quickLook.wire(card);   // Beta B33 (i467)
 
         // Load class color asynchronously
         if (student.classId && !isArchived) {
@@ -1316,6 +1319,12 @@ pages.studentDetail = {
         if (saveBtn) {
             saveBtn.onclick = () => this.saveNote(student.id);
         }
+        // Beta B33 (i608, i461): Log a contact, and the Contact filter (all notes, or contacts only)
+        const logBtn = document.getElementById('log-contact-btn-student');
+        if (logBtn) logBtn.onclick = () => contactLog.openSheet(student.id, null);
+        document.querySelectorAll('[data-notes-filter]').forEach(b => {
+            b.onclick = () => { this._notesFilter = b.dataset.notesFilter; this.loadNotes(student.id); };
+        });
         this.loadNotes(student.id);
     },
 
@@ -1344,16 +1353,39 @@ pages.studentDetail = {
             .filter(n => n.entityId === studentId)
             .toArray();
         notes.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-        if (notes.length === 0) {
-            container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No notes yet.</p>';
+        // Beta B33 (i608): the Contact filter; contacts carry a "Contact" chip, Edit and Delete
+        const filter = this._notesFilter === 'contact' ? 'contact' : 'all';
+        document.querySelectorAll('[data-notes-filter]').forEach(b => {
+            const on = b.dataset.notesFilter === filter;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        const shown = filter === 'contact' ? notes.filter(n => contactLog.isContact(n)) : notes;
+        if (shown.length === 0) {
+            container.innerHTML = filter === 'contact'
+                ? '<p style="color: var(--color-text-tertiary); font-style: italic;">No contacts logged yet.</p>'
+                : '<p style="color: var(--color-text-tertiary); font-style: italic;">No notes yet.</p>';
             return;
         }
-        container.innerHTML = notes.map(n => `
+        container.innerHTML = shown.map(n => contactLog.isContact(n) ? `
+            <div class="card contact-log__entry" data-contact-id="${Number(n.id)}" style="padding: var(--space-sm) var(--space-base); margin-bottom: var(--space-sm);">
+                <div class="contact-log__head">
+                    <span class="chip contact-log__chip">Contact</span>
+                    <span class="contact-log__meta">${escapeHtml(contactLog.metaLine(n))}</span>
+                </div>
+                <div style="white-space: pre-wrap;">${escapeHtml(n.content)}</div>
+                <div class="contact-log__actions">
+                    <button type="button" class="btn btn--secondary" data-contact-edit="${Number(n.id)}" aria-label="Edit contact of ${escapeHtml(contactLog.shortDate(n.contactOn))}">Edit</button>
+                    <button type="button" class="btn btn--ghost" data-contact-delete="${Number(n.id)}" aria-label="Delete contact of ${escapeHtml(contactLog.shortDate(n.contactOn))}">Delete</button>
+                </div>
+            </div>` : `
             <div class="card" style="padding: var(--space-sm) var(--space-base); margin-bottom: var(--space-sm);">
                 <div style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-bottom: 4px;">${new Date(n.createdAt).toLocaleDateString()}</div>
                 <div>${escapeHtml(n.content)}</div>
             </div>
         `).join('');
+        container.querySelectorAll('[data-contact-edit]').forEach(b => b.addEventListener('click', () => contactLog.openSheet(studentId, Number(b.dataset.contactEdit))));
+        container.querySelectorAll('[data-contact-delete]').forEach(b => b.addEventListener('click', () => contactLog.remove(Number(b.dataset.contactDelete), studentId)));
     },
 
     renderAssignmentsTab: async function() {

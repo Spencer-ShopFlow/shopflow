@@ -3,6 +3,7 @@
 // ----------------------------------------
 pages.teams = {
     render: async function() {
+        if (pages.course) pages.course.refreshIfShown();   // Beta B15: a save from the course page redraws it
         const grid = document.getElementById('teams-grid');
         grid.innerHTML = '';
         
@@ -121,6 +122,36 @@ pages.teams = {
 // TEAM DETAIL PAGE
 // ----------------------------------------
 pages.teamDetail = {
+    wirePage: function(team) {
+        const back = document.getElementById('team-detail-back');
+        if (back) back.onclick = null;
+        if (back && !back.dataset.wired) {
+            back.dataset.wired = 'true';
+            back.addEventListener('click', () => {
+                const t = this._team;
+                if (t && t.classId != null) pages.course.open(t.classId, { tab: 'teams' });
+                else router.navigate('teams');
+            });
+        }
+        const del = document.getElementById('team-detail-delete');
+        if (del && !del.dataset.wired) {
+            del.dataset.wired = 'true';
+            del.addEventListener('click', async () => {
+                const t = this._team;
+                if (!t) return;
+                await pages.teams.deleteTeam(t.id);
+                const after = await db.teams.get(t.id);
+                if (after && after.deletedAt) { if (t.classId != null) pages.course.open(t.classId, { tab: 'teams' }); else router.navigate('teams'); }
+            });
+        }
+        this._team = team;
+        const meta = document.getElementById('team-detail-meta');
+        if (meta) {
+            meta.textContent = team.period ? `Period ${team.period}` : '';
+            db.classes.get(team.classId).then(cls => { if (cls && this._team === team) meta.textContent = [team.period ? `Period ${team.period}` : '', cls.name].filter(Boolean).join(' · '); });
+        }
+    },
+
     render: async function(teamId) {
         // Grab the containers from the HTML
         const titleEl = document.getElementById('team-detail-title');
@@ -147,6 +178,9 @@ pages.teamDetail = {
 
             // Set the Header & Edit Button
             titleEl.textContent = team.name;
+            // Beta B15 (i619): the team page keeps this route as its one way in; Back goes to the course's Teams
+            // tab, and Delete (row #103) is today's delete (to Deleted items), then back to the course
+            this.wirePage(team);
             
             const editBtn = document.getElementById('edit-team-btn');
             if (editBtn) {
@@ -182,10 +216,10 @@ pages.teamDetail = {
                         onmouseout="this.style.transform='translateY(0)'"
                         onclick="router.navigate('student-detail', ${student.id})">
                         <div style="width: 32px; height: 32px; border-radius: 50%; background: var(--color-primary); color: var(--accent-ink); display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 1.1em;">
-                            ${escapeHtml(displayName(student)).charAt(0).toUpperCase()}
+                            ${escapeHtml(pages.course.nameOf(student)).charAt(0).toUpperCase()}
                         </div>
                         <div>
-                            <strong style="display: block; color: var(--color-text-primary); font-size: var(--type-label-size);">${escapeHtml(displayName(student))}</strong>
+                            <strong style="display: block; color: var(--color-text-primary); font-size: var(--type-label-size);">${escapeHtml(pages.course.nameOf(student))}</strong>
                             <span style="font-size: var(--type-label-size); color: var(--color-text-tertiary);" id="team-student-class-${student.id}">Loading...</span>
                         </div>
                     </div>
@@ -295,7 +329,7 @@ pages.teamDetail = {
                         const studentMapForHistory = new Map(allStudentsForHistory.map(s => [s.id, s]));
                         historyListEl.innerHTML = history.map(record => {
                             const student = studentMapForHistory.get(record.studentId);
-                            const name = student ? escapeHtml(displayName(student)) : 'Unknown Student';
+                            const name = student ? escapeHtml(pages.course.nameOf(student)) : 'Unknown Student';   // B15: ids in Privacy mode
                             const color = record.action === 'joined' ? 'var(--color-success)' : 'var(--color-error)';
                             const dateStr = record.timestamp ? new Date(record.timestamp).toLocaleDateString() : '';
                             return `<div style="display: flex; justify-content: space-between; align-items: center; padding: var(--space-xs) 0; border-bottom: 1px solid var(--color-border);">

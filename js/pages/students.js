@@ -27,6 +27,7 @@ pages.students = {
 
     render: async function() {
         const grid = document.getElementById('students-grid');
+        if (pages.course) pages.course.refreshIfShown();   // Beta B15: a save from the course page redraws it
         grid.innerHTML = '';
         
         try {

@@ -348,14 +348,17 @@ pages.progress = {
         await this.renderChart(cls);
     },
 
-    renderChart: async function(cls) {
-        const container = document.getElementById('progress-chart');
+    // Beta B15 (i619): the course page's Overview draws the same chart into its own box (opts.container);
+    // with one period chosen there, opts.studentIds keeps that period's rows (the cells are unchanged).
+    renderChart: async function(cls, opts) {
+        const container = (opts && opts.container) || document.getElementById('progress-chart');
+        const only = opts && opts.studentIds ? new Set(opts.studentIds.map(String)) : null;
 
         try {
             // Load all students in this class
             const allStudents = excludeDeleted(await db.students.toArray());
             const students = allStudents
-                .filter(s => s.classId === cls.id && (s.status || 'active') === 'active')
+                .filter(s => s.classId === cls.id && (s.status || 'active') === 'active' && (!only || only.has(String(s.id))))
                 .sort(sortByStudentName);
 
             // Load all activities for this class
@@ -396,7 +399,7 @@ pages.progress = {
 
             students.forEach(student => {
                 html += '<tr>';
-                html += `<td style="padding: var(--space-sm); border: 1px solid var(--color-border); font-weight: 500; position: sticky; left: 0; background-color: var(--color-background); z-index: 1;">${escapeHtml(displayName(student))}</td>`;
+                html += `<td style="padding: var(--space-sm); border: 1px solid var(--color-border); font-weight: 500; position: sticky; left: 0; background-color: var(--color-background); z-index: 1;">${escapeHtml(opts && opts.nameOf ? opts.nameOf(student) : displayName(student))}</td>`;
 
                 activities.forEach(activity => {
                     const activityCheckpoints = allCheckpoints.filter(cp => cp.activityId === activity.id);

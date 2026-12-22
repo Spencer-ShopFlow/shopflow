@@ -68,6 +68,7 @@ const router = {
         case 'calendar':         pages.calendar.render(); break;
         case 'tasks':            pages.tasks.render(); break;
         case 'progress':         pages.progress.render(); break;
+        case 'course':           pages.course.render(); break;   // Beta B15 (i619)
         case 'skills':           pages.skills.render(); break;
         case 'settings':         pages.settings.render(); break;
     }

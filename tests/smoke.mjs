@@ -21710,7 +21710,7 @@ const tests = [
                     await modals.completeEndClass();
                 });
                 await page.waitForTimeout(400);
-                await b02Expect(page, stub, { items: [{ action: 'send_absence_summary', kind: 'email', has: ['Ada Tester'] }] });
+                await b02Expect(page, stub, { items: [{ action: 'send_absence_summary', kind: 'email', has: ['Ada Tester'] }], autoPlans: 1 });   // B08 with Beta 4 (merged here): End Class also pushes the missing-work plan, one automatic record (B08F's rule)
                 // Wildcat: a drop-in marked absent today, then the sheet's Send no-show emails
                 await page.evaluate(() => betaSend.closeSheet());
                 await b02Clear(page);

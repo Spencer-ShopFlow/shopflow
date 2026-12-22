@@ -377,6 +377,9 @@ const endClassSheet = {
             }
         });
 
+        // A tap outside the sheet closes it as Not yet does (asks first only for unsaved "Where we left off")
+        sheet.addEventListener('click', e => { if (e.target === sheet) this.requestClose(); });
+
         // C2's Wildcat sheet closing brings End class back when it was opened from there
         const wild = this.el('modal-wildcat');
         if (wild && typeof MutationObserver !== 'undefined') {

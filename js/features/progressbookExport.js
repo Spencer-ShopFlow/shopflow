@@ -92,7 +92,17 @@ const progressbookExport = {
         const noNumber = L.rows.filter(r => !r.number).length;
         const counted = cat => L.rows.filter(r => r.number && r[cat] != null).length;
         const flagLines = [];
-        if (f.professionalFloor && f.professionalFloor.flagged) {
+        // B26 (Amendment 6 (e)): the new lines, counts only, word for word
+        if (f.courseNotSet) flagLines.push('Skills grading is on but no course is set, so Amendment 6 is not applied to this class (Settings, Course).');
+        if (f.noProfessionalMark && f.noProfessionalMark.students > 0) {
+            flagLines.push(`${f.noProfessionalMark.students} student(s) have no Professional Practice rating this school year, so they are not in the Professional Practice file. In Progressbook, a student left out of the file keeps any earlier mark on that assignment, and a student with no Professional Practice mark at all gets a blank grade. Rate them before you export.`);
+        }
+        if (f.gradedList && (f.gradedList.unknownNames.length || f.gradedList.staleYear)) {
+            flagLines.push(`The graded skills list for this class needs a look: ${f.gradedList.unknownNames.length} names are not in the skill library, or it was set for another school year (Settings, Course).`);
+        }
+        if (f.professionalFloor && f.professionalFloor.flagged && f.professionalFloor.perStudent) {
+            flagLines.push(`${f.professionalFloor.count} student(s) have a Professional Practice mark from fewer than ${f.professionalFloor.min} skills, so each of those ratings moves their grade a lot.`);
+        } else if (f.professionalFloor && f.professionalFloor.flagged) {
             flagLines.push(`Only ${f.professionalFloor.count} professional skill(s) are open for this class (at least ${f.professionalFloor.min} expected), so each professional rating moves the grade a lot.`);
         }
         for (const m of f.missingProfessional) {
@@ -186,6 +196,26 @@ const progressbookExport = {
                 });
             });
 
+        // 2b. B26 (Amendment 6 step 7): in a course class, each student with no Professional Practice rating this school
+        // year (they are not in the Professional Practice file), linked to the class's newest due activity.
+        // Unrated PP skills never reach the lines above there: they are not in a student's skill list.
+        let noProfessionalCount = null;
+        if (result.flags && result.flags.noProfessionalMark) {
+            noProfessionalCount = 0;
+            const newest = acts.filter(a => due(a.endDate)).sort((x, y) => byName(y.endDate, x.endDate) || byName(x.name, y.name))[0] || null;
+            const rowById = new Map(rows.map(r => [S(r.studentId), r]));
+            for (const st of result.students) {
+                if (st.professional.count) continue;
+                noProfessionalCount++;
+                const r = rowById.get(S(st.studentId));
+                lines.push({
+                    kind: 'noProfessional', count: 1,
+                    text: `${r ? r.name : 'Student ' + st.studentId}: no Professional Practice rating this year, so not in the Professional Practice file`,
+                    open: newest ? { screen: 'activity', activityId: newest.id, label: newest.name } : { screen: 'student', studentId: S(st.studentId) }
+                });
+            }
+        }
+
         // 3. Completed checkpoints with no rating on them
         const rated = new Set();   // "student|checkpoint|skill" with a live rating
         for (const o of d.observations) {
@@ -248,10 +278,9 @@ const progressbookExport = {
                 lines.push({ kind: 'ungraded', count: n, text: `${a.name}: ${n} submitted, not graded yet.`, open: { screen: 'activity', activityId: a.id, label: a.name } });
             });
 
-        return {
-            counts: { number: noNumber.length, unrated: unratedCount, checkpoint: checkpointCount, ungraded: ungradedCount },
-            lines
-        };
+        const counts = { number: noNumber.length, unrated: unratedCount, checkpoint: checkpointCount, ungraded: ungradedCount };
+        if (noProfessionalCount !== null) counts.noProfessional = noProfessionalCount;   // B26: course classes only
+        return { counts, lines };
     },
 
     // Reads (toArray only) what gapsFor needs. Writes nothing.
@@ -267,8 +296,9 @@ const progressbookExport = {
         const g = L.gaps;
         if (!g) return `<p id="progressbook-gaps" class="form-helper" style="margin-bottom: var(--space-sm);">Couldn't check this class for missing grades. The files below are not affected.</p>`;
         const c = g.counts;
-        const total = c.number + c.unrated + c.checkpoint + c.ungraded;
-        const summary = `<strong>${escapeHtml(L.className)}:</strong> ${c.number} with no Progressbook number · ${c.unrated} open skill rating(s) missing · ${c.checkpoint} completed checkpoint(s) not rated · ${c.ungraded} submitted, not graded`;
+        const total = c.number + c.unrated + c.checkpoint + c.ungraded + (c.noProfessional || 0);
+        const summary = `<strong>${escapeHtml(L.className)}:</strong> ${c.number} with no Progressbook number · ${c.unrated} open skill rating(s) missing · ${c.checkpoint} completed checkpoint(s) not rated · ${c.ungraded} submitted, not graded`
+            + (c.noProfessional != null ? ` · ${c.noProfessional} with no Professional Practice rating this year` : '');
         if (!total) return `<div id="progressbook-gaps" style="margin-bottom: var(--space-sm); font-size: var(--font-size-body-small);"><p id="progressbook-gaps-summary" style="margin: 0;">${summary}</p><p class="form-helper" style="margin: 2px 0 0;">Nothing missing: these files are complete.</p></div>`;
         const where = o => o.screen === 'student' ? 'Open student' : o.screen === 'checkpoint' ? 'Open checkpoint' : o.screen === 'skills' ? 'Open Skills page' : 'Open assignment';
         return `<div id="progressbook-gaps" style="border: 1px solid var(--color-warning); border-radius: var(--radius-md); padding: var(--space-sm); margin-bottom: var(--space-sm); font-size: var(--font-size-body-small);">

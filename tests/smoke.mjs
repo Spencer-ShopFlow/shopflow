@@ -20957,7 +20957,8 @@ const tests = [
                 await page.evaluate(() => router.navigate('attendance'));
                 await page.waitForTimeout(500);
                 const today = {};
-                for (const [mode, label] of [['daily', 'Export Today'], ['summary', 'Export Summary']]) for (const f of [false, true]) today[mode + f] = await grab(() => page.click(`#page-attendance .page-header button:has-text("${label}")`), f);
+                // B12 (in base since Beta 4): Take attendance's two exports sit in its More sheet
+                for (const [mode, btn] of [['daily', '#attendance-export-daily'], ['summary', '#attendance-export-summary']]) for (const f of [false, true]) today[mode + f] = await grab(async () => { await page.click('#attendance-more-btn'); await page.waitForSelector('#modal-attendance-more:not(.hidden)'); await page.click(btn); }, f);
                 await page.evaluate(() => router.navigate('settings'));
                 await b24Go(page, 'exports');
                 for (const [mode, btn] of [['daily', '#export-attendance-daily-btn'], ['summary', '#export-attendance-summary-btn']]) for (const f of [false, true]) {

@@ -49,6 +49,7 @@ const LOCAL_FILES = [
     './js/core/db.js',
     './js/core/webhook.js',
     './js/core/betaSend.js',
+    './js/core/heldSend.js',
     './js/core/router.js',
     './js/ui/toasts.js',
     './js/ui/modals.js',

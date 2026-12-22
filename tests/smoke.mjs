@@ -20081,6 +20081,391 @@ const tests = [
         }
 
     },
+    // ---- Beta B30 (i600): the class day: undo-send (i449), the Start prompt at the bell (i453), the close-out (i454).
+    // Every name below is invented (seedFakeData's and b10Seed's). The clock is pinned to Wed 16 Dec 2026.
+    {
+        name: 'beta B30 (i600) hold and Undo: Notify teachers waits 30 s with Undo; Undo makes no request, no would-send record and no "notified" mark; after 30 s exactly one send with today\'s request body reaches the choke point and the would-send sheet',
+        fn: async ({ browser, base }) => {
+            // The beta (sending off): the hold ends in B02's sheet and one would-send record
+            const { page, errors, context } = await b30Open(browser, base, { at: '11:20' });
+            try {
+                await b30Wildcat(page);
+                const want = await b30BaseBody(page, () => pages.dashboard.sendRosterNotifications());
+                await b02Clear(page);
+                await page.evaluate(() => pages.dashboard.sendRosterNotifications());
+                let s = await b30State(page);
+                assert(s.bars.length === 1 && s.bars[0] === 'Sending the Wildcat roster emails in 30 seconds Undo', 'hold bar: ' + JSON.stringify(s.bars));
+                assert(s.calls.length === 0 && s.log === 0 && !s.sheet && s.store === 1, 'something went at the tap: ' + JSON.stringify(s));
+                await page.clock.runFor(10500);
+                s = await b30State(page);
+                assert(s.bars[0] === 'Sending the Wildcat roster emails in 20 seconds Undo' && s.calls.length === 0, 'countdown in words: ' + JSON.stringify(s));
+                await page.click('.held-send-bar__undo');
+                await page.clock.runFor(31000);
+                s = await b30State(page);
+                assert(s.bars.length === 0 && s.calls.length === 0 && s.log === 0 && !s.sheet && s.store === 0, 'Undo still sent: ' + JSON.stringify(s));
+                assert(await page.evaluate(() => document.getElementById('btn-send-roster-emails').disabled === false && document.getElementById('btn-send-roster-emails').textContent === 'Notify teachers'), 'Undo did not put the button back');
+                await page.evaluate(() => pages.dashboard.sendRosterNotifications());
+                await page.clock.runFor(29000);
+                assert((await b30State(page)).calls.length === 0, 'sent before 30 s');
+                await page.clock.runFor(1500);
+                await page.waitForTimeout(400);
+                s = await b30State(page);
+                assert(s.calls.length === 1 && s.log === 1 && s.sheet === 'send_roster_notifications' && s.store === 0 && s.bars.length === 0, 'after the hold: ' + JSON.stringify(s));
+                assert(s.calls[0].url === want.url && s.calls[0].body === want.body, 'the request differs from today\'s: ' + JSON.stringify([s.calls[0], want]).slice(0, 600));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+            // Today's build (sending on): the "who was notified" mark (i314) is written only after the hold ends in a send
+            const today = await b30Open(browser, base, { at: '11:20', beta: false });
+            try {
+                today.stub.reply('send_roster_notifications', { status: 'success', sent: 1, teacherSent: 1, studentSent: 2, rejected: 0, noEmail: 0, failed: 0 });
+                await b30Wildcat(today.page);
+                const marks = () => today.page.evaluate(async () => [...(await rosterNotified.get(getTodayString()))].length);
+                await today.page.evaluate(() => pages.dashboard.sendRosterNotifications());
+                await today.page.clock.runFor(5000);
+                assert(today.stub.callsFor('send_roster_notifications').length === 0 && await marks() === 0, 'marked or sent at the tap');
+                await today.page.click('.held-send-bar__undo');
+                await today.page.clock.runFor(31000);
+                assert(today.stub.callsFor('send_roster_notifications').length === 0 && await marks() === 0, 'marked or sent after Undo');
+                await today.page.evaluate(() => pages.dashboard.sendRosterNotifications());
+                await today.page.clock.runFor(30500);
+                await today.page.waitForFunction(() => document.getElementById('btn-send-roster-emails').textContent === 'Sent', null, { timeout: 5000 });
+                assert(today.stub.callsFor('send_roster_notifications').length === 1 && await marks() === 2, 'after the hold: ' + today.stub.callsFor('send_roster_notifications').length + ' send(s), ' + await marks() + ' mark(s)');
+                assert(real(today.errors).length === 0, 'page errors: ' + real(today.errors).join(' | '));
+            } finally { await today.context.close(); }
+        }
+    },
+    {
+        name: 'beta B30 (i600) each wrapped send (Notify teachers on C2\'s Wildcat sheet, Send All Feedback, one student\'s feedback) is held, undoable, then sent unchanged; a second tap during the hold sends once',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b30Open(browser, base, { at: '11:20' });
+            try {
+                const ids = await b30Wildcat(page);
+                await b30Feedback(page, ids);
+                const paths = [
+                    { label: 'Notify teachers', action: 'send_roster_notifications', bar: 'the Wildcat roster emails',
+                        tap: async () => { await page.evaluate(() => { homeView.showWildcat(); }); await page.waitForTimeout(300); await page.click('#btn-send-roster-emails', { force: true }); },
+                        again: () => page.evaluate(() => pages.dashboard.sendRosterNotifications()), call: () => pages.dashboard.sendRosterNotifications(),
+                        reset: () => page.evaluate(() => { ui.hideModal('modal-wildcat'); }) },
+                    { label: 'Send All Feedback', action: 'send_feedback', bar: '2 feedback emails for Test Activity 1',
+                        tap: () => page.evaluate(aid => { state.selectedActivity = aid; pages.activityDetail.sendAllFeedback(); }, ids.activityId),
+                        again: () => page.evaluate(aid => { state.selectedActivity = aid; return pages.activityDetail.sendAllFeedback(); }, ids.activityId),
+                        call: `(async () => { state.selectedActivity = ${ids.activityId}; await pages.activityDetail.sendAllFeedback(); })()` },
+                    { label: 'one student\'s feedback', action: 'send_feedback', bar: '1 feedback email for Test Activity 1',
+                        tap: () => page.evaluate(({ aid, sid }) => { pages.activityDetail.sendStudentFeedback(aid, sid); }, { aid: ids.activityId, sid: ids.studentIds[0] }),
+                        again: () => page.evaluate(({ aid, sid }) => pages.activityDetail.sendStudentFeedback(aid, sid), { aid: ids.activityId, sid: ids.studentIds[0] }),
+                        call: `pages.activityDetail.sendStudentFeedback(${ids.activityId}, ${ids.studentIds[0]})` }
+                ];
+                for (const p of paths) {
+                    await page.evaluate(() => db.notes.clear());   // nothing counts as sent today
+                    const want = await b30BaseBody(page, p.call);
+                    await b02Clear(page);
+                    await page.evaluate(() => db.notes.clear());
+                    // Held, then undone
+                    await p.tap();
+                    await page.waitForTimeout(200);
+                    let s = await b30State(page);
+                    assert(s.bars.length === 1 && s.bars[0] === `Sending ${p.bar} in 30 seconds Undo` && s.calls.length === 0, `${p.label}: hold bar ` + JSON.stringify(s));
+                    await page.click('.held-send-bar__undo');
+                    await page.clock.runFor(31000);
+                    s = await b30State(page);
+                    assert(s.calls.length === 0 && s.log === 0 && !s.sheet && s.store === 0, `${p.label}: Undo still sent ` + JSON.stringify(s));
+                    if (p.reset) await p.reset();
+                    // Held, a second tap during the hold, then one send, unchanged
+                    await p.tap();
+                    await page.waitForTimeout(200);
+                    await page.clock.runFor(5000);
+                    await p.again();
+                    s = await b30State(page);
+                    assert(s.bars.length === 1 && s.store === 1, `${p.label}: a second tap queued another send ` + JSON.stringify(s));
+                    await page.clock.runFor(26000);
+                    await page.waitForTimeout(400);
+                    s = await b30State(page);
+                    assert(s.calls.length === 1 && s.calls[0].body === want.body && s.calls[0].url === want.url, `${p.label}: sent ${s.calls.length} time(s), or changed: ` + JSON.stringify([s.calls, want]).slice(0, 600));
+                    assert(s.log === 1 && s.sheet === p.action && s.store === 0, `${p.label}: the would-send record or sheet ` + JSON.stringify(s));
+                    await b02Clear(page);
+                    if (p.reset) await p.reset();
+                }
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B30 (i600) Wildcat email to-dos (#52, from B22\'s review): ticking a drop-in\'s no-show that has no wildcatSchedule row writes one marked noshow-emailed, and the row does not come back; a drop-in with a row updates that row only',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b30Open(browser, base, { at: '11:20', ls: { 'automations-enabled': 'false' } });
+            try {
+                const ids = await seedFakeData(page);
+                const [, liam, maya] = ids.studentIds;
+                await page.evaluate(async ({ liam, maya }) => {
+                    const now = new Date().toISOString();
+                    const today = getTodayString();
+                    for (const sid of [liam, maya]) await db.attendance.add({ studentId: String(sid), date: today, period: 'wildcat', status: 'absent', createdAt: now });
+                    await db.wildcatSchedule.add({ studentId: maya, targetDate: today, status: 'attendance-created', createdAt: now, updatedAt: now });
+                    router.navigate('dashboard');
+                    await new Promise(r => setTimeout(r, 300));
+                    await pages.dashboard.loadWildcatTasks();
+                }, { liam, maya });
+                const rows = () => page.evaluate(() => [...document.querySelectorAll('#wildcat-tasks-list [id^="wildcat-task-noshow-"]')].map(d => d.id));
+                assert(JSON.stringify(await rows()) === JSON.stringify([`wildcat-task-noshow-${liam}`, `wildcat-task-noshow-${maya}`]), 'no-show rows: ' + JSON.stringify(await rows()));
+                for (const sid of [liam, maya]) {
+                    await page.evaluate(sid => { const cb = document.getElementById(`wildcat-check-noshow-${sid}`); cb.checked = true; cb.dispatchEvent(new Event('change')); }, sid);
+                    await page.clock.runFor(1500);
+                    await page.waitForTimeout(300);
+                }
+                await page.evaluate(() => pages.dashboard.loadWildcatTasks());
+                await page.waitForTimeout(200);
+                assert((await rows()).length === 0, 'a ticked no-show came back: ' + JSON.stringify(await rows()));
+                const sched = await page.evaluate(async () => (await db.wildcatSchedule.toArray()).map(r => [String(r.studentId), r.status]).sort());
+                assert(JSON.stringify(sched) === JSON.stringify([[String(liam), 'noshow-emailed'], [String(maya), 'noshow-emailed']].sort()), 'schedule rows: ' + JSON.stringify(sched));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B30 (i600) closed during the hold: the held send stays on this device only; on reopen "1 email was waiting when ShopFlow closed" lists it with its recipients; Discard sends nothing, Send sends once (would-send in the beta); either clears the record; it is never in Export JSON or the database',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b30Open(browser, base, { at: '11:20' });
+            try {
+                const ids = await b30Wildcat(page);
+                await b30Feedback(page, ids);
+                const hold = async pg => { await pg.evaluate(aid => { state.selectedActivity = aid; pages.activityDetail.sendAllFeedback(); }, ids.activityId); await pg.waitForTimeout(300); };
+                await hold(page);
+                const held = await page.evaluate(async () => {
+                    const raw = appStorage.local.getItem('held-sends');
+                    const dump = JSON.stringify(await pages.settings.buildExportData());
+                    const dbText = JSON.stringify(await Promise.all(db.tables.map(t => t.toArray())));
+                    return { raw, inExport: dump.includes('held-sends') || dump.includes('held-1'), inDb: dbText.includes('held-sends') || /"held-\d/.test(dbText) };
+                });
+                const rec = JSON.parse(held.raw || '[]');
+                assert(rec.length === 1 && rec[0].action === 'send_feedback' && rec[0].recipients === 2 && !('token' in rec[0].body) && !held.raw.includes('test-token'), 'the device record: ' + (held.raw || '').slice(0, 300));
+                assert(!held.inExport && !held.inDb, 'the held send is in Export JSON or the database');
+                // Close during the hold; reopen: the sheet asks once; Discard sends nothing
+                let pg = await b30Reopen(context, page, base, '11:21');
+                let s = await b30Waiting(pg);
+                assert(s.open && s.title === '1 email was waiting when ShopFlow closed' && s.rows.length === 1 && /^2 feedback emails for Test Activity 1 · 2 recipients$/.test(s.rows[0]), 'waiting sheet: ' + JSON.stringify(s));
+                await pg.click('#held-sends-list .held-sends__discard');
+                await pg.clock.runFor(31000);
+                s = await b30State(pg);
+                assert(s.store === 0 && s.calls.length === 0 && s.log === 0 && !s.sheet && !(await b30Waiting(pg)).open, 'Discard: ' + JSON.stringify(s));
+                // Again; this time Send: one send, the would-send sheet, the record cleared
+                await hold(pg);
+                pg = await b30Reopen(context, pg, base, '11:22');
+                await b30Spy(pg);
+                await pg.click('#held-sends-list .held-sends__send');
+                await pg.waitForTimeout(600);
+                s = await b30State(pg);
+                assert(s.store === 0 && s.calls.length === 1 && JSON.parse(s.calls[0].body).feedbacks.length === 2 && s.log === 1 && s.sheet === 'send_feedback', 'Send: ' + JSON.stringify(s).slice(0, 600));
+                assert(JSON.parse(s.calls[0].body).token === 'test-token' && Object.keys(JSON.parse(s.calls[0].body)).join() === 'action,feedbacks,token', 'the sent body: ' + s.calls[0].body.slice(0, 200));
+                // A reopen with nothing waiting shows no sheet
+                pg = await b30Reopen(context, pg, base, '11:23');
+                assert(!(await b30Waiting(pg)).open, 'the sheet opened with nothing waiting');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B30 (i600) Start prompt at the bell: C1\'s Now card shows "Period 3 started 9:48 · Start with attendance"; Start opens Take attendance for it; the line goes after attendance, after × and after 15 minutes; on another page a toast, and nothing switches by itself; none on planning, Wildcat or a no-school day (New York and Tokyo)',
+        fn: async ({ browser, base }) => {
+            for (const zone of [NEW_YORK, 'Asia/Tokyo']) {
+                const { page, errors, context } = await b10Open(browser, base, { zone, at: '09:47' });
+                try {
+                    await b10Seed(page);
+                    // On another page at the bell: one toast; the page stays where it is
+                    await page.evaluate(() => { router.navigate('students'); window.__actionToasts = []; const o = ui.showActionToast.bind(ui); ui.showActionToast = (m, b, f, t, d) => { window.__actionToasts.push([m, b, d]); return o(m, b, f, t, d); }; });
+                    await page.waitForTimeout(300);
+                    await page.clock.runFor(61000);
+                    await page.waitForFunction(() => window.__actionToasts.length > 0, null, { timeout: 5000 });
+                    await page.evaluate(() => ui.hideModal('modal-behind-period'));
+                    let t = await page.evaluate(() => ({ toasts: window.__actionToasts, students: !document.getElementById('page-students').classList.contains('hidden'), home: !document.getElementById('page-dashboard').classList.contains('hidden') }));
+                    assert(JSON.stringify(t.toasts) === JSON.stringify([['Period 3 started', 'Go to it', 10000]]) && t.students && !t.home, `${zone} toast: ` + JSON.stringify(t));
+                    await page.clock.runFor(5000);
+                    await b10Unlock(page);
+                    t = await page.evaluate(() => ({ students: !document.getElementById('page-students').classList.contains('hidden'), go: [...document.querySelectorAll('#toast-container .toast-action-btn')].filter(x => x.textContent === 'Go to it').length }));
+                    assert(t.students && t.go === 1, `${zone} the page moved by itself, or no Go to it: ` + JSON.stringify(t));
+                    await page.click('#toast-container .toast-action-btn');
+                    await page.waitForTimeout(500);
+                    await page.evaluate(() => ui.hideModal('modal-behind-period'));
+                    let s = await b10Screen(page);
+                    assert(s.screen === 'c1' && s.period === '3' && await page.evaluate(() => !document.getElementById('page-dashboard').classList.contains('hidden')), `${zone} Go to it: ` + JSON.stringify(s));
+                    // Once per bell: back on another page a minute later, no second toast
+                    await page.evaluate(() => router.navigate('students'));
+                    await page.clock.runFor(61000);
+                    await page.waitForTimeout(300);
+                    t = await page.evaluate(() => ({ n: window.__actionToasts.length, students: !document.getElementById('page-students').classList.contains('hidden') }));
+                    assert(t.n === 1 && t.students, `${zone} a second toast, or the page moved: ` + JSON.stringify(t));
+                    await b10Unlock(page);
+                    await b10Home(page);
+                    // The Start line under the class name; the card's primary stays the first quick action
+                    const line = () => page.evaluate(() => { const el = document.getElementById('home-start-prompt'); return el ? el.querySelector('.now-card__start-text').textContent : null; });
+                    assert(await line() === 'Period 3 started 9:48 · Start with attendance', `${zone} line: ` + await line());
+                    assert(await page.evaluate(() => { const h = document.querySelector('#dashboard-now-card .now-card__hero'); return h.nextElementSibling && h.nextElementSibling.id === 'home-start-prompt' && document.querySelector('#home-start-prompt .btn--primary') === null; }), `${zone} the line is not under the class name, or Start is primary`);
+                    await page.click('#home-start-prompt .now-card__start-btn');
+                    await page.waitForTimeout(500);
+                    assert(await page.evaluate(() => !document.getElementById('page-attendance').classList.contains('hidden') && document.getElementById('attendance-period').value === '3'), `${zone} Start did not open Take attendance for period 3`);
+                    await b10Home(page);
+                    assert(await line(), `${zone} the line went before attendance was taken`);
+                    // ×: gone, and stays gone
+                    await page.click('#home-start-prompt .now-card__start-close');
+                    await b10Home(page);
+                    assert(await line() === null, `${zone} × did not remove the line`);
+                    // Attendance taken: gone
+                    await page.evaluate(() => { homeView._startDismissed = {}; });
+                    await b10Home(page);
+                    assert(await line(), `${zone} the line did not come back`);
+                    const ids = await page.evaluate(async () => (await db.enrollments.toArray()).filter(e => String(e.period) === '3').map(e => e.studentId));
+                    await page.evaluate(async sid => { await db.attendance.add({ studentId: sid, date: getTodayString(), period: '3', status: 'present', createdAt: new Date().toISOString() }); }, ids[0]);
+                    await b10Home(page);
+                    assert(await line() === null, `${zone} the line stayed after attendance`);
+                    await page.evaluate(async () => { await db.attendance.where('period').equals('3').delete(); });
+                    await b10Home(page);
+                    assert(await line(), `${zone} no line without attendance`);
+                    // 15 minutes after the bell (10:03): gone, by the minute tick
+                    await page.clock.runFor(14 * 60 * 1000);
+                    await page.waitForTimeout(300);
+                    await b10Unlock(page);
+                    await page.evaluate(() => ui.hideModal('modal-behind-period'));
+                    assert(await line() === null, `${zone} the line stayed past 15 minutes`);
+                    // Planning (8:56, period 2 has no class), Wildcat (10:45) and a no-school day: no line
+                    for (const hm of ['08:56', '10:45']) {
+                        await page.clock.setSystemTime(b10Time(zone, hm));
+                        await b10Home(page);
+                        assert(await line() === null && await page.evaluate(() => !document.getElementById('home-start-prompt')), `${zone} a line at ${hm}`);
+                    }
+                    await page.evaluate(async () => { const year = await getActiveSchoolYear(); await db.settings.put({ key: 'non-instructional-days', value: [{ name: 'Fake Closed', type: 'no-school', start: getTodayString(), end: null, schoolYear: year }] }); });
+                    await page.clock.setSystemTime(b10Time(zone, '09:49'));
+                    await b10Home(page);
+                    assert(await line() === null, `${zone} a line on a no-school day`);
+                    assert(real(errors).length === 0, `${zone} page errors: ` + real(errors).join(' | '));
+                } finally { await context.close(); }
+            }
+        }
+    },
+    {
+        name: 'beta B30 (i600) close-out "Before you go": none at 2:54 PM; at 2:55 PM C2 lists each open kind with its count and each line opens its screen; on an early-dismissal day after the last period; none on a quiet day or a no-school day; "Done for today" hides it until tomorrow',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '14:54' });
+            try {
+                await b10Seed(page);
+                await page.evaluate(async () => {
+                    const now = new Date().toISOString();
+                    await db.tasks.add({ description: 'Fake: order glue', dueDate: getTodayString(), priority: 'normal', status: 'pending', completed: false, type: 'manual', createdAt: now, updatedAt: now });
+                    await db.tasks.add({ description: 'Fake: done already', dueDate: getTodayString(), priority: 'normal', status: 'done', completed: true, type: 'manual', createdAt: now, updatedAt: now });
+                    appStorage.local.setItem('held-sends', JSON.stringify([{ id: 'held-fake-1', key: 'feedback-all-1', what: '2 feedback emails for Test Activity 1', action: 'send_feedback', urlKeys: ['webhook_wildcat'], body: { action: 'send_feedback', feedbacks: [] }, recipients: 2, at: now, date: getTodayString(), after: null }]));
+                });
+                await b10Home(page);
+                const card = () => page.evaluate(() => { const c = document.getElementById('home-closeout'); return { shown: !!c && !c.hidden && c.getClientRects().length > 0, count: document.getElementById('home-closeout-count').textContent, rows: [...c.querySelectorAll('.home-closeout__row')].map(r => r.dataset.kind + ': ' + r.innerText.replace(/\s+/g, ' ').trim()) }; });
+                assert(!(await card()).shown, '2:54 PM: the card shows');
+                await page.clock.runFor(61000);
+                await page.waitForTimeout(400);
+                await b10Unlock(page);
+                await page.evaluate(() => ui.hideModal('modal-behind-period'));
+                let c = await card();
+                assert(c.shown && c.count === '5 things' && JSON.stringify(c.rows) === JSON.stringify(['attendance: 1 period without attendance P3', 'held: 1 email waiting to send Send or Discard', 'tools: 2 tools not back Inventory', 'tasks: 1 task due today Tasks · Today']), '2:55 PM: ' + JSON.stringify(c));
+                const opens = [
+                    ['attendance', () => !document.getElementById('page-attendance').classList.contains('hidden') && document.getElementById('attendance-period').value === '3'],
+                    ['held', () => !document.getElementById('modal-held-sends').classList.contains('hidden')],
+                    ['tools', () => !document.getElementById('page-inventory').classList.contains('hidden')],
+                    ['tasks', () => !document.getElementById('page-tasks').classList.contains('hidden') && pages.tasks.currentFilter === 'today']
+                ];
+                for (const [kind, check] of opens) {
+                    await b10Home(page);
+                    await page.click(`#home-closeout .home-closeout__row[data-kind="${kind}"]`);
+                    await page.waitForTimeout(500);
+                    assert(await page.evaluate(check), `the ${kind} line did not open its screen`);
+                    await page.evaluate(() => ui.hideModal('modal-held-sends'));
+                }
+                // Done for today: hidden today, back tomorrow
+                await b10Home(page);
+                await page.click('#home-closeout-done');
+                await b10Home(page);
+                assert(!(await card()).shown && await page.evaluate(() => appStorage.local.getItem('closeout-done-date') === getTodayString()), 'Done for today did not hide it');
+                await page.clock.setSystemTime(new Date(b10Time(NEW_YORK, '15:30').getTime() + 24 * 3600 * 1000));
+                await b10Home(page);
+                assert((await card()).shown, 'the next day it did not come back');
+                // A quiet grading day, and a no-school day: none
+                await page.evaluate(async () => { await db.settings.put({ key: 'quiet-grading-days', value: [{ start: getTodayString(), end: null }] }); });
+                await b10Home(page);
+                assert(!(await card()).shown, 'shown on a quiet grading day');
+                await page.evaluate(async () => { await db.settings.delete('quiet-grading-days'); const year = await getActiveSchoolYear(); await db.settings.put({ key: 'non-instructional-days', value: [{ name: 'Fake Closed', type: 'no-school', start: getTodayString(), end: null, schoolYear: year }] }); });
+                await b10Home(page);
+                assert(!(await card()).shown, 'shown on a no-school day');
+                await page.evaluate(async () => { await db.settings.delete('non-instructional-days'); });
+                // Early dismissal: the last class ends 12:00, so the card is there from 12:00, not before
+                await page.evaluate(async () => {
+                    const b = (await db.settings.get('bell-schedules')).value;
+                    b['early-dismissal'] = { 1: { start: '08:00', end: '08:40' }, 2: { start: '08:44', end: '09:24' }, 3: { start: '11:20', end: '12:00' } };
+                    await db.settings.put({ key: 'bell-schedules', value: b });
+                    const sel = document.getElementById('schedule-selector'); sel.value = 'early-dismissal'; sel.dispatchEvent(new Event('change'));
+                });
+                await page.waitForTimeout(400);
+                await page.clock.setSystemTime(new Date(b10Time(NEW_YORK, '11:59').getTime() + 24 * 3600 * 1000));
+                await b10Home(page);
+                assert(!(await card()).shown, 'early dismissal 11:59: shown');
+                await page.clock.setSystemTime(new Date(b10Time(NEW_YORK, '12:01').getTime() + 24 * 3600 * 1000));
+                await b10Home(page);
+                assert((await card()).shown, 'early dismissal 12:01: not shown');
+                // A day with nothing open: none
+                await page.evaluate(async () => {
+                    appStorage.local.removeItem('held-sends');
+                    const now = new Date().toISOString();
+                    await db.checkouts.toCollection().modify({ returnedAt: now });
+                    await db.tasks.toCollection().modify({ completed: true });
+                    const today = getTodayString();
+                    for (const e of await db.enrollments.toArray()) await db.attendance.add({ studentId: e.studentId, date: today, period: String(e.period), status: 'present', createdAt: now });
+                });
+                await b10Home(page);
+                assert(!(await card()).shown, 'shown with nothing open: ' + JSON.stringify(await card()));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B30 (i600) nothing else changed: absence emails (End class) and Hub syncs are not held and go at the tap as before; only the wrapped emails show a hold bar',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b30Open(browser, base, { at: '11:20' });
+            try {
+                const ids = await b30Wildcat(page);
+                await b02Clear(page);
+                await page.evaluate(async ({ s, aid }) => {
+                    document.getElementById('end-class-period').value = '1';
+                    document.getElementById('end-class-absent-list').innerHTML = `<input type="checkbox" class="absent-email-checkbox" checked data-period="1" data-student-id="${s[2]}" data-student-name="Maya Sample" data-student-email="maya@example.test" data-missed="Fake CP 1">`;
+                    document.getElementById('end-class-hub-activities').innerHTML = `<input type="checkbox" class="hub-sync-checkbox" value="${aid}" checked>`;
+                    await modals.completeEndClass();
+                }, { s: ids.studentIds, aid: ids.activityId });
+                await page.waitForTimeout(300);
+                const s = await b30State(page);
+                assert(s.bars.length === 0 && s.store === 0, 'an unwrapped send was held: ' + JSON.stringify(s));
+                assert(JSON.stringify(s.sheetActions) === JSON.stringify(['send_absence_summary', 'sync_to_hub_sheet']) && s.log === 2, 'not at the tap: ' + JSON.stringify(s));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B30 (i600) Privacy mode: the hold bar, the waiting sheet, the Start line and the close-out show counts and no student names',
+        fn: async ({ browser, base }) => {
+            const names = /Ada|Liam|Maya|Noah|Iris|Omar|Tester|Sample|Fixture|Example|Placeholder/;
+            const { page, errors, context } = await b30Open(browser, base, { at: '09:48', ls: { 'dashboard-privacy-mode': 'on' } });
+            try {
+                const ids = await b10Seed(page);
+                await b30Feedback(page, ids);
+                await b10Home(page);
+                const start = await page.evaluate(() => (document.getElementById('home-start-prompt') || { textContent: '' }).textContent);
+                assert(/^Period 3 started 9:48 · Start with attendance/.test(start) && !names.test(start), 'Start line: ' + start);
+                await page.evaluate(aid => { state.selectedActivity = aid; pages.activityDetail.sendAllFeedback(); }, ids.activityId);
+                await page.waitForTimeout(300);
+                const bar = await page.evaluate(() => document.querySelector('.held-send-bar').textContent);
+                assert(/^Sending 2 feedback emails for Test Activity 1 in 30 seconds/.test(bar) && !names.test(bar), 'hold bar: ' + bar);
+                const pg = await b30Reopen(context, page, base, '15:00');
+                const w = await b30Waiting(pg);
+                assert(w.open && !names.test(w.title + w.rows.join(' ')), 'waiting sheet: ' + JSON.stringify(w));
+                await pg.evaluate(() => ui.hideModal('modal-held-sends'));
+                await b10Home(pg);
+                const close = await pg.evaluate(() => { const c = document.getElementById('home-closeout'); return c.hidden ? null : c.innerText; });
+                assert(close && /things/.test(close) && !names.test(close), 'close-out: ' + close);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
     {
         // Beta I609 (i609): Dexie is carried inside the app (vendor/dexie-4.0.8.js), so a first launch with no
         // network, or with unpkg down, still has its database library. A cold load: a new profile, no service
@@ -23376,4 +23761,93 @@ async function b22Calendar(page, view, date) {
 async function b22Tasks(page) {
     await page.evaluate(async () => { menuSheet.close(); ui.hideModal('modal-add-task'); router.navigate('tasks'); await pages.tasks.loadTasks(); });
     await page.waitForTimeout(600);
+}
+
+// ---- Beta B30 (i600) helpers. Every name is invented. ----
+// Opens the beta (or today's build, beta: false) with the hold kept (holdSends), invented webhook settings and
+// the clock pinned to Wed 16 Dec 2026 at `at` in New York; every request that reaches webhookFetch is recorded
+async function b30Open(browser, base, { at = '11:20', beta = true, ls = {}, zone = NEW_YORK } = {}) {
+    const url = beta ? base.replace('/shopflow/', '/shopflow-beta/') : base;
+    const r = await openApp(browser, url, { timezoneId: zone, clockTime: b10Time(zone, at).toISOString(), localStorageInit: { ...B02_LS, ...ls }, holdSends: true });
+    await b30Spy(r.page);
+    return r;
+}
+function b30Spy(page) {
+    return page.evaluate(() => {
+        window.__b30calls = [];
+        if (window.__b30wrapped) return;
+        window.__b30wrapped = true;
+        const orig = webhookFetch;
+        window.webhookFetch = function(u, opt) { window.__b30calls.push({ url: u, body: opt && opt.body }); return orig.apply(this, arguments); };
+    });
+}
+// Two drop-ins absent at Wildcat today (Liam, Maya) with an invented Wildcat teacher; home drawn, roster loaded
+async function b30Wildcat(page) {
+    const ids = await seedFakeData(page);
+    await page.evaluate(async s => {
+        const now = new Date().toISOString();
+        const today = getTodayString();
+        for (const [i, id] of [s[1], s[2]].entries()) {
+            await db.students.update(id, { email: 'fake' + i + '@school.test', wildcatTeacherEmail: 'fake.teacher@school.test', wildcatTeacher: 'Fake Teacher' });
+            await db.attendance.add({ studentId: String(id), date: today, period: 'wildcat', status: 'absent', createdAt: now });
+        }
+        router.navigate('dashboard');
+        await new Promise(res => setTimeout(res, 400));
+        await pages.dashboard.loadWildcatRoster();
+    }, ids.studentIds);
+    return ids;
+}
+// Feedback written for Ada and Maya on the seeded assignment
+function b30Feedback(page, ids) {
+    return page.evaluate(async ({ aid, s }) => {
+        await db.activities.update(aid, { scoringType: 'points', defaultPoints: 50 });
+        // The app may already hold an empty submission row per student (home's pass): write onto it, else add one
+        for (const [sid, score, feedback] of [[s[0], 40, 'Fake: nice bridge.'], [s[2], 30, 'Fake: square the frame.']]) {
+            const row = await db.submissions.where('activityId').equals(aid).filter(x => x.studentId === sid).first();
+            if (row) await db.submissions.update(row.id, { status: 'graded', score, feedback });
+            else await db.submissions.add({ activityId: aid, studentId: sid, status: 'graded', score, feedback, submittedAt: new Date().toISOString() });
+        }
+    }, { aid: ids.activityId, s: ids.studentIds });
+}
+// The request today's code makes at the tap (no hold): url and body, for a field-by-field comparison
+async function b30BaseBody(page, call) {
+    await page.evaluate(() => { heldSend.HOLD_SECONDS = 0; window.__b30calls = []; });
+    await page.evaluate(call);
+    await page.waitForTimeout(400);
+    const c = await page.evaluate(() => window.__b30calls.filter(x => /send_roster_notifications|send_feedback/.test(String(x.body))).pop());
+    await page.evaluate(async () => { heldSend.HOLD_SECONDS = 30; window.__b30calls = []; await db.notes.clear(); await db.settings.delete('wildcat-notified-' + getTodayString()); });
+    await b02Clear(page);
+    await page.evaluate(() => { const b = document.getElementById('btn-send-roster-emails'); if (b) { b.disabled = false; b.textContent = 'Notify teachers'; } });
+    assert(c, 'no base request');
+    return c;
+}
+// The hold bars, the email requests that reached webhookFetch, the would-send log and sheet, and the device record
+function b30State(page) {
+    return page.evaluate(() => {
+        const m = document.getElementById('modal-beta-would-send');
+        const items = m && !m.classList.contains('hidden') ? [...m.querySelectorAll('.beta-send__item')].map(el => el.dataset.action) : [];
+        return {
+            bars: [...document.querySelectorAll('#toast-container .held-send-bar')].map(b => b.innerText.replace(/\s+/g, ' ').trim()),
+            calls: (window.__b30calls || []).filter(x => /send_roster_notifications|send_feedback/.test(String(x.body))),
+            log: betaSend.readLog().length, sheet: items[0] || null, sheetActions: items, store: heldSend.readStore().length
+        };
+    });
+}
+// Closes the page and opens the app again in the same browser profile (its Local Storage kept), at `hm`
+async function b30Reopen(context, page, base, hm) {
+    const url = page.url();
+    await page.close();
+    const pg = await context.newPage();
+    await pg.clock.install({ time: b10Time(NEW_YORK, hm) });
+    await pg.goto(url, { waitUntil: 'load' });
+    await waitForStartup(pg);
+    await b30Spy(pg);
+    return pg;
+}
+function b30Waiting(page) {
+    return page.evaluate(() => {
+        const m = document.getElementById('modal-held-sends');
+        return { open: !!m && !m.classList.contains('hidden'), title: document.getElementById('held-sends-title').textContent,
+            rows: [...document.querySelectorAll('#held-sends-list .held-sends__what')].map(r => r.textContent) };
+    });
 }

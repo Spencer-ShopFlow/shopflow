@@ -136,6 +136,12 @@ const progressbookExport = {
                 <button type="button" class="btn btn--primary" onclick="progressbookExport.download('technical')">${icon('download')}${this.CATEGORIES.technical.label} CSV (${counted('technical')})</button>
                 <button type="button" class="btn btn--secondary" onclick="progressbookExport.download('professional')">${icon('download')}${this.CATEGORIES.professional.label} CSV (${counted('professional')})</button>
             </div>`;
+        // B26: the grade-gap finder's new lines are wired here (no inline handler)
+        const gapList = body.querySelector('#progressbook-gaps-list');
+        if (gapList) gapList.addEventListener('click', e => {
+            const b = e.target.closest('button[data-gap-index]');
+            if (b && gapList.contains(b)) this.openGap(Number(b.dataset.gapIndex));
+        });
     },
 
     // ── q10: the grade-gap finder. Reads only; the CSV code above is unchanged. ──
@@ -304,7 +310,7 @@ const progressbookExport = {
         return `<div id="progressbook-gaps" style="border: 1px solid var(--color-warning); border-radius: var(--radius-md); padding: var(--space-sm); margin-bottom: var(--space-sm); font-size: var(--font-size-body-small);">
                 <p style="margin: 0 0 2px;"><strong>Before you export, what's missing:</strong></p>
                 <p id="progressbook-gaps-summary" style="margin: 0 0 4px;">${summary}</p>
-                <ul id="progressbook-gaps-list" style="margin: 0; padding-left: 1.2em; max-height: 25vh; overflow-y: auto;">${g.lines.map((x, i) => `<li class="progressbook-gap-line" data-kind="${x.kind}" style="margin-bottom: 2px;">${escapeHtml(x.text)} <button type="button" class="btn btn--secondary progressbook-gap-open" id="progressbook-gap-open-${i}" onclick="progressbookExport.openGap(${i})" style="padding: 0 6px; font-size: inherit;">${where(x.open)}</button></li>`).join('')}</ul>
+                <ul id="progressbook-gaps-list" style="margin: 0; padding-left: 1.2em; max-height: 25vh; overflow-y: auto;">${g.lines.map((x, i) => `<li class="progressbook-gap-line" data-kind="${x.kind}" style="margin-bottom: 2px;">${escapeHtml(x.text)} <button type="button" class="btn btn--secondary progressbook-gap-open" id="progressbook-gap-open-${i}" ${x.kind === 'noProfessional' ? `data-gap-index="${i}"` : `onclick="progressbookExport.openGap(${i})"`} style="padding: 0 6px; font-size: inherit;">${where(x.open)}</button></li>`).join('')}</ul>
                 <p class="form-helper" style="margin: 4px 0 0;">Nothing here changes the files. Fix what you need, then open this preview again.</p>
             </div>`;
     },

@@ -21772,8 +21772,14 @@ const tests = [
                     const flags = [...document.querySelectorAll('#progressbook-export-flags li')].map(li => li.textContent);
                     const gapNo = L.gaps.lines.filter(x => x.kind === 'noProfessional').map(x => ({ text: x.text, open: x.open }));
                     const gapUnratedPP = L.gaps.lines.filter(x => x.kind === 'unrated' && /\(Professional\)/.test(x.text)).length;
+                    // Its button opens the newest due assignment (wired by a listener, no inline handler)
+                    const btn = document.querySelector('#progressbook-gaps-list li[data-kind="noProfessional"] button');
+                    const btnInline = btn ? btn.hasAttribute('onclick') : null;
+                    if (btn) btn.click();
+                    await new Promise(res => setTimeout(res, 400));
+                    const opened = state.selectedActivity;
                     progressbookExport.close();
-                    const out = { flags, gapNo, gapUnratedPP, students: [] , aid };
+                    const out = { flags, gapNo, gapUnratedPP, students: [], aid, btnInline, opened };
                     for (const [i, id] of s.entries()) {
                         const st = result.students.find(x => String(x.studentId) === String(id));
                         const rep = await progressReport.gather(id, classId, '');
@@ -21805,6 +21811,7 @@ const tests = [
                 assert(s2.eng.p === null && s2.csv[1] === null && s2.printed[1] === '' && s3.eng.p === null, 'students 2 and 3 have no Professional Practice mark: ' + JSON.stringify([s2, s3]));
                 assert(r.noMark === 2 && r.floor.perStudent && r.floor.count === 1, 'flags: ' + JSON.stringify({ noMark: r.noMark, floor: r.floor }));
                 assert(r.gapNo.length === 2 && r.gapNo.every(g => / no Professional Practice rating this year, so not in the Professional Practice file$/.test(g.text) && g.open.screen === 'activity' && g.open.activityId === r.aid), 'grade-gap lines: ' + JSON.stringify(r.gapNo));
+                assert(r.btnInline === false && String(r.opened) === String(r.aid), 'the grade-gap line\'s button: ' + JSON.stringify({ inline: r.btnInline, opened: r.opened }));
                 assert(r.gapUnratedPP === 0, 'the grade-gap finder still lists unrated PP skills in a course class: ' + r.gapUnratedPP);
                 assert(r.flags.some(t => t.startsWith('2 student(s) have no Professional Practice rating this school year')) && r.flags.some(t => t.startsWith('1 student(s) have a Professional Practice mark from fewer than 4 skills')), 'preview flags: ' + JSON.stringify(r.flags));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));

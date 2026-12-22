@@ -1,7 +1,8 @@
 // ============================================
 // Beta B24 (i606): the measured screen checks for Settings part 2 (board J2), sample data only (invented names).
 // Each view (every section of Connections, Safety and data and You; Recovery tools open with both Release
-// Check lines; the Import JSON choice; the export choice sheet; the four lock screens), with Privacy mode off and on,
+// Check lines; the Import JSON choice; the export choice sheet; the four lock screens; Take attendance's four empty
+// states, from the fix round), with Privacy mode off and on,
 // at 1180x820, 820x1180 and 1920x1080: tap targets under 44 px, text contrast, sideways scroll, one primary
 // per screen, unnamed controls, page errors, and student names while Privacy mode is on.
 // Run: node tests/screen-checks-b24.mjs [<screenshot folder>]
@@ -60,7 +61,54 @@ for (const [label, width, height] of SIZES) {
         if (v === 'import-sheet') { await page.setInputFiles('#import-file-input', FILE); await page.waitForSelector('#modal-import-preview:not(.hidden)'); }
         if (v === 'recovery') { await page.evaluate(() => releaseCheck.render()); await page.waitForTimeout(300); await page.evaluate(() => document.getElementById('settings-recovery-tools').scrollIntoView({ block: 'start' })); }
         await page.waitForTimeout(500);
-        const r = await page.evaluate(() => {
+        const r = await page.evaluate(MEASURE, null);
+        const name = v + (priv ? '-privacy' : '');
+        record(label, name, priv, r);
+        if (shots) await page.screenshot({ path: path.join(shots, `${label}_${name}.png`), fullPage: true });
+    }
+    totals.errors += errors.length;
+    if (errors.length) console.log('ERRORS ' + label + ': ' + errors.join(' | '));
+    await context.close();
+    await attendanceEmpties(label, width, height);
+}
+await browser.close(); site.server.close();
+console.log('TOTALS ' + JSON.stringify(totals));
+
+function record(label, name, priv, r) {
+    const extra = Math.max(0, r.primaries.length - 1);
+    const row = { size: label, view: name, small: r.small, contrast: r.low.length, lowSample: r.low.slice(0, 3), sideways: r.sideways, primaries: r.primaries, unnamed: r.unnamed, names: priv ? r.names : [], text: r.emptyText };
+    console.log(JSON.stringify(row));
+    totals.views++; totals.small += r.small.length; totals.contrast += r.low.length; totals.sideways += r.sideways ? 1 : 0; totals.extraPrimary += extra; totals.unnamed += r.unnamed.length; totals.names += priv ? r.names.length : 0;
+}
+
+// Beta B24 fix round: Take attendance's four empty states (B12, row #97), built for real in a fresh profile, as B12's test 13 does
+async function attendanceEmpties(label, width, height) {
+    for (const priv of [false, true]) {
+        const { page, context, errors } = await openApp(browser, site.betaBase);
+        await page.setViewportSize({ width, height });
+        if (priv) await page.evaluate(() => privacyMode.set(true));
+        const states = [
+            ['att-empty-no-periods', async () => {}],
+            ['att-empty-no-period-chosen', async () => { const c = await db.classes.add({ name: 'Fake Class', periods: [1], createdAt: new Date().toISOString() }); await db.settings.put({ key: 'period-year-map', value: { 1: c } }); }],
+            ['att-empty-no-students', async () => { document.getElementById('attendance-period').value = '1'; }],
+            ['att-empty-nobody-in-period', async () => { await db.students.add({ firstName: 'Fake', lastName: 'Person', status: 'active', createdAt: new Date().toISOString() }); }],
+        ];
+        for (const [name, prep] of states) {
+            await page.evaluate(`(async () => { document.querySelectorAll('.modal-backdrop:not(.hidden)').forEach(m => ui.hideModal(m.id)); router.navigate('attendance'); await new Promise(r => setTimeout(r, 300)); await (${prep.toString()})(); if (${name !== 'att-empty-no-periods' && name !== 'att-empty-no-period-chosen'}) document.getElementById('attendance-period').value = '1'; await pages.attendance.render(); })()`);
+            await page.waitForTimeout(400);
+            const r = await page.evaluate(MEASURE, '#page-attendance');
+            const full = name + (priv ? '-privacy' : '');
+            record(label, full, priv, r);
+            if (shots) await page.screenshot({ path: path.join(shots, `${label}_${full}.png`), fullPage: true });
+        }
+        totals.errors += errors.length;
+        if (errors.length) console.log('ERRORS ' + label + ' attendance: ' + errors.join(' | '));
+        await context.close();
+    }
+}
+
+function MEASURE(scopeSel) {
+        {
             const vis = el => { const rs = el.getClientRects(); if (!rs.length) return false; const cs = getComputedStyle(el); return cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity) > 0; };
             const inView = el => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
             const sel = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=tab], summary, label[for], [onclick]';
@@ -98,7 +146,7 @@ for (const [label, width, height] of SIZES) {
             // B23: one primary per screen (the open section, or the open sheet), unnamed controls, and student names
             const sheet = [...document.querySelectorAll('.modal-backdrop:not(.hidden)')].pop();
             const lock = [...document.querySelectorAll('#pin-lock-screen .pin-card')].find(c => c.style.display === 'block' && document.getElementById('pin-lock-screen').style.display !== 'none');
-            const scope = lock || sheet || document.querySelector('#settings-pane .settings-section:not([hidden])') || document.getElementById('settings-menu');
+            const scope = scopeSel ? document.querySelector(scopeSel) : (lock || sheet || document.querySelector('#settings-pane .settings-section:not([hidden])') || document.getElementById('settings-menu'));
             const primaries = scope ? [...scope.querySelectorAll('.btn--primary')].filter(b => vis(b)).map(b => b.textContent.trim()) : [];
             const unnamed = [];
             for (const el of (scope || document).querySelectorAll('button, input:not([type=hidden]), select, textarea, [role=switch]')) {
@@ -108,18 +156,7 @@ for (const [label, width, height] of SIZES) {
             }
             const text = document.body.innerText;
             const names = ['Ada', 'Tester', 'Liam', 'Maya', 'Noah', 'Fixture'].filter(n => new RegExp('\\b' + n + '\\b').test(text));
-            return { small, mainSmall, low, sideways: se.scrollWidth > se.clientWidth, primaries, unnamed, names, scope: scope ? (scope.id || '') : '' };
-        });
-        const name = v + (priv ? '-privacy' : '');
-        const extra = Math.max(0, r.primaries.length - 1);
-        const row = { size: label, view: name, small: r.small, contrast: r.low.length, lowSample: r.low.slice(0, 3), sideways: r.sideways, primaries: r.primaries, unnamed: r.unnamed, names: priv ? r.names : [] };
-        console.log(JSON.stringify(row));
-        totals.views++; totals.small += r.small.length; totals.contrast += r.low.length; totals.sideways += r.sideways ? 1 : 0; totals.extraPrimary += extra; totals.unnamed += r.unnamed.length; totals.names += priv ? r.names.length : 0;
-        if (shots) await page.screenshot({ path: path.join(shots, `${label}_${name}.png`), fullPage: true });
-    }
-    totals.errors += errors.length;
-    if (errors.length) console.log('ERRORS ' + label + ': ' + errors.join(' | '));
-    await context.close();
+            const emptyText = (document.querySelector('#attendance-student-list .att-empty__text') || {}).textContent || '';
+            return { small, mainSmall, low, sideways: se.scrollWidth > se.clientWidth, primaries, unnamed, names, emptyText, scope: scope ? (scope.id || '') : '' };
+        }
 }
-await browser.close(); site.server.close();
-console.log('TOTALS ' + JSON.stringify(totals));

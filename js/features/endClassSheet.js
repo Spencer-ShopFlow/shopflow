@@ -10,7 +10,7 @@
 // - The Wildcat pick list (row #201), R4's K1 groups and B31's suggestions sit on C2's Wildcat sheet
 //   (#wildcat-endclass-section in #modal-wildcat); the Next Wildcat step opens it and closing it comes back.
 // - Privacy mode: student names become ids (B12's rule: anonymous id, else "Student <id>"); counts stay.
-// Stored: "Where we left off" in B10's settings row end-class-left-off-<period> ({ note, date }); the done
+// Stored: "Where we left off" in B10's settings row ({ note, date }, through home.js); the done
 // mark in settings rows end-class-done-<period>-<YYYY-MM-DD> ({ period, date, doneAt }). Neither is in any
 // Hub or widget payload, and saving them makes no request.
 // ============================================
@@ -30,9 +30,6 @@ const endClassSheet = {
     _guideChanged: false,
 
     doneKey: function(period, date) { return this.DONE_PREFIX + String(period) + '-' + String(date); },
-    leftOffKey: function(period) {
-        return (typeof homeView !== 'undefined' && homeView.leftOffKey) ? homeView.leftOffKey(period) : 'end-class-left-off-' + String(period);
-    },
     privacyOn: function() { return typeof privacyMode !== 'undefined' && privacyMode.isOn(); },
     // The name End class shows for a student (never what it sends): an id in Privacy mode
     nameOf: function(student) {
@@ -84,35 +81,34 @@ const endClassSheet = {
 
     // ---- "Where we left off" (i450): B10's row, per period; the field shows what she wrote earlier today ----
     loadLeftOff: async function(period) {
-        const input = this.el('end-class-left-off-text');
+        const input = this.el('end-class-leftoff-text');
         if (!input) return;
         let note = '';
         if (period && period !== 'wildcat') {
-            const row = await db.settings.get(this.leftOffKey(period));
-            const v = row && row.value;
+            const v = await homeView.leftOffRow(period);   // B10's row, read through home.js
             if (v && v.date === getTodayString() && v.note) note = String(v.note);
         }
         input.value = note;
         this._leftOffLoaded = note;
         this._guideChanged = false;
-        const card = this.el('end-class-left-off-card');
+        const card = this.el('end-class-leftoff-card');
         if (card) card.hidden = !period || period === 'wildcat';
     },
 
     // Typed-but-unsaved text, or a changed guide day (saved only by Finish class)
     unsaved: function() {
-        const input = this.el('end-class-left-off-text');
+        const input = this.el('end-class-leftoff-text');
         const typed = input ? input.value.trim() !== this._leftOffLoaded.trim() : false;
         return typed || this._guideChanged;
     },
 
     // Finish class: B10's row for this period, only when the text changed (an emptied line clears today's)
     saveLeftOff: async function(period) {
-        const input = this.el('end-class-left-off-text');
+        const input = this.el('end-class-leftoff-text');
         if (!input || !period || period === 'wildcat') return;
         const note = input.value.trim();
         if (note === this._leftOffLoaded.trim()) return;
-        await db.settings.put({ key: this.leftOffKey(period), value: { note, date: getTodayString() }, updatedAt: new Date().toISOString() });
+        await homeView.writeLeftOff(period, note, getTodayString());   // B10's row, written through home.js
         this._leftOffLoaded = note;
     },
 
@@ -296,7 +292,7 @@ const endClassSheet = {
         if (this._atWildcat) { this._atWildcat = false; ui.hideModal('modal-wildcat'); }
         const sec = this.el('wildcat-endclass-section');
         if (sec) sec.hidden = true;
-        const input = this.el('end-class-left-off-text');
+        const input = this.el('end-class-leftoff-text');
         if (input) input.value = '';
         this._leftOffLoaded = '';
         const eyebrow = this.el('end-class-eyebrow');
@@ -331,7 +327,7 @@ const endClassSheet = {
         on('end-class-wildcat-save', () => modals.saveWildcatAttendees());
         on('end-class-wildcat-back', () => { if (typeof homeView !== 'undefined' && homeView.hideWildcat) homeView.hideWildcat(); else ui.hideModal('modal-wildcat'); });
         // B31's guide-day stepper (its own buttons, saved only by Finish class): a change asks before closing
-        document.querySelectorAll('#end-class-left-off-card .guide-day-row__stepper button').forEach(btn =>
+        document.querySelectorAll('#end-class-leftoff-card .guide-day-row__stepper button').forEach(btn =>
             btn.addEventListener('click', () => { this._guideChanged = true; guards.markDirty('modal-end-class'); }));
 
         // Another period of today (row #195): today's reload of the lists, then this sheet's lines

@@ -132,6 +132,16 @@ const homeView = {
             .sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)))[0] || null;
     },
 
+    // Beta B14 (i604): End class writes B10's row for its own period (put, updatedAt), and reads what was
+    // written today. Kept here so home.js stays the one file that names the key (B10 test 10).
+    leftOffRow: async function(period) {
+        const row = await db.settings.get(this.leftOffKey(period));
+        return row && row.value ? row.value : null;
+    },
+    writeLeftOff: async function(period, note, date) {
+        await db.settings.put({ key: this.leftOffKey(period), value: { note, date }, updatedAt: new Date().toISOString() });
+    },
+
     leftOff: async function(period) {
         const row = await db.settings.get(this.leftOffKey(period));
         const v = row && row.value ? row.value : null;

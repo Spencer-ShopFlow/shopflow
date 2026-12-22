@@ -22131,7 +22131,8 @@ const tests = [
                 const k = await b11Kinds(page, ids);
                 const r = await page.evaluate(() => ({
                     gone: ['old-dashboard-alerts', 'old-dashboard-for-you', 'dashboard-for-you-slot', 'dashboard-for-you'].filter(id => document.getElementById(id)),
-                    kept: ['old-dashboard-stations', 'dashboard-wildcat-tasks'].map(id => !!document.querySelector('#old-dashboard-card #' + id)),
+                    // B14's merge of beta/main (lesson 3): B22 moved #dashboard-wildcat-tasks (row #52) to Tasks, so only the stations stay
+                    kept: ['old-dashboard-stations'].map(id => !!document.querySelector('#old-dashboard-card #' + id)),
                     board: !!document.querySelector('#modal-follow-ups #follow-all-alerts #dashboard-alerts-accordion'),
                     picker: !!document.querySelector('#modal-follow-ups #follow-ratings-view .follow-ratings__head #for-you-mirror-days')
                 }));
@@ -22879,18 +22880,18 @@ const tests = [
                 const asked = [];
                 await page.evaluate(() => { window.__asked = []; window.confirm = m => { window.__asked.push(m); return false; }; });
                 await b29OpenEndClass(page);
-                await page.fill('#end-class-left-off-text', 'Fake: we stopped at the second sketch');
+                await page.fill('#end-class-leftoff-text', 'Fake: we stopped at the second sketch');
                 for (const how of ['not-yet', 'escape', 'outside']) {
                     if (how === 'not-yet') await page.click('#end-class-not-yet');
                     if (how === 'escape') await page.keyboard.press('Escape');
                     if (how === 'outside') await page.mouse.click(5, 5);
                     await page.waitForTimeout(250);
-                    const s = await page.evaluate(() => ({ open: !document.getElementById('modal-end-class').classList.contains('hidden'), text: document.getElementById('end-class-left-off-text').value, asked: window.__asked.slice() }));
+                    const s = await page.evaluate(() => ({ open: !document.getElementById('modal-end-class').classList.contains('hidden'), text: document.getElementById('end-class-leftoff-text').value, asked: window.__asked.slice() }));
                     asked.push(how);
                     assert(s.open && s.text === 'Fake: we stopped at the second sketch' && s.asked.length === asked.length && /^Close without saving\?/.test(s.asked[s.asked.length - 1]), how + ': ' + JSON.stringify(s));
                 }
                 // a changed guide day asks too
-                await page.fill('#end-class-left-off-text', '');
+                await page.fill('#end-class-leftoff-text', '');
                 await page.evaluate(() => { window.__asked = []; });
                 const guide = await page.evaluate(() => !document.getElementById('end-class-guide-day').hidden);
                 if (guide) {
@@ -22920,7 +22921,7 @@ const tests = [
             try {
                 const f = await b14Seed(page);
                 await b29OpenEndClass(page);
-                await page.fill('#end-class-left-off-text', 'Fake: finished the bracket sketch');
+                await page.fill('#end-class-leftoff-text', 'Fake: finished the bracket sketch');
                 const before = stub.calls.length;
                 await page.click('#end-class-finish');
                 await page.waitForTimeout(1000);
@@ -22938,7 +22939,7 @@ const tests = [
                 const shown = await page.evaluate(async () => (await homeView.leftOff('1')) || null);
                 assert(shown && shown.note === 'Fake: finished the bracket sketch', 'C1\'s reader: ' + JSON.stringify(shown));
                 await b29OpenEndClass(page);
-                assert((await page.evaluate(() => document.getElementById('end-class-left-off-text').value)) === 'Fake: finished the bracket sketch', 'reopened: the field is empty');
+                assert((await page.evaluate(() => document.getElementById('end-class-leftoff-text').value)) === 'Fake: finished the bracket sketch', 'reopened: the field is empty');
                 const out = await page.evaluate(async id => {
                     const exp = JSON.stringify(await pages.settings.buildExportData());
                     const hub = JSON.stringify(await hubSync.buildPayload(await db.activities.get(id), 'x', { classroomDetails: false }));
@@ -22946,7 +22947,7 @@ const tests = [
                 }, f.actId);
                 assert(out.exp && !out.hub, 'Export / Hub: ' + JSON.stringify(out));
                 // an emptied line clears today's note; an unchanged line writes nothing
-                await page.fill('#end-class-left-off-text', '');
+                await page.fill('#end-class-leftoff-text', '');
                 await page.click('#end-class-finish');
                 await page.waitForTimeout(800);
                 assert((await page.evaluate(async () => (await homeView.leftOff('1')) || null)) === null, 'an emptied line did not clear the note');
@@ -22996,7 +22997,7 @@ const tests = [
                 await b29OpenEndClass(page);
                 await page.selectOption('#end-class-period', '2');
                 await page.waitForTimeout(600);
-                const v = await page.evaluate(() => ({ eyebrow: document.getElementById('end-class-eyebrow').textContent, teams: document.querySelectorAll('#end-class-teams-list .end-class-station').length, tools: document.querySelectorAll('#end-class-borrowed-tools .end-class-tool').length, left: document.getElementById('end-class-left-off-card').hidden }));
+                const v = await page.evaluate(() => ({ eyebrow: document.getElementById('end-class-eyebrow').textContent, teams: document.querySelectorAll('#end-class-teams-list .end-class-station').length, tools: document.querySelectorAll('#end-class-borrowed-tools .end-class-tool').length, left: document.getElementById('end-class-leftoff-card').hidden }));
                 assert(v.eyebrow === 'Period 2' && v.teams === 1 && v.tools === 1, 'period 2: ' + JSON.stringify(v));
                 await page.selectOption('#end-class-period', '1');
                 await page.waitForTimeout(600);

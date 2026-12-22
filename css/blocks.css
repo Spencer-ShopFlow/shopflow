@@ -424,7 +424,7 @@ input[type="checkbox"]:not(label input):not([id]), input[type="radio"]:not(label
 .end-class-left-off__title { margin: 0; font-size: var(--type-body-strong-size); font-weight: var(--type-body-strong-weight); color: var(--ink); }
 .end-class-left-off .guide-day-row { margin-bottom: 0; }
 .end-class-left-off .form-label { margin: 0; color: var(--ink-2); font-weight: 600; }
-#end-class-left-off-text { width: 100%; min-height: var(--touch-min); }
+#end-class-leftoff-text { width: 100%; min-height: var(--touch-min); }
 .end-class__foot { display: grid; gap: var(--space-2); justify-items: end; }
 .end-class__foot-buttons { display: flex; flex-wrap: wrap; gap: var(--space-3); justify-content: flex-end; }
 .end-class__foot-buttons .btn { min-height: var(--touch-main); padding: 0 var(--space-5); }

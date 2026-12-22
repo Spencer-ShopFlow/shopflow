@@ -524,6 +524,9 @@ const autoTasks = {
             // --- CHECK 4: Grading needed (submitted but ungraded) ---
             await this.checkGradingNeeded(existingTasks);
 
+            // --- Beta B22 (I2): low-stock and tool-not-back tasks close themselves when fixed, as grading's do ---
+            await this.closeFixed(existingTasks);
+
             // --- Initialize submissions for active assignments ---
             await this.initializeSubmissions();
 
@@ -770,6 +773,36 @@ const autoTasks = {
                     createdAt: new Date().toISOString()
                 });
             }
+        }
+    },
+
+    // Beta B22 (i598, board I2: "Automatic ones close themselves when the problem is fixed"). An open
+    // low-stock task goes when its item is no longer low (or is gone); an open tool-not-back task goes when
+    // its check-out is returned (or is gone). Removed, as a graded assignment's task is, so the same problem
+    // coming back makes a fresh task. Absence follow-ups still close only by her hand (unchanged).
+    async closeFixed(existingTasks) {
+        try {
+            const items = new Map(excludeDeleted(await db.inventory.toArray()).map(i => [String(i.id), i]));
+            const checkouts = await db.checkouts.toArray();
+            const coById = new Map(checkouts.map(c => [String(c.id), c]));
+            for (const t of existingTasks) {
+                if (t.type !== 'auto' || t.completed || !t.autoKey) continue;
+                const key = String(t.autoKey);
+                let fixed = false;
+                if (key.startsWith('low-inv-')) {
+                    const item = items.get(key.slice('low-inv-'.length));
+                    fixed = !item || !inventoryLow(item, checkouts);
+                } else if (key.startsWith('overdue-co-')) {
+                    const co = coById.get(key.slice('overdue-co-'.length));
+                    fixed = !co || !!co.returnedAt;
+                }
+                if (fixed) {
+                    await db.tasks.delete(t.id);
+                    console.log(`Auto-task closed itself: ${key}`);
+                }
+            }
+        } catch (err) {
+            console.error('Closing fixed auto-tasks failed:', err);
         }
     },
 

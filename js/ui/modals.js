@@ -1728,19 +1728,22 @@ const modals = {
         }
     },
 
-    loadEndClassAbsences: async function() {
-        const container = document.getElementById('end-class-absent-list');
-        const period = document.getElementById('end-class-period').value;
+    // Beta B12 (i597): the same absence step also draws C2's "Absence emails ... were not sent · Review"
+    // sheet (opts: into, period, date), for the day of the absences; End Class passes nothing (today).
+    loadEndClassAbsences: async function(opts = {}) {
+        const container = document.getElementById(opts.into || 'end-class-absent-list');
+        const period = opts.period != null ? String(opts.period) : document.getElementById('end-class-period').value;
         // 2-05 (X6): if the period changes while this list is loading, only the newest load may draw it
-        const loadId = this._absenceLoadId = (this._absenceLoadId || 0) + 1;
-        const stale = () => loadId !== this._absenceLoadId;
+        const idKey = opts.into ? '_reviewLoadId' : '_absenceLoadId';
+        const loadId = this[idKey] = (this[idKey] || 0) + 1;
+        const stale = () => loadId !== this[idKey];
         if (!period || period === 'wildcat') {
             container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">Select a class period to see absences.</p>';
             return;
         }
 
         try {
-            const todayStr = getTodayString();
+            const todayStr = opts.date || getTodayString();   // B12: the review sheet's day, else today
 
             // Get today's absences for this period
             const todayAttendance = await db.attendance
@@ -1849,6 +1852,7 @@ const modals = {
                 row.innerHTML = `
                     <input type="checkbox" class="absent-email-checkbox"
                         data-period="${escapeHtml(String(period))}"
+                        data-date="${escapeHtml(todayStr)}"
                         data-student-id="${student.id}"
                         data-student-name="${escapeHtml(displayName(student))}"
                         data-student-email="${escapeHtml(student.email || '')}"
@@ -2196,6 +2200,65 @@ const modals = {
         }
     },
 
+    // The absence step's send (rows #198, #259): send_absence_summary with today's fields, recipients and
+    // text, unchanged. Beta B12 (i597): moved out of completeEndClass so C2's review sheet sends the same
+    // way for the day of the absences. Returns the script's status ('success' also for a stopped send).
+    sendAbsenceEmails: async function(checkedAbsent, period, dateStr) {
+        let sent = null;
+        const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
+        const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
+
+        if (automationsEnabled && webhookUrl) {
+            const todayStr = dateStr;
+            const teacherEmail = appStorage.local.getItem('teacher_email') || '';
+            const absences = [];
+
+            for (const cb of checkedAbsent) {
+                absences.push({
+                    studentName: cb.dataset.studentName,
+                    studentEmail: cb.dataset.studentEmail,
+                    teacherEmail: teacherEmail,
+                    date: todayStr,
+                    missedItems: cb.dataset.missed
+                });
+            }
+
+            try {
+                const response = await webhookFetch(webhookUrl, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        action: 'send_absence_summary',
+                        absences: absences,
+                        token: appStorage.local.getItem('webhook_token') || ''
+                    })
+                });
+                const result = await response.json();
+                sent = result.status;
+
+                if (result.status === 'success') {
+                    // Log each email in db.notes for dashboard badges (Task 4.4); B2W (i615): not for a stopped send
+                    if (!betaSend.stopped(result)) for (const cb of checkedAbsent) {
+                        const studentId = parseInt(cb.dataset.studentId);
+                        await db.notes.add({
+                            entityType: 'email-log',
+                            entityId: studentId,
+                            content: `Absence notification sent for ${todayStr} (Period ${period}). Missed: ${cb.dataset.missed}`,
+                            createdAt: new Date().toISOString()
+                        });
+                    }
+                    sendWords.toast(`Sent ${absences.length} absence notification(s)`, 'success', `${sendWords.count(absences.length, 'absence notice', 'absence notices')} not sent`);
+                } else {
+                    console.error('Absence email error:', result);
+                    ui.showToast('Failed to send absence emails — check console', 'error');
+                }
+            } catch (err) {
+                console.error('Absence email fetch failed:', err);
+                ui.showToast('Failed to send absence emails — check console', 'error');
+            }
+        }
+        return sent;
+    },
+
     completeEndClass: async function() {
         const period = document.getElementById('end-class-period').value;
         if (!period) {
@@ -2216,64 +2279,18 @@ const modals = {
         const stepOn = key => endClassSteps[key] !== false;
 
         // Send absence notification emails for checked students (after confirming)
-        // 2-05 (X6): only rows drawn for this period
+        // 2-05 (X6): only rows drawn for this period; B12: only End Class's own rows (the review sheet has its own)
         const checkedAbsent = stepOn('absentNotifications')
-            ? [...document.querySelectorAll('.absent-email-checkbox:checked')].filter(cb => cb.dataset.period === String(period)) : [];
+            ? [...document.querySelectorAll('#modal-end-class .absent-email-checkbox:checked')].filter(cb => cb.dataset.period === String(period)) : [];
         if (checkedAbsent.length > 0 &&
             !confirm(`Send absence emails for ${checkedAbsent.length} student(s) now?`)) {
             ui.showToast('Absence emails not sent', 'info');
         } else if (checkedAbsent.length > 0) {
-            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
-            const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
-
-            if (automationsEnabled && webhookUrl) {
-                const todayStr = getTodayString();
-                const teacherEmail = appStorage.local.getItem('teacher_email') || '';
-                const absences = [];
-
-                for (const cb of checkedAbsent) {
-                    absences.push({
-                        studentName: cb.dataset.studentName,
-                        studentEmail: cb.dataset.studentEmail,
-                        teacherEmail: teacherEmail,
-                        date: todayStr,
-                        missedItems: cb.dataset.missed
-                    });
-                }
-
-                try {
-                    const response = await webhookFetch(webhookUrl, {
-                        method: 'POST',
-                        body: JSON.stringify({
-                            action: 'send_absence_summary',
-                            absences: absences,
-                            token: appStorage.local.getItem('webhook_token') || ''
-                        })
-                    });
-                    const result = await response.json();
-
-                    if (result.status === 'success') {
-                        // Log each email in db.notes for dashboard badges (Task 4.4); B2W (i615): not for a stopped send
-                        if (!betaSend.stopped(result)) for (const cb of checkedAbsent) {
-                            const studentId = parseInt(cb.dataset.studentId);
-                            await db.notes.add({
-                                entityType: 'email-log',
-                                entityId: studentId,
-                                content: `Absence notification sent for ${todayStr} (Period ${period}). Missed: ${cb.dataset.missed}`,
-                                createdAt: new Date().toISOString()
-                            });
-                        }
-                        sendWords.toast(`Sent ${absences.length} absence notification(s)`, 'success', `${sendWords.count(absences.length, 'absence notice', 'absence notices')} not sent`);
-                    } else {
-                        console.error('Absence email error:', result);
-                        ui.showToast('Failed to send absence emails — check console', 'error');
-                    }
-                } catch (err) {
-                    console.error('Absence email fetch failed:', err);
-                    ui.showToast('Failed to send absence emails — check console', 'error');
-                }
-            }
+            await this.sendAbsenceEmails(checkedAbsent, period, getTodayString());
         }
+        // Beta B12 (i597): End Class's absence step reviews this period's absences for today, so C2's
+        // "Absence emails for Period n were not sent" line does not offer them again
+        if (stepOn('absentNotifications') && typeof attendanceEmails !== 'undefined') await attendanceEmails.markReviewed(getTodayString(), period);
         // Sync checked activities to Student Hub
         const hubCheckboxes = stepOn('hubSync') ? document.querySelectorAll('.hub-sync-checkbox:checked') : [];
         if (hubCheckboxes.length > 0) {
@@ -2819,6 +2836,7 @@ const modals = {
 
     // Task modal functions
     showAddTask: function() {
+        this._taskForm(null);   // Beta B22: a new task (the same form opens an existing one: showEditTask)
         ui.showModal('modal-add-task');
         
         // Set default due date to tomorrow at 8am
@@ -2829,8 +2847,56 @@ const modals = {
         document.getElementById('task-due-date').value = formatted;
     },
 
+    // Beta B22 (i598, row #221): the Tasks page opens a task in this same form, filled in, with its sheet's
+    // extras (Open linked item, Snooze, Delete; wired in js/pages/tasks.js). Save writes to that task.
+    _taskEditingRow: null,
+    _taskEditing: null,
+    _taskForm: function(task) {
+        this._taskEditingRow = task ? task.id : null;
+        this._taskEditing = task ? { ...task } : null;
+        const title = document.getElementById('task-modal-title');
+        if (title) title.textContent = task ? 'Task' : 'Add Task';
+        const save = document.querySelector('#modal-add-task .modal__footer .btn--primary');
+        if (save) save.textContent = task ? 'Save task' : 'Add Task';
+        const more = document.getElementById('task-sheet-more');
+        if (more) more.hidden = !task;
+        const del = document.getElementById('task-delete-btn');
+        if (del) del.hidden = !task;
+    },
+    // The datetime-local value a stored due date shows as ('YYYY-MM-DD' shows as 8:00 AM that day)
+    _taskDueValue: function(due) {
+        if (!due) return '';
+        const s = String(due);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s + 'T08:00';
+        const d = parseDateString(s);
+        if (!d) return '';
+        return `${formatDateString(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    },
+    showEditTask: async function(task) {
+        this._taskForm(task);
+        ui.showModal('modal-add-task');
+        document.getElementById('task-description').value = task.description || '';
+        const due = this._taskDueValue(task.dueDate);
+        this._taskEditing._dueShown = due;
+        document.getElementById('task-due-date').value = due;
+        document.getElementById('task-priority').value = ['low', 'medium', 'high'].includes(task.priority) ? task.priority : 'medium';
+        const type = document.getElementById('task-link-type');
+        type.value = task.linkedEntityType && [...type.options].some(o => o.value === task.linkedEntityType) ? task.linkedEntityType : '';
+        if (type.value) {
+            await this.onTaskLinkTypeChange();
+            const sel = document.getElementById('task-link-entity-id');
+            if (task.linkedEntityId != null && ![...sel.options].some(o => o.value === String(task.linkedEntityId))) {
+                const o = document.createElement('option');
+                o.value = String(task.linkedEntityId); o.textContent = `Linked item #${task.linkedEntityId}`;
+                sel.appendChild(o);
+            }
+            sel.value = task.linkedEntityId != null ? String(task.linkedEntityId) : '';
+        }
+    },
+
     hideAddTask: function() {
         ui.hideModal('modal-add-task');
+        this._taskForm(null);
         document.getElementById('task-description').value = '';
         document.getElementById('task-due-date').value = '';
         document.getElementById('task-priority').value = 'medium';
@@ -2852,6 +2918,33 @@ const modals = {
 
         const linkType = document.getElementById('task-link-type').value || null;
         const linkId = document.getElementById('task-link-entity-id').value ? parseInt(document.getElementById('task-link-entity-id').value) : null;
+
+        // Beta B22: an open task's sheet saves to that task (its kind, status and links stay as they are)
+        const editing = this._taskEditing;
+        if (editing) {
+            try {
+                const changes = {
+                    // Privacy mode shows the words with ids for names: unchanged words keep the stored ones
+                    description: editing._shownDescription != null && description === editing._shownDescription.trim() ? editing.description : description,
+                    // An unchanged due date keeps its stored form (a date-only due date stays date-only)
+                    dueDate: dueDate === editing._dueShown ? (editing.dueDate || null) : (dueDate || null),
+                    priority: priority,
+                    linkedEntityType: linkType && linkId ? linkType : null,
+                    linkedEntityId: linkType && linkId ? linkId : null,
+                    updatedAt: new Date().toISOString()
+                };
+                await db.tasks.update(editing.id, changes);
+                driveSync.markDirty();
+                logAction('update', 'task', editing.id, changes.description);
+                ui.showToast('Task saved', 'success');
+                this.hideAddTask();
+                if (typeof pages !== 'undefined' && pages.tasks && !document.getElementById('page-tasks').classList.contains('hidden')) await pages.tasks.loadTasks();
+            } catch (error) {
+                console.error('Error saving task:', error);
+                ui.showToast('Failed to save task', 'error');
+            }
+            return;
+        }
 
         try {
             const taskData = {
@@ -2877,6 +2970,7 @@ const modals = {
             ui.showToast('Task added!', 'success');
             this.hideAddTask();
             pages.dashboard.loadTasks();
+            if (typeof pages !== 'undefined' && pages.tasks && !document.getElementById('page-tasks').classList.contains('hidden')) pages.tasks.loadTasks();   // Beta B22
         } catch (error) {
             console.error('Error saving task:', error);
             ui.showToast('Failed to save task', 'error');

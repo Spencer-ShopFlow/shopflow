@@ -115,9 +115,9 @@ const homeView = {
         return [...ps].sort((a, b) => Number(a) - Number(b)).map(p => [p, { start: '', end: '' }]);
     },
 
-    activeAssignment: async function(cls) {
+    activeAssignment: async function(cls, onDate) {
         if (!cls) return null;
-        const today = this.today();
+        const today = onDate || this.today();   // B32: the printouts ask for another school day
         return excludeDeleted(await db.activities.toArray())
             .filter(a => String(a.classId) === String(cls.id) && a.startDate && a.endDate && a.startDate <= today && today <= a.endDate && a.status !== 'archived')
             .sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)))[0] || null;
@@ -217,6 +217,8 @@ const homeView = {
             eyebrow.hidden = pick.screen === 'c1';
         }
         if (all) all.hidden = pick.screen !== 'c1';
+        const print = document.getElementById('home-print');   // B32: C2's Print sheet (js/features/printouts.js)
+        if (print) print.hidden = pick.screen !== 'c2';
         const nextUp = document.getElementById('home-next-up');
         if (nextUp && pick.screen === 'c1') nextUp.hidden = true;   // C2 only (renderC2 shows it when a class is next)
         if (pick.screen === 'c1') {

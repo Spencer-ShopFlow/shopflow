@@ -1030,6 +1030,7 @@ pages.studentDetail = {
                     </div>
                     <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap;">
                         <button class="btn btn--secondary" id="student-print-progress" onclick="progressReport.open(${student.id})">${icon('printer')}Print progress report</button>
+                        <button type="button" class="btn btn--secondary" id="student-print-conference" data-student-id="${student.id}">${icon('printer')}Print conference sheet</button>
                         <button class="btn btn--secondary" onclick="modals.showEditStudent(${student.id})">Edit</button>
                     </div>
                 </div>

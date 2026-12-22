@@ -360,3 +360,13 @@ input[type="checkbox"]:not(label input):not([id]), input[type="radio"]:not(label
 .cleanup-board__n { color: var(--accent-text); }
 .cleanup-board__clear { color: var(--ok); }
 @media print { .cleanup-board { display: none !important; } }
+
+/* ---- Beta B32 (i607): C2's Print sheet. Each choice a row: its label, the day or class, its open button ---- */
+.printouts-choices { display: flex; flex-direction: column; gap: var(--space-4); }
+.printouts-choice { border-top: 1px solid var(--line); padding-top: var(--space-3); }
+.printouts-choice:first-child { border-top: none; padding-top: 0; }
+.printouts-choice__title { margin: 0 0 var(--space-1); font-size: var(--type-body-size); }
+.printouts-choice__row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.printouts-choice__row .form-label { margin: 0; }
+.printouts-choice__row .form-select { flex: 1 1 160px; min-height: var(--touch-min); }
+.printouts-choice__row .btn { min-height: var(--touch-min); }

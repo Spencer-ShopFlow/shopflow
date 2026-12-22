@@ -159,6 +159,7 @@
     <script src="js/features/studentAlerts.js"></script>
     <script src="js/features/endClassKeepers.js"></script>
     <script src="js/features/pacePatterns.js"></script>
+    <script src="js/features/printouts.js"></script>
 
     <!-- Pages -->
     <script src="js/pages/dashboard.js"></script>
@@ -418,6 +419,8 @@
                             <span class="home-next__text"><span class="home-next__label">Next up</span><span class="home-next__title"></span><span class="home-next__meta"></span></span>
                         </button>
                         <button type="button" id="home-all-classes" class="btn btn--secondary" hidden>All classes</button>
+                        <!-- Beta B32 (i607): C2's Print sheet: the prep list, the sub packet, conference sheets (js/features/printouts.js) -->
+                        <button type="button" id="home-print" class="btn btn--secondary" hidden>Print</button>
                         <!-- s920: privacy mode (counts only), this device only -->
                         <button type="button" id="privacy-toggle" class="btn btn--secondary privacy-toggle" aria-pressed="false">Privacy mode: Off</button>
                     </div>
@@ -3084,6 +3087,48 @@
                     <h4 class="card__title follow-ratings__sub">Skills not rated this semester</h4>
                     <div id="follow-skills-list"></div>
                 </section>
+            </div>
+        </div>
+    </div>
+
+    <!-- Beta B32 (i607): C2's Print sheet. Three papers; the day and class choices are not remembered. -->
+    <div id="modal-printouts" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="printouts-sheet-title">
+        <div class="modal" style="max-width: 520px;">
+            <div class="modal__header">
+                <h3 id="printouts-sheet-title">Print</h3>
+                <button type="button" class="modal__close" id="printouts-sheet-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body printouts-choices">
+                <section class="printouts-choice" aria-labelledby="printouts-prep-title">
+                    <h4 class="printouts-choice__title" id="printouts-prep-title">Tomorrow's prep list</h4>
+                    <p class="form-helper">Every tool and material the day's classes need, with where each is kept. For you only.</p>
+                    <div class="printouts-choice__row">
+                        <label class="form-label" for="printouts-prep-day">Day</label>
+                        <select id="printouts-prep-day" class="form-select"></select>
+                        <button type="button" id="printouts-open-prep" class="btn btn--secondary">Open prep list</button>
+                    </div>
+                </section>
+                <section class="printouts-choice" aria-labelledby="printouts-sub-title">
+                    <h4 class="printouts-choice__title" id="printouts-sub-title">Sub packet</h4>
+                    <p class="form-helper">The day's steps, attendance sheets and rosters for a substitute, each part on its own pages.</p>
+                    <div class="printouts-choice__row">
+                        <label class="form-label" for="printouts-sub-day">Day</label>
+                        <select id="printouts-sub-day" class="form-select"></select>
+                        <button type="button" id="printouts-open-sub" class="btn btn--secondary">Open sub packet</button>
+                    </div>
+                </section>
+                <section class="printouts-choice" aria-labelledby="printouts-conf-title">
+                    <h4 class="printouts-choice__title" id="printouts-conf-title">Conference sheets for a class</h4>
+                    <p class="form-helper">One page per student, for family conferences.</p>
+                    <div class="printouts-choice__row">
+                        <label class="form-label" for="printouts-class">Class</label>
+                        <select id="printouts-class" class="form-select"></select>
+                        <button type="button" id="printouts-open-conference" class="btn btn--secondary">Open conference sheets</button>
+                    </div>
+                </section>
+            </div>
+            <div class="modal__footer">
+                <button type="button" id="printouts-sheet-done" class="btn btn--secondary">Close</button>
             </div>
         </div>
     </div>

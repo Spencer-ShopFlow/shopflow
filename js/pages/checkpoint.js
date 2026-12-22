@@ -470,6 +470,7 @@ pages.checkpoint = {
         });
         const cpList = document.getElementById('checkpoint-checkpoints-list');
         if (cpList) cpList.hidden = true;   // E2's CP row (below) takes over
+        document.getElementById('checkpoint-step-checkpoint').classList.add('hidden');
         if (this._catchUp && this._catchUp.returnTo && this._catchUp.returnTo.id === checkpoint.id) this._catchUp = null;
 
         // R3 (§3.6): breadcrumb "Class / Assignment", the team as h1, the red label and the checkpoint's title

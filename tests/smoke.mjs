@@ -20890,7 +20890,7 @@ const tests = [
         }
     },
     {
-        name: 'beta B24 (i606) test 5: Recovery tools are folded by default and hold Upload only (stopped in the beta), the other device\'s copy, the Release Check, the Skills migration (#267 kept) and Clear today\'s attendance (B12 not in this base); the identity cutover (#268) and Debug Info (#282) are gone',
+        name: 'beta B24 (i606) test 5: Recovery tools are folded by default and hold Upload only (stopped in the beta), the other device\'s copy, the Release Check, the Skills migration (#267 kept); Clear today\'s attendance is not here (#281 removed, B12 in base: E1\'s More menu holds it); the identity cutover (#268) and Debug Info (#282) are gone',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await b23Open(browser, base, { ...B02_LS, 'drive-sync-password': 'test-sync-pass' });
             try {
@@ -20901,12 +20901,12 @@ const tests = [
                     const d = document.getElementById('settings-recovery-tools');
                     const has = sel => !!d.querySelector(sel);
                     return { tag: d.tagName, open: d.open, summary: d.querySelector('summary').textContent.replace(/\s+/g, ' ').trim(),
-                        upload: has('#drive-upload-only-btn'), undo: has('#drive-upload-undo-btn'), look: has('#drive-look-btn'), release: has('#release-check-record-btn'), skills: has('#skills-migration-card'), clear: has('#clear-today-attendance-btn'),
+                        upload: has('#drive-upload-only-btn'), undo: has('#drive-upload-undo-btn'), look: has('#drive-look-btn'), release: has('#release-check-record-btn'), skills: has('#skills-migration-card'), clear: !!document.getElementById('clear-today-attendance-btn') || !!document.getElementById('settings-card-danger'), e1: !!document.querySelector('#modal-attendance-more #attendance-clear-today'),
                         identity: !!document.getElementById('identity-migration-card'), debug: !!document.getElementById('settings-card-debug') || !!document.getElementById('debug-output'),
                         visible: document.getElementById('drive-upload-only-btn').checkVisibility() };
                 });
                 assert(r.tag === 'DETAILS' && !r.open && !r.visible && r.summary === 'Recovery tools Only when a checklist says so', 'folded: ' + JSON.stringify(r));
-                assert(r.upload && r.undo && r.look && r.release && r.skills && r.clear && !r.identity && !r.debug, 'contents: ' + JSON.stringify(r));
+                assert(r.upload && r.undo && r.look && r.release && r.skills && !r.clear && r.e1 && !r.identity && !r.debug, 'contents: ' + JSON.stringify(r));
                 await b24Go(page, 'recovery');
                 await page.evaluate(() => { appStorage.local.setItem('drive-sync-enabled', 'false'); driveSync.updateSyncStatusUI(); });
                 await page.click('#drive-upload-only-btn');
@@ -20916,14 +20916,6 @@ const tests = [
                 // Skills migration's Verify still runs here (her Release 14 sitting used it)
                 await page.evaluate(() => skillsMigration.runVerify());
                 await page.waitForFunction(() => document.getElementById('skills-migration-output').textContent.length > 0);
-                // Clear today's attendance asks first; Cancel keeps today's marks
-                await b23Confirm(page, false);
-                const n = await page.evaluate(async () => { await db.attendance.add({ studentId: 1, date: getTodayString(), period: '1', status: 'present', createdAt: new Date().toISOString() }); return db.attendance.count(); });
-                await page.click('#clear-today-attendance-btn');
-                await page.waitForTimeout(300);
-                assert(await page.evaluate(() => db.attendance.count()) === n && (await page.evaluate(() => window.__confirms.length)) >= 1, 'Cancel did not keep today\'s attendance');
-                const cls = await page.evaluate(() => document.getElementById('clear-today-attendance-btn').className);
-                assert(!/danger/.test(cls), 'Clear today\'s attendance is red: ' + cls);
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
@@ -21127,14 +21119,14 @@ const tests = [
                 await b23Settings(page);
                 const reach = { drive: ['#drive-sync-toggle', '#drive-sync-password-input', '#drive-sync-save-password', '#drive-sync-now-btn', '#drive-sync-check-btn', '#drive-sync-paused-clear'],
                     hub: ['#webhook-wildcat', '#webhook-token', '#webhook-absent', '#webhook-widget-base'],
-                    backups: ['#settings-backup-status', '#backup-now-btn', '#backup-choose-btn', '#auto-backup-list', '#backup-export-btn', '#data-check-again', '#data-check-copy', '#activity-log-list', '#drive-upload-only-btn', '#drive-upload-undo-btn', '#drive-look-btn', '#release-check-record-btn', '#skills-migration-card', '#clear-today-attendance-btn'],
+                    backups: ['#settings-backup-status', '#backup-now-btn', '#backup-choose-btn', '#auto-backup-list', '#backup-export-btn', '#data-check-again', '#data-check-copy', '#activity-log-list', '#drive-upload-only-btn', '#drive-upload-undo-btn', '#drive-look-btn', '#release-check-record-btn', '#skills-migration-card'],
                     imports: ['#import-json-btn', '#import-file-input', '#import-skills-btn', '#import-equipment-btn', '#update-equipment-btn', '#import-standards-btn', '#import-contract-json', '#import-contract-paste-btn', '#import-contract-file-btn'],
                     exports: ['#export-attendance-daily-btn', '#export-attendance-summary-btn', '#export-analytics-btn', '#ratings-export-btn'],
                     deleted: ['#deleted-items-list'], pin: ['#settings-pin-current', '#settings-pin-new', '#settings-pin-confirm', '#settings-pin-recovery', '#settings-pin-update'],
                     prefs: ['#setting-default-period', '#setting-backup-reminder-days', '#setting-quick-actions-list'], about: ['#about-app-name', '#about-build-number', '#about-pin-status'] };
                 const miss = await page.evaluate(reach => Object.entries(reach).flatMap(([k, sels]) => sels.filter(s => !document.querySelector(`#settings-section-${k} ${s}`)).map(s => k + ' ' + s)), reach);
                 assert(miss.length === 0, 'not in their sections: ' + miss.join(', '));
-                const gone = await page.evaluate(() => ['settings-tab-email', 'settings-tab-data', 'identity-migration-card', 'settings-card-debug'].filter(id => document.getElementById(id)));
+                const gone = await page.evaluate(() => ['settings-tab-email', 'settings-tab-data', 'identity-migration-card', 'settings-card-debug', 'settings-card-danger', 'clear-today-attendance-btn'].filter(id => document.getElementById(id)));
                 assert(gone.length === 0, 'still there: ' + gone.join());
                 const inline = await page.evaluate(() => ['drive', 'hub', 'classroom', 'backups', 'imports', 'exports', 'deleted', 'pin', 'prefs', 'about'].flatMap(k => [...document.querySelectorAll(`#settings-section-${k} *`)]
                     .filter(el => !el.closest('#skills-migration-card') && [...el.attributes].some(a => /^on/i.test(a.name))).map(el => k + ':' + (el.id || el.tagName))));
@@ -21188,6 +21180,93 @@ const tests = [
                 assert(found.length === 0, 'names with Privacy on: ' + found.join(', '));
                 await b24Go(page, 'backups');
                 assert(await page.textContent('#settings-backup-tiles [data-tile="students"]') === '4', 'counts gone');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B24 (i606) test 13: Back up now keeps the newest 2 of its own snapshots and never prunes an automatic one: 5 presses with the automatic cap full leave every noon and 4 PM snapshot; a later automatic backup prunes only automatic ones',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b23Open(browser, base);
+            try {
+                await seedFakeData(page);
+                // Fill the automatic cap with noon and 4 PM rows (today's two among them, so the timer adds none)
+                const autoIds = await page.evaluate(async () => {
+                    await backupDb.backups.clear();
+                    const ids = [];
+                    const n = autoBackup.MAX_BACKUPS;
+                    for (let i = 0; i < n; i++) {
+                        const d = new Date(Date.now() - (n - 1 - i) * 12 * 3600 * 1000 - 60000);
+                        const slot = i % 2 ? '4pm' : 'noon';
+                        const localDate = i >= n - 2 ? getTodayString() : formatDateString(d);
+                        ids.push(await backupDb.backups.add({ createdAt: d.toISOString(), localDate, label: 'Fake ' + slot + ' ' + i, slot, size: 10, data: '{"fake":true}' }));
+                    }
+                    return ids;
+                });
+                await b23Settings(page);
+                await b24Go(page, 'backups');
+                const presses = [];
+                for (let i = 0; i < 5; i++) {
+                    await page.click('#backup-now-btn');
+                    await page.waitForFunction(async () => !!(await backupDb.backups.toArray()).filter(b => b.slot === 'manual').length, null, { timeout: 10000 });
+                    await page.waitForTimeout(250);
+                    presses.push(await page.evaluate(async () => (await backupDb.backups.orderBy('createdAt').toArray()).filter(b => b.slot === 'manual').map(b => b.id)));
+                }
+                const after = await page.evaluate(async () => (await backupDb.backups.orderBy('createdAt').toArray()).map(b => ({ id: b.id, slot: b.slot })));
+                const autosLeft = after.filter(b => b.slot !== 'manual').map(b => b.id);
+                const manual = after.filter(b => b.slot === 'manual').map(b => b.id);
+                assert(JSON.stringify(autosLeft) === JSON.stringify(autoIds), 'an automatic snapshot went: ' + JSON.stringify({ autoIds, autosLeft }));
+                assert(manual.length === 2 && JSON.stringify(manual) === JSON.stringify(presses[4].slice(-2)) && manual[1] === Math.max(...presses.flat()), 'manual kept: ' + JSON.stringify({ manual, presses }));
+                assert(JSON.stringify(presses.map(p => p.length)) === JSON.stringify([1, 2, 2, 2, 2]), 'manual count by press: ' + JSON.stringify(presses.map(p => p.length)));
+                // A later automatic snapshot: the cap counts automatic rows only, and both Back up now rows stay
+                await page.evaluate(() => autoBackup.save('noon'));
+                const later = await page.evaluate(async () => (await backupDb.backups.orderBy('createdAt').toArray()).map(b => ({ id: b.id, slot: b.slot })));
+                const laterAutos = later.filter(b => b.slot !== 'manual');
+                assert(laterAutos.length === await page.evaluate(() => autoBackup.MAX_BACKUPS) && !laterAutos.some(b => b.id === autoIds[0]) && laterAutos.some(b => b.id === autoIds[1]), 'automatic prune: ' + JSON.stringify(laterAutos.map(b => b.id)));
+                assert(JSON.stringify(later.filter(b => b.slot === 'manual').map(b => b.id)) === JSON.stringify(manual), 'an automatic backup pruned a Back up now one');
+                // Choose a backup lists the two Back up now snapshots
+                await page.click('#backup-choose-btn');
+                await page.waitForFunction(() => !document.getElementById('auto-backup-list').hidden);
+                const shown = await page.evaluate(() => (document.getElementById('auto-backup-list').textContent.match(/Back up now/g) || []).length);
+                assert(shown === 2, 'Back up now rows listed: ' + shown);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B24 (i606) test 14: no tab-button lookups left: js/ outside settings.js has no data-tab=, .tabs .tab-btn or Settings setTab; Take attendance\'s and Tasks\' links open their Settings sections; Settings > Beta opens from the menu and from betaCopy',
+        fn: async ({ browser, base }) => {
+            // The sweep, on the files
+            const hits = [];
+            const walk = dir => { for (const f of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, f.name); if (f.isDirectory()) walk(p); else if (/\.js$/.test(f.name) && p !== path.join(ROOT, 'js', 'pages', 'settings.js')) { fs.readFileSync(p, 'utf8').split('\n').forEach((l, i) => { if (/data-tab=|\.tabs \.tab-btn|settings\.setTab\(|settings-tab-btn-[a-z]+'\)[^;]*setTab/.test(l)) hits.push(path.relative(ROOT, p) + ':' + (i + 1)); }); } } };
+            walk(path.join(ROOT, 'js'));
+            assert(hits.length === 0, 'tab lookups left: ' + hits.join(', '));
+            const { page, errors, context } = await b23Open(browser, base);
+            try {
+                const leaveOn = async key => { await page.evaluate(k => { router.navigate('settings'); pages.settings.openSection(k, { force: true }); }, key); await page.waitForTimeout(300); };
+                const open = () => page.evaluate(() => ({ settings: !document.getElementById('page-settings').classList.contains('hidden'), section: pages.settings.currentSection, shown: (s => !!s && !s.hidden)(document.getElementById('settings-section-' + pages.settings.currentSection)) }));
+                // Tasks' empty state (B22, row #46): "Set up your classes in Settings" opens Courses and periods
+                await leaveOn('about');
+                await page.evaluate(() => db.tasks.clear());
+                await b22Tasks(page);
+                await page.click('[data-task-setup]'); await page.waitForTimeout(400);
+                let o = await open();
+                assert(o.settings && o.section === 'courses' && o.shown, 'Tasks set-up link: ' + JSON.stringify(o));
+                // Take attendance's empty states (B12, row #97): Import a CSV opens Imports
+                await leaveOn('about');
+                await page.evaluate(() => { pages.attendance.renderEmpty('Fake empty line', ['import', 'Import a CSV (Settings, Imports)']); });
+                await page.evaluate(() => document.querySelector('#attendance-student-list .att-empty button').click()); await page.waitForTimeout(400);
+                o = await open();
+                assert(o.settings && o.section === 'imports' && o.shown, 'Import a CSV: ' + JSON.stringify(o));
+                // Settings > Beta: the menu item opens it, and betaCopy's own link opens it
+                await leaveOn('about');
+                await page.click('#settings-tab-btn-beta'); await page.waitForTimeout(300);
+                o = await open();
+                assert(o.section === 'beta' && o.shown, 'Beta from the menu: ' + JSON.stringify(o));
+                await leaveOn('about');
+                await page.evaluate(() => { router.navigate('dashboard'); betaCopy.showBetaTab(); }); await page.waitForTimeout(400);
+                o = await open();
+                assert(o.settings && o.section === 'beta' && o.shown, 'Beta from betaCopy: ' + JSON.stringify(o));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
@@ -21827,15 +21906,19 @@ const tests = [
             const { page, errors, context } = await openApp(browser, base);
             try {
                 const read = () => page.evaluate(() => ({ text: (document.querySelector('#attendance-student-list .att-empty__text') || {}).textContent, buttons: [...document.querySelectorAll('#attendance-student-list .att-empty button')].map(b => b.textContent) }));
-                const tab = () => page.evaluate(() => ({ settings: !document.getElementById('page-settings').classList.contains('hidden'), tab: (document.querySelector('#page-settings .tab-btn.active') || {}).textContent }));
+                // Beta B24: Settings opens one section of B23's grouped menu (no tab buttons): read the open section
+                const tab = () => page.evaluate(() => ({ settings: !document.getElementById('page-settings').classList.contains('hidden'), tab: pages.settings.currentSection, shown: (s => !!s && !s.hidden)(document.getElementById('settings-section-' + pages.settings.currentSection)) }));
                 await page.evaluate(() => router.navigate('attendance'));
                 await page.waitForTimeout(400);
                 let r = await read();
                 assert(r.text === 'No class periods are set up yet.' && JSON.stringify(r.buttons) === JSON.stringify(['Set up periods']), 'no periods: ' + JSON.stringify(r));
+                // Beta B24: leave Settings on another section first, so the button must open Courses itself (a fresh profile opens on Courses)
+                await page.evaluate(() => { router.navigate('settings'); pages.settings.openSection('about', { force: true }); router.navigate('attendance'); });
+                await page.waitForTimeout(400);
                 await page.click('#attendance-student-list .att-empty button');
                 await page.waitForTimeout(300);
                 let t = await tab();
-                assert(t.settings && t.tab === 'Classes', 'Set up periods: ' + JSON.stringify(t));
+                assert(t.settings && t.tab === 'courses' && t.shown, 'Set up periods: ' + JSON.stringify(t));
                 await page.evaluate(async () => { const c = await db.classes.add({ name: 'Fake Class', periods: [1], createdAt: new Date().toISOString() }); await db.settings.put({ key: 'period-year-map', value: { 1: c } }); router.navigate('attendance'); });
                 await page.waitForTimeout(400);
                 r = await read();
@@ -21845,11 +21928,11 @@ const tests = [
                 assert(await page.isVisible('#modal-attendance-period'), 'Choose a period did not open the period sheet');
                 await page.evaluate(async () => { ui.hideModal('modal-attendance-period'); const s = document.getElementById('attendance-period'); s.value = '1'; await pages.attendance.render(); });
                 r = await read();
-                assert(r.text === 'No students added yet.' && JSON.stringify(r.buttons) === JSON.stringify(['Go to Students', 'Import a CSV (Settings, Data)']), 'no students: ' + JSON.stringify(r));
+                assert(r.text === 'No students added yet.' && JSON.stringify(r.buttons) === JSON.stringify(['Go to Students', 'Import a CSV (Settings, Imports)']), 'no students: ' + JSON.stringify(r));
                 await (await page.$$('#attendance-student-list .att-empty button'))[1].click();
                 await page.waitForTimeout(300);
                 t = await tab();
-                assert(t.settings && t.tab === 'Data', 'Import a CSV: ' + JSON.stringify(t));
+                assert(t.settings && t.tab === 'imports' && t.shown, 'Import a CSV: ' + JSON.stringify(t));
                 await page.evaluate(async () => { await db.students.add({ firstName: 'Fake', lastName: 'Person', status: 'active', createdAt: new Date().toISOString() }); router.navigate('attendance'); await new Promise(res => setTimeout(res, 300)); const s = document.getElementById('attendance-period'); s.value = '1'; await pages.attendance.render(); });
                 r = await read();
                 assert(r.text === 'No students in Period 1 yet.' && JSON.stringify(r.buttons) === JSON.stringify(['Go to Students']), 'nobody in the period: ' + JSON.stringify(r));

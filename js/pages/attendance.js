@@ -215,7 +215,7 @@ pages.attendance = {
             // Fetch Database Records
             const allStudents = excludeDeleted(await db.students.toArray());
             if (allStudents.length === 0) {
-                this.renderEmpty('No students added yet.', ['students', 'Go to Students'], ['import', 'Import a CSV (Settings, Data)']);
+                this.renderEmpty('No students added yet.', ['students', 'Go to Students'], ['import', 'Import a CSV (Settings, Imports)']);
                 return;
             }
 
@@ -324,17 +324,13 @@ pages.attendance = {
         if (rest) rest.disabled = true;
     },
 
-    // Row #97: the empty states' links, as today's (Students; Settings > Data; set up periods)
+    // Row #97: the empty states' links, as today's (Students; Settings > Imports; set up periods)
     emptyAction: function(go) {
         if (go === 'students') router.navigate('students');
         else if (go === 'period') ui.showModal('modal-attendance-period');
-        else if (go === 'import' || go === 'periods') {
-            // Settings > Data or Settings > Classes (today's links looked for a [data-tab] that no tab has)
-            router.navigate('settings');
-            const tabName = go === 'import' ? 'data' : 'classes';
-            const tab = [...document.querySelectorAll('#page-settings .tabs .tab-btn')].find(b => (b.getAttribute('onclick') || '').includes(`'${tabName}'`));
-            if (tab) pages.settings.setTab(tabName, tab);
-        }
+        // Beta B24: B23's grouped menu has no tab buttons; open the Settings section itself
+        else if (go === 'periods') pages.settings.go('courses');
+        else if (go === 'import') pages.settings.go('imports');
     },
 
     statusOf: function(sid) {

@@ -165,9 +165,18 @@ const autoBackup = {
     // the app holds in memory when it prunes, whatever her data grows to.
     MAX_TOTAL_CHARS: 200 * 1024 * 1024,
 
+    // Beta B24: Back up now snapshots (slot 'manual') are counted apart: the newest MAX_MANUAL are kept,
+    // and they neither count toward nor are removed by the automatic caps below.
+    MAX_MANUAL: 2,
+    async pruneManual() {
+        const manual = (await backupDb.backups.orderBy('createdAt').toArray()).filter(b => b.slot === 'manual');
+        for (const b of manual.slice(0, Math.max(0, manual.length - this.MAX_MANUAL))) await backupDb.backups.delete(b.id);
+    },
+
     // Oldest first, until both caps hold. The snapshot just made (keepId) and the newest are never removed.
+    // Beta B24: Back up now's 'manual' rows are left out (pruneManual keeps them to MAX_MANUAL).
     async prune(keepId) {
-        const all = await backupDb.backups.orderBy('createdAt').toArray();
+        const all = (await backupDb.backups.orderBy('createdAt').toArray()).filter(b => b.slot !== 'manual');
         const sizeOf = b => (typeof b.size === 'number' ? b.size : (typeof b.data === 'string' ? b.data.length : 0));
         const newestId = all.length ? all[all.length - 1].id : null;
         let count = all.length;
@@ -206,7 +215,8 @@ const autoBackup = {
                 size: json.length,
                 data: json
             });
-            await this.prune(id);
+            // Beta B24: a Back up now snapshot never prunes the noon or 4 PM ones; it keeps the newest MAX_MANUAL of its own
+            if (slot === 'manual') await this.pruneManual(); else await this.prune(id);
 
             console.log(`✓ Auto-backup saved: ${label}`);
             appStorage.local.removeItem('auto-backup-last-failure');

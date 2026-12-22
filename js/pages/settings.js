@@ -177,7 +177,6 @@ pages.settings = {
         on('data-check-copy', () => this.copyDataCheck());
         on('drive-look-btn', () => driveSyncLook.run());
         on('release-check-record-btn', () => releaseCheck.recordNow());
-        on('clear-today-attendance-btn', () => this.clearTodayAttendance());
         // Imports (rows #270, #274, #275, #277, #278)
         pick('import-json-btn', 'import-file-input', e => this.importData(e));
         pick('import-skills-btn', 'import-skills-file', e => this.importSkillsLibrary(e));
@@ -1442,36 +1441,6 @@ pages.settings = {
         }
     },
     
-    clearTodayAttendance: async function() {
-        if (!confirm('Are you sure you want to delete ALL attendance records for today? This cannot be undone.')) {
-            return;
-        }
-        
-        try {
-            const todayString = getTodayString();
-            
-            const recordsToDelete = await db.attendance.where('date').equals(todayString).toArray();
-            const count = recordsToDelete.length;
-            
-            if (count === 0) {
-                ui.showToast('No attendance records found for today', 'info');
-                return;
-            }
-            
-            await db.attendance.where('date').equals(todayString).delete();
-            
-            ui.showToast(`Deleted ${count} attendance record(s) for ${todayString}`, 'success');
-            
-            // Refresh dashboard if visible
-            if (!document.getElementById('page-dashboard').classList.contains('hidden')) {
-                pages.dashboard.render();
-            }
-            
-        } catch (error) {
-            console.error('Error clearing attendance:', error);
-            ui.showToast('Failed to clear attendance', 'error');
-        }
-    },
 
     // Load all webhook URLs into their input fields and set toggle state
     loadWebhooks: function() {

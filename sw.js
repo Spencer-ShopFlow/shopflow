@@ -4,21 +4,22 @@
 // Update CACHE_VERSION when deploying changes.
 // ============================================
 
-const CACHE_VERSION = 'esb-v141';
+const CACHE_VERSION = 'esb-v143';
 
 // Beta B01 (i576): the build's settings and the storage-name helper. Every cache this worker
 // opens, matches or deletes is this build's own (the beta's names start with its namespace),
 // because the fork's staging site and the beta share one origin and so one Cache Storage.
 importScripts('./js/core/build.js', './js/core/storage.js');
 
-const EXTERNAL_SCRIPTS = [
-    'https://unpkg.com/dexie@4.0.8/dist/dexie.js',
-];
+// Beta I609 (i609): none. Dexie is carried inside the app (./vendor/dexie-4.0.8.js, in the local list below), so the
+// app loads nothing from outside; static check 10 fails any http(s) script.
+const EXTERNAL_SCRIPTS = [];
 
 const LOCAL_FILES = [
     './js/core/build.js',
     './js/core/storage.js',
     './js/core/appIdentity.js',
+    './vendor/dexie-4.0.8.js',
     './index.html',
     './sw.js',
     './manifest.json',
@@ -36,6 +37,7 @@ const LOCAL_FILES = [
     './css/utilities.css',
     './css/blocks.css',
     './css/home.css',
+    './css/calendar-tasks.css',
     './fonts/dm-sans-latin-500-800.woff2',
     './js/ui/icons.js',
     './js/ui/blocks.js',
@@ -77,6 +79,7 @@ const LOCAL_FILES = [
     './js/features/studentAlerts.js',
     './js/features/endClassKeepers.js',
     './js/features/pacePatterns.js',
+    './js/features/attendanceEmails.js',
     './js/pages/dashboard.js',
     './js/pages/home.js',
     './js/pages/students.js',
@@ -88,6 +91,8 @@ const LOCAL_FILES = [
     './js/pages/settings.js',
     './js/pages/skills.js',
     './js/pages/misc.js',
+    './js/pages/calendar.js',
+    './js/pages/tasks.js',
     './js/init.js',
 ];
 

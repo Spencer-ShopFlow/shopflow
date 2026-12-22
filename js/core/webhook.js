@@ -118,7 +118,9 @@ const webhookBanner = {
         if (WEBHOOK_SYNC_ACTIONS.has(action)) {
             this._messages.sync = "Sync didn't finish: Google's reply was lost. Nothing on this device is lost. It will try again, or use Sync Now in Settings. (Card G)";
         } else if (WEBHOOK_EMAIL_ACTIONS[action]) {
-            this._messages.email = `No reply from Google for ${WEBHOOK_EMAIL_ACTIONS[action]}. It may have gone through — check your Sent mail before sending again. (Card E)`;
+            // Beta B12 (i438's failure banner): an absence or no-show email failing never touches the marks
+            const safe = /absence|no-show/.test(WEBHOOK_EMAIL_ACTIONS[action]) ? ' Attendance itself is saved.' : '';
+            this._messages.email = `No reply from Google for ${WEBHOOK_EMAIL_ACTIONS[action]}. It may have gone through — check your Sent mail before sending again.${safe} (Card E)`;
         } else {
             return;
         }

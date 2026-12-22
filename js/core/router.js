@@ -4,11 +4,9 @@
 
 const router = {
     navigate: function(page, id) {
-        // 2-05 (FF12): unsaved attendance marks ask before they're thrown away
-        if (typeof pages !== 'undefined' && pages.attendance && pages.attendance.hasUnsavedChanges()) {
-            if (!pages.attendance.confirmDiscard()) return;
-            pages.attendance.pendingChanges = {};
-        }
+        // Beta B12 (i597): attendance saves each tap, so there is nothing to ask about here. Leaving the
+        // page after marking Wildcat drop-ins today runs their no-show step, as Save did.
+        if (typeof pages !== 'undefined' && pages.attendance && pages.attendance.onPage && pages.attendance.onPage()) pages.attendance.leaving();
         // 3-15 (DL16): unsaved changes in Full Edit or on the checkpoint page ask before they're thrown away
         if (typeof guards !== 'undefined' && !guards.confirmLeave()) return;
 

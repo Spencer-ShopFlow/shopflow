@@ -1886,3 +1886,113 @@
 .wildcat-remove { min-width: var(--touch-min); min-height: var(--touch-min); border: 1.5px solid var(--warn); color: var(--warn); background: var(--surface-1); border-radius: var(--radius-md); font-size: 20px; line-height: 1; cursor: pointer; }
 /* A hidden control stays hidden even where a button style sets display */
 #page-attendance [hidden], #modal-attendance-more [hidden], #modal-attendance-clear [hidden], #modal-wildcat [hidden], .home-offers [hidden] { display: none !important; }
+
+/* ============================================
+   Beta B13 (i603): board E2, Checkpoints. Team cards on the left, one team on the right; the CP row;
+   the save bar. B05's tokens and B06's blocks only; no red (warn for flags); one primary (Save & next
+   team). The main in-class buttons are 52 px (META, Dec 18): the CP row, Ahead / On time / Behind,
+   Mark whole team complete, Save & next team and each member's Complete toggle. Scoped to this page
+   and its three sheets.
+   ============================================ */
+#page-checkpoint .cp-e2-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+#page-checkpoint .cp-e2-head__where { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-left: auto; }
+#page-checkpoint .cp-where { display: inline-flex; align-items: center; gap: var(--space-2); }
+#page-checkpoint .cp-where__shade { display: inline-block; width: 6px; height: 22px; border-radius: var(--radius-pill); }
+#page-checkpoint .cp-where__shade[hidden] { display: none; }
+#page-checkpoint .cp-class-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
+#page-checkpoint .cp-empty { margin: var(--space-4) 0; padding: var(--space-4) var(--space-5); background: var(--surface-1); border: 1px solid var(--line-strong); border-radius: var(--radius-md); display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; justify-content: space-between; }
+#page-checkpoint .cp-empty[hidden] { display: none; }
+#page-checkpoint .cp-empty__line { margin: 0; font-size: var(--type-body-size); font-weight: 600; color: var(--ink); }
+
+#page-checkpoint .cp-e2 { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: var(--space-5); align-items: start; margin-top: var(--space-4); }
+@media (max-width: 1000px) { #page-checkpoint .cp-e2 { grid-template-columns: minmax(0, 1fr); } }
+#page-checkpoint .cp-e2__teams.hidden + .cp-e2__main { grid-column: 1 / -1; }
+#page-checkpoint .cp-e2__main { min-width: 0; }
+#page-checkpoint .cp-e2__teams-label { margin: 0 0 var(--space-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); color: var(--ink-3); }
+#page-checkpoint .cp-e2__hint, #page-checkpoint .cp-cprow__hint, #page-checkpoint .cp-e2__pick { margin: var(--space-2) 0 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: 600; color: var(--ink-3); }
+#page-checkpoint .cp-e2__pick[hidden], #page-checkpoint .cp-e2__switch[hidden] { display: none; }
+#page-checkpoint .cp-e2__none { margin: 0; color: var(--ink-3); }
+#page-checkpoint .cp-e2__switch { margin-bottom: var(--space-3); }
+#page-checkpoint .cp-switch { max-width: 100%; text-align: left; white-space: normal; }
+
+/* The team cards (i466): name (body-strong), "CP n of m" (label), one flag in words (ok / warn) */
+#page-checkpoint .cp-e2__teams .cp-tiles { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); }
+#page-checkpoint .cp-e2__teams .cp-tile { min-height: 72px; width: 100%; padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--surface-1); border: 1.5px solid var(--line-strong); }
+#page-checkpoint .cp-e2__teams .cp-tile.active { background: var(--accent-soft); border-color: var(--accent); }
+#page-checkpoint .cp-e2__teams .cp-tile__name { font-family: var(--font-sans); font-size: var(--type-body-strong-size); line-height: var(--type-body-strong-line); font-weight: var(--type-body-strong-weight); color: var(--ink); }
+#page-checkpoint .cp-e2__teams .cp-tile__step { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); color: var(--ink-2); }
+#page-checkpoint .cp-tile__flag--ok { background: var(--ok-bg); color: var(--ok); }
+#page-checkpoint .cp-tile__flag--warn { background: var(--warn-bg); color: var(--warn); }
+#page-checkpoint .cp-e2__teams .cp-periods { margin: 0 0 var(--space-2); }
+
+/* One team: title, "Open team page", "Checkpoint 3 · Sketch the parts" */
+#page-checkpoint .cp-head__teamrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+#page-checkpoint .cp-head__team { font-family: var(--font-sans); font-size: var(--type-page-title-size); line-height: var(--type-page-title-line); font-weight: var(--type-page-title-weight); }
+#page-checkpoint .cp-head__cp { margin: var(--space-1) 0 0; font-size: var(--type-body-size); font-weight: 600; color: var(--ink-2); }
+
+/* Pacing as a filter switch: Ahead / On time in accent-chip when chosen, Behind in warn (no accent fill: one primary) */
+#page-checkpoint .cp-seg { border-radius: var(--radius-pill); border: 1px solid var(--line-strong); background: var(--surface-1); padding: var(--space-1); gap: var(--space-1); }
+#page-checkpoint .cp-seg .checkpoint__pacing-btn { min-height: var(--touch-main); border-radius: var(--radius-pill); background: transparent; color: var(--ink-2); padding: 0 var(--space-4); }
+#page-checkpoint .cp-seg .checkpoint__pacing-btn + .checkpoint__pacing-btn { border-left: none; }
+#page-checkpoint .cp-seg .checkpoint__pacing-btn.active,
+#page-checkpoint .cp-seg .checkpoint__pacing-btn[aria-pressed="true"] { background: var(--accent-chip); color: var(--ink); }
+#page-checkpoint .cp-seg .checkpoint__pacing-btn--behind.active,
+#page-checkpoint .cp-seg .checkpoint__pacing-btn--behind[aria-pressed="true"] { background: var(--warn-bg); color: var(--warn); }
+
+/* The CP row: done in accent-chip, the shown one filled accent, later ones outlined on surface-1; 52 px */
+#page-checkpoint .cp-cprow { margin: var(--space-4) 0 0; }
+#page-checkpoint .cp-ruler.filter-switch { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; }
+/* A choice row like B06's filter switch: the shown one is its accent pill (not a primary button) */
+#page-checkpoint .cp-cp { display: inline-flex; align-items: center; justify-content: center; font: inherit; cursor: pointer; }
+#page-checkpoint .cp-ruler.filter-switch > .cp-cp { min-width: 64px !important; min-height: var(--touch-main) !important; padding: 0 var(--space-3) !important; }
+#page-checkpoint .cp-ruler.filter-switch > .cp-cp.ruler__seg--done { background: var(--accent-chip) !important; border-color: var(--accent-chip) !important; color: var(--ink) !important; }
+#page-checkpoint .cp-ruler.filter-switch > .cp-cp.ruler__seg--ahead { background: var(--surface-1) !important; border-color: var(--line-strong) !important; color: var(--ink) !important; }
+#page-checkpoint .cp-cp .ruler__label, #page-checkpoint .ruler__seg--done .ruler__label, #page-checkpoint .ruler__seg--now .ruler__label { color: inherit; font-size: inherit; font-weight: inherit; }
+#page-checkpoint .cp-cp:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+/* The two context cards: Last note, Back after an absence */
+#page-checkpoint .cp-context { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-3); margin-top: var(--space-4); padding: 0; background: none; border: none; }
+#page-checkpoint .cp-context__card { padding: var(--space-3) var(--space-4); }
+#page-checkpoint .cp-context__card .cp-context__line { margin: 0; }
+
+/* Members: an initial in a circle, the name, the role (label), Needs observation (warn), the tick and Assess skills */
+#page-checkpoint .cp-member__initial { flex: 0 0 auto; width: 36px; height: 36px; border-radius: var(--radius-pill); display: inline-flex; align-items: center; justify-content: center; background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--ink); font-weight: 800; font-size: var(--type-label-size); }
+#page-checkpoint .cp-member__who { display: flex; flex-direction: column; flex: 1 1 140px; min-width: 0; }
+#page-checkpoint .cp-member__who .checkpoint__student-name { flex: none; font-weight: var(--type-body-strong-weight); }
+#page-checkpoint .cp-member__role { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); color: var(--ink-3); }
+#page-checkpoint .checkpoint__student-main .cp-flags { flex: 0 1 auto; }
+#page-checkpoint .cp-flag--obs, #page-checkpoint .cp-flag--cert { background: var(--warn-bg); color: var(--warn); }
+#page-checkpoint .cp-done { min-height: var(--touch-main); border-radius: var(--radius-md); }
+#page-checkpoint .checkpoint__assess-btn { min-height: var(--touch-min); border-radius: var(--radius-md); background: var(--surface-1); border: 1.5px solid var(--line-strong); }
+#page-checkpoint .checkpoint__assess-btn.active { background: var(--accent-soft); border-color: var(--accent); }
+#page-checkpoint .cp-panel__head { margin: 0 0 var(--space-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: 600; color: var(--ink-2); }
+#page-checkpoint .checkpoint__skills-panel .checkpoint__quick-note { margin: 0 0 var(--space-2); }
+#page-checkpoint .cp-chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+#page-checkpoint .cp-suggested { color: var(--accent-text); }
+#page-checkpoint .cp-rubric-btn { display: inline-flex; align-items: center; gap: var(--space-1); }
+#page-checkpoint .checkpoint__rubric-badge, #modal-cp-rubric .checkpoint__rubric-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; border-radius: var(--radius-sm); font-weight: 800; }
+.checkpoint__rubric-badge--B { background: var(--level-b); color: var(--ink); }
+.checkpoint__rubric-badge--D { background: var(--level-d); color: var(--ink); }
+.checkpoint__rubric-badge--P { background: var(--level-p); color: var(--accent-ink); }
+.checkpoint__rubric-badge--A { background: var(--level-a); color: var(--accent-ink); }
+#page-checkpoint .checkpoint__rubric-label, #modal-cp-rubric .checkpoint__rubric-label { color: var(--ink); font-weight: 600; }
+#modal-cp-rubric .checkpoint__rubric { display: block; }
+#modal-cp-rubric .checkpoint__rubric-level { display: flex; gap: var(--space-2); align-items: flex-start; margin: 0 0 var(--space-3); color: var(--ink-2); }
+
+/* The recap and look-ahead lists (i434): a visible open / closed marker */
+#page-checkpoint .cp-recap__list summary { list-style: none; gap: var(--space-2); }
+#page-checkpoint .cp-recap__list summary::-webkit-details-marker { display: none; }
+#page-checkpoint .cp-recap__mark { flex: 0 0 auto; transition: transform var(--transition-fast, .15s); }
+#page-checkpoint .cp-recap__list[open] .cp-recap__mark { transform: rotate(90deg); }
+
+/* The save bar */
+#page-checkpoint #checkpoint-mark-all-btn, #page-checkpoint #checkpoint-save-btn { min-height: var(--touch-main); }
+#page-checkpoint #checkpoint-start-over[hidden] { display: none; }
+
+/* The three sheets */
+.cp-sheet__label { margin: var(--space-3) 0 var(--space-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); color: var(--ink-3); }
+.cp-sheet__list { display: flex; flex-direction: column; gap: var(--space-2); }
+.cp-sheet__list .btn { justify-content: flex-start; text-align: left; white-space: normal; }
+.cp-sheet__list .btn[aria-pressed="true"], .cp-sheet__list .btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); }
+.cp-sheet__none { margin: 0; color: var(--ink-3); }
+#modal-cp-switcher .cp-switcher__filters { margin-bottom: var(--space-3); }

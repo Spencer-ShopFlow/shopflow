@@ -418,7 +418,8 @@ function guideImportTag(activity, now) {
     const label = (version ? version + ' · ' : '') + 'imported ' + day;
     const title = (version ? 'Guide ' + version : 'Guide (no version in the file)') + ' imported ' + at.toLocaleString() + '. '
         + (notSynced ? 'Not synced to the Student Hub since this import, so students don\'t have it yet.'
-            : 'Synced to the Student Hub ' + new Date(synced).toLocaleString() + '.');
+            // Beta B13 (B2W's rule, i615): in the beta no send happens, so a stored time came with the copy of her live app
+            : ((typeof betaCopy !== 'undefined' && betaCopy.isBeta()) ? 'Last synced to the Student Hub in your live app ' : 'Synced to the Student Hub ') + new Date(synced).toLocaleString() + '.');
     return { label, notSynced, text: label + (notSynced ? ' · not synced yet' : ''), title };
 }
 

@@ -35,38 +35,67 @@ pages.checkpoint = {
     _focusSkill: {},            // R3-4: { studentId: skillId } the skill row a chip suggests for
     _teamStatus: null,          // R3-2/3/5: the open team's context (last note, back after absence, flags)
     _openAt: null,              // q10: { classId, activityId, teamId, checkpointId } to open at instead of auto-picking
+    _period: null,              // Beta B13 (i603): the period E2's header names ('3'), or null (no period open)
+    _catchUp: null,             // B13: { teamId, returnTo } while an earlier checkpoint is open for a catch-up
+    _token: 0,                  // B13: each fresh start (render, reset) stops an older automatic opening
+    _behindDays: {},            // B13: teamId -> school days behind the plan (behindList), for the team cards
 
     render: async function() {
+        this._wire();
         const target = this._openAt;
         this._openAt = null;
         this.reset();
+        const token = this._token;
         await this.renderClassButtons();
-        if (target && await this._selectTarget(target)) return;
-        await this.autoSelect();
+        if (token !== this._token) return;
+        if (target && await this._selectTarget(target, token)) { this._renderHeader(); return; }
+        if (token !== this._token) return;
+        await this.autoSelect(token);
+        if (token === this._token) this._renderHeader();
     },
 
-    // q10 (the Progressbook grade-gap finder): open the grid at one class, assignment, group and
-    // checkpoint. With no group, it stops at the group step. Selecting only; nothing is saved.
-    openAt: async function(classId, activityId, teamId, checkpointId) {
-        this._openAt = { classId, activityId, teamId, checkpointId };
+    // Beta B13 (i603): the one way into Checkpoints. Today's route (state.updateCurrentPage('checkpoint'),
+    // which renders this page) with three optional arguments: { activityId, teamId, checkpointId } (and
+    // classId, else the assignment's class). With none it opens on the bell's current period and that
+    // period's active assignment, each team at its own checkpoint. teamId left out: the first team opens
+    // (at checkpointId if given, else at its own); teamId null: the team cards only (q10's no-group line).
+    open: async function(opts) {
+        const o = opts || {};
+        this._openAt = (o.activityId != null) ? {
+            classId: o.classId != null ? o.classId : null, activityId: o.activityId,
+            teamId: Object.prototype.hasOwnProperty.call(o, 'teamId') ? o.teamId : undefined,
+            checkpointId: o.checkpointId != null ? o.checkpointId : null, period: o.period != null ? String(o.period) : null
+        } : null;
         state.updateCurrentPage('checkpoint');
         this._openAt = null;   // render() has taken it; if leaving was cancelled, don't keep it
     },
 
-    _selectTarget: async function(t) {
+    // q10 (the Progressbook grade-gap finder), C1's rows and B11's "Open Checkpoint n": the same entry point,
+    // today's four arguments. With no group it stops at the team cards. Selecting only; nothing is saved.
+    openAt: async function(classId, activityId, teamId, checkpointId) {
+        return this.open({ classId, activityId, teamId: teamId != null ? teamId : null, checkpointId });
+    },
+
+    _selectTarget: async function(t, token) {
         try {
-            const cls = await db.classes.get(t.classId);
             const activity = await db.activities.get(t.activityId);
+            const cls = activity ? await db.classes.get(t.classId != null ? t.classId : activity.classId) : null;
             if (!cls || !activity) return false;
             this.activityFilter = 'all';   // a past assignment is listed too
-            document.querySelectorAll('.checkpoint-activity-filter').forEach(btn => btn.classList.toggle('active', btn.dataset.filter === 'all'));
+            this._syncFilterButtons();
+            const team = t.teamId != null ? await db.teams.get(t.teamId) : null;
+            this._period = t.period || (team && team.period != null && team.period !== '' ? String(team.period) : null)
+                || (state.currentPeriod && (cls.periods || []).map(String).includes(String(state.currentPeriod)) ? String(state.currentPeriod) : null);
             await this.selectClass(cls);
             await this.selectActivity(activity);
-            const team = t.teamId != null ? await db.teams.get(t.teamId) : null;
-            if (!team) return true;
-            await this.selectTeam(team);
-            const cp = await db.checkpoints.get(t.checkpointId);
-            if (cp) await this.selectCheckpoint(cp);
+            if (token != null && token !== this._token) return true;
+            if (t.teamId === undefined) { await this._openFirstTeam(t.checkpointId, token); return true; }
+            if (!team) { this._showPick(true); return true; }
+            const tile = document.querySelector(`#checkpoint-teams-list .checkpoint-team-btn[data-team-id="${team.id}"]`);
+            if (tile && tile.hidden) this.setPeriodFilter(team.period != null && team.period !== '' ? String(team.period) : 'all');
+            const cp = t.checkpointId != null ? await db.checkpoints.get(t.checkpointId) : null;
+            if (cp) { await this.selectTeam(team); await this.selectCheckpoint(cp); }
+            else await this.openTeam(team);
             return true;
         } catch (error) {
             console.error('Error opening the checkpoint:', error);
@@ -78,62 +107,83 @@ pages.checkpoint = {
         const container = document.getElementById('checkpoint-class-buttons');
         if (!container) return;
 
-        const classes = (await db.classes.toArray()).filter(c => c.status !== 'archived');
+        const classes = (await db.classes.toArray()).filter(c => c.status !== 'archived' && !c.deletedAt);
         container.innerHTML = '';
 
         if (classes.length === 0) {
-            container.innerHTML = '<p style="color: var(--color-text-secondary); padding: var(--space-base);">No classes found. <a href="#" onclick="router.navigate(\'settings\'); setTimeout(() => { const tab = document.querySelector(\'[data-tab=\\\'classes\\\']\'); if (tab) tab.click(); }, 100); return false;" style="color: var(--color-primary); text-decoration: underline;">Go to Settings → Classes</a> to create your first class.</p>';
+            // Row #193: no classes: one plain line and a button to the page that fixes it (today's link)
+            this._showEmpty('no-classes');
             return;
         }
 
         classes.forEach(cls => {
             const btn = document.createElement('button');
+            btn.type = 'button';
             btn.className = 'btn btn--secondary checkpoint-year-btn';
             btn.dataset.classId = cls.id;
             btn.textContent = cls.name;
-            btn.onclick = () => pages.checkpoint.selectClass(cls);
+            btn.onclick = () => pages.checkpoint.chooseClass(cls);
             container.appendChild(btn);
         });
     },
 
-    autoSelect: async function() {
-        await pages.dashboard.updateCurrentPeriod();
+    // Beta B13: the class that has a period, and its active assignment: C1's own helpers (B10), never a second rule
+    _classForPeriod: async function(period) {
+        if (typeof homeView !== 'undefined' && homeView.classFor) return homeView.classFor(period);
+        const all = (await db.classes.toArray()).filter(c => c.status !== 'archived');
+        return all.find(cls => (cls.periods || []).map(String).includes(String(period))) || null;
+    },
 
+    _activeAssignment: async function(cls) {
+        if (typeof homeView !== 'undefined' && homeView.activeAssignment) return homeView.activeAssignment(cls);
+        return null;
+    },
+
+    autoSelect: async function(token) {
+        await pages.dashboard.updateCurrentPeriod();
+        if (token != null && token !== this._token) return;
+
+        // Outside any class period (or in Wildcat) it opens as today: the class buttons, nothing chosen
         if (!state.currentPeriod || state.currentPeriod === 'wildcat') return;
 
         try {
-            // Find class that owns the current period
-            const allClasses = (await db.classes.toArray()).filter(c => c.status !== 'archived');
-            const matchingClass = allClasses.find(cls =>
-                (cls.periods || []).includes(String(state.currentPeriod))
-            );
-
-            if (!matchingClass) return;
-
-            await this.selectClass(matchingClass);
-
-            // Auto-select active activity for this class
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-
-            const allActivities = await db.activities.toArray();
-            const classActivities = allActivities.filter(a => a.classId === matchingClass.id);
-
-            const activeActivity = classActivities.find(a => {
-                const startParts = a.startDate.split('-');
-                const endParts = a.endDate.split('-');
-                const startDate = new Date(startParts[0], startParts[1] - 1, startParts[2]);
-                const endDate = new Date(endParts[0], endParts[1] - 1, endParts[2]);
-                return today >= startDate && today <= endDate;
-            });
-
-            if (activeActivity) {
-                await this.selectActivity(activeActivity);
-            }
-
+            await this.openPeriod(String(state.currentPeriod), token);
         } catch (error) {
             console.error('Error auto-selecting:', error);
         }
+    },
+
+    // Beta B13: open one period: its class, the class's active assignment (the one C1's Now card names),
+    // and the first team at its own checkpoint. False when no class has that period.
+    openPeriod: async function(period, token) {
+        const cls = await this._classForPeriod(period);
+        if (!cls || (token != null && token !== this._token)) return false;
+        this._period = String(period);
+        this._periodFilter = String(period);
+        await this.selectClass(cls);
+        if (token != null && token !== this._token) return true;
+        const act = await this._activeAssignment(cls);
+        if (token != null && token !== this._token) return true;
+        if (!act) { this._showEmpty('no-assignment'); this._renderHeader(); return true; }
+        await this.selectActivity(act);
+        if (token != null && token !== this._token) return true;
+        await this._openFirstTeam(null, token);
+        return true;
+    },
+
+    // B13: the first team on the cards opens at its own checkpoint (or at checkpointId when given)
+    _openFirstTeam: async function(checkpointId, token) {
+        const tile = [...document.querySelectorAll('#checkpoint-teams-list .checkpoint-team-btn')].find(b => !b.hidden);
+        const team = tile && this._teamsById ? this._teamsById[parseInt(tile.dataset.teamId)] : null;
+        if (!team) return;
+        if (token != null && token !== this._token) return;
+        if (checkpointId != null) {
+            const cp = await db.checkpoints.get(checkpointId);
+            await this.selectTeam(team);
+            if (cp && this.selectedTeam === team) await this.selectCheckpoint(cp);
+            return;
+        }
+        await this.openTeam(team, { scroll: false });
     },
 
     reset: function() {
@@ -152,12 +202,20 @@ pages.checkpoint = {
         this._loadedComplete = {};
         this._loadedPacing = null;
         this._savedAt = null;
+        this._catchUp = null;
+        this._period = null;
+        this._token++;
 
         document.getElementById('checkpoint-step-year').classList.remove('hidden');
         document.getElementById('checkpoint-step-activity').classList.add('hidden');
         document.getElementById('checkpoint-step-team').classList.add('hidden');
         document.getElementById('checkpoint-step-checkpoint').classList.add('hidden');
         document.getElementById('checkpoint-step-students').classList.add('hidden');
+        this._showEmpty(null);
+        this._showPick(false);
+        const sw = document.getElementById('checkpoint-switch-row');
+        if (sw) sw.hidden = true;
+        this._renderHeader();
 
         document.querySelectorAll('.checkpoint-year-btn').forEach(btn => btn.classList.remove('active'));
     },
@@ -167,10 +225,19 @@ pages.checkpoint = {
         this.selectedActivity = null;
         this.selectedTeam = null;
         this.selectedCheckpoint = null;
+        this._catchUp = null;
+        if (this._period && !(cls.periods || []).map(String).includes(this._period)) this._period = null;
 
+        // Beta B13: with a class open, its buttons move to the period sheet (E2's header)
+        document.getElementById('checkpoint-step-year').classList.add('hidden');
         document.getElementById('checkpoint-step-team').classList.add('hidden');
         document.getElementById('checkpoint-step-checkpoint').classList.add('hidden');
         document.getElementById('checkpoint-step-students').classList.add('hidden');
+        this._showEmpty(null);
+        this._showPick(false);
+        const label = document.getElementById('cp-switcher-class');
+        if (label) label.textContent = `${cls.name}: its assignments`;
+        this._renderHeader();
 
         // Highlight selected button
         document.querySelectorAll('.checkpoint-year-btn').forEach(btn => {
@@ -178,7 +245,12 @@ pages.checkpoint = {
             btn.classList.toggle('active', isActive);
         });
 
-        // Load activities for this class
+        // Load activities for this class (into the switcher sheet)
+        await this._fillActivityList(cls);
+    },
+
+    // Rows #177, #178: today's filters and assignment buttons, now in the switcher sheet
+    _fillActivityList: async function(cls) {
         try {
             const allActivities = await db.activities.toArray();
             const classActivities = allActivities.filter(a => a.classId === cls.id);
@@ -206,17 +278,18 @@ pages.checkpoint = {
             container.innerHTML = '';
 
             if (filteredActivities.length === 0) {
-                container.innerHTML = '<p style="color: var(--color-text-tertiary);">No assignments found for this class.</p>';
+                container.innerHTML = '<p class="cp-sheet__none">No assignments found for this class.</p>';
             } else {
                 filteredActivities.sort((a, b) => new Date(a.startDate) - new Date(b.startDate));
                 filteredActivities.forEach(activity => {
+                    const on = !!(this.selectedActivity && this.selectedActivity.id === activity.id);
                     const btn = document.createElement('button');
-                    btn.className = 'btn btn--secondary checkpoint-activity-btn';
-                    btn.style.marginRight = 'var(--space-sm)';
-                    btn.style.marginBottom = 'var(--space-sm)';
+                    btn.type = 'button';
+                    btn.className = 'btn btn--secondary checkpoint-activity-btn' + (on ? ' active' : '');
                     btn.textContent = activity.name;
                     btn.dataset.activityId = activity.id;
-                    btn.onclick = () => pages.checkpoint.selectActivity(activity);
+                    btn.setAttribute('aria-pressed', String(on));
+                    btn.onclick = () => pages.checkpoint.chooseActivity(activity);
                     container.appendChild(btn);
                 });
             }
@@ -229,16 +302,18 @@ pages.checkpoint = {
         }
     },
 
+    // A filter tap redraws the switcher's list only; what is open on the page stays (today it re-ran selectClass)
     filterActivities: function(filter) {
         this.activityFilter = filter;
+        this._syncFilterButtons();
+        if (this.selectedClass) return this._fillActivityList(this.selectedClass);
+    },
 
+    _syncFilterButtons: function() {
         document.querySelectorAll('.checkpoint-activity-filter').forEach(btn => {
-            btn.classList.toggle('active', btn.dataset.filter === filter);
+            btn.classList.toggle('active', btn.dataset.filter === this.activityFilter);
+            btn.setAttribute('aria-pressed', String(btn.dataset.filter === this.activityFilter));
         });
-
-        if (this.selectedClass) {
-            this.selectClass(this.selectedClass);
-        }
     },
 
     selectActivity: async function(activity) {
@@ -246,6 +321,9 @@ pages.checkpoint = {
         this.selectedTeam = null;
         this.selectedCheckpoint = null;
         this._renderedCheckpointId = null;
+        this._catchUp = null;
+        this._showPick(false);
+        document.querySelectorAll('.checkpoint-activity-btn').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.activityId == activity.id)));
         // DL5: start loading saved progress now; a checkpoint waits for it before drawing its list
         this._preloadedData = null;
         this._preloadPromise = this._preloadActivityData(activity);
@@ -270,8 +348,9 @@ pages.checkpoint = {
             container.innerHTML = '';
 
             if (teams.length === 0) {
-                container.innerHTML = '<p style="color: var(--color-text-tertiary);">No groups found for this class.</p>';
+                container.innerHTML = '<p class="cp-e2__none">No groups found for this class.</p>';
                 this._renderPeriodChips([]);
+                this._showEmpty('no-teams');   // row #193
             } else {
                 // R3-1 (i390): one tile per team for the chosen period (default: the period now, from the bell
                 // schedule). A team with no period saved shows under every period. One tap opens the team.
@@ -282,14 +361,19 @@ pages.checkpoint = {
                     btn.className = 'checkpoint-team-btn cp-tile';
                     btn.dataset.teamId = team.id;
                     btn.dataset.period = team.period != null ? String(team.period) : '';
+                    btn.setAttribute('aria-label', team.name);
                     btn.innerHTML = `<span class="cp-tile__name">${escapeHtml(team.name)}</span><span class="cp-tile__step"></span><span class="cp-tile__flags"></span>`;
-                    btn.onclick = () => pages.checkpoint.openTeam(team);
+                    // Beta B13: a tap opens that team at its own checkpoint; unsaved changes ask first (row #28)
+                    btn.onclick = () => pages.checkpoint.chooseTeam(team);
                     container.appendChild(btn);
                 });
                 this._applyPeriodFilter();
             }
 
             document.getElementById('checkpoint-step-team').classList.remove('hidden');
+            const sw = document.getElementById('checkpoint-switch-row');
+            if (sw) sw.hidden = false;
+            this._renderHeader();
 
             // Sprint 19.2: Pre-load all skill/cert/completion data for this activity (started above)
             await this._preloadPromise;
@@ -302,6 +386,7 @@ pages.checkpoint = {
     },
 
     selectTeam: async function(team) {
+        if (!this._catchUp || this._catchUp.teamId !== team.id) this._catchUp = null;
         this.selectedTeam = team;
         this.selectedCheckpoint = null;
         this._renderedCheckpointId = null;
@@ -317,6 +402,9 @@ pages.checkpoint = {
             this.teamMembers = allStudents
                 .filter(s => teamMemberRecords.map(tm => tm.studentId).includes(s.id))
                 .sort(sortByStudentName);
+            // Beta B13: a member's team role, only where today's team data holds one (never invented; i462)
+            this._roles = {};
+            teamMemberRecords.forEach(tm => { if (tm.role && String(tm.role).trim()) this._roles[tm.studentId] = String(tm.role).trim(); });
 
             const checkpoints = await db.checkpoints
                 .where('activityId')
@@ -331,19 +419,21 @@ pages.checkpoint = {
             if (checkpoints.length === 0) {
                 container.innerHTML = '<p style="color: var(--color-text-tertiary);">No checkpoints for this assignment.</p>';
             } else {
+                // Shown only while a team is open with no checkpoint drawn yet (E2's CP row takes over then)
                 checkpoints.forEach(cp => {
                     const btn = document.createElement('button');
+                    btn.type = 'button';
                     btn.className = 'btn btn--secondary checkpoint-checkpoint-btn';
-                    btn.style.marginRight = 'var(--space-sm)';
-                    btn.style.marginBottom = 'var(--space-sm)';
                     btn.textContent = `${cp.number}. ${cp.title}`;
                     btn.dataset.checkpointId = cp.id;
-                    btn.onclick = () => pages.checkpoint.selectCheckpoint(cp);
+                    btn.onclick = () => pages.checkpoint.chooseCheckpoint(cp);
                     container.appendChild(btn);
                 });
             }
 
+            container.hidden = false;
             document.getElementById('checkpoint-step-checkpoint').classList.remove('hidden');
+            this._showPick(false);
 
         } catch (error) {
             console.error('Error loading checkpoints:', error);
@@ -352,6 +442,7 @@ pages.checkpoint = {
     },
 
     selectCheckpoint: async function(checkpoint) {
+        this._wire();
         this.selectedCheckpoint = checkpoint;
         this._renderedCheckpointId = null;
 
@@ -377,6 +468,9 @@ pages.checkpoint = {
         document.querySelectorAll('.checkpoint-checkpoint-btn').forEach(btn => {
             btn.classList.toggle('active', btn.dataset.checkpointId == checkpoint.id);
         });
+        const cpList = document.getElementById('checkpoint-checkpoints-list');
+        if (cpList) cpList.hidden = true;   // E2's CP row (below) takes over
+        if (this._catchUp && this._catchUp.returnTo && this._catchUp.returnTo.id === checkpoint.id) this._catchUp = null;
 
         // R3 (§3.6): breadcrumb "Class / Assignment", the team as h1, the red label and the checkpoint's title
         document.getElementById('checkpoint-breadcrumb').textContent =
@@ -384,6 +478,12 @@ pages.checkpoint = {
         document.getElementById('checkpoint-team-title').textContent = this.selectedTeam.name;
         document.getElementById('checkpoint-label').textContent = `Checkpoint ${checkpoint.number}`;
         document.getElementById('checkpoint-title').textContent = checkpoint.title || '';
+        // Beta B13 (E2): "Checkpoint 3 · Sketch the parts" under the team; a catch-up says where Save returns
+        const headCp = document.getElementById('checkpoint-head-cp');
+        if (headCp) headCp.textContent = `Checkpoint ${checkpoint.number}${checkpoint.title ? ' · ' + checkpoint.title : ''}`
+            + (this._catchUp ? ` (catch-up; Save returns to Checkpoint ${this._catchUp.returnTo.number})` : '');
+        const saveBtn = document.getElementById('checkpoint-save-btn');
+        if (saveBtn) saveBtn.textContent = this._catchUp ? `Save & back to CP${this._catchUp.returnTo.number}` : 'Save & next team';
         this._savedAt = null;
 
         // ── Milestone display (R3: words, no emoji) ──
@@ -472,54 +572,64 @@ pages.checkpoint = {
         const certTools = allTools.filter(t => certDemoToolIds.includes(t.id));
 
         // ── Build student list ──
+        // Beta B13 (E2 "Members"): each member a row: an initial, the name, the team role (only if today's team
+        // data holds one), the Needs observation chip, today's completion tick (kept, labelled) and Assess skills.
+        // No inline handlers: one set of listeners on the list (_wire) reads each control's data-act.
         const container = document.getElementById('checkpoint-students-list');
         container.innerHTML = '';
+        const privacy = this._privacy();
 
         try {
             this.teamMembers.forEach(student => {
                 const isComplete = completedStudentIds.includes(student.id);
+                const name = this._memberName(student);
+                const role = (this._roles || {})[student.id] || '';
                 const wrapper = document.createElement('div');
                 wrapper.className = `checkpoint__student-wrapper ${isComplete ? 'checkpoint__student-wrapper--complete' : ''}`;
                 wrapper.id = `checkpoint-student-${student.id}`;
 
-                // ── Main row: checkbox + name + badge + assess button ──
-                let actionsHtml = '';
-                if (assessableSkills.length > 0) {
-                    actionsHtml += `<button type="button" class="btn btn--ghost checkpoint__assess-btn" id="assess-btn-${student.id}" aria-expanded="false" aria-controls="skills-panel-${student.id}" onclick="pages.checkpoint.toggleSkillsPanel(${student.id})">Assess skills</button>`;
-                }
-                // R3: the Complete / Not yet toggle (ink fill when complete) is the member's checkbox itself,
-                // so Save reads it as before and a tap on the name still ticks it
-                actionsHtml += `<label class="cp-done${isComplete ? ' cp-done--on' : ''}" id="done-${student.id}">
+                // ── Main row: initial + name (+ role) + flags; then the done tick and Assess skills ──
+                // R3: the Complete / Not yet toggle is the member's checkbox itself, so Save reads it as before
+                // and a tap on the name still ticks it
+                let actionsHtml = `<label class="cp-done${isComplete ? ' cp-done--on' : ''}" id="done-${student.id}">
                             <input type="checkbox" class="cp-done__box"
-                                id="check-${student.id}"
-                                ${isComplete ? 'checked' : ''}
-                                onchange="pages.checkpoint.toggleStudent(${student.id}, this.checked)">
+                                id="check-${student.id}" data-act="done" data-student-id="${student.id}"
+                                aria-label="${escapeHtml(`${name}: done at Checkpoint ${checkpoint.number}`)}"
+                                ${isComplete ? 'checked' : ''}>
                             <span class="cp-done__text">${isComplete ? 'Complete' : 'Not yet'}</span>
                         </label>`;
+                if (assessableSkills.length > 0) {
+                    actionsHtml += `<button type="button" class="btn btn--secondary checkpoint__assess-btn" id="assess-btn-${student.id}" data-act="assess" data-student-id="${student.id}" aria-expanded="false" aria-controls="skills-panel-${student.id}" aria-label="${escapeHtml(`Assess skills: ${name}`)}">Assess skills</button>`;
+                }
                 // i369: the saved "By date" result for this student (filled by _renderByDate)
                 actionsHtml += `<span class="by-date-slot" id="bydate-${student.id}"></span>`;
 
                 let mainHtml = `
                     <div class="checkpoint__student-main">
-                        <label for="check-${student.id}" class="checkpoint__student-name">
-                            ${escapeHtml(displayName(student))}
-                        </label>
+                        <span class="cp-member__initial" aria-hidden="true">${escapeHtml(this._initial(name))}</span>
+                        <span class="cp-member__who">
+                            <label for="check-${student.id}" class="checkpoint__student-name">${escapeHtml(name)}</label>
+                            ${role ? `<span class="cp-member__role">${escapeHtml(role)}</span>` : ''}
+                        </span>
+                        <span class="cp-flags" id="flags-${student.id}"></span>
                         <div class="checkpoint__student-actions">
                             ${actionsHtml}
                         </div>
-                        <span class="cp-flags" id="flags-${student.id}"></span>
                     </div>
                 `;
 
-                // ── Quick note ──
-                mainHtml += `<input type="text" class="checkpoint__quick-note" id="note-${student.id}" placeholder="Quick note" aria-label="Quick note for ${escapeHtml(displayName(student))}" maxlength="200" oninput="pages.checkpoint._updateSaveState()">`;
+                // ── Quick note (row #184): inside the member's panel when there are skills to rate, else on the row ──
+                const noteHtml = `<input type="text" class="checkpoint__quick-note" id="note-${student.id}" data-act="note" placeholder="Quick note" aria-label="${escapeHtml(`Quick note for ${name}`)}" maxlength="200">`;
+                if (!assessableSkills.length) mainHtml += noteHtml;
 
                 // ── Skills panel (collapsed by default) ──
                 if (assessableSkills.length > 0) {
                     let skillsHtml = `<div class="checkpoint__skills-panel" id="skills-panel-${student.id}">`;
+                    skillsHtml += `<p class="cp-panel__head">${escapeHtml(name)} · quick notes add words; a dashed letter is only a suggestion</p>`;
                     // R3-4 (i390): chips add words to the quick note and only suggest a rating
                     skillsHtml += `<div class="cp-chips" role="group" aria-label="Observation chips">${CHECKPOINT_OBSERVATION_CHIPS.map((c, i) =>
-                        `<button type="button" class="btn btn--ghost cp-chip" aria-pressed="false" data-chip="${i}" onclick="pages.checkpoint.applyChip(${student.id}, ${i})">${escapeHtml(c.text)}</button>`).join('')}</div>`;
+                        `<button type="button" class="btn btn--secondary cp-chip" aria-pressed="false" data-act="chip" data-student-id="${student.id}" data-chip="${i}">${escapeHtml(c.text)}</button>`).join('')}</div>`;
+                    skillsHtml += noteHtml;
                     assessableSkills.forEach(skill => {
                         // Find current level from preloaded skillLevels
                         const currentLevel = (preloaded.skillLevels || []).find(
@@ -548,18 +658,18 @@ pages.checkpoint = {
                         const hasRubric = !!rubricLevels && Object.keys(rubricLevels).length > 0;
                         const rubricId = `rubric-${student.id}-${skill.id}`;
 
+                        // Row #186: a Rubric button per skill row opens today's rubric (the same lines) in a sheet
                         const chevron = '<svg class="checkpoint__rubric-chevron" id="chevron-' + rubricId + '" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
                         skillsHtml += `
-                            <div class="checkpoint__skill-row-wrapper" id="skill-row-${student.id}-${skill.id}" onclick="pages.checkpoint.focusSkill(${student.id}, ${skill.id})">
+                            <div class="checkpoint__skill-row-wrapper" id="skill-row-${student.id}-${skill.id}" data-act="focus" data-student-id="${student.id}" data-skill-id="${skill.id}">
                                 <div class="checkpoint__skill-row">
                                     <div class="checkpoint__skill-head">
-                                        ${hasRubric
-                                            ? `<button type="button" class="checkpoint__skill-name checkpoint__skill-name--tappable" aria-expanded="false" aria-controls="${rubricId}" onclick="pages.checkpoint.toggleRubric('${rubricId}')">${chevron} ${escapeHtml(skill.name)}</button>`
-                                            : `<span class="checkpoint__skill-name">${escapeHtml(skill.name)}</span>`}
+                                        <span class="checkpoint__skill-name">${escapeHtml(skill.name)}</span>
                                         <span class="checkpoint__skill-current" id="skill-current-${student.id}-${skill.id}">${escapeHtml(levelText)}</span>
                                         <span class="checkpoint__skill-preview" id="skill-preview-${student.id}-${skill.id}">${escapeHtml(this._previewText(student.id, skill.id, activeRating))}</span>
                                         <span class="cp-suggested" id="suggest-${student.id}-${skill.id}"></span>
                                     </div>
+                                    ${hasRubric ? `<button type="button" class="btn btn--secondary cp-rubric-btn" data-act="rubric" data-student-id="${student.id}" data-skill-id="${skill.id}" aria-controls="${rubricId}" aria-label="${escapeHtml(`Rubric: ${skill.name}`)}">${chevron} Rubric</button>` : ''}
                                     <div class="checkpoint__skill-buttons" role="group" aria-label="${escapeHtml(skill.name)} rating">
                                         ${['Beginning', 'Developing', 'Proficient', 'Advanced'].map(r => {
                                             const abbr = r.charAt(0);
@@ -567,21 +677,20 @@ pages.checkpoint = {
                                             return `<button type="button"
                                                 class="checkpoint__skill-btn checkpoint__skill-btn--${abbr}${isActive}"
                                                 id="skill-btn-${student.id}-${skill.id}-${abbr}"
-                                                title="${r}" aria-label="${r}" aria-pressed="${activeRating === r}"
-                                                onclick="pages.checkpoint.setSkillRating(${student.id}, ${skill.id}, '${r}')">${abbr}</button>`;
+                                                data-act="rate" data-student-id="${student.id}" data-skill-id="${skill.id}" data-rating="${r}"
+                                                title="${r}" aria-label="${escapeHtml(`${skill.name}: ${r}`)}" aria-pressed="${activeRating === r}">${abbr}</button>`;
                                         }).join('')}
                                     </div>
                                 </div>
                                 ${hasRubric ? `
-                                <div class="checkpoint__rubric" id="${rubricId}">
+                                <div class="checkpoint__rubric" id="${rubricId}" data-skill-name="${escapeHtml(skill.name)}">
                                     ${['Beginning', 'Developing', 'Proficient', 'Advanced'].map(level => {
                                         const desc = rubricLevels[level];
                                         if (!desc) return '';
                                         const abbr = level.charAt(0);
-                                        const color = this._getLevelColor(level);
                                         return `<div class="checkpoint__rubric-level">
-                                            <span class="checkpoint__rubric-badge checkpoint__skill-btn--${abbr}" style="background: ${color}; color: ${LEVEL_TEXT[level]}; border-color: ${color};">${abbr}</span>
-                                            <span class="checkpoint__rubric-label" style="color: var(--ink); font-weight: 600;">${level}:</span>
+                                            <span class="checkpoint__rubric-badge checkpoint__rubric-badge--${abbr} checkpoint__skill-btn--${abbr}">${abbr}</span>
+                                            <span class="checkpoint__rubric-label">${level}:</span>
                                             <span class="checkpoint__rubric-desc">${escapeHtml(desc)}</span>
                                         </div>`;
                                     }).join('')}
@@ -593,7 +702,7 @@ pages.checkpoint = {
                     mainHtml += skillsHtml;
                 }
 
-                // ── Certification demo toggles ──
+                // ── Certification demo toggles (i566, row #188): one labelled toggle per tool, "Demo made: <tool>" ──
                 if (certTools.length > 0) {
                     certTools.forEach(tool => {
                         // i566: a toggle only for a member who lacks this certification; off until she switches it on
@@ -601,14 +710,12 @@ pages.checkpoint = {
                             c => c.studentId === student.id && c.toolId === tool.id && !c.deletedAt
                         );
                         if (existingCert) return;
-                        const isChecked = false;
                         mainHtml += `
                             <div class="checkpoint__cert-row">
                                 <label>
-                                    <input type="checkbox" id="cert-${student.id}-${tool.id}"
-                                        ${isChecked ? 'checked' : ''}
-                                        onchange="pages.checkpoint.setCertDemo(${student.id}, ${tool.id}, this.checked)">
-                                    ${escapeHtml(tool.name)} certification demo
+                                    <input type="checkbox" id="cert-${student.id}-${tool.id}" role="switch" data-act="cert" data-student-id="${student.id}" data-tool-id="${tool.id}"
+                                        aria-label="${escapeHtml(`${name}: demo made: ${tool.name} certification demo`)}">
+                                    Demo made: ${escapeHtml(tool.name)} certification demo
                                 </label>
                             </div>
                         `;
@@ -693,7 +800,16 @@ pages.checkpoint = {
             const det = document.createElement('details');
             det.className = 'checkpoint__lookfor cp-recap__list';
             const sum = document.createElement('summary');
-            sum.textContent = heading;
+            // Beta B13 (the i434 caveat): a visible open / closed marker, and aria-expanded kept in step
+            const mark = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            mark.setAttribute('class', 'cp-recap__mark');
+            mark.setAttribute('width', '12'); mark.setAttribute('height', '12'); mark.setAttribute('viewBox', '0 0 12 12');
+            mark.setAttribute('aria-hidden', 'true');
+            mark.innerHTML = '<path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="2"/>';
+            sum.appendChild(mark);
+            sum.appendChild(document.createTextNode(heading));
+            sum.setAttribute('aria-expanded', 'false');
+            det.addEventListener('toggle', () => sum.setAttribute('aria-expanded', String(det.open)));
             det.appendChild(sum);
             const ul = document.createElement('ul');
             ul.className = 'cp-recap__items';
@@ -709,8 +825,16 @@ pages.checkpoint = {
     },
 
     saveAndNext: async function() {
+        const catchUp = this._catchUp;
         const saved = await this.saveProgress();
         if (!saved) return false;
+        // Beta B13 (her Dec 16 words): after a catch-up's Save the team goes back to its real checkpoint
+        // (R3's rule, from the data just saved), not on to the next team
+        if (catchUp && this.selectedTeam && this.selectedTeam.id === catchUp.teamId) {
+            this._catchUp = null;
+            await this.openTeam(this.selectedTeam);
+            return true;
+        }
         const cp = this.selectedCheckpoint;
         const next = this._nextTeam();
         if (!next || !cp) {
@@ -758,6 +882,9 @@ pages.checkpoint = {
         const line = document.getElementById('checkpoint-save-state');
         if (!line || this._renderedCheckpointId == null) return;
         const n = this._changeCount();
+        // Row #191: Start over shows only while there are unsaved changes
+        const over = document.getElementById('checkpoint-start-over');
+        if (over) over.hidden = n === 0;
         if (n > 0) {
             line.className = 'cp-save-state cp-save-state--unsaved';
             line.textContent = `${n} change${n === 1 ? '' : 's'} not saved yet`;
@@ -771,8 +898,10 @@ pages.checkpoint = {
         }
     },
 
-    // R3 (§3.6): the checkpoint ruler with titles. Done = every member of this team complete (ink);
-    // now = the checkpoint on screen (red); ahead = the rest (outline).
+    // R3 (§3.6) as E2's CP row (row #180): CP1 ... CPn, one button each. Done = every member of this team
+    // complete (accent-chip); now = the checkpoint on screen (filled accent); ahead = the rest (outlined).
+    // A tap on an earlier one opens it for a catch-up (Save returns the team to its real checkpoint); a later
+    // one opens that checkpoint, as today's checkpoint buttons did.
     _renderRuler: function(checkpoint) {
         const ruler = document.getElementById('checkpoint-ruler');
         if (!ruler) return;
@@ -781,12 +910,16 @@ pages.checkpoint = {
         const completions = ((this._preloadedData || {}).completions) || [];
         const ids = (this.teamMembers || []).map(s => s.id);
         const doneFor = cp => ids.length > 0 && ids.every(sid => completions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed));
-        ruler.style.gridTemplateColumns = `repeat(${all.length}, 1fr)`;
+        ruler.style.gridTemplateColumns = '';
         ruler.innerHTML = all.map(cp => {
             const st = cp.id === checkpoint.id ? 'now' : (doneFor(cp) ? 'done' : 'ahead');
-            const word = st === 'now' ? ' · now' : (st === 'done' ? ' · done' : '');
-            return `<div class="ruler__seg ruler__seg--${st}" data-checkpoint-id="${cp.id}" data-state="${st}"><span class="ruler__bar"></span><span class="ruler__label">${cp.number}. ${escapeHtml(cp.title || '')}${word}</span></div>`;
+            const word = st === 'now' ? 'shown now' : (st === 'done' ? 'done' : 'not done yet');
+            return `<button type="button" class="ruler__seg ruler__seg--${st} cp-cp${st === 'now' ? ' active' : ''}" data-act="cp" data-checkpoint-id="${cp.id}" data-state="${st}" aria-pressed="${st === 'now'}"`
+                + ` aria-label="${escapeHtml(`Checkpoint ${cp.number}: ${cp.title || ''}, ${word}`)}" title="${escapeHtml(`${cp.number}. ${cp.title || ''}`)}">`
+                + `<span class="ruler__label">CP${cp.number}</span></button>`;
         }).join('');
+        const hint = document.getElementById('checkpoint-cprow-hint');
+        if (hint) hint.textContent = this._catchUp ? `Catch-up at Checkpoint ${checkpoint.number}: Save returns to Checkpoint ${this._catchUp.returnTo.number}` : 'Tap an earlier one for a catch-up';
     },
 
     // R3 (§3.5): "Now 70.0 · Proficient would make it 79.8", from the grading engine (read-only: it writes nothing).
@@ -1113,7 +1246,8 @@ pages.checkpoint = {
         if (periods.length < 2) { box.innerHTML = ''; this._periodFilter = 'all'; return; }
         const label = p => (p === 'all' ? 'All periods' : (/^\d+$/.test(p) ? `Period ${p}` : p));
         box.innerHTML = ['all'].concat(periods).map(p =>
-            `<button type="button" class="btn btn--ghost btn--sm cp-period" data-period="${escapeHtml(p)}" aria-pressed="${p === this._periodFilter}" onclick="pages.checkpoint.setPeriodFilter(this.dataset.period)">${escapeHtml(label(p))}</button>`).join('');
+            `<button type="button" class="btn btn--secondary cp-period" data-period="${escapeHtml(p)}" aria-pressed="${p === this._periodFilter}">${escapeHtml(label(p))}</button>`).join('');
+        box.querySelectorAll('.cp-period').forEach(b => b.addEventListener('click', () => pages.checkpoint.setPeriodFilter(b.dataset.period)));
     },
 
     setPeriodFilter: function(period) {
@@ -1124,44 +1258,88 @@ pages.checkpoint = {
 
     _applyPeriodFilter: function() {
         const f = this._periodFilter || 'all';
-        document.querySelectorAll('#checkpoint-teams-list .checkpoint-team-btn').forEach(b => {
+        const tiles = [...document.querySelectorAll('#checkpoint-teams-list .checkpoint-team-btn')];
+        tiles.forEach(b => {
             b.hidden = !(f === 'all' || !b.dataset.period || b.dataset.period === f);
         });
+        // Beta B13 (E2): "Reverse Engineer This · 6 teams" over the cards
+        const label = document.getElementById('checkpoint-teams-label');
+        if (label) {
+            const n = tiles.filter(b => !b.hidden).length;
+            label.textContent = this.selectedActivity ? `${this.selectedActivity.name} · ${n} team${n === 1 ? '' : 's'}` : 'Teams';
+        }
     },
 
     // R3-1: one tap on a tile opens the team at its current checkpoint (the first one not every member has done)
-    openTeam: async function(team) {
+    openTeam: async function(team, opts) {
         await this.selectTeam(team);
         if (this.selectedTeam !== team) return;
         const st = this._statusFor(team.id, this.teamMembers.map(s => s.id));
         if (st && st.current) await this.selectCheckpoint(st.current);
+        if (opts && opts.scroll === false) return;
         const head = document.getElementById('checkpoint-team-title');
         if (head && head.scrollIntoView) head.scrollIntoView({ block: 'start' });
     },
 
-    // R3-1: each tile's "Checkpoint n of m" and its flags, as counts in words
+    // R3-1 as E2's team cards (i466): each card's "CP n of m" and its one flag in words (counts before
+    // words), the most important open one by FLAG_ORDER; "On track" when none. Every open flag stays in
+    // the card's data-flags and its spoken label ("Team 3, CP 3 of 6, 2 need observation").
     _fillTiles: async function() {
         const tiles = [...document.querySelectorAll('#checkpoint-teams-list .checkpoint-team-btn')];
         if (!tiles.length || !this._preloadedData) return;
         const members = await db.teamMembers.toArray();
+        await this._loadBehind();
         for (const tile of tiles) {
             const teamId = parseInt(tile.dataset.teamId);
-            const ids = members.filter(m => m.teamId === teamId).map(m => Number(m.studentId));
+            const ids = members.filter(m => m.teamId === teamId && !m.deletedAt).map(m => Number(m.studentId));
             const st = this._statusFor(teamId, ids);
             const step = tile.querySelector('.cp-tile__step');
             const flags = tile.querySelector('.cp-tile__flags');
             if (!st || !step || !flags) continue;
-            step.textContent = st.m === 0 ? 'No checkpoints' : (st.allDone ? `All ${st.m} checkpoints done` : `Checkpoint ${st.n} of ${st.m}`);
-            flags.innerHTML = this._flagWords(st).map(w => `<span class="cp-tile__flag">${escapeHtml(w)}</span>`).join('');
+            st.behindDays = this._behindDays[String(teamId)] || 0;
+            st.pacing = this._teamPacing(st, ids);
+            step.textContent = st.m === 0 ? 'No checkpoints' : (st.allDone ? `All ${st.m} checkpoints done` : `CP ${st.n} of ${st.m}`);
+            const words = this._flagWords(st);
+            const top = words.length ? words[0] : 'On track';
+            flags.innerHTML = `<span class="cp-tile__flag cp-tile__flag--${words.length ? 'warn' : 'ok'}">${escapeHtml(top)}</span>`;
+            tile.dataset.flags = words.join('|');
+            const team = this._teamsById && this._teamsById[teamId];
+            tile.setAttribute('aria-label', `${team ? team.name : 'Team'}, ${step.textContent}, ${words.length ? words.join(', ') : 'On track'}`);
         }
     },
 
+    // The order a card picks its one flag in (Beta B13): back from absence, need observation, behind the
+    // plan (school days, behindList; else her Behind pacing mark), cert missing
+    FLAG_ORDER: ['back', 'obs', 'behind', 'cert'],
     _flagWords: function(st) {
         const out = [];
         if (st.back.length) out.push(`${st.back.length} back from absence`);
         if (st.needObs.length) out.push(`${st.needObs.length} need${st.needObs.length === 1 ? 's' : ''} observation`);
+        if (st.behindDays) out.push(st.behindDays === 1 ? '1 day behind' : `${st.behindDays} days behind`);
+        else if (st.pacing === 'behind') out.push('Marked behind');
         if (st.certMissingList.length) out.push(`${st.certMissingList.length} cert missing`);
         return out;
+    },
+
+    // The pacing she marked on the team's newest completion (row #181), read only
+    _teamPacing: function(st, ids) {
+        const rows = ((this._preloadedData || {}).completions || []).filter(c => ids.includes(Number(c.studentId)) && c.pacing);
+        const row = rows.sort((a, b) => String(b.updatedAt || b.completedAt || '').localeCompare(String(a.updatedAt || a.completedAt || ''))).shift();
+        return row ? row.pacing : null;
+    },
+
+    // School days behind the plan per team, from the Behind card's rule (behindList, read only)
+    _loadBehind: async function() {
+        this._behindDays = {};
+        try {
+            if (typeof behindList === 'undefined' || !behindList.load) return;
+            const d = await behindList.load(getTodayString());
+            ((d && d.periods) || []).forEach(p => (p.teams || []).forEach(t => {
+                if (this.selectedActivity && t.activityId != null && String(t.activityId) !== String(this.selectedActivity.id)) return;
+                const k = String(t.teamId);
+                this._behindDays[k] = Math.max(this._behindDays[k] || 0, Number(t.daysLate) || 0);
+            }));
+        } catch (e) { this._behindDays = {}; }
     },
 
     // R3-2/3/5: one team's status, from the loaded data only (reads, never writes)
@@ -1223,8 +1401,10 @@ pages.checkpoint = {
             });
         }
 
-        // R3-2: the team's newest checkpoint note in this assignment
+        // R3-2: the team's newest checkpoint note in this assignment; Beta B13 (row #105): or the team's own
+        // newest note (today's team page Notes box), whichever is newer
         const note = (p.notes || []).filter(x => ids.includes(Number(x.entityId)))
+            .concat((p.teamNotes || []).filter(x => String(x.entityId) === String(teamId)))
             .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).shift() || null;
 
         return { cps, current, n, m: cps.length, allDone, needObs, back, certNeeds, certMissingList: [...certMissingList], note };
@@ -1248,15 +1428,16 @@ pages.checkpoint = {
         const st = this._statusFor(this.selectedTeam.id, this.teamMembers.map(s => s.id));
         this._teamStatus = st;
         if (!st) { card.innerHTML = ''; if (banner) banner.hidden = true; return; }
-        const nameOf = sid => { const s = this.teamMembers.find(x => x.id === sid); return s ? displayName(s) : `Student ${sid}`; };
+        const nameOf = sid => { const s = this.teamMembers.find(x => x.id === sid); return s ? this._memberName(s) : `Student ${sid}`; };
         const noteDate = st.note ? this._shortDate(formatDateString(new Date(st.note.createdAt))) : '';
+        // Beta B13 (E2): two cards, "Last note · Dec 14" and "Back after an absence" (R3-2's facts, unchanged)
         const noteHtml = st.note
-            ? `<p class="cp-context__line" id="checkpoint-last-note"><span class="cp-context__label">Last note</span> <span class="cp-context__date">${escapeHtml(noteDate)}</span> ${escapeHtml(st.note.content || '')}</p>`
-            : '<p class="cp-context__line" id="checkpoint-last-note"><span class="cp-context__label">Last note</span> No notes yet</p>';
+            ? `<div class="cp-card cp-context__card"><p class="cp-context__line" id="checkpoint-last-note"><span class="cp-context__label">Last note</span> <span class="cp-context__date">${escapeHtml(noteDate)}</span> ${escapeHtml(st.note.content || '')}</p></div>`
+            : '<div class="cp-card cp-context__card"><p class="cp-context__line" id="checkpoint-last-note"><span class="cp-context__label">Last note</span> No notes yet</p></div>';
         const backHtml = st.back.length
-            ? `<div class="cp-context__line"><span class="cp-context__label">Back after an absence</span><ul class="cp-context__list" id="checkpoint-back-list">${st.back.map(b =>
-                `<li data-student-id="${b.studentId}">${escapeHtml(nameOf(b.studentId))}: absent ${escapeHtml(b.days.map(d => this._shortDate(d)).join(', '))}</li>`).join('')}</ul></div>`
-            : '<p class="cp-context__line"><span class="cp-context__label">Back after an absence</span> <span id="checkpoint-back-list">Nobody</span></p>';
+            ? `<div class="cp-card cp-context__card"><div class="cp-context__line"><span class="cp-context__label">Back after an absence</span><ul class="cp-context__list" id="checkpoint-back-list">${st.back.map(b =>
+                `<li data-student-id="${b.studentId}">${escapeHtml(nameOf(b.studentId))}: absent ${escapeHtml(b.days.map(d => this._shortDate(d)).join(', '))}</li>`).join('')}</ul></div></div>`
+            : '<div class="cp-card cp-context__card"><p class="cp-context__line"><span class="cp-context__label">Back after an absence</span> <span id="checkpoint-back-list">Nobody</span></p></div>';
         card.innerHTML = noteHtml + backHtml;
         if (banner) {
             banner.hidden = !st.certNeeds.length;
@@ -1267,7 +1448,7 @@ pages.checkpoint = {
             const slot = document.getElementById(`flags-${s.id}`);
             if (!slot) return;
             const words = [];
-            if (st.needObs.includes(s.id)) words.push(['obs', 'Needs observation']);
+            if (st.needObs.includes(s.id)) words.push(['obs', 'Needs observation']);   // E2: the member row's chip (warn)
             st.certNeeds.filter(c => c.missing.includes(s.id)).forEach(c => words.push(['cert', `Not certified: ${c.name}`]));
             slot.innerHTML = words.map(([k, w]) => `<span class="cp-flag cp-flag--${k}">${escapeHtml(w)}</span>`).join('');
         });
@@ -1387,6 +1568,263 @@ pages.checkpoint = {
         this._updateSaveState();
     },
 
+    // ═══════════════════════════════════════════
+    // Beta B13 (i603): board E2. Header, sheets, the save bar's Start over, catch-ups, and the page's
+    // listeners (no inline handlers: everything is wired here once, by id or by data-act on the lists).
+    // ═══════════════════════════════════════════
+
+    _wire: function() {
+        if (this._wired) return;
+        const page = document.getElementById('page-checkpoint');
+        if (!page) return;
+        this._wired = true;
+        const P = this;
+        const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
+        const num = v => (v == null || v === '' ? null : Number(v));
+        on('checkpoint-where', 'click', () => P.openPeriodSheet());
+        on('checkpoint-back-now', 'click', () => P.backToNow());
+        on('checkpoint-switch-btn', 'click', () => P.openSwitcher());
+        on('checkpoint-open-team-page', 'click', () => P.openTeamPage());
+        on('checkpoint-mark-all-btn', 'click', () => P.markAllComplete());
+        on('checkpoint-start-over', 'click', () => P.startOver());
+        on('checkpoint-save-btn', 'click', () => P.saveAndNext());
+        on('checkpoint-empty-btn', 'click', () => { if (P._emptyAction) P._emptyAction(); });
+        page.querySelectorAll('.checkpoint__pacing-btn').forEach(b => b.addEventListener('click', () => P.setPacing(b.dataset.pacing)));
+        document.querySelectorAll('.checkpoint-activity-filter').forEach(b => b.addEventListener('click', () => P.filterActivities(b.dataset.filter)));
+        for (const [m, ids] of [['modal-cp-period', ['cp-period-close', 'cp-period-done']], ['modal-cp-switcher', ['cp-switcher-close', 'cp-switcher-done']], ['modal-cp-rubric', ['cp-rubric-close', 'cp-rubric-done']]]) {
+            ids.forEach(id => on(id, 'click', () => ui.hideModal(m)));
+        }
+        on('checkpoint-ruler', 'click', e => {
+            const b = e.target.closest('[data-act="cp"]');
+            if (!b) return;
+            const cp = (P._checkpointsInView || []).find(c => c.id === num(b.dataset.checkpointId));
+            if (cp) P.chooseCheckpoint(cp);
+        });
+        const list = document.getElementById('checkpoint-students-list');
+        if (list) {
+            list.addEventListener('change', e => {
+                const t = e.target;
+                if (!t || !t.dataset) return;
+                if (t.dataset.act === 'done') P.toggleStudent(num(t.dataset.studentId), t.checked);
+                else if (t.dataset.act === 'cert') P.setCertDemo(num(t.dataset.studentId), num(t.dataset.toolId), t.checked);
+            });
+            list.addEventListener('input', e => { if (e.target && e.target.dataset && e.target.dataset.act === 'note') P._updateSaveState(); });
+            list.addEventListener('click', e => {
+                const b = e.target.closest('[data-act]');
+                if (!b || !list.contains(b)) return;
+                const sid = num(b.dataset.studentId), sk = num(b.dataset.skillId);
+                switch (b.dataset.act) {
+                    case 'assess': P.toggleSkillsPanel(sid); break;
+                    case 'chip': P.applyChip(sid, Number(b.dataset.chip)); break;
+                    case 'rate': P.setSkillRating(sid, sk, b.dataset.rating); break;
+                    case 'rubric': P.focusSkill(sid, sk); P.openRubric(sid, sk); break;
+                    case 'focus': P.focusSkill(sid, sk); break;
+                }
+            });
+        }
+    },
+
+    // Privacy mode (s920's rule as the other teacher pages keep it, e.g. Take attendance): a member's
+    // name becomes their id; counts stay; no frame
+    _privacy: function() {
+        try { return typeof privacyMode !== 'undefined' && !!privacyMode.isOn(); } catch (e) { return false; }
+    },
+    _memberName: function(student) {
+        if (this._privacy()) return student.anonId ? String(student.anonId) : `Student ${student.id}`;
+        return displayName(student);
+    },
+    _initial: function(name) {
+        const m = String(name || '').trim().match(/[A-Za-z0-9]/);
+        return m ? m[0].toUpperCase() : '?';
+    },
+
+    // Row #193: one plain line and a button to the page that fixes it (null hides it)
+    _showEmpty: function(kind) {
+        const box = document.getElementById('checkpoint-empty');
+        if (!box) return;
+        this._emptyKind = kind;
+        if (!kind) { box.hidden = true; this._emptyAction = null; return; }
+        const line = document.getElementById('checkpoint-empty-line');
+        const btn = document.getElementById('checkpoint-empty-btn');
+        const where = this._period ? `Period ${this._period}` : ((this.selectedClass && this.selectedClass.name) || 'this class');
+        const cases = {
+            'no-classes': ['No classes found yet.', 'Go to Settings, Classes', () => { router.navigate('settings'); setTimeout(() => { const tab = document.querySelector("[data-tab='classes']"); if (tab) tab.click(); }, 100); }],
+            'no-assignment': [`No active assignment for ${where} today.`, 'Open Assignments', () => router.navigate('activities')],
+            'no-teams': [`No teams for ${(this.selectedClass && this.selectedClass.name) || 'this class'} yet.`, 'Open Teams', () => router.navigate('teams')]
+        };
+        const c = cases[kind];
+        if (!c) { box.hidden = true; return; }
+        line.textContent = c[0];
+        btn.textContent = c[1];
+        this._emptyAction = c[2];
+        box.hidden = false;
+        if (kind === 'no-assignment') { const sw = document.getElementById('checkpoint-switch-row'); if (sw) sw.hidden = false; }
+    },
+
+    _showPick: function(on) {
+        const p = document.getElementById('checkpoint-pick-team');
+        if (p) p.hidden = !on;
+    },
+
+    // E2's header: "Period 3 · Engineering 1" with the course's shade; the switcher's words
+    _renderHeader: function() {
+        const text = document.getElementById('checkpoint-where-text');
+        const shade = document.getElementById('checkpoint-where-shade');
+        const cls = this.selectedClass;
+        if (text) text.textContent = cls ? (this._period ? `Period ${this._period} · ${cls.name}` : cls.name) : 'Choose a period';
+        if (shade) {
+            shade.style.background = cls && typeof courseShade === 'function' ? courseShade(cls) : '';
+            shade.hidden = !cls;
+        }
+        const sw = document.getElementById('checkpoint-switch-text');
+        if (sw) sw.textContent = cls && this.selectedActivity ? `${cls.name} · ${this.selectedActivity.name}` : (cls ? `${cls.name} · Choose an assignment` : '');
+    },
+
+    // Unsaved changes on the open team ask first (row #28) before a tap opens another team, checkpoint,
+    // assignment or period. Cancel keeps them. Programmatic opens (Save & next team) never ask.
+    _okToDiscard: function() {
+        const n = this._renderedCheckpointId != null ? this._changeCount() : 0;
+        if (!n && !(typeof guards !== 'undefined' && guards.isDirty('page-checkpoint'))) return true;
+        const what = n ? `${n} change${n === 1 ? '' : 's'} not saved yet` : 'Changes not saved yet';
+        if (!confirm(`${what} on ${this.selectedTeam ? this.selectedTeam.name : 'this team'}. Leave without saving? They will be lost.`)) return false;
+        if (typeof guards !== 'undefined') guards.markClean('page-checkpoint');
+        return true;
+    },
+
+    chooseTeam: async function(team) {
+        if (this.selectedTeam && this.selectedTeam.id === team.id && !this._catchUp && this._renderedCheckpointId != null) return;
+        if (!this._okToDiscard()) return;
+        this._catchUp = null;
+        await this.openTeam(team);
+    },
+
+    // Row #180: an earlier checkpoint is a catch-up (her Dec 16 words: Save returns the team to its real
+    // checkpoint); a later one opens that checkpoint, as today's checkpoint buttons did
+    chooseCheckpoint: async function(cp) {
+        if (!this.selectedTeam) return;
+        if (this.selectedCheckpoint && this.selectedCheckpoint.id === cp.id && this._renderedCheckpointId === cp.id) return;
+        if (!this._okToDiscard()) return;
+        const st = this._statusFor(this.selectedTeam.id, this.teamMembers.map(s => s.id));
+        const real = st && st.current ? st.current : null;
+        this._catchUp = real && !st.allDone && Number(cp.number) < Number(real.number) ? { teamId: this.selectedTeam.id, returnTo: real } : null;
+        await this.selectCheckpoint(cp);
+    },
+
+    chooseActivity: async function(activity) {
+        if (!this._okToDiscard()) return;
+        ui.hideModal('modal-cp-switcher');
+        const token = ++this._token;
+        await this.selectActivity(activity);
+        if (token !== this._token) return;
+        await this._openFirstTeam(null, token);
+        this._renderHeader();
+    },
+
+    // Row #176: a class (today's class buttons, or "Every class" in the period sheet) opens on its active
+    // assignment, first team at its own checkpoint; with none active, the switcher's list is one tap away
+    chooseClass: async function(cls) {
+        if (!this._okToDiscard()) return;
+        ui.hideModal('modal-cp-period');
+        const token = ++this._token;
+        const ps = (cls.periods || []).map(String);
+        this._period = state.currentPeriod && ps.includes(String(state.currentPeriod)) ? String(state.currentPeriod) : (ps.length === 1 ? ps[0] : null);
+        this._periodFilter = this._period || 'all';
+        await this.selectClass(cls);
+        if (token !== this._token) return;
+        const act = await this._activeAssignment(cls);
+        if (token !== this._token) return;
+        if (!act) { this._showEmpty('no-assignment'); this._renderHeader(); return; }
+        await this.selectActivity(act);
+        if (token !== this._token) return;
+        await this._openFirstTeam(null, token);
+        this._renderHeader();
+    },
+
+    choosePeriod: async function(period) {
+        if (!this._okToDiscard()) return;
+        ui.hideModal('modal-cp-period');
+        this.reset();
+        const token = this._token;
+        await this.renderClassButtons();
+        if (!(await this.openPeriod(String(period), token))) this._renderHeader();
+    },
+
+    backToNow: async function() {
+        if (!this._okToDiscard()) return;
+        await this.render();
+    },
+
+    // The period sheet: today's periods that have a class (the bell schedule's), and every class
+    openPeriodSheet: async function() {
+        const list = document.getElementById('cp-period-list');
+        const all = document.getElementById('cp-period-classes');
+        if (!list || !all) return;
+        list.innerHTML = ''; all.innerHTML = '';
+        const periods = typeof homeView !== 'undefined' && homeView.dayPeriods ? await homeView.dayPeriods() : [];
+        const live = state.currentPeriod != null ? String(state.currentPeriod) : null;
+        for (const [p] of periods) {
+            if (String(p) === 'wildcat') continue;
+            const cls = await this._classForPeriod(p);
+            if (!cls) continue;
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'btn btn--secondary cp-sheet__item';
+            b.dataset.period = String(p);
+            b.setAttribute('aria-pressed', String(this._period === String(p)));
+            b.textContent = `Period ${p} · ${cls.name}${live === String(p) ? ' · now' : ''}`;
+            b.addEventListener('click', () => this.choosePeriod(String(p)));
+            list.appendChild(b);
+        }
+        if (!list.children.length) list.innerHTML = '<p class="cp-sheet__none">No class periods in today\'s bell schedule.</p>';
+        const classes = (await db.classes.toArray()).filter(c => c.status !== 'archived' && !c.deletedAt);
+        classes.forEach(cls => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'btn btn--secondary cp-sheet__item checkpoint-year-btn';
+            b.dataset.classId = cls.id;
+            b.textContent = cls.name;
+            b.addEventListener('click', () => this.chooseClass(cls));
+            all.appendChild(b);
+        });
+        ui.showModal('modal-cp-period');
+    },
+
+    openSwitcher: async function() {
+        if (this.selectedClass) await this._fillActivityList(this.selectedClass);
+        this._syncFilterButtons();
+        ui.showModal('modal-cp-switcher');
+    },
+
+    // Row #191: Start over drops what is not saved yet (it asks first; Cancel keeps the changes) and
+    // draws the team again from what is saved
+    startOver: async function() {
+        const n = this._renderedCheckpointId != null ? this._changeCount() : 0;
+        if (!n || !this.selectedCheckpoint) return false;
+        if (!confirm(`Start over? The ${n} change${n === 1 ? '' : 's'} not saved yet will be lost.`)) return false;
+        if (typeof guards !== 'undefined') guards.markClean('page-checkpoint');
+        await this.selectCheckpoint(this.selectedCheckpoint);
+        return true;
+    },
+
+    // Rows #102, #104, #105: today's team page (members, group progress, the team note box)
+    openTeamPage: function() {
+        if (this.selectedTeam) router.navigate('team-detail', this.selectedTeam.id);
+    },
+
+    // Row #186: the skill row's rubric (today's lines: the checkpoint's own, else the contract's) in a sheet
+    openRubric: function(studentId, skillId) {
+        const el = document.getElementById(`rubric-${studentId}-${skillId}`);
+        if (!el) return;
+        this.openRubricSheet(el.dataset.skillName || 'Skill', el.innerHTML);
+    },
+    openRubricSheet: function(skillName, html) {
+        const title = document.getElementById('cp-rubric-title');
+        const body = document.getElementById('cp-rubric-body');
+        if (title) title.textContent = `Rubric: ${skillName}`;
+        if (body) body.innerHTML = html || '<p class="cp-sheet__none">No rubric lines for this skill.</p>';
+        ui.showModal('modal-cp-rubric');
+    },
+
     _getLevelColor: function(level) {
         return LEVEL_FILL[level] || 'var(--level-none)';
     },
@@ -1444,6 +1882,8 @@ pages.checkpoint = {
             const attendance = (await db.attendance.where('studentId').anyOf(idKeys).toArray()).filter(a => !a.deletedAt);
             const notes = (await db.notes.where('entityType').equals('checkpoint-observation').toArray())
                 .filter(n => !n.deletedAt && n.activityId === activityId);
+            // Beta B13 (row #105): the team notes saved on today's team page, for E2's "Last note" (read only)
+            const teamNotes = (await db.notes.where('entityType').equals('team').toArray()).filter(n => !n.deletedAt);
             const niDays = await getActiveNonInstructionalDays();
             // R3-5: certificationDemos and certifications hold inventory ids; names for the warning come from there
             const inventory = excludeDeleted(await db.inventory.toArray()).map(i => ({ id: i.id, name: i.name }));
@@ -1458,6 +1898,7 @@ pages.checkpoint = {
                 inventory,
                 attendance,
                 notes,
+                teamNotes,
                 niDays,
                 activityId,
                 completions,

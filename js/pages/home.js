@@ -712,6 +712,31 @@ const homeView = {
         const tasks = excludeDeleted(await db.tasks.toArray()).filter(t => !t.completed && t.dueDate && String(t.dueDate).slice(0, 10) === today);
         if (tasks.length) items.push({ kind: 'tasks', count: tasks.length, text: tasks.length === 1 ? 'task due today' : 'tasks due today', meta: 'Tasks · Today',
             open: () => { router.navigate('tasks'); pages.tasks.setFilter('today'); } });
+        // Beta B14 (from B30's review): the close-out lines B30 left out. End class not done reads B14's
+        // per-period, per-day mark (endClassSheet.doneKey); a class period counts once its bell end has passed.
+        const notDone = [];
+        for (const [p, t] of await this.dayPeriods()) {
+            if (p === 'wildcat' || !t.end || t.end > hm || !(await this.classFor(p))) continue;
+            if (typeof endClassSheet !== 'undefined' && !(await endClassSheet.isDone(p, today))) notDone.push(String(p));
+        }
+        if (notDone.length) items.push({ kind: 'endclass', count: notDone.length, text: notDone.length === 1 ? 'period without End class' : 'periods without End class',
+            meta: notDone.map(p => `P${p}`).join(', '), open: () => modals.showEndClass(notDone[0]) });
+        // Absence emails not sent (B12's offers: the same periods C2's "were not sent · Review" lines name)
+        let offers = [];
+        try { offers = typeof attendanceEmails !== 'undefined' ? (await attendanceEmails.offers()).filter(o => o.kind === 'period') : []; } catch (e) { console.error('Close-out absence offers:', e); }
+        const absent = offers.reduce((n, o) => n + (o.count || 0), 0);
+        if (absent) items.push({ kind: 'absence', count: absent, text: absent === 1 ? 'absence email not sent' : 'absence emails not sent', meta: 'Review',
+            open: () => attendanceEmails.showReview(offers[0].period, offers[0].date) });
+        // Students to check in with (B11's list across today's periods, the Follow-ups count)
+        let checkIns = 0;
+        try {
+            if (typeof studentAlerts !== 'undefined') {
+                const all = await studentAlerts.load(today);
+                checkIns = new Set([].concat(...all.periods.map(p => p.rows.map(e => String(e.student.id))))).size;
+            }
+        } catch (e) { console.error('Close-out check-ins:', e); }
+        if (checkIns) items.push({ kind: 'checkins', count: checkIns, text: checkIns === 1 ? 'student to check in with' : 'students to check in with', meta: 'Follow-ups',
+            open: () => this.showFollowUps('checkins') });
         return items;
     },
     closeoutDone: function() {

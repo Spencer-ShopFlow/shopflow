@@ -209,9 +209,9 @@ const endClassKeepers = {
         const list = document.getElementById('end-class-wildcat-list');
         if (list && list.parentElement) list.parentElement.insertBefore(this.groupsElement(d.groups), list);
         if (d.winsDay) {
-            const body = document.querySelector('#modal-end-class .modal__body');
-            const after = document.getElementById('end-class-board-row');
-            if (body && after) after.after(this.winsElement(d.wins));
+            // Beta B14 (E3): at the top of End class, in its slot under the period row
+            const slot = document.getElementById('end-class-wins-slot');
+            if (slot) slot.appendChild(this.winsElement(d.wins));
         }
         this.updatePicked();
     },

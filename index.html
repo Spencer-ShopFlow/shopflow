@@ -161,6 +161,7 @@
     <script src="js/features/studentAlerts.js"></script>
     <script src="js/features/endClassKeepers.js"></script>
     <script src="js/features/pacePatterns.js"></script>
+    <script src="js/features/endClassSheet.js"></script>
     <script src="js/features/attendanceEmails.js"></script>
 
     <!-- Pages -->
@@ -3099,6 +3100,19 @@
                 <div id="dashboard-wildcat-noshows">
                     <div id="wildcat-noshows-list"></div>
                 </div>
+                <!-- Beta B14 (row 201): End class's Wildcat attendees, beside B12's drop-in rows. Shown while End class
+                     is open for a period (its Next Wildcat step opens this sheet); R4's K1 groups and B31's suggestions
+                     mount before the list, as before. Finish class saves the ticks too, as Complete End of Class did. -->
+                <section id="wildcat-endclass-section" class="wildcat-endclass" aria-labelledby="wildcat-endclass-title" hidden>
+                    <h4 class="wildcat-endclass__title" id="wildcat-endclass-title">Next <span data-flex-label>Wildcat</span> from End class<span id="wildcat-endclass-period"></span></h4>
+                    <p class="wildcat-endclass__hint">Select students who need to attend the next <span data-flex-label>Wildcat</span> period.</p>
+                    <div id="end-class-wildcat-list"></div>
+                    <p id="end-class-wildcat-count" class="wildcat-count" aria-live="polite">0 students picked</p>
+                    <div class="wildcat-endclass__actions">
+                        <button type="button" id="end-class-wildcat-save" class="btn btn--secondary">Save <span data-flex-label>Wildcat</span> List</button>
+                        <button type="button" id="end-class-wildcat-back" class="btn btn--secondary">Back to End class</button>
+                    </div>
+                </section>
             </div>
             <div class="modal__footer">
                 <button type="button" id="wildcat-sheet-done" class="btn btn--secondary">Close</button>
@@ -3286,17 +3300,24 @@
         </div>
     </div>
 
-    <div id="modal-end-class" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-        <div class="modal" style="max-width: 700px;">
-            <div class="modal__header">
-                <h3>End of Class Checklist</h3>
-                <button class="modal__close" onclick="modals.hideEndClassModal()">&times;</button>
+    <!-- Beta B14 (i604): End class, board E3. One checklist: each step shows only when it is switched on in
+         Settings (row 287), numbered in the board's order; "n of m done" counts the steps shown. Wired in
+         js/features/endClassSheet.js (no inline handlers). The Wildcat pick list (row 201) lives on C2's
+         Wildcat sheet (#modal-wildcat, #wildcat-endclass-section); the Next Wildcat step links to it. -->
+    <div id="modal-end-class" class="modal-backdrop hidden end-class-sheet" role="dialog" aria-modal="true" aria-labelledby="end-class-title">
+        <div class="modal end-class">
+            <div class="modal__header end-class__head">
+                <div class="end-class__headtext">
+                    <p class="end-class__eyebrow" id="end-class-eyebrow"></p>
+                    <h3 id="end-class-title">End class</h3>
+                </div>
+                <span class="end-class__count" id="end-class-done-count" aria-live="polite"></span>
             </div>
             <div class="modal__body">
-                <!-- Period Selection -->
-                <div class="form-group" id="end-class-period-row" style="margin-bottom: var(--space-lg);">
-                    <label class="form-label" for="end-class-period">Current Period:</label>
-                    <select id="end-class-period" class="form-select" data-no-dirty onchange="modals.loadEndClassTeams()">
+                <!-- Row 195: the period picker (today's periods); row 194: Back to now closes End class -->
+                <div class="end-class__period" id="end-class-period-row">
+                    <label class="form-label" for="end-class-period">Period</label>
+                    <select id="end-class-period" class="form-select" data-no-dirty>
                         <option value="">Select Period...</option>
                         <option value="1">Period 1</option>
                         <option value="2">Period 2</option>
@@ -3308,94 +3329,103 @@
                         <option value="8">Period 8</option>
                         <option value="wildcat" data-flex-label>Wildcat</option>
                     </select>
+                    <button type="button" id="end-class-back-now" class="btn btn--secondary">Back to now</button>
                 </div>
-                <!-- B29 (R4 K3): the cleanup board, counts only, opened by this button and nothing else -->
-                <div class="end-class-board-row" id="end-class-board-row">
-                    <button type="button" id="end-class-cleanup-btn" class="btn btn--secondary">Show cleanup board</button>
-                </div>
-                <!-- Beta B31 (i451, app half): the guide day, saved with Complete End of Class for this period and date (js/features/pacePatterns.js) -->
-                <div class="guide-day-row" id="end-class-guide-day" role="group" aria-labelledby="end-class-guide-day-label" hidden>
-                    <p class="guide-day-row__label" id="end-class-guide-day-label">Where the class got to in the guide: <span class="guide-day-row__value" aria-live="polite">Day <span id="end-class-guide-day-n">1</span> of <span id="end-class-guide-day-m">1</span></span></p>
-                    <span class="guide-day-row__stepper">
-                        <button type="button" id="end-class-guide-day-down" class="btn btn--secondary" aria-label="One guide day back">&minus;</button>
-                        <button type="button" id="end-class-guide-day-up" class="btn btn--secondary" aria-label="One guide day on">+</button>
-                    </span>
-                </div>
-                
-                <!-- Step 1: Team Station Checkout -->
-                <div class="card end-class-step" data-step="stationCheckout" style="margin-bottom: var(--space-base);">
-                    <div class="card__header">
-                        <h4><span data-icon="check"></span>Team Station Checkout</h4>
-                    </div>
-                    <div class="card__body">
-                        <p style="margin-bottom: var(--space-base); color: var(--color-text-secondary);">Check in with each team to verify stations are clean and supplies are put away.</p>
-                        <div id="end-class-teams-list"></div>
-                    </div>
-                </div>
-                <!-- Step 2: Return Borrowed Tools -->
-                <div class="card end-class-step" data-step="returnTools" style="margin-bottom: var(--space-base);">
-                    <div class="card__header">
-                        <h4><span data-icon="wrench"></span>Return Borrowed Tools</h4>
-                    </div>
-                    <div class="card__body">
-                        <p style="margin-bottom: var(--space-base); color: var(--color-text-secondary);">Students who borrowed tools this period must return them.</p>
-                        <div id="end-class-borrowed-tools"></div>
-                    </div>
-                </div>
-                <!-- Step 3: PC Restart Reminder -->
-                <div class="card end-class-step" data-step="pcRestart" style="margin-bottom: var(--space-base);">
-                    <div class="card__header">
-                        <h4><span data-icon="computer"></span>PC Restart Reminder</h4>
-                    </div>
-                    <div class="card__body">
-                        <p style="color: var(--color-text-secondary);">Remind students to restart their computers before leaving.</p>
-                        <button class="btn btn--secondary" onclick="ui.showToast('Announced: Please restart your PCs!', 'success')">Announce Reminder</button>
-                    </div>
-                </div>
+                <!-- B29 (R4 K2): This week's win, on the wins day, at the top of End class (endClassKeepers) -->
+                <div id="end-class-wins-slot"></div>
 
-                <!-- Step 4: Absent Student Notifications -->
-                <div class="card end-class-step" data-step="absentNotifications" style="margin-bottom: var(--space-base);">
-                    <div class="card__header">
-                        <h4><span data-icon="send"></span>Absent Student Notifications</h4>
+                <ol class="end-class-steps" id="end-class-steps">
+                    <!-- Rows 196, 197: Tools back -->
+                    <li class="end-class-step" data-step="returnTools" id="end-class-step-tools">
+                        <span class="end-class-step__mark"><span class="end-class-step__n" aria-hidden="true"></span><span class="sr-only end-class-step__state"></span></span>
+                        <div class="end-class-step__main">
+                            <h4 class="end-class-step__title">Tools back</h4>
+                            <p class="end-class-step__line" id="end-class-tools-line"></p>
+                            <div id="end-class-borrowed-tools"></div>
+                        </div>
+                    </li>
+                    <!-- Row 199: Stations checked in -->
+                    <li class="end-class-step" data-step="stationCheckout" id="end-class-step-stations">
+                        <span class="end-class-step__mark"><span class="end-class-step__n" aria-hidden="true"></span><span class="sr-only end-class-step__state"></span></span>
+                        <div class="end-class-step__main">
+                            <h4 class="end-class-step__title">Stations checked in</h4>
+                            <p class="end-class-step__line" id="end-class-stations-line"></p>
+                            <div id="end-class-teams-list"></div>
+                        </div>
+                    </li>
+                    <!-- Rows 198, 259: Absence emails (B12's step; its sends unchanged) -->
+                    <li class="end-class-step" data-step="absentNotifications" id="end-class-step-absence">
+                        <span class="end-class-step__mark"><span class="end-class-step__n" aria-hidden="true"></span><span class="sr-only end-class-step__state"></span></span>
+                        <div class="end-class-step__main">
+                            <div class="end-class-step__row">
+                                <h4 class="end-class-step__title" id="end-class-absence-title">Absence emails</h4>
+                                <button type="button" id="end-class-absence-switch" class="end-class-switch" role="switch" aria-checked="true" aria-labelledby="end-class-absence-title" data-no-dirty><span class="end-class-switch__track" aria-hidden="true"></span></button>
+                            </div>
+                            <p class="end-class-step__line" id="end-class-absence-line"></p>
+                            <button type="button" id="end-class-absence-change" class="btn btn--secondary end-class-step__more" aria-expanded="false" aria-controls="end-class-absence-detail">Change who gets one</button>
+                            <div id="end-class-absence-detail" hidden>
+                                <div id="end-class-absent-list"></div>
+                                <p class="end-class-step__note">Emails include missed checkpoints and assignment info. No grades are sent (FERPA).</p>
+                            </div>
+                        </div>
+                    </li>
+                    <!-- Row 200: the restart reminder; R4 K3: the cleanup board (its only caller) -->
+                    <li class="end-class-step" data-step="pcRestart" id="end-class-step-restart">
+                        <span class="end-class-step__mark"><span class="end-class-step__n" aria-hidden="true"></span><span class="sr-only end-class-step__state"></span></span>
+                        <div class="end-class-step__main">
+                            <h4 class="end-class-step__title">Remind students to restart the PCs</h4>
+                            <p class="end-class-step__line" id="end-class-restart-line">Shows "Please restart your PCs!" as a message on this screen, for you to read out.</p>
+                            <div class="end-class-step__actions">
+                                <button type="button" id="end-class-restart-show" class="btn btn--secondary">Show it</button>
+                                <button type="button" id="end-class-cleanup-btn" class="btn btn--secondary">Show cleanup board</button>
+                            </div>
+                        </div>
+                    </li>
+                    <!-- Rows #50, 201 (R4 K1, B31's suggestions): Next Wildcat; the pick list is on C2's Wildcat sheet -->
+                    <li class="end-class-step" data-step="wildcatScheduling" id="end-class-step-wildcat">
+                        <span class="end-class-step__mark"><span class="end-class-step__n" aria-hidden="true"></span><span class="sr-only end-class-step__state"></span></span>
+                        <div class="end-class-step__main">
+                            <h4 class="end-class-step__title">Next <span data-flex-label>Wildcat</span></h4>
+                            <p class="end-class-step__line" id="end-class-wildcat-line"></p>
+                            <button type="button" id="end-class-wildcat-open" class="btn btn--secondary end-class-step__more">Open the <span data-flex-label>Wildcat</span> list</button>
+                        </div>
+                    </li>
+                    <!-- Row 202: Send today's progress to the Student Hub (shown only when the Hub has something to send) -->
+                    <li class="end-class-step" data-step="hubSync" id="end-class-hub-sync-card" style="display: none;">
+                        <span class="end-class-step__mark"><span class="end-class-step__n" aria-hidden="true"></span><span class="sr-only end-class-step__state"></span></span>
+                        <div class="end-class-step__main">
+                            <div class="end-class-step__row">
+                                <h4 class="end-class-step__title" id="end-class-hub-title">Send today's progress to the Student Hub</h4>
+                                <button type="button" id="end-class-hub-switch" class="end-class-switch" role="switch" aria-checked="true" aria-labelledby="end-class-hub-title" data-no-dirty><span class="end-class-switch__track" aria-hidden="true"></span></button>
+                            </div>
+                            <p class="end-class-step__line" id="end-class-hub-line"></p>
+                            <button type="button" id="end-class-hub-change" class="btn btn--secondary end-class-step__more" aria-expanded="false" aria-controls="end-class-hub-activities">Change which assignments</button>
+                            <div id="end-class-hub-activities" hidden></div>
+                        </div>
+                    </li>
+                </ol>
+
+                <!-- i450 (B10's field) beside B31's guide day: saved with Finish class, for this period and date -->
+                <section class="end-class-left-off" id="end-class-left-off-card" aria-labelledby="end-class-left-off-title">
+                    <h4 class="end-class-left-off__title" id="end-class-left-off-title">Where we left off</h4>
+                    <!-- Beta B31 (i451, app half): the guide day, saved with Complete End of Class for this period and date (js/features/pacePatterns.js) -->
+                    <div class="guide-day-row" id="end-class-guide-day" role="group" aria-labelledby="end-class-guide-day-label" hidden>
+                        <p class="guide-day-row__label" id="end-class-guide-day-label">Where the class got to in the guide: <span class="guide-day-row__value" aria-live="polite">Day <span id="end-class-guide-day-n">1</span> of <span id="end-class-guide-day-m">1</span></span></p>
+                        <span class="guide-day-row__stepper">
+                            <button type="button" id="end-class-guide-day-down" class="btn btn--secondary" aria-label="One guide day back">&minus;</button>
+                            <button type="button" id="end-class-guide-day-up" class="btn btn--secondary" aria-label="One guide day on">+</button>
+                        </span>
                     </div>
-                    <div class="card__body">
-                        <p style="margin-bottom: var(--space-base); color: var(--color-text-secondary);">
-                            Send absence notifications for students who missed class today.
-                        </p>
-                        <div id="end-class-absent-list"></div>
-                        <p style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-top: var(--space-sm);">
-                            Emails include missed checkpoints and assignment info. No grades are sent (FERPA).
-                        </p>
-                    </div>
-                </div>
-                
-                <!-- Step 5: Flex Period Scheduling -->
-                <div class="card end-class-step" data-step="wildcatScheduling">
-                    <div class="card__header">
-                        <h4><span data-icon="paw"></span>Next <span data-flex-label>Wildcat</span> Period</h4>
-                    </div>
-                    <div class="card__body">
-                        <p style="margin-bottom: var(--space-base); color: var(--color-text-secondary);">Select students who need to attend the next <span data-flex-label>Wildcat</span> period.</p>
-                        <div id="end-class-wildcat-list"></div>
-                        <p id="end-class-wildcat-count" class="wildcat-count" aria-live="polite">0 students picked</p>
-                        <button class="btn btn--secondary" onclick="modals.saveWildcatAttendees()" style="margin-top: var(--space-base);">Save <span data-flex-label>Wildcat</span> List</button>
-                    </div>
-                </div>
-                
-                <!-- Step 6: Student Hub Sync -->
-                <div class="card end-class-step" data-step="hubSync" id="end-class-hub-sync-card" style="display: none;">
-                    <div class="card__header">
-                        <h4><span data-icon="upload"></span>Sync to Student Hub</h4>
-                    </div>
-                    <div class="card__body">
-                        <p style="margin-bottom: var(--space-base); color: var(--color-text-secondary);">Push latest progress to the Student Hub so students see updated data on the website.</p>
-                        <div id="end-class-hub-activities"></div>
-                    </div>
-                </div>
+                    <label class="form-label" for="end-class-left-off-text">Where we left off (shown on the Now card next time this class meets)</label>
+                    <input type="text" id="end-class-left-off-text" class="form-input" maxlength="200" autocomplete="off">
+                </section>
             </div>
-            <div class="modal__footer">
-                <button class="btn btn--secondary" onclick="modals.hideEndClassModal()">Close</button>
-                <button class="btn btn--primary" onclick="modals.completeEndClass()">✓ Complete End of Class</button>
+            <div class="modal__footer end-class__foot">
+                <div class="end-class__foot-buttons">
+                    <button type="button" id="end-class-not-yet" class="btn btn--secondary">Not yet</button>
+                    <button type="button" id="end-class-finish" class="btn btn--primary">Finish class</button>
+                </div>
+                <p class="end-class__settings">Each step can be switched off in <button type="button" id="end-class-settings-link" class="end-class__link">Settings</button>.</p>
             </div>
         </div>
     </div>

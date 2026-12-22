@@ -80,6 +80,7 @@ const LOCAL_FILES = [
     './js/features/studentAlerts.js',
     './js/features/endClassKeepers.js',
     './js/features/pacePatterns.js',
+    './js/features/endClassSheet.js',
     './js/features/attendanceEmails.js',
     './js/pages/dashboard.js',
     './js/pages/home.js',

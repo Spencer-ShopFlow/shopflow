@@ -74,3 +74,16 @@
 .course-menu--row { flex-basis: 100%; margin-bottom: 0; }
 .course-empty { padding: var(--space-5); background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-lg); }
 .course-empty__text { color: var(--ink-2); margin: 0 0 var(--space-3); }
+
+/* The shop-wide Students page (B15): a list of rows, each with its More menu */
+.students-tools { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); margin-bottom: var(--space-4); }
+#students-grid { display: flex !important; flex-direction: column; gap: var(--space-2); }
+.student-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.student-row[hidden] { display: none; }
+.student-row .card__header { flex: 1 1 260px; margin: 0; padding: 0; border: 0; }
+.student-row__open { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: var(--touch-min); background: transparent; border: 0; padding: 0; color: var(--ink); text-align: left; cursor: pointer; font: inherit; }
+.student-row .student-card__info h4 { margin: 0; color: var(--ink); }
+.student-row .student-card__info p { margin: 0; color: var(--ink-3); font-size: var(--type-label-size); }
+.student-row__archived { color: var(--warn); font-size: var(--type-label-size); }
+.student-row__foot { margin-top: 0 !important; }
+.student-row__menu { flex-basis: 100%; margin-bottom: 0; }

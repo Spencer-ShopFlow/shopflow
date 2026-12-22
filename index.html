@@ -586,10 +586,17 @@
                     </div>
                 </header>
                 
-                <div class="activities-filters filter-switch" style="margin-bottom: var(--space-lg);">
-                    <button class="btn btn--primary student-filter-btn" data-filter="active" onclick="pages.students.setFilter('active')">Active this Period</button>
-                    <button class="btn btn--secondary student-filter-btn" data-filter="all" onclick="pages.students.setFilter('all')">All</button>
-                    <button class="btn btn--secondary student-filter-btn" data-filter="archived" onclick="pages.students.setFilter('archived')">Archived</button>    
+                <!-- Beta B15 (i619): the shop-wide Students page (Decisions v2 answer 1): search, All / Active / Archived
+                     (today's three filters and rules, rows #66, #67; Active keeps the header period's filter), and one row per
+                     student with a "More for <name>" menu. Wired in js/pages/students.js (no inline handlers). -->
+                <div class="students-tools">
+                    <label class="course-search" for="students-search"><span class="card__label">Find a student</span>
+                        <input type="search" id="students-search" class="form-input" autocomplete="off"></label>
+                    <div class="activities-filters filter-switch" id="students-filter-switch" role="group" aria-label="Which students">
+                        <button type="button" class="btn btn--secondary student-filter-btn" data-filter="all" aria-pressed="false">All</button>
+                        <button type="button" class="btn btn--primary student-filter-btn" data-filter="active" aria-pressed="true">Active</button>
+                        <button type="button" class="btn btn--secondary student-filter-btn" data-filter="archived" aria-pressed="false">Archived</button>
+                    </div>
                 </div>
                 
                 <div class="students-grid" id="students-grid">

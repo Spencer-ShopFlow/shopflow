@@ -21655,6 +21655,50 @@ const tests = [
         }
     },
     {
+        name: 'beta B15 (i619) 5 the shop-wide Students page: the menu\'s Shop-wide > Students opens it; All / Active / Archived list today\'s filters\' students; Find a student filters; a row opens the student page; "More for <name>" holds today\'s Edit, Archive / Unarchive and Delete (marked for B17) and they do what today\'s card buttons did; Import, Export and Progressbook numbers stay',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b15Seed(page);
+                await page.evaluate(async ids => { await db.students.update(ids.studentIds[3], { status: 'archived' }); await db.students.update(ids.studentIds[2], { status: 'inactive' }); }, ids);
+                await page.evaluate(() => menuSheet.open()); await page.waitForTimeout(300);
+                await page.click('#app-menu [data-page="students"]'); await page.waitForTimeout(700);
+                const rows = () => page.evaluate(() => [...document.querySelectorAll('#students-grid .student-row')].filter(r => !r.hidden).map(r => r.querySelector('h4').textContent.trim()).sort().join());
+                const sw = await page.evaluate(() => [...document.querySelectorAll('#students-filter-switch button')].map(b => b.textContent + ':' + b.getAttribute('aria-pressed')).join());
+                assert(sw === 'All:false,Active:true,Archived:false', 'the switch: ' + sw);
+                const lists = {};
+                for (const f of ['all', 'active', 'archived']) { await page.click(`#students-filter-switch [data-filter="${f}"]`); await page.waitForTimeout(500); lists[f] = await rows(); }
+                assert(lists.all === "Ada Tester,Liam O'Brien,Maya Sample,Zed Example" && lists.active === "Ada Tester,Liam O'Brien,Zed Example" && lists.archived === 'Noah Fixture (Archived)', 'filters: ' + JSON.stringify(lists));
+                await page.click('#students-filter-switch [data-filter="all"]'); await page.waitForTimeout(500);
+                await page.fill('#students-search', 'liam'); await page.waitForTimeout(300);
+                assert(await rows() === "Liam O'Brien", 'search: ' + await rows());
+                await page.fill('#students-search', ''); await page.waitForTimeout(300);
+                const more = await page.evaluate(id => [...document.querySelectorAll(`#student-more-${id} [data-interim="B17"]`)].map(b => b.dataset.action + ':' + b.textContent).join(), ids.studentIds[0]);
+                assert(more === 'edit:Edit,archive:Archive,delete:Delete', 'More: ' + more);
+                const row = id => `#students-grid .student-row[data-student-id="${id}"]`;
+                await page.click(`${row(ids.studentIds[0])} .student-row__more`); await page.click(`#student-more-${ids.studentIds[0]} [data-action="edit"]`); await page.waitForTimeout(600);
+                assert(await page.evaluate(() => !document.getElementById('modal-student').classList.contains('hidden') && document.getElementById('student-modal-title').textContent), 'Edit did not open the student form');
+                await page.evaluate(() => modals.hideStudentModal ? modals.hideStudentModal() : ui.hideModal('modal-student')); await page.waitForTimeout(300);
+                await page.click(`${row(ids.studentIds[1])} .student-row__more`); await page.click(`#student-more-${ids.studentIds[1]} [data-action="archive"]`); await page.waitForTimeout(600);
+                assert(await page.evaluate(async id => (await db.students.get(id)).status, ids.studentIds[1]) === 'archived', 'Archive');
+                await page.click('#students-filter-switch [data-filter="archived"]'); await page.waitForTimeout(500);
+                await page.click(`${row(ids.studentIds[1])} .student-row__more`); await page.click(`#student-more-${ids.studentIds[1]} [data-action="archive"]`); await page.waitForTimeout(600);
+                assert(await page.evaluate(async id => (await db.students.get(id)).status, ids.studentIds[1]) === 'active', 'Unarchive');
+                await page.click('#students-filter-switch [data-filter="all"]'); await page.waitForTimeout(500);
+                await page.click(`${row(ids.zed)} .student-row__more`); await page.click(`#student-more-${ids.zed} [data-action="delete"]`); await page.waitForTimeout(600);
+                const z = await page.evaluate(async id => await db.students.get(id), ids.zed);
+                assert(z.deletedAt && z.status === 'deleted' && z.statusBeforeDelete === 'active', 'Delete: ' + JSON.stringify(z));
+                await page.click(`${row(ids.studentIds[0])} .student-row__open`); await page.waitForTimeout(700);
+                assert(await page.evaluate(() => !document.getElementById('page-student-detail').classList.contains('hidden')), 'the row did not open the student page');
+                // Import, Export and Progressbook numbers are today's buttons, unchanged
+                await page.evaluate(() => router.navigate('students')); await page.waitForTimeout(500);
+                const hdr = await page.evaluate(() => [...document.querySelectorAll('#page-students .page-header button')].map(b => b.textContent.trim() + '=' + (b.getAttribute('onclick') || '')).join(' | '));
+                assert(/Import CSV=document\.getElementById\('csv-file-input'\)\.click\(\)/.test(hdr) && /Export CSV=exportManager\.prompt/.test(hdr) && /Progressbook numbers=pages\.students\.openProgressbookNumbers\(\)/.test(hdr) && /\+ Add Student=modals\.showAddStudent\(\)/.test(hdr), 'header: ' + hdr);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
         name: 'beta B15 (i619) 6 Teams tab (F2): "Teams in <course>" (teams belong to a class), one card per team with its period chip, CP n of m, the one flag and its members; Change members and Add one team open today\'s team form; Suggest teams opens the builder for the chosen period and leaves out an ended enrollment',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await b22Open(browser, base);
@@ -21749,6 +21793,46 @@ const tests = [
                 assert(await page.evaluate(() => !!document.querySelector('#page-settings #import-contract-json')), 'the card did not go back to Settings');
                 await page.click('#course-new-assignment'); await page.waitForTimeout(700);
                 assert(await page.evaluate(() => !document.getElementById('page-activity-edit').classList.contains('hidden') || !document.getElementById('modal-activity')?.classList.contains('hidden')), 'New assignment did not open today\'s create path');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B15 (i619) 9 Save writes the same as today: a team made with Add one team equals one made with today\'s + Create Team field by field; Sync to Hub from an assignment\'s More menu ends in one would-send record and no network request',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context, stub } = await b22Open(browser, base, { ls: B12_LS });
+            try {
+                const ids = await b15Seed(page);
+                const make = async (how, name) => {
+                    if (how === 'course') {
+                        await page.evaluate(id => pages.course.open(id, { tab: 'teams' }), ids.classId); await page.waitForTimeout(700);
+                        await page.click('#course-build-teams'); await page.click('#course-add-team'); await page.waitForTimeout(700);
+                    } else {
+                        await page.evaluate(() => router.navigate('teams')); await page.waitForTimeout(500);
+                        await page.click('#page-teams .page-header .btn--primary'); await page.waitForTimeout(700);
+                        await page.selectOption('#team-class-id', String(ids.classId)); await page.waitForTimeout(300);
+                    }
+                    await page.fill('#team-name', name);
+                    await page.evaluate(() => { const box = document.querySelector('#team-members-list input[type="checkbox"]'); if (box) { box.checked = true; box.dispatchEvent(new Event('change', { bubbles: true })); } });
+                    await page.click('#modal-team .modal__footer .btn--primary'); await page.waitForTimeout(800);
+                    return page.evaluate(async name => {
+                        const t = (await db.teams.toArray()).find(x => x.name === name);
+                        const m = (await db.teamMembers.toArray()).filter(x => x.teamId === t.id).map(x => x.studentId).sort();
+                        const strip = o => Object.keys(o).filter(k => !['id', 'name', 'createdAt', 'updatedAt', 'uid'].includes(k)).sort().map(k => k + '=' + JSON.stringify(o[k])).join(',');
+                        return strip(t) + ' members=' + m.join();
+                    }, name);
+                };
+                const viaOld = await make('old', 'Fake Team Old');
+                const viaCourse = await make('course', 'Fake Team New');
+                assert(viaOld === viaCourse && /classId=/.test(viaOld), 'the team records differ:\n' + viaOld + '\n' + viaCourse);
+                // Sync to Hub: today's function, sending off in the beta
+                const before = await page.evaluate(() => betaSend.readLog().length);
+                await page.evaluate(id => pages.course.open(id, { tab: 'assignments' }), ids.classId); await page.waitForTimeout(700);
+                await page.click(`#course-assignments [data-activity-id="${ids.gear}"] .course-more`); await page.waitForTimeout(200);
+                await page.click(`#course-more-${ids.gear} [data-action="hub"]`); await page.waitForTimeout(1500);
+                const after = await page.evaluate(() => betaSend.readLog().length);
+                assert(after === before + 1, 'would-send records: ' + before + ' -> ' + after);
+                assert(stub.calls.length === 0, 'a request reached the webhook: ' + stub.calls.length);
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }

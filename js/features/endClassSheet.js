@@ -293,7 +293,7 @@ const endClassSheet = {
 
     clear: function() {
         this.reset();
-        this._atWildcat = false;
+        if (this._atWildcat) { this._atWildcat = false; ui.hideModal('modal-wildcat'); }
         const sec = this.el('wildcat-endclass-section');
         if (sec) sec.hidden = true;
         const input = this.el('end-class-left-off-text');
@@ -330,8 +330,9 @@ const endClassSheet = {
         on('end-class-wildcat-open', () => this.openWildcat());
         on('end-class-wildcat-save', () => modals.saveWildcatAttendees());
         on('end-class-wildcat-back', () => { if (typeof homeView !== 'undefined' && homeView.hideWildcat) homeView.hideWildcat(); else ui.hideModal('modal-wildcat'); });
-        on('end-class-guide-day-down', () => { this._guideChanged = true; guards.markDirty('modal-end-class'); });
-        on('end-class-guide-day-up', () => { this._guideChanged = true; guards.markDirty('modal-end-class'); });
+        // B31's guide-day stepper (its own buttons, saved only by Finish class): a change asks before closing
+        document.querySelectorAll('#end-class-left-off-card .guide-day-row__stepper button').forEach(btn =>
+            btn.addEventListener('click', () => { this._guideChanged = true; guards.markDirty('modal-end-class'); }));
 
         // Another period of today (row #195): today's reload of the lists, then this sheet's lines
         const sel = this.el('end-class-period');

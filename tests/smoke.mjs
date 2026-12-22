@@ -16209,7 +16209,7 @@ const tests = [
                 await b29Seed(page);
                 const reqs = [];
                 page.on('request', r => reqs.push(r.url()));
-                await b29OpenEndClass(page);
+                await b29OpenEndClass(page); await b14Pick(page);   // B14: K1 sits with the pick list on C2's Wildcat sheet
                 const picked = () => page.evaluate(() => ({ line: (document.getElementById('end-class-wildcat-count') || {}).textContent || null, ticked: [...document.querySelectorAll('.wildcat-student-checkbox:checked')].map(c => c.value).sort() }));
                 const stored = () => page.evaluate(() => db.wildcatSchedule.count());
                 const ticks0 = await page.evaluate(() => [...document.querySelectorAll('.wildcat-group-checkbox')].filter(c => c.checked).length);
@@ -16235,11 +16235,11 @@ const tests = [
                 assert(reqs.length === 0, 'K1e: requests during render, tick and untick: ' + reqs.join(' | '));
                 // K1d: a fresh open, Complete End of Class without ticking, time passing: nothing more is scheduled
                 await page.evaluate(() => db.wildcatSchedule.clear());
-                await b29OpenEndClass(page);
+                await b29OpenEndClass(page); await b14Pick(page);   // B14: K1 sits with the pick list on C2's Wildcat sheet
                 await page.evaluate(() => { const o = [...document.querySelectorAll('.wildcat-student-checkbox:checked')]; o.forEach(c => c.click()); });
                 await page.evaluate(() => modals.completeEndClass());
                 await page.clock.fastForward('02:00:00');
-                await b29OpenEndClass(page);
+                await b29OpenEndClass(page); await b14Pick(page);   // B14: K1 sits with the pick list on C2's Wildcat sheet
                 await page.clock.fastForward('30:00');
                 assert(await stored() === 0, 'K1d: a student was put on Wildcat without a tick and a save: ' + await stored());
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
@@ -16422,6 +16422,7 @@ const tests = [
             try {
                 const f = await b29Seed(page, { pickGap: true });
                 await b29OpenEndClass(page);
+                await b14Pick(page);   // B14: the pick list and K1 sit on C2's Wildcat sheet (row 201)
                 const g = await b29Groups(page);
                 const four = g && g.groups.find(x => x.what === 'Checkpoint 4 of 5, Fake Code Assignment');
                 assert(four && JSON.stringify(four.names) === JSON.stringify(['Test Student 08', 'Test Student 09']), 'fix 2: the Checkpoint 4 group should be 08 and 09 only: ' + JSON.stringify(four));
@@ -16552,7 +16553,9 @@ const tests = [
                 assert(await page.evaluate(() => !!document.getElementById('end-class-cleanup-btn')), 'K3b: no Show cleanup board button');
                 assert(!await shown(), 'K3b: the board is open on End Class open');
                 // K3f: ticks before the board
+                await b14Pick(page);   // B14: K1's groups sit with the pick list on C2's Wildcat sheet
                 await page.locator('.wildcat-group').first().locator('.wildcat-group-checkbox').click();
+                await b14Back(page);
                 const state = () => page.evaluate(() => ({ groups: [...document.querySelectorAll('.wildcat-group-checkbox')].map(c => c.checked), picks: [...document.querySelectorAll('.wildcat-student-checkbox')].map(c => c.checked), absent: [...document.querySelectorAll('.absent-email-checkbox')].map(c => c.checked), period: document.getElementById('end-class-period').value, line: document.getElementById('end-class-wildcat-count').textContent }));
                 const before = await state();
                 await page.click('#end-class-cleanup-btn');
@@ -16590,11 +16593,20 @@ const tests = [
                 await b29Seed(page, { wins: true });
                 await page.evaluate(async () => { await db.settings.put({ key: 'flex-period-name', value: 'Fake Flex Time' }); state.flexPeriodName = 'Fake Flex Time'; document.querySelectorAll('[data-flex-label]').forEach(el => { el.textContent = state.flexPeriodName; }); });
                 await b29OpenEndClass(page);
+                // B14: K1's groups and the picked count sit on C2's Wildcat sheet (row 201); K2 and K3 stay in End class.
+                // Measured where each is shown (lesson 3: the same checks, two views)
+                const e3 = await page.evaluate(() => {
+                    const b = document.getElementById('end-class-cleanup-btn').getBoundingClientRect();
+                    const modal = document.getElementById('modal-end-class');
+                    return { small: b.height < 44 || b.width < 44 ? ['cleanup ' + Math.round(b.width) + 'x' + Math.round(b.height)] : [],
+                        primaries: [...modal.querySelectorAll('.btn--primary')].filter(x => x.getClientRects().length).length };
+                });
+                await b14Pick(page);
                 const r = await page.evaluate(() => {
                     const root = document.getElementById('end-class-wildcat-groups');
                     const k = [root, document.getElementById('end-class-wins-card'), document.getElementById('end-class-cleanup-btn'), document.getElementById('end-class-wildcat-count')].filter(Boolean);
                     const small = [], unlabelled = [];
-                    for (const el of root ? [...root.querySelectorAll('input, button, label'), document.getElementById('end-class-cleanup-btn')] : []) {
+                    for (const el of root ? [...root.querySelectorAll('input, button, label')] : []) {
                         const b = el.getBoundingClientRect();
                         const box = el.tagName === 'INPUT' ? el.closest('label').getBoundingClientRect() : b;
                         if (box.height < 44 || box.width < 44) small.push(el.className + ' ' + Math.round(box.width) + 'x' + Math.round(box.height));
@@ -16605,6 +16617,8 @@ const tests = [
                     const primaries = [...modal.querySelectorAll('.btn--primary')].filter(b => b.getClientRects().length).length;
                     return { hint: root ? root.textContent : '', small, unlabelled, emoji: /\p{Extended_Pictographic}/u.test(html), inline: /\son[a-z]+=/i.test(html), primaries };
                 });
+                await b14Back(page);
+                r.small.push(...e3.small); r.primaries = e3.primaries;
                 assert(/Fake Flex Time/.test(r.hint) && !/Wildcat/.test(r.hint), 'flex name: ' + r.hint);
                 assert(!r.small.length, 'under 44 px: ' + r.small.join(', '));
                 assert(!r.unlabelled.length, 'unlabelled: ' + r.unlabelled.join(', '));
@@ -20358,7 +20372,9 @@ const tests = [
                 await b10Unlock(page);
                 await page.evaluate(() => ui.hideModal('modal-behind-period'));
                 let c = await card();
-                assert(c.shown && c.count === '5 things' && JSON.stringify(c.rows) === JSON.stringify(['attendance: 1 period without attendance P3', 'held: 1 email waiting to send Send or Discard', 'tools: 2 tools not back Inventory', 'tasks: 1 task due today Tasks · Today']), '2:55 PM: ' + JSON.stringify(c));
+                assert(c.shown && c.count === '8 things' && JSON.stringify(c.rows) === JSON.stringify(['attendance: 1 period without attendance P3', 'held: 1 email waiting to send Send or Discard', 'tools: 2 tools not back Inventory', 'tasks: 1 task due today Tasks · Today',
+                    // B14 (from B30's review): the close-out lines B30 left out, on this sample day (lesson 3: the count and list grow)
+                    'endclass: 2 periods without End class P1, P3', 'checkins: 1 student to check in with Follow-ups']), '2:55 PM: ' + JSON.stringify(c));
                 const opens = [
                     ['attendance', () => !document.getElementById('page-attendance').classList.contains('hidden') && document.getElementById('attendance-period').value === '3'],
                     ['held', () => !document.getElementById('modal-held-sends').classList.contains('hidden')],
@@ -20410,6 +20426,8 @@ const tests = [
                     await db.tasks.toCollection().modify({ completed: true });
                     const today = getTodayString();
                     for (const e of await db.enrollments.toArray()) await db.attendance.add({ studentId: e.studentId, date: today, period: String(e.period), status: 'present', createdAt: now });
+                    // B14: End class done for every period of the day (the close-out line B14 added)
+                    for (const p of ['1', '2', '3', '4', '5', '6', '7', '8']) await endClassSheet.markDone(p);
                 });
                 await b10Home(page);
                 assert(!(await card()).shown, 'shown with nothing open: ' + JSON.stringify(await card()));
@@ -22724,9 +22742,10 @@ async function b29Seed(page, opts = {}) {
             await add(17, { deletedAt: now });
             await add(18, {}, '2');
         }
-        // B29 fix 2: 19's enrollment row holds the period as a number (1, not '1'): End Class's own pick list
-        // (strict '1') leaves 19 out, so K1 must too
-        if (opts.pickGap) await add(19, {}, 1);
+        // B29 fix 2: a student End Class's own pick list leaves out must be in no K1 group. B14 (META, from B29's
+        // review) made the pick list String-safe, so 19's numeric period (1, not '1') no longer leaves 19 out;
+        // 19 is now left out by an enrollment that ended yesterday (enrollmentEnded), the pick list's other rule
+        if (opts.pickGap) { const id19 = await add(19, {}, 1); await db.enrollments.where('studentId').equals(id19).modify({ endedOn: addDaysToDateString(today, -1) }); }
         const actId = await db.activities.add({ name: 'Fake Code Assignment', classId, startDate: addDaysToDateString(today, -20), endDate: addDaysToDateString(today, 10), status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
         const cp = [];
         for (let i = 1; i <= 5; i++) cp.push(await db.checkpoints.add({ activityId: actId, number: i, title: 'Fake CP ' + i, suggestedDate: addDaysToDateString(today, -12 + i), createdAt: now }));
@@ -22801,6 +22820,17 @@ async function b29OpenEndClass(page, period = '1') {
     await page.evaluate(async p => { modals.hideEndClassModal(); state.currentPeriod = p; await modals.showEndClass(); }, period);
     // the dialog's opening animation (a scale) ends before anything is measured
     await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null))));
+}
+// Beta B14 (i604): End class's Next Wildcat step opens C2's Wildcat sheet, where the pick list, K1's groups and
+// B31's suggestions sit (row 201); b14Back closes it and End class shows again
+async function b14Pick(page) {
+    await page.evaluate(() => endClassSheet.openWildcat());
+    await page.waitForSelector('#wildcat-endclass-section', { state: 'visible' });
+    await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null))));
+}
+async function b14Back(page) {
+    await page.evaluate(() => homeView.hideWildcat());
+    await page.waitForSelector('#modal-end-class', { state: 'visible' });
 }
 async function b29Groups(page) {
     return page.evaluate(() => {
@@ -23392,7 +23422,8 @@ const B06_SHEETS = [
     { id: 'modal-bulk-skill', row: '#234', page: 'skills', tap: 'button[onclick="pages.skills.showBulkUpdateModal()"]' },
     { id: 'modal-certify', row: '#235', page: 'skills', tap: 'button[onclick="pages.skills.showCertifyModal()"]' },
     { id: 'modal-standard', row: '#236', page: 'skills', tap: 'button[onclick="pages.skills.showAddStandardModal()"]' },
-    { id: 'modal-end-class', row: '#194-#203', page: 'dashboard', tap: 'button[onclick="modals.showEndClass()"]', call: 'endclass' },
+    // B14 (E3): End class's own close is "Not yet" (board E3), so the walk names it (lesson 3: setup only)
+    { id: 'modal-end-class', row: '#194-#203', page: 'dashboard', tap: 'button[onclick="modals.showEndClass()"]', call: 'endclass', close: '#end-class-not-yet' },
     { id: 'modal-behind-period', row: '#44', page: 'dashboard', call: 'behind' },
     { id: 'modal-confirm', row: '#24', page: 'dashboard', call: 'confirm' },
     // Beta B10 (i586): home's two new sheets, from their buttons on C2 and C1

@@ -20201,19 +20201,17 @@ const tests = [
                     const today = getTodayString();
                     for (const sid of [liam, maya]) await db.attendance.add({ studentId: String(sid), date: today, period: 'wildcat', status: 'absent', createdAt: now });
                     await db.wildcatSchedule.add({ studentId: maya, targetDate: today, status: 'attendance-created', createdAt: now, updatedAt: now });
-                    router.navigate('dashboard');
-                    await new Promise(r => setTimeout(r, 300));
-                    await pages.dashboard.loadWildcatTasks();
                 }, { liam, maya });
-                const rows = () => page.evaluate(() => [...document.querySelectorAll('#wildcat-tasks-list [id^="wildcat-task-noshow-"]')].map(d => d.id));
-                assert(JSON.stringify(await rows()) === JSON.stringify([`wildcat-task-noshow-${liam}`, `wildcat-task-noshow-${maya}`]), 'no-show rows: ' + JSON.stringify(await rows()));
+                // B14's merge (lesson 3): B22 moved these to-dos from the old dashboard card to Tasks' Automatic rows
+                // (pages.tasks.wildcatRow, ticked through markWildcatDone); the test now ticks them there
+                await b22Tasks(page);
+                const rows = () => page.evaluate(() => [...document.querySelectorAll('#page-tasks .task-row--wildcat')].map(d => d.dataset.wildcat).filter(k => k.startsWith('noshow-')).sort());
+                assert(JSON.stringify(await rows()) === JSON.stringify([`noshow-${liam}`, `noshow-${maya}`].sort()), 'no-show rows: ' + JSON.stringify(await rows()));
                 for (const sid of [liam, maya]) {
-                    await page.evaluate(sid => { const cb = document.getElementById(`wildcat-check-noshow-${sid}`); cb.checked = true; cb.dispatchEvent(new Event('change')); }, sid);
-                    await page.clock.runFor(1500);
-                    await page.waitForTimeout(300);
+                    await page.evaluate(sid => { document.querySelector(`#page-tasks .task-row--wildcat[data-wildcat="noshow-${sid}"] input[data-wildcat-done]`).click(); }, sid);
+                    await page.waitForTimeout(500);
                 }
-                await page.evaluate(() => pages.dashboard.loadWildcatTasks());
-                await page.waitForTimeout(200);
+                await b22Tasks(page);
                 assert((await rows()).length === 0, 'a ticked no-show came back: ' + JSON.stringify(await rows()));
                 const sched = await page.evaluate(async () => (await db.wildcatSchedule.toArray()).map(r => [String(r.studentId), r.status]).sort());
                 assert(JSON.stringify(sched) === JSON.stringify([[String(liam), 'noshow-emailed'], [String(maya), 'noshow-emailed']].sort()), 'schedule rows: ' + JSON.stringify(sched));

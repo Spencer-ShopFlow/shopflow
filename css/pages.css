@@ -1452,13 +1452,19 @@
 .printouts__head { display: block; }
 .printouts__title { margin: 0; font-size: var(--type-section-size); line-height: var(--type-section-line); font-weight: var(--type-section-weight); color: var(--print-ink); }
 .printouts__meta { color: var(--print-ink); font-size: 12pt; }
-.printouts__h3 { margin: 12px 0 4px; font-size: var(--type-body-size); font-weight: 700; color: var(--print-ink); border-bottom: 1px solid var(--print-line-soft); padding-bottom: 2px; }
+.printouts__h3 { margin: 12px 0 4px; font-size: 13pt; font-weight: 700; color: var(--print-ink); border-bottom: 1px solid var(--print-line-soft); padding-bottom: 2px; }
 .printouts__table { width: 100%; border-collapse: collapse; font-size: 12pt; }
-.printouts__table th, .printouts__table td { text-align: left; vertical-align: top; padding: 4px 6px; border-bottom: 1px solid var(--print-line); color: var(--print-ink); overflow-wrap: anywhere; }
+.printouts__table th, .printouts__table td { text-align: left; vertical-align: top; padding: 4px 6px; border-bottom: 1px solid var(--print-line); color: var(--print-ink); overflow-wrap: break-word; hyphens: manual; }
 .printouts__table th { font-weight: 700; }
 .printouts__table tr { break-inside: avoid; page-break-inside: avoid; }
 .printouts__none, .printouts__foot { margin: 6px 0; color: var(--print-ink); }
 .prep-list__kind, .prep-list__parts { color: var(--print-ink-2); }
+.prep-list__table th:nth-child(1) { width: 20%; }
+.prep-list__table th:nth-child(2) { width: 34%; }
+.prep-list__table th:nth-child(3) { width: 10%; }
+.prep-list__table th:nth-child(4) { width: 14%; }
+.prep-list__table th:nth-child(5) { width: 14%; }
+.prep-list__table th:nth-child(6) { width: 8%; }
 .prep-list__sources { margin: 4px 0 0 1.2em; padding: 0; }
 .sub-packet__sheet td { height: 28px; }
 .sub-packet__name { width: 40%; }
@@ -1468,12 +1474,18 @@
 .conference-sheet__list { margin: 4px 0 0 1.2em; padding: 0; }
 .conference-sheet__write { height: 160px; border: 1px solid var(--print-line); border-radius: var(--radius-sm); }
 .printouts__spacer { flex: 1; }
+/* The step pages inside the sub packet keep i455's look, at 12pt and up (the step packet's own print is unchanged) */
+.printouts .step-packet__meta, .printouts .print-mark { font-size: 12pt; }
+.printouts .step-packet__day-head, .printouts .step-packet__title, .printouts .step-packet__day-title, .printouts .step-packet__day-summary { font-size: 13pt; }
 .printouts__chooser { border: 1px solid var(--line-strong); border-radius: var(--radius-md); padding: var(--space-3); margin: var(--space-3) 0 0; }
 .printouts__chooser legend { font-weight: 700; padding: 0 var(--space-2); }
 .printouts__chooser-who { margin: var(--space-2) 0 0; font-weight: 700; }
 .printouts__choice { display: flex; gap: var(--space-2); align-items: center; min-height: var(--touch-min); }
 .printouts__choice input { width: 24px; height: 24px; flex: none; }
 @media print {
+    /* the page margins too: with background graphics on, the dark theme's page colour (color-scheme: dark) never prints */
+    html:has(#printouts-screen) { color-scheme: light; }
+    html:has(#printouts-screen), html:has(#printouts-screen) body { background: var(--print-paper) !important; }
     .print-sheet.printouts { font-size: 12pt; }
 }
 

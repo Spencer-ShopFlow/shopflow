@@ -200,7 +200,7 @@ const printouts = {
             return {
                 name: l.name, kind: l.kind, total,
                 periods: [...new Set(l.parts.map(pt => pt.period))].sort((a, b) => Number(a) - Number(b)),
-                parts: l.parts.map(pt => ({ period: pt.period, text: pt.raw || 'amount not given', total: pt.total, unit: pt.q ? pt.q.unit : '' })),
+                parts: l.parts.map(pt => ({ period: pt.period, text: pt.raw || 'amount not given', total: pt.q && pt.q.per !== 'class' ? pt.total : null, unit: pt.q ? pt.q.unit : '' })),
                 location: item ? (String(item.location || '').trim() || 'Location not listed') : 'Not in Inventory',
                 onHand,
                 low: !!(item && loaded && inventoryLow(item, checkouts))

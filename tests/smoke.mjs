@@ -9087,7 +9087,7 @@ const tests = [
         }
     },
     {
-        name: 'i334: progress report: each rated skill with its level and dated trend oldest first; marks equal the Progressbook export; three lowest (ties by name); next steps never read contract teacher-only descriptors (i410 amendment); comment shown, not stored; nothing written',
+        name: 'i334: progress report: each rated skill with its level and dated trend oldest first; marks are the Progressbook export rounded to whole numbers (B08, R5 gap 5); three lowest (ties by name); next steps never read contract teacher-only descriptors (i410 amendment); comment shown, not stored; nothing written',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK });
             const ids = await i334Seed(page);
@@ -20644,7 +20644,7 @@ const tests = [
                     await modals.completeEndClass();
                 });
                 await page.waitForTimeout(400);
-                await b02Expect(page, stub, { items: [{ action: 'send_absence_summary', kind: 'email', has: ['Ada Tester'] }] });
+                await b02Expect(page, stub, { items: [{ action: 'send_absence_summary', kind: 'email', has: ['Ada Tester'] }], autoPlans: 1 });   // B08 with Beta 4 (merged here): End Class also pushes the missing-work plan, one automatic record (B08F's rule)
                 // Wildcat: a drop-in marked absent today, then the sheet's Send no-show emails
                 await page.evaluate(() => betaSend.closeSheet());
                 await b02Clear(page);

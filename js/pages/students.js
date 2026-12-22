@@ -30,6 +30,7 @@ pages.students = {
         const grid = document.getElementById('students-grid');
         if (pages.course) pages.course.refreshIfShown();   // Beta B15: a save from the course page redraws it
         this.wireTools();
+        const token = this._renderToken = (this._renderToken || 0) + 1;
         grid.innerHTML = '';
         
         try {
@@ -81,6 +82,7 @@ pages.students = {
             
             // Show message if no students
             if (students.length === 0) {
+                if (token !== this._renderToken) return;
                 grid.innerHTML = '<p style="grid-column: 1/-1; text-align: center; color: var(--color-text-tertiary); padding: var(--space-2xl);">No students found for current filters.</p>';
                 return;
             }
@@ -90,6 +92,8 @@ pages.students = {
 
             // Load all classes for grouping
             const allClasses = await db.classes.toArray();
+            if (token !== this._renderToken) return;   // Beta B15: a newer render is drawing (two renders no longer draw the list twice)
+            grid.innerHTML = '';
             const classMap = {};
             allClasses.forEach(cls => classMap[cls.id] = cls);
 

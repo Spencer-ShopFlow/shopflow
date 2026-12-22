@@ -3792,7 +3792,9 @@ const tests = [
             }, { classId: ids.classId, activityId: ids.activityId, s: ids.studentIds });
             assert(r.button && r.open && r.rows === 4, 'preview: ' + JSON.stringify({ button: r.button, open: r.open, rows: r.rows }));
             assert(/^1 student\(s\) have no Progressbook number/.test(r.missing), 'missing-number line: ' + r.missing);
-            assert(r.flags.length === 4 && r.flags.every(f => /student\(s\) have no rating for Fake Prof/.test(f)), 'Amendment 5c flags in the preview: ' + JSON.stringify(r.flags));
+            // B26 (Amendment 6 (e)): a skills-graded class with no course also shows the "no course is set" line, first
+            const flags5c = r.flags.filter(f => f !== 'Skills grading is on but no course is set, so Amendment 6 is not applied to this class (Settings, Course).');
+            assert(r.flags.length === 5 && flags5c.length === 4 && flags5c.every(f => /student\(s\) have no rating for Fake Prof/.test(f)), 'Amendment 5c flags in the preview: ' + JSON.stringify(r.flags));
             const lines = c => c.trim().split('\n');
             const want = {
                 technical: ['Student Number,First Name,Last Name,Mark', "456,Noah,'=HYPERLINK(1),50", "1002,Liam,O'Brien,85", '1001,Ada,Tester,67.5'],
@@ -21346,6 +21348,630 @@ const tests = [
             await context.close();
         }
     }
+    ,
+    // ── Beta B26 (i625, s820): the Amendment 6 engine change. Sample data only; skill names are the library's. ──
+    {
+        name: 'B26 (i625) lists: GRADED_SKILLS holds the amendment\'s section 4 lists and rule (a)\'s 11 Professional Practice names exactly (E1 20, E2 20, E3 17 in 2026-27 and 16 from 2027-28, E4 17), and every name is a stored library name',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const lib = new Set(b26Library().map(s => s.name));
+                const r = await page.evaluate(() => {
+                    const G = masteryEngine.GRADED_SKILLS;
+                    const names = list => list.map(e => (typeof e === 'string' ? e : e.name));
+                    const out = { pp: G.professional.slice(), lists: {}, counts: {}, years: {} };
+                    for (const c of ['E1', 'E2', 'E3', 'E4']) {
+                        out.lists[c] = names(G[c]);
+                        out.years[c] = G[c].filter(e => typeof e !== 'string').map(e => ({ name: e.name, years: e.years }));
+                        out.counts[c] = { y26: masteryEngine.gradedListFor(c, '2026-2027').technical.length, y27: masteryEngine.gradedListFor(c, '2027-2028').technical.length,
+                            pp: masteryEngine.gradedListFor(c, '2026-2027').professional.length };
+                    }
+                    return out;
+                });
+                assert(JSON.stringify(r.pp) === JSON.stringify(B26_PP), 'the 11 Professional Practice names differ from rule (a): ' + JSON.stringify(r.pp));
+                for (const c of ['E1', 'E2', 'E3', 'E4']) {
+                    assert(JSON.stringify(r.lists[c]) === JSON.stringify(B26_LISTS[c]), `${c}'s list differs from section 4: ` + JSON.stringify(r.lists[c]));
+                    for (const n of [...r.lists[c], ...r.pp]) assert(lib.has(n), `${c}: "${n}" is not a stored library name`);
+                    assert(r.counts[c].pp === 11, `${c}: ${r.counts[c].pp} PP names`);
+                }
+                const want = { E1: [20, 20], E2: [20, 20], E3: [17, 16], E4: [17, 17] };
+                for (const c of Object.keys(want)) assert(r.counts[c].y26 === want[c][0] && r.counts[c].y27 === want[c][1], `${c} counts: ` + JSON.stringify(r.counts[c]));
+                assert(JSON.stringify(r.years.E3) === JSON.stringify([{ name: 'Units & Technical Math', years: ['2026-2027'] }]) && !r.years.E1.length && !r.years.E2.length && !r.years.E4.length, 'year marks: ' + JSON.stringify(r.years));
+                assert(!r.lists.E3.includes('Blueprint Reading'), 'Blueprint Reading must stay off E3\'s list (○)');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B26 (i625) fixtures 14, 15, 15b-15d: an E1 class with a course: no rating means no professional mean and no file row (noProfessionalMark 1, 5b per student 0; a due activity naming two PP skills keeps it null and 5c lists both); one per-skill Proficient 85.00 over 1 (5b 1); one holistic 85.00 over 11 (5b 0); then a holistic Developing 79.00 over 11; a rating before Aug 1, 2026 is ignored',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const r = await page.evaluate(({ lib, pp }) => {
+                    const skills = lib.map((s, i) => ({ id: i + 1, name: s.name, category: s.category }));
+                    const id = n => skills.find(s => s.name === n).id;
+                    const ppIds = pp.map(id);
+                    const config = masteryEngine.mergeConfig({ course: 'E1', gradedListYear: '2026-2027' });
+                    const opts = { today: '2026-10-15', config, mode: 'weighted-average', schoolYear: '2026-2027' };
+                    const run = (obs, acts = []) => masteryEngine.compute({ skills, skillObservations: obs, activities: acts, activitySkills: [], checkpoints: [], studentIds: [7] }, 1, opts);
+                    const pick = res => { const st = res.students[0]; return { t: st.technical.grade, tc: st.technical.count, p: st.professional.grade, pc: st.professional.count, f: res.flags }; };
+                    const obs = (skillId, rating, at, activityId = 1, n = 0) => ({ id: 'o' + skillId + '-' + at + '-' + n, studentId: 7, skillId, activityId, rating, createdAt: at });
+                    const out = {};
+                    const r14 = run([]);
+                    out.f14 = pick(r14);
+                    const rows = progressbookExport.rowsFor(r14, new Map([['7', { firstName: 'Fake', lastName: 'Student', progressbookId: '123' }]]));
+                    out.csv = [progressbookExport.buildCsv(rows, 'technical'), progressbookExport.buildCsv(rows, 'professional')];
+                    out.f14due = pick(run([], [{ id: 1, classId: 1, name: 'Fake Due', endDate: '2026-10-12', skillsAssessed: [{ skillId: id('Teamwork & Collaboration') }, { skillId: id('Written Communication') }] }]));
+                    out.f15 = pick(run([obs(id('Teamwork & Collaboration'), 'Proficient', '2026-10-10T12:00:00.000Z')]));
+                    const holistic = (rating, at, activityId) => ppIds.map((sk, n) => ({ ...obs(sk, rating, at, activityId, n), evidenceType: 'professional-practice' }));
+                    out.f15b = pick(run(holistic('Proficient', '2026-10-01T12:00:00.000Z', 1)));
+                    out.f15c = pick(run([...holistic('Proficient', '2026-10-01T12:00:00.000Z', 1), ...holistic('Developing', '2026-10-08T12:00:00.000Z', 2)]));
+                    out.f15d = pick(run([obs(id('Teamwork & Collaboration'), 'Advanced', '2026-07-20T12:00:00.000Z')]));
+                    out.f15d2 = pick(run([obs(id('Teamwork & Collaboration'), 'Advanced', '2026-07-20T12:00:00.000Z'), obs(id('Teamwork & Collaboration'), 'Developing', '2026-09-20T12:00:00.000Z')]));
+                    return out;
+                }, { lib: b26Library(), pp: B26_PP });
+                const f = r.f14.f;
+                assert(r.f14.t === null && r.f14.tc === 0 && r.f14.p === null && r.f14.pc === 0, 'fixture 14 means: ' + JSON.stringify(r.f14));
+                assert(r.csv.every(c => c.trim().split('\n').length === 1), 'fixture 14: a row in a file: ' + JSON.stringify(r.csv));
+                assert(f.noProfessionalMark && f.noProfessionalMark.students === 1, 'fixture 14 noProfessionalMark: ' + JSON.stringify(f));
+                assert(f.professionalFloor && f.professionalFloor.perStudent === true && f.professionalFloor.count === 0 && f.professionalFloor.flagged === false && f.professionalFloor.min === 4, 'fixture 14 5b: ' + JSON.stringify(f.professionalFloor));
+                assert(r.f14due.p === null && r.f14due.pc === 0 && r.f14due.f.missingProfessional.length === 2, 'fixture 14 with a due activity: ' + JSON.stringify(r.f14due));
+                assert(r.f15.p === 85 && r.f15.pc === 1 && r.f15.f.professionalFloor.count === 1 && r.f15.f.professionalFloor.flagged === true && r.f15.f.noProfessionalMark.students === 0, 'fixture 15: ' + JSON.stringify(r.f15));
+                assert(r.f15b.p === 85 && r.f15b.pc === 11 && r.f15b.f.professionalFloor.count === 0, 'fixture 15b: ' + JSON.stringify(r.f15b));
+                assert(r.f15c.p === 79 && r.f15c.pc === 11, 'fixture 15c: ' + JSON.stringify(r.f15c));
+                assert(r.f15d.p === null && r.f15d.pc === 0, 'fixture 15d (earlier year only): ' + JSON.stringify(r.f15d));
+                assert(r.f15d2.p === 70 && r.f15d2.pc === 1, 'fixture 15d (with a 2026-27 Developing): ' + JSON.stringify(r.f15d2));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B26 (i625) fixtures 16-19: E3 a due ○ skill (Blueprint Reading) never counts unrated but counts once rated (70.0); a due ◎ skill (CNC Programming & CAM) counts at 50.0; a list stamped 2026-2027 read in 2027-2028 is stale and Units & Technical Math no longer opens; a list name the library lacks is reported in unknownNames',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const r = await page.evaluate(({ lib }) => {
+                    const skills = lib.map((s, i) => ({ id: i + 1, name: s.name, category: s.category }));
+                    const id = n => String(skills.find(s => s.name === n).id);
+                    const act = names => ({ id: 1, classId: 1, name: 'Fake E3 Guide', endDate: '2026-10-12', skillsAssessed: names.map(n => ({ skillId: id(n) })) });
+                    const cfg = (course, year) => masteryEngine.mergeConfig({ course, gradedListYear: year });
+                    const out = {};
+                    const r16 = masteryEngine.compute({ skills, skillObservations: [{ id: 1, studentId: 8, skillId: id('Blueprint Reading'), activityId: 1, rating: 'Developing', createdAt: '2026-10-10T12:00:00.000Z' }],
+                        activities: [act(['Blueprint Reading'])], activitySkills: [], checkpoints: [], studentIds: [7, 8] }, 1, { today: '2026-10-15', config: cfg('E3', '2026-2027'), mode: 'weighted-average', schoolYear: '2026-2027' });
+                    const row = (res, sid, n) => res.students.find(s => s.studentId === sid).technical.skills.find(x => x.skillId === id(n)) || null;
+                    out.f16 = { unrated: row(r16, '7', 'Blueprint Reading'), rated: row(r16, '8', 'Blueprint Reading') && row(r16, '8', 'Blueprint Reading').score, open: r16.opportunity };
+                    const r17 = masteryEngine.compute({ skills, skillObservations: [], activities: [act(['CNC Programming & CAM'])], activitySkills: [], checkpoints: [], studentIds: [7] }, 1,
+                        { today: '2026-10-15', config: cfg('E3', '2026-2027'), mode: 'weighted-average', schoolYear: '2026-2027' });
+                    out.f17 = row(r17, '7', 'CNC Programming & CAM');
+                    const a18 = { ...act(['Units & Technical Math', 'Schematic Reading']), endDate: '2027-10-12' };
+                    const r18 = masteryEngine.compute({ skills, skillObservations: [], activities: [a18], activitySkills: [], checkpoints: [], studentIds: [7] }, 1,
+                        { today: '2027-10-15', config: cfg('E3', '2026-2027'), mode: 'weighted-average', schoolYear: '2027-2028' });
+                    out.f18 = { stale: r18.flags.gradedList, units: r18.opportunity.includes(id('Units & Technical Math')), schematic: r18.opportunity.includes(id('Schematic Reading')) };
+                    const r18b = masteryEngine.compute({ skills, skillObservations: [], activities: [{ ...a18, endDate: '2026-10-12' }], activitySkills: [], checkpoints: [], studentIds: [7] }, 1,
+                        { today: '2026-10-15', config: cfg('E3', '2026-2027'), mode: 'weighted-average', schoolYear: '2026-2027' });
+                    out.f18now = { stale: r18b.flags.gradedList, units: r18b.opportunity.includes(id('Units & Technical Math')) };
+                    const fewer = skills.filter(s => s.name !== 'Drone Operation & Airspace' && s.name !== 'Teamwork & Collaboration');
+                    out.f19 = masteryEngine.compute({ skills: fewer, skillObservations: [], activities: [], activitySkills: [], checkpoints: [], studentIds: [7] }, 1,
+                        { today: '2026-10-15', config: cfg('E4', '2026-2027'), mode: 'weighted-average', schoolYear: '2026-2027' }).flags.gradedList;
+                    const retired = skills.map(s => (s.name === 'Precision Measurement' ? { ...s, retiredAt: '2026-09-01T00:00:00.000Z' } : s));
+                    out.f19r = masteryEngine.compute({ skills: retired, skillObservations: [], activities: [], activitySkills: [], checkpoints: [], studentIds: [7] }, 1,
+                        { today: '2026-10-15', config: cfg('E4', '2026-2027'), mode: 'weighted-average', schoolYear: '2026-2027' }).flags.gradedList;
+                    out.noYear = masteryEngine.compute({ skills, skillObservations: [], activities: [act(['Units & Technical Math'])], activitySkills: [], checkpoints: [], studentIds: [7] }, 1,
+                        { today: '2026-10-15', config: cfg('E3', '2026-2027'), mode: 'weighted-average' }).flags.gradedList;
+                    return out;
+                }, { lib: b26Library() });
+                assert(r.f16.unrated === null && !r.f16.open.length, 'fixture 16: an unrated student has a Blueprint Reading row: ' + JSON.stringify(r.f16));
+                assert(r.f16.rated === 70, 'fixture 16: the rated student\'s Blueprint Reading: ' + JSON.stringify(r.f16));
+                assert(r.f17 && r.f17.score === 50 && r.f17.assessed === false, 'fixture 17: ' + JSON.stringify(r.f17));
+                assert(r.f18.stale && r.f18.stale.staleYear === true && r.f18.units === false && r.f18.schematic === true, 'fixture 18: ' + JSON.stringify(r.f18));
+                assert(r.f18now.stale.staleYear === false && r.f18now.units === true && r.f18now.stale.unknownNames.length === 0, 'fixture 18 (2026-27): ' + JSON.stringify(r.f18now));
+                assert(JSON.stringify(r.f19.unknownNames) === JSON.stringify(['Drone Operation & Airspace', 'Teamwork & Collaboration']), 'fixture 19: ' + JSON.stringify(r.f19));
+                assert(JSON.stringify(r.f19r.unknownNames) === JSON.stringify(['Precision Measurement']), 'fixture 19 (a retired name): ' + JSON.stringify(r.f19r));
+                assert(r.noYear.staleYear === true, 'no schoolYear given: the list must read as stale: ' + JSON.stringify(r.noYear));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B26 (i625) fixture 20: the amendment\'s section 3 tables (7d-7g seeded with one Beginning on every graded skill, 7d-u to 7g-u with none), E1 (20 technical + 11 PP) and E3 (17), category means to two decimals, with a due activity naming every library skill',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const r = await page.evaluate(({ lib, lists, pp }) => {
+                    const skills = lib.map((s, i) => ({ id: i + 1, name: s.name, category: s.category }));
+                    const id = n => skills.find(s => s.name === n).id;
+                    const all = skills.map(s => s.id);
+                    const out = {};
+                    for (const course of ['E1', 'E3']) {
+                        const tech = lists[course].map(id), prof = pp.map(id);
+                        const config = masteryEngine.mergeConfig({ course, gradedListYear: '2026-2027' });
+                        const run = (seeded, raised, holistic) => {
+                            const obs = [];
+                            if (seeded) for (const sk of [...tech, ...prof]) obs.push({ id: obs.length + 1, studentId: 7, skillId: sk, activityId: 1, rating: 'Beginning', createdAt: '2026-10-01T12:00:00.000Z' });
+                            for (const sk of raised) obs.push({ id: obs.length + 1, studentId: 7, skillId: sk, activityId: 1, rating: 'Proficient', createdAt: '2026-10-10T12:00:00.000Z' });
+                            if (holistic) for (const sk of prof) obs.push({ id: obs.length + 1, studentId: 7, skillId: sk, activityId: 1, rating: 'Proficient', evidenceType: 'professional-practice', createdAt: '2026-10-10T12:00:00.000Z' });
+                            const st = masteryEngine.compute({ skills, skillObservations: obs, activities: [{ id: 1, classId: 1, name: 'Fake Everything', endDate: '2026-10-12', skillsAssessed: all.map(skillId => ({ skillId })) }], activitySkills: [], checkpoints: [], studentIds: [7] },
+                                1, { today: '2026-10-15', config, mode: 'weighted-average', schoolYear: '2026-2027' }).students[0];
+                            return [st.technical.grade, st.professional.grade, st.technical.count, st.professional.count];
+                        };
+                        const d = tech.slice(0, 4), e = [...tech.slice(0, 3), prof[0]], f = prof.slice(0, 4);
+                        out[course] = { d: run(true, d), e: run(true, e), f: run(true, f), g: run(true, [], true), du: run(false, d), eu: run(false, e), fu: run(false, f), gu: run(false, [], true) };
+                    }
+                    return out;
+                }, { lib: b26Library(), lists: B26_LISTS, pp: B26_PP });
+                const want = {
+                    E1: { d: [54.55, 50, 20, 11], e: [53.41, 52.07, 20, 11], f: [50, 58.27, 20, 11], g: [50, 72.75, 20, 11], du: [57, null, 20, 0], eu: [55.25, 85, 20, 1], fu: [50, 85, 20, 4], gu: [50, 85, 20, 11] },
+                    E3: { d: [55.35, 50, 17, 11], e: [54.01, 52.07, 17, 11], f: [50, 58.27, 17, 11], g: [50, 72.75, 17, 11], du: [58.24, null, 17, 0], eu: [56.18, 85, 17, 1], fu: [50, 85, 17, 4], gu: [50, 85, 17, 11] }
+                };
+                for (const c of ['E1', 'E3']) for (const k of Object.keys(want[c])) assert(JSON.stringify(r[c][k]) === JSON.stringify(want[c][k]), `fixture 20 ${c} 7${k.replace('u', '-u')}: ${JSON.stringify(r[c][k])}, expected ${JSON.stringify(want[c][k])}`);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B26 (i625) fixture 21 (rule d): with a course, a holistic rating writes all 11 Professional Practice observations whether the activity names two (one only on a checkpoint) or none; 10 with one closed for the student; a retired one is left out; with no course the target is PR #129\'s union',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00' });
+            try {
+                const ids = await seedFakeData(page);
+                const r = await page.evaluate(async ({ classId, aid, s, cp1, pp }) => {
+                    const now = new Date().toISOString();
+                    const sk = {};
+                    for (const n of pp) sk[n] = await db.skills.add({ name: n, category: 'Professional', createdAt: now });
+                    const tech = await db.skills.add({ name: 'Schematic Reading', category: 'Communication', createdAt: now });
+                    await db.activities.update(aid, { skillsAssessed: [{ skillId: sk['Teamwork & Collaboration'] }, { skillId: tech }] });
+                    await db.checkpoints.update(cp1, { skillsAssessable: [sk['Written Communication']] });
+                    const a2 = await db.activities.add({ name: 'Fake Contract Two', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active', createdAt: now, updatedAt: now });
+                    await setClassMasteryMode(classId, 'weighted-average');
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: { course: 'E1', gradedListYear: '2026-2027' }, createdAt: now, updatedAt: now });
+                    await db.settings.put({ key: 'mastery-opportunity-' + classId, value: { students: { [s[1]]: { closed: [sk['Project Management']] } } }, updatedAt: now });
+                    const live = (sid, a) => db.skillObservations.toArray().then(all => all.filter(o => o.evidenceType === 'professional-practice' && o.studentId === sid && o.activityId === a && !o.deletedAt));
+                    const out = {};
+                    await pages.activityDetail.saveProfessionalPractice(aid, s[0], 'Proficient');
+                    out.named = (await live(s[0], aid)).length;
+                    await pages.activityDetail.saveProfessionalPractice(a2, s[0], 'Developing');
+                    out.none = (await live(s[0], a2)).length;
+                    await pages.activityDetail.saveProfessionalPractice(aid, s[1], 'Proficient');
+                    const c = await live(s[1], aid);
+                    out.closed = { n: c.length, hasClosed: c.some(o => o.skillId === sk['Project Management']) };
+                    out.engine = (await masteryEngine.recomputeAll(classId)).students.find(x => String(x.studentId) === String(s[0])).professional;
+                    out.engine = { grade: out.engine.grade, count: out.engine.count };
+                    await db.skills.update(sk['Digital Workplace Skills'], { retiredAt: now });
+                    await pages.activityDetail.saveProfessionalPractice(aid, s[2], 'Proficient');
+                    const ret = await live(s[2], aid);
+                    out.retired = { n: ret.length, hasRetired: ret.some(o => o.skillId === sk['Digital Workplace Skills']) };
+                    // No course: PR #129's union (the opportunity set plus the activity-named set)
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: {}, createdAt: now, updatedAt: now });
+                    out.union = (await pages.activityDetail.professionalPracticeSkillsFor(await db.activities.get(aid), s[3])).sort((a, b) => a - b);
+                    out.unionWant = [sk['Teamwork & Collaboration'], sk['Written Communication']].sort((a, b) => a - b);
+                    return out;
+                }, { classId: ids.classId, aid: ids.activityId, s: ids.studentIds, cp1: ids.checkpointIds[0], pp: B26_PP });
+                assert(r.named === 11, 'fixture 21: a rating on an activity naming two PP skills wrote ' + r.named);
+                assert(r.none === 11, 'fixture 21: a rating on an activity naming none wrote ' + r.none);
+                assert(r.closed.n === 10 && !r.closed.hasClosed, 'fixture 21: one closed for the student: ' + JSON.stringify(r.closed));
+                assert(r.retired.n === 10 && !r.retired.hasRetired, 'fixture 21: a retired PP skill: ' + JSON.stringify(r.retired));
+                assert(r.engine.count === 11 && r.engine.grade === 79, 'the engine reads the 11 (Proficient then Developing, by save time): ' + JSON.stringify(r.engine));
+                assert(JSON.stringify(r.union) === JSON.stringify(r.unionWant), 'fixture 21, no course: ' + JSON.stringify(r));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B26 (i625) fixtures 22, 22b: with no course the engine\'s output is byte-identical to the base\'s (7a-7c\'s skills, a link, a checkpoint, overrides, alwaysOpenSkillIds, ratings of two school years, both modes; with and without schoolYear), apart from courseNotSet, which is true for a skills-graded class with no course and absent with one',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const r = await page.evaluate(() => {
+                    const skills = [];
+                    for (let i = 1; i <= 15; i++) skills.push({ id: i, name: `Fake Tech ${i}`, category: 'Design' });
+                    for (let i = 16; i <= 20; i++) skills.push({ id: i, name: `Fake Prof ${i}`, category: 'Professional' });
+                    skills.push({ id: 21, name: 'Fake Retired', category: 'Professional', retiredAt: '2026-09-01T00:00:00.000Z' });
+                    const obs = [];
+                    const add = (studentId, skillId, rating, createdAt, extra = {}) => obs.push({ id: obs.length + 1, studentId, skillId, activityId: 1, rating, createdAt, ...extra });
+                    add(7, 1, 'Developing', '2026-05-10T12:00:00.000Z'); add(7, 1, 'Proficient', '2026-10-02T12:00:00.000Z'); add(7, 16, 'Advanced', '2026-04-01T12:00:00.000Z');
+                    add(7, 17, 'Proficient', '2026-10-03T12:00:00.000Z', { evidenceType: 'professional-practice' }); add(8, 2, 'Beginning', '2026-10-04T12:00:00.000Z');
+                    add(8, 18, 'Developing', '2026-10-04T12:00:00.000Z', { observedAt: '2026-09-30' }); add(8, 3, 'Advanced', '2026-10-05T12:00:00.000Z', { deletedAt: '2026-10-06T00:00:00.000Z' });
+                    add(9, 21, 'Proficient', '2026-10-05T12:00:00.000Z'); add(9, 12, 'Proficient', '2026-10-05T12:00:00.000Z');
+                    const snap = { skills, skillObservations: obs, activities: [
+                        { id: 1, classId: 1, name: 'A', endDate: '2026-10-12', skillsAssessed: [{ skillId: 1 }, { skillId: 16 }, { skillId: 19 }] },
+                        { id: 2, classId: 1, name: 'B', endDate: '2026-11-20', skillsAssessed: [{ skillId: 5 }] },
+                        { id: 3, classId: 2, name: 'C', endDate: '2026-10-01', skillsAssessed: [{ skillId: 6 }] }],
+                        activitySkills: [{ activityId: 1, skillId: 4 }, { activityId: 2, skillId: 7 }], checkpoints: [{ activityId: 2, suggestedDate: '2026-10-05', skillsAssessable: [8, 20] }], studentIds: [7, 8, 9] };
+                    const overrides = { open: [9], closed: [4], students: { 8: { open: [10, 17], closed: [1] } } };
+                    const config = masteryEngine.mergeConfig({ alwaysOpenSkillIds: [11, 18] });
+                    const outs = [];
+                    for (const mode of ['weighted-average', 'current-best']) {
+                        for (const schoolYear of [undefined, '2026-2027']) {
+                            const res = masteryEngine.compute(snap, 1, { today: '2026-10-15', config, mode, overrides, ...(schoolYear ? { schoolYear } : {}) });
+                            outs.push(res.flags.courseNotSet);
+                            delete res.flags.courseNotSet;
+                            outs.push(JSON.stringify(res));
+                        }
+                    }
+                    const withCourse = masteryEngine.compute(snap, 1, { today: '2026-10-15', config: masteryEngine.mergeConfig({ course: 'E2', gradedListYear: '2026-2027' }), mode: 'weighted-average', schoolYear: '2026-2027' });
+                    const off = masteryEngine.compute(snap, 1, { today: '2026-10-15', config, mode: 'off' });
+                    return { outs, withCourse: withCourse.flags.courseNotSet, off: JSON.stringify(off) };
+                });
+                const hash = s => { let h = 0x811c9dc5; for (const ch of s) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16) + ':' + s.length; };
+                const flags = [r.outs[0], r.outs[2], r.outs[4], r.outs[6]], json = [r.outs[1], r.outs[3], r.outs[5], r.outs[7]].map(hash);
+                assert(JSON.stringify(json) === JSON.stringify(B26_BASE_HASHES), 'fixture 22: with no course the output differs from the base\'s: ' + JSON.stringify(json));
+                assert(hash(r.off) === B26_BASE_OFF, 'fixture 22: mode off differs from the base: ' + hash(r.off));
+                assert(flags.every(x => x === true), 'fixture 22b: courseNotSet for a skills-graded class with no course: ' + JSON.stringify(flags));
+                assert(!r.withCourse, 'courseNotSet with a course set: ' + r.withCourse);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B26 (i625) fixture 23: the Course picker on a skills-graded class card (labelled, 44 px, its help text, no inline handler; hidden while Skills grading is off) writes course and gradedListYear, keeps the row\'s other fields (alwaysOpenSkillIds, B27\'s mcq settings, createdAt), gives a class with no row a new one, marks Drive sync dirty and logs it; in the beta nothing leaves the device',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { stub, clockTime: '2026-12-16T10:00:00-05:00', localStorageInit: B02_LS });
+            try {
+                const ids = await seedFakeData(page);
+                const c2 = await page.evaluate(async ({ classId }) => {
+                    const now = '2026-11-01T12:00:00.000Z';
+                    const c2 = await db.classes.add({ name: 'Test Engineering 3', color: '#22aa66', periods: [3], createdAt: now });
+                    await setClassMasteryMode(classId, 'weighted-average');
+                    await setClassMasteryMode(c2, 'weighted-average');
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: { alwaysOpenSkillIds: [42], mcq: { minQuestions: 3, levelCap: 'developing' } }, createdAt: now, updatedAt: now });
+                    window.__dirty = 0; const md = driveSync.markDirty.bind(driveSync); driveSync.markDirty = (...a) => { window.__dirty++; return md(...a); };
+                    router.navigate('settings');
+                    return c2;
+                }, { classId: ids.classId });
+                await page.waitForSelector(`select.class-course-picker[data-class-id="${ids.classId}"]`, { timeout: 8000 });
+                const look = await page.evaluate(cid => {
+                    const sel = document.querySelector(`select.class-course-picker[data-class-id="${cid}"]`);
+                    const box = sel.closest('.class-course-settings');
+                    const label = sel.labels && sel.labels[0] ? sel.labels[0].textContent.replace(/\s+/g, ' ').trim() : (sel.getAttribute('aria-label') || '');
+                    return { options: [...sel.options].map(o => o.value + '=' + o.textContent.trim()), h: sel.getBoundingClientRect().height, label, help: (box.querySelector('.class-course-help') || {}).textContent,
+                        inline: [...box.querySelectorAll('*')].some(el => [...el.attributes].some(a => /^on/i.test(a.name))), value: sel.value,
+                        nextToToggle: !!sel.closest('.card').querySelector('.class-skills-grading-toggle') };
+                }, ids.classId);
+                assert(JSON.stringify(look.options) === JSON.stringify(['=None', 'E1=E1', 'E2=E2', 'E3=E3', 'E4=E4']) && look.value === '', 'picker options: ' + JSON.stringify(look));
+                assert(look.h >= 44 && /Course/.test(look.label) && look.help === 'Sets which skills this class grades all year (Amendment 6).' && !look.inline && look.nextToToggle, 'picker look: ' + JSON.stringify(look));
+                await page.selectOption(`select.class-course-picker[data-class-id="${ids.classId}"]`, 'E1');
+                await page.waitForFunction(cid => db.settings.get('mastery-config-' + cid).then(r => r && r.value && r.value.course === 'E1'), ids.classId, { timeout: 5000 });
+                await page.selectOption(`select.class-course-picker[data-class-id="${c2}"]`, 'E3');
+                await page.waitForFunction(cid => db.settings.get('mastery-config-' + cid).then(r => r && r.value && r.value.course === 'E3'), c2, { timeout: 5000 });
+                await page.waitForTimeout(300);
+                const r = await page.evaluate(async ({ classId, c2 }) => {
+                    const row = await db.settings.get('mastery-config-' + classId), row2 = await db.settings.get('mastery-config-' + c2);
+                    const log = (await db.activityLog.toArray()).map(l => l.details || l.description || JSON.stringify(l)).filter(t => /Course/.test(t));
+                    return { row, row2, dirty: window.__dirty, log, year: await getActiveSchoolYear(), cfg: (await masteryEngine.configFor(classId)).course };
+                }, { classId: ids.classId, c2 });
+                assert(r.row.value.course === 'E1' && r.row.value.gradedListYear === r.year && r.year === '2026-2027', 'the course row: ' + JSON.stringify(r.row));
+                assert(JSON.stringify(r.row.value.alwaysOpenSkillIds) === '[42]' && r.row.value.mcq.minQuestions === 3 && r.row.value.mcq.levelCap === 'developing', 'other fields were lost: ' + JSON.stringify(r.row));
+                assert(r.row.createdAt === '2026-11-01T12:00:00.000Z' && r.row.updatedAt > r.row.createdAt, 'createdAt/updatedAt: ' + JSON.stringify(r.row));
+                assert(r.row2 && r.row2.value.course === 'E3' && r.row2.value.gradedListYear === '2026-2027' && r.row2.createdAt && r.row2.updatedAt, 'a class with no row: ' + JSON.stringify(r.row2));
+                assert(r.dirty >= 2 && r.log.length >= 2 && r.cfg === 'E1', 'markDirty / log: ' + JSON.stringify({ dirty: r.dirty, log: r.log, cfg: r.cfg }));
+                // None: the course leaves the row, everything else stays
+                await page.selectOption(`select.class-course-picker[data-class-id="${ids.classId}"]`, '');
+                await page.waitForFunction(cid => db.settings.get('mastery-config-' + cid).then(r => r && r.value && !r.value.course), ids.classId, { timeout: 5000 });
+                const none = await page.evaluate(cid => db.settings.get('mastery-config-' + cid), ids.classId);
+                assert(!('course' in none.value) && !('gradedListYear' in none.value) && JSON.stringify(none.value.alwaysOpenSkillIds) === '[42]', 'None: ' + JSON.stringify(none));
+                // Skills grading off hides it
+                await page.evaluate(cid => pages.settings.toggleSkillsGrading(cid, false), c2);
+                const hidden = await page.evaluate(cid => document.querySelector(`select.class-course-picker[data-class-id="${cid}"]`).closest('.class-course-settings').hidden, c2);
+                assert(hidden === true, 'the picker shows while Skills grading is off');
+                assert(stub.calls.length === 0, 'requests left the device: ' + JSON.stringify(stub.calls.map(c => c.action)));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B26 (i625) fixture 24 (D-049 A): setting the course converts this year\'s saved holistic ratings (Proficient, then Developing) into 11 + 11 observations dated to their due dates (79.00 over 11); a second run and app start write nothing more; an earlier-year rating is not converted; a rating saved before the course was set keeps its partial observations (the skip rule, META 3); app start converts a class whose course is already set',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00' });
+            try {
+                const ids = await seedFakeData(page);
+                const r = await page.evaluate(async ({ classId, s, pp }) => {
+                    const now = '2026-12-16T15:00:00.000Z';
+                    const sk = {};
+                    for (const n of pp) sk[n] = await db.skills.add({ name: n, category: 'Professional', createdAt: now });
+                    const act = (name, endDate) => db.activities.add({ name, classId, startDate: endDate, endDate, status: 'active', createdAt: now, updatedAt: now });
+                    const a1 = await act('Fake Contract Oct', '2026-10-05'), a2 = await act('Fake Contract Nov', '2026-11-05'), a0 = await act('Fake Contract Last Year', '2026-05-10');
+                    const sub = (activityId, studentId, professionalPractice) => db.submissions.add({ activityId, studentId, professionalPractice, status: 'in-progress', submittedAt: now, updatedAt: now });
+                    await sub(a1, s[0], 'Proficient'); await sub(a2, s[0], 'Developing'); await sub(a0, s[0], 'Advanced');
+                    // META 3: saved in the beta before the course was set: s810's old target wrote 2 observations
+                    await sub(a1, s[1], 'Advanced');
+                    for (const n of ['Teamwork & Collaboration', 'Written Communication']) await db.skillObservations.add({ studentId: s[1], skillId: sk[n], activityId: a1, checkpointId: null, rating: 'Advanced', originalRating: 'Advanced', evidenceType: 'professional-practice', note: 'From the Professional Practice rating', createdAt: now, updatedAt: now });
+                    await setClassMasteryMode(classId, 'weighted-average');
+                    const pp0 = () => db.skillObservations.toArray().then(all => all.filter(o => o.evidenceType === 'professional-practice' && !o.deletedAt));
+                    const out = { before: (await pp0()).length };
+                    await pages.settings.saveCourse(classId, 'E1');
+                    const o1 = await pp0();
+                    out.s0 = { a1: o1.filter(o => o.studentId === s[0] && o.activityId === a1).map(o => o.observedAt), a2: o1.filter(o => o.studentId === s[0] && o.activityId === a2).map(o => o.observedAt), a0: o1.filter(o => o.activityId === a0).length };
+                    out.s1 = o1.filter(o => o.studentId === s[1]).length;
+                    out.total = o1.length;
+                    const p = (await masteryEngine.recomputeAll(classId)).students.find(x => String(x.studentId) === String(s[0])).professional;
+                    out.mean = { grade: p.grade, count: p.count };
+                    out.again = await pages.activityDetail.convertHolisticRatings(classId);
+                    out.total2 = (await pp0()).length;
+                    out.log = (await db.activityLog.toArray()).map(l => JSON.stringify(l)).filter(t => /onver/.test(t));
+                    // A second class whose course is already set (a synced row): app start converts it
+                    const c2 = await db.classes.add({ name: 'Test Engineering 2', color: '#aa3366', periods: [2], createdAt: now });
+                    const map = (await db.settings.get('period-year-map')).value; map[2] = c2;
+                    await db.settings.put({ key: 'period-year-map', value: map });
+                    await db.enrollments.add({ studentId: s[3], period: '2', schoolYear: await getActiveSchoolYear(), createdAt: now });
+                    const a3 = await db.activities.add({ name: 'Fake E2 Contract', classId: c2, startDate: '2026-11-10', endDate: '2026-11-10', status: 'active', createdAt: now, updatedAt: now });
+                    await sub(a3, s[3], 'Proficient');
+                    await setClassMasteryMode(c2, 'weighted-average');
+                    await db.settings.put({ key: 'mastery-config-' + c2, value: { course: 'E2', gradedListYear: '2026-2027' }, createdAt: now, updatedAt: now });
+                    return { out, a3, c2 };
+                }, { classId: ids.classId, s: ids.studentIds, pp: B26_PP });
+                const o = r.out;
+                assert(o.before === 2, 'setup: ' + o.before);
+                assert(o.s0.a1.length === 11 && o.s0.a1.every(x => x === '2026-10-05') && o.s0.a2.length === 11 && o.s0.a2.every(x => x === '2026-11-05'), 'fixture 24: converted observations: ' + JSON.stringify(o.s0));
+                assert(o.s0.a0 === 0, 'fixture 24: an earlier-year rating was converted: ' + o.s0.a0);
+                assert(o.mean.grade === 79 && o.mean.count === 11, 'fixture 24: the professional mean: ' + JSON.stringify(o.mean));
+                assert(o.s1 === 2, 'META 3: a rating saved before the course was set keeps its partial observations under the skip rule: ' + o.s1);
+                assert(o.total === 24 && o.again === 0 && o.total2 === 24, 'fixture 24: a second run wrote more: ' + JSON.stringify(o));
+                assert(o.log.length === 1 && /22/.test(o.log[0]) && !/Ada|Liam|Maya|Noah/.test(o.log[0]), 'the conversion logs counts only, once: ' + JSON.stringify(o.log));
+                // App start: the second class is converted, the first is not doubled
+                await page.reload();
+                await waitForStartup(page);
+                await page.waitForFunction(a3 => db.skillObservations.toArray().then(all => all.filter(o => o.activityId === a3 && o.evidenceType === 'professional-practice' && !o.deletedAt).length === 11), r.a3, { timeout: 8000 });
+                const after = await page.evaluate(() => db.skillObservations.toArray().then(all => all.filter(o => o.evidenceType === 'professional-practice' && !o.deletedAt).length));
+                assert(after === 35, 'after app start: ' + after);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B26 (i625) test 12: the school-year boundary is the device\'s local date: a Professional Practice rating at local 11:59 PM on Jul 31, 2026 is in 2025-2026 and one at local 12:00 AM on Aug 1 is in 2026-2027 (run in New York and in Tokyo)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const r = await page.evaluate(() => {
+                    const late = new Date(2026, 6, 31, 23, 59).toISOString(), early = new Date(2026, 7, 1, 0, 0).toISOString();
+                    const skills = [{ id: 1, name: 'Teamwork & Collaboration', category: 'Professional' }];
+                    const config = masteryEngine.mergeConfig({ course: 'E1', gradedListYear: '2026-2027' });
+                    const p = obs => masteryEngine.compute({ skills, skillObservations: obs, activities: [], activitySkills: [], checkpoints: [], studentIds: [7] }, 1, { today: '2026-10-15', config, mode: 'weighted-average', schoolYear: '2026-2027' }).students[0].professional;
+                    return { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, late: masteryEngine.schoolYearOf(late), early: masteryEngine.schoolYearOf(early),
+                        dateOnly: [masteryEngine.schoolYearOf('2026-07-31'), masteryEngine.schoolYearOf('2026-08-01')],
+                        pLate: p([{ id: 1, studentId: 7, skillId: 1, rating: 'Advanced', createdAt: late }]).count,
+                        pEarly: p([{ id: 1, studentId: 7, skillId: 1, rating: 'Advanced', createdAt: early }]).count,
+                        noYear: masteryEngine.compute({ skills, skillObservations: [{ id: 1, studentId: 7, skillId: 1, rating: 'Advanced', createdAt: early }], activities: [], activitySkills: [], checkpoints: [], studentIds: [7] }, 1, { today: '2026-08-02', config, mode: 'weighted-average' }).students[0].professional.count };
+                });
+                assert(r.late === '2025-2026' && r.early === '2026-2027', `boundary in ${r.zone}: ` + JSON.stringify(r));
+                assert(JSON.stringify(r.dateOnly) === JSON.stringify(['2025-2026', '2026-2027']), 'date-only times: ' + JSON.stringify(r.dateOnly));
+                assert(r.pLate === 0 && r.pEarly === 1, `the engine in ${r.zone}: ` + JSON.stringify(r));
+                assert(r.noYear === 1, 'no schoolYear: (a) uses the school year that holds today: ' + r.noYear);
+                assert(r.zone === (process.env.SHOPFLOW_TEST_TZ || NEW_YORK), 'the page ran in ' + r.zone);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B26 (i625) test 13 (one engine): for one sample E1 class, the Progressbook export rows and CSVs, the preview\'s flags, the grade-gap finder\'s lines, R5\'s summary numbers and the printed progress report all agree with recomputeAll; the printed professional mark equals the export\'s; the report lists this school year\'s Professional Practice ratings only',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00' });
+            try {
+                const ids = await seedFakeData(page);
+                const r = await page.evaluate(async ({ classId, aid, s, pp }) => {
+                    const now = '2026-12-16T15:00:00.000Z';
+                    const sk = {};
+                    for (const n of pp) sk[n] = await db.skills.add({ name: n, category: 'Professional', createdAt: now });
+                    const t1 = await db.skills.add({ name: 'Precision Measurement', category: 'Measurement', createdAt: now });
+                    const t2 = await db.skills.add({ name: 'Blueprint Reading', category: 'Communication', createdAt: now });
+                    await db.activities.update(aid, { endDate: '2026-12-10', skillsAssessed: [{ skillId: t1 }, { skillId: sk['Teamwork & Collaboration'] }] });
+                    for (const [i, id] of s.entries()) await db.students.update(id, { progressbookId: String(100 + i) });
+                    await setClassMasteryMode(classId, 'weighted-average');
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: { course: 'E1', gradedListYear: '2026-2027' }, createdAt: now, updatedAt: now });
+                    const ob = (studentId, skillId, rating, createdAt, extra = {}) => db.skillObservations.add({ studentId, skillId, activityId: aid, checkpointId: null, rating, evidenceType: 'checkpoint_conversation', createdAt, updatedAt: createdAt, ...extra });
+                    await pages.activityDetail.saveProfessionalPractice(aid, s[0], 'Proficient');
+                    await ob(s[0], t1, 'Developing', '2026-12-01T15:00:00.000Z');
+                    await ob(s[1], sk['Written Communication'], 'Advanced', '2026-12-02T15:00:00.000Z');
+                    await ob(s[1], sk['Project Management'], 'Proficient', '2026-05-02T15:00:00.000Z');   // last school year: not counted, not printed
+                    await ob(s[2], t2, 'Developing', '2026-12-03T15:00:00.000Z');
+                    const result = await masteryEngine.recomputeAll(classId);
+                    await progressbookExport.open(classId);
+                    const L = progressbookExport._last;
+                    const csvMarks = cat => Object.fromEntries(progressbookExport.buildCsv(L.rows, cat).trim().split('\n').slice(1).map(l => l.split(',')).map(c => [c[0], c[3]]));
+                    const flags = [...document.querySelectorAll('#progressbook-export-flags li')].map(li => li.textContent);
+                    const gapNo = L.gaps.lines.filter(x => x.kind === 'noProfessional').map(x => ({ text: x.text, open: x.open }));
+                    const gapUnratedPP = L.gaps.lines.filter(x => x.kind === 'unrated' && /\(Professional\)/.test(x.text)).length;
+                    progressbookExport.close();
+                    const out = { flags, gapNo, gapUnratedPP, students: [] , aid };
+                    for (const [i, id] of s.entries()) {
+                        const st = result.students.find(x => String(x.studentId) === String(id));
+                        const rep = await progressReport.gather(id, classId, '');
+                        const entry = skillsSummary.entryFor(result, id);
+                        out.students.push({
+                            eng: { t: st.technical.grade, p: st.professional.grade, pc: st.professional.count },
+                            row: L.rows.find(x => x.studentId === String(id)),
+                            csv: [csvMarks('technical')[String(100 + i)] || null, csvMarks('professional')[String(100 + i)] || null],
+                            printed: [rep.marks.technical.mark, rep.marks.professional.mark],
+                            shown: [st.technical.grade == null ? '' : skillsSummary.shownMark(st.technical.grade), st.professional.grade == null ? '' : skillsSummary.shownMark(st.professional.grade)],
+                            r5: [skillsSummary.average(entry.technical), skillsSummary.average(entry.professional)],
+                            r5want: [st.technical.grade == null ? null : skillsSummary.shownMark(st.technical.grade), st.professional.grade == null ? null : skillsSummary.shownMark(st.professional.grade)],
+                            reportPP: rep.professional.map(x => x.name).sort()
+                        });
+                    }
+                    out.noMark = result.flags.noProfessionalMark.students;
+                    out.floor = result.flags.professionalFloor;
+                    return out;
+                }, { classId: ids.classId, aid: ids.activityId, s: ids.studentIds, pp: B26_PP });
+                for (const [i, st] of r.students.entries()) {
+                    assert(st.row.technical === st.eng.t && st.row.professional === st.eng.p, `student ${i}: export row vs engine: ` + JSON.stringify(st));
+                    assert((st.csv[0] == null ? null : Number(st.csv[0])) === st.eng.t && (st.csv[1] == null ? null : Number(st.csv[1])) === st.eng.p, `student ${i}: CSV vs engine: ` + JSON.stringify(st));
+                    assert(JSON.stringify(st.printed) === JSON.stringify(st.shown), `student ${i}: the printed marks vs the export's: ` + JSON.stringify(st));
+                    assert(String(st.r5[0] ?? '') === String(st.r5want[0] ?? '') && String(st.r5[1] ?? '') === String(st.r5want[1] ?? ''), `student ${i}: R5 vs engine: ` + JSON.stringify(st));
+                }
+                const [s0, s1, s2, s3] = r.students;
+                assert(s0.eng.pc === 11 && s0.eng.p === 85 && s0.csv[1] === '85', 'student 0 (a holistic Proficient): ' + JSON.stringify(s0));
+                assert(s1.eng.pc === 1 && s1.eng.p === 100 && JSON.stringify(s1.reportPP) === JSON.stringify(['Written Communication']), 'student 1 (last year\'s rating left out of the mark and the report): ' + JSON.stringify(s1));
+                assert(s2.eng.p === null && s2.csv[1] === null && s2.printed[1] === '' && s3.eng.p === null, 'students 2 and 3 have no Professional Practice mark: ' + JSON.stringify([s2, s3]));
+                assert(r.noMark === 2 && r.floor.perStudent && r.floor.count === 1, 'flags: ' + JSON.stringify({ noMark: r.noMark, floor: r.floor }));
+                assert(r.gapNo.length === 2 && r.gapNo.every(g => / no Professional Practice rating this year, so not in the Professional Practice file$/.test(g.text) && g.open.screen === 'activity' && g.open.activityId === r.aid), 'grade-gap lines: ' + JSON.stringify(r.gapNo));
+                assert(r.gapUnratedPP === 0, 'the grade-gap finder still lists unrated PP skills in a course class: ' + r.gapUnratedPP);
+                assert(r.flags.some(t => t.startsWith('2 student(s) have no Professional Practice rating this school year')) && r.flags.some(t => t.startsWith('1 student(s) have a Professional Practice mark from fewer than 4 skills')), 'preview flags: ' + JSON.stringify(r.flags));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B26 (i625) test 14: a saved conclusion-question observation (B27) on a Professional Practice skill this school year starts that skill counting for that student; a notCounted record does not; one from last school year does not (META 4)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const r = await page.evaluate(() => {
+                    const skills = [{ id: 1, name: 'Written Communication', category: 'Professional' }, { id: 2, name: 'Critical Thinking & Resilience', category: 'Professional' }];
+                    const config = masteryEngine.mergeConfig({ course: 'E2', gradedListYear: '2026-2027' });
+                    const cq = (id, studentId, skillId, at, extra = {}) => ({ id, studentId, skillId, activityId: 5, checkpointId: null, rating: 'Developing', originalRating: 'Developing', evidenceType: 'conclusion-questions', observedAt: at, formSubmittedAt: at, createdAt: at, updatedAt: at, ...extra });
+                    const res = masteryEngine.compute({ skills, skillObservations: [
+                        cq(1, 7, 1, '2026-11-02T14:00:00.000Z'),
+                        cq(2, 8, 1, '2026-11-02T14:00:00.000Z', { notCounted: true, deletedAt: '2026-11-03T14:00:00.000Z' }),
+                        cq(3, 9, 2, '2026-06-02T14:00:00.000Z')], activities: [], activitySkills: [], checkpoints: [], studentIds: [7, 8, 9] }, 1, { today: '2026-12-01', config, mode: 'weighted-average', schoolYear: '2026-2027' });
+                    return res.students.map(st => ({ n: st.professional.count, g: st.professional.grade }));
+                });
+                assert(r[0].n === 1 && r[0].g === 70, 'a saved conclusion-question rating on a PP skill: ' + JSON.stringify(r[0]));
+                assert(r[1].n === 0 && r[1].g === null, 'a notCounted record counted: ' + JSON.stringify(r[1]));
+                assert(r[2].n === 0, 'last school year\'s conclusion-question rating counted: ' + JSON.stringify(r[2]));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B26 (i625) test 15: the Progressbook preview\'s "Check before exporting" box shows the new lines word for word (no Professional Practice mark, 5b per student, list needs a look, course not set), counts only, no student name (also in Privacy mode); the grade-gap finder\'s new line',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00' });
+            try {
+                const ids = await seedFakeData(page);
+                const r = await page.evaluate(async ({ classId, aid, s, pp }) => {
+                    const now = '2026-12-16T15:00:00.000Z';
+                    const sk = {};
+                    for (const n of pp) sk[n] = await db.skills.add({ name: n, category: 'Professional', createdAt: now });
+                    await db.skills.add({ name: 'Precision Measurement', category: 'Measurement', createdAt: now });
+                    await db.activities.update(aid, { endDate: '2026-12-10' });
+                    await setClassMasteryMode(classId, 'weighted-average');
+                    // A list stamped for last year: it needs a look
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: { course: 'E1', gradedListYear: '2025-2026' }, createdAt: now, updatedAt: now });
+                    await db.skillObservations.add({ studentId: s[0], skillId: sk['Teamwork & Collaboration'], activityId: aid, checkpointId: null, rating: 'Proficient', evidenceType: 'checkpoint_conversation', createdAt: now, updatedAt: now });
+                    const read = async () => {
+                        await progressbookExport.open(classId);
+                        const out = { flags: [...document.querySelectorAll('#progressbook-export-flags li')].map(li => li.textContent), box: (document.getElementById('progressbook-export-flags') || {}).textContent || '',
+                            gaps: [...document.querySelectorAll('#progressbook-gaps-list li[data-kind="noProfessional"]')].map(li => li.firstChild.textContent.trim()),
+                            summary: (document.getElementById('progressbook-gaps-summary') || {}).textContent };
+                        progressbookExport.close();
+                        return out;
+                    };
+                    const out = { course: await read() };
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: {}, createdAt: now, updatedAt: now });
+                    out.none = await read();
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: { course: 'E1', gradedListYear: '2026-2027' }, createdAt: now, updatedAt: now });
+                    if (!privacyMode.isOn()) await pages.dashboard.togglePrivacy();
+                    out.privacy = await read();
+                    out.privacyOn = privacyMode.isOn();
+                    return out;
+                }, { classId: ids.classId, aid: ids.activityId, s: ids.studentIds, pp: B26_PP });
+                const f = r.course.flags;
+                const want = [
+                    '3 student(s) have no Professional Practice rating this school year, so they are not in the Professional Practice file. In Progressbook, a student left out of the file keeps any earlier mark on that assignment, and a student with no Professional Practice mark at all gets a blank grade. Rate them before you export.',
+                    '1 student(s) have a Professional Practice mark from fewer than 4 skills, so each of those ratings moves their grade a lot.',
+                    'The graded skills list for this class needs a look: 19 names are not in the skill library, or it was set for another school year (Settings, Course).'
+                ];
+                for (const w of want) assert(f.includes(w), 'missing preview line: ' + w + '\n got: ' + JSON.stringify(f));
+                assert(!f.some(t => /Only \d+ professional skill\(s\) are open/.test(t)), 'the class-level 5b line shows in a course class: ' + JSON.stringify(f));
+                assert(!/Ada|Liam|Maya|Noah|Tester|Sample|Fixture/.test(r.course.box) && !/Ada|Liam|Maya|Noah/.test(r.privacy.box), 'a name in the flags box: ' + r.course.box);
+                assert(r.course.gaps.length === 3 && r.course.gaps.every(t => / no Professional Practice rating this year, so not in the Professional Practice file$/.test(t)), 'grade-gap lines: ' + JSON.stringify(r.course.gaps));
+                assert(r.none.flags.includes('Skills grading is on but no course is set, so Amendment 6 is not applied to this class (Settings, Course).'), 'course not set line: ' + JSON.stringify(r.none.flags));
+                assert(!r.none.gaps.length && !r.none.flags.some(t => /needs a look|no Professional Practice rating this school year/.test(t)), 'no course: new lines showed: ' + JSON.stringify(r.none));
+                assert(r.privacyOn && r.privacy.flags.some(t => t.startsWith('3 student(s) have no Professional Practice rating')), 'Privacy mode: ' + JSON.stringify(r.privacy.flags));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B26 (i625) test 16 (release gate): rules (a) and (d) are one switch: with a course set both hold (no PP skill opens, even through alwaysOpenSkillIds or a student\'s open override, and a holistic rating targets all 11); with none set neither does; both read masteryEngine.courseOf',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00' });
+            try {
+                const ids = await seedFakeData(page);
+                const r = await page.evaluate(async ({ classId, aid, s, pp }) => {
+                    const now = '2026-12-16T15:00:00.000Z';
+                    const sk = {};
+                    for (const n of pp) sk[n] = await db.skills.add({ name: n, category: 'Professional', createdAt: now });
+                    await db.activities.update(aid, { endDate: '2026-12-10', skillsAssessed: [{ skillId: sk['Project Management'] }] });
+                    await setClassMasteryMode(classId, 'weighted-average');
+                    await db.settings.put({ key: 'mastery-opportunity-' + classId, value: { open: [sk['Career Readiness & Planning']], students: { [s[0]]: { open: [sk['Professional Ethics & Law']] } } }, updatedAt: now });
+                    const state = async value => {
+                        await db.settings.put({ key: 'mastery-config-' + classId, value: { alwaysOpenSkillIds: [sk['Digital Workplace Skills']], ...value }, createdAt: now, updatedAt: now });
+                        const res = await masteryEngine.recomputeAll(classId);
+                        const st = res.students.find(x => String(x.studentId) === String(s[0]));
+                        return { a: res.opportunity.filter(id => Object.values(sk).map(String).includes(id)).length + st.professional.count,
+                            d: (await pages.activityDetail.professionalPracticeSkillsFor(await db.activities.get(aid), s[0])).length };
+                    };
+                    return { on: await state({ course: 'E4', gradedListYear: '2026-2027' }), off: await state({}) };
+                }, { classId: ids.classId, aid: ids.activityId, s: ids.studentIds, pp: B26_PP });
+                assert(r.on.a === 0 && r.on.d === 11, 'course set: (a) and (d) not both in: ' + JSON.stringify(r.on));
+                assert(r.off.a > 0 && r.off.d === 3, 'no course: s810 as built (open PP skills count, the union is the target): ' + JSON.stringify(r.off));
+                const read = f => fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8');
+                const ad = read('js/pages/activityDetail.js'), me = read('js/features/masteryEngine.js');
+                const fn = ad.slice(ad.indexOf('professionalPracticeSkillsFor: async function'), ad.indexOf('writeProfessionalPracticeObservations: async function'));
+                assert(/masteryEngine\.courseOf\(/.test(fn) && /this\.courseOf\(cfg\)/.test(me), 'rules (a) and (d) do not read the one switch, masteryEngine.courseOf');
+                assert(!/drop the res\.opportunity line/.test(ad), 'PR #129\'s draft v2 seam comment is still there');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'B26 (i625) copy-in: after B03\'s golden copy-in no class has a course, every skills-graded class shows courseNotSet and the engine\'s output is the no-course output; a copy-in source holding course and gradedListYear brings them in intact',
+        skip: fs.existsSync(new URL('../js/features/betaCopy.js', import.meta.url)) && fs.existsSync(new URL('./fixtures/golden.sync.json', import.meta.url)) ? false : 'B03\'s copy-in is not in this base',
+        fn: async ({ browser, base }) => {
+            const FIX = new URL('./fixtures/', import.meta.url);
+            const GOLDEN = JSON.parse(fs.readFileSync(new URL('golden.counts.json', FIX), 'utf8'));
+            const stub = new WebhookStub();
+            const sync = fs.readFileSync(new URL('golden.sync.json', FIX), 'utf8');
+            stub.driveFiles.PC = { encryptedData: sync, deviceId: 'PC', timestamp: '2026-12-14T20:00:00.000Z', schemaVersion: GOLDEN.schemaVersion };
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { stub, timezoneId: NEW_YORK });
+            try {
+                const waitDone = () => page.waitForFunction(() => { const t = document.getElementById('beta-copy-status').textContent; return t && t !== 'Working…'; }, null, { timeout: 30000 }).then(() => page.textContent('#beta-copy-status'));
+                await page.evaluate(() => router.navigate('settings'));
+                await page.waitForTimeout(150);
+                await page.click('#settings-tab-btn-beta');
+                await page.fill('#beta-copy-url', 'https://script.google.com/macros/s/FAKE-B03-WEBHOOK/exec');
+                await page.fill('#beta-copy-token', 'fake-b03-token-7Q');
+                await page.fill('#beta-copy-phrase', 'golden-fake-phrase-0000');
+                await page.selectOption('#beta-copy-file', 'PC');
+                await page.evaluate(() => { document.getElementById('beta-copy-status').textContent = ''; });
+                await page.click('#beta-copy-btn');
+                const msg = await waitDone();
+                assert(/^Copied from the PC file/.test(msg), 'copy-in: ' + msg);
+                await waitForStartup(page).catch(() => {});
+                const r = await page.evaluate(async () => {
+                    const classes = (await db.classes.toArray()).filter(c => !c.deletedAt);
+                    // She turns Skills grading on for her E1-E4 classes after a copy-in; no course comes with them
+                    for (const c of classes) await setClassMasteryMode(c.id, 'weighted-average');
+                    const out = { graded: 0, flags: [], courses: [], same: [] };
+                    for (const c of classes) {
+                        const mode = await getClassMasteryMode(c.id);
+                        out.courses.push((await masteryEngine.configFor(c.id)).course || null);
+                        if (!isSkillsGradedMode(mode)) continue;
+                        out.graded++;
+                        const res = await masteryEngine.recomputeAll(c.id);
+                        out.flags.push(res.flags.courseNotSet === true && !res.flags.noProfessionalMark && !res.flags.gradedList);
+                        const plain = masteryEngine.compute(await masteryEngine.snapshot(c.id), c.id, { today: res.today, config: await masteryEngine.configFor(c.id), mode, overrides: await masteryEngine.overridesFor(c.id) });
+                        delete res.flags.courseNotSet; delete plain.flags.courseNotSet;
+                        out.same.push(JSON.stringify(res) === JSON.stringify(plain));
+                    }
+                    // An invented beta backup that holds the two fields: a replace brings them in intact
+                    const data = {};
+                    for (const t of db.tables) data[t.name] = await t.toArray();
+                    const cid = classes[0].id;
+                    data.settings = data.settings.filter(x => x.key !== 'mastery-config-' + cid).concat([{ key: 'mastery-config-' + cid, value: { course: 'E3', gradedListYear: '2026-2027', alwaysOpenSkillIds: [] }, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }]);
+                    await betaCopy.replace(data, { route: 'file', file: 'test' });
+                    out.kept = (await db.settings.get('mastery-config-' + cid)).value;
+                    return out;
+                });
+                assert(r.courses.every(c => c === null), 'a copied class has a course: ' + JSON.stringify(r.courses));
+                assert(r.graded > 0 && r.flags.every(Boolean) && r.same.every(Boolean), 'after the copy-in: ' + JSON.stringify(r));
+                assert(r.kept.course === 'E3' && r.kept.gradedListYear === '2026-2027', 'a copy-in source with the two fields: ' + JSON.stringify(r.kept));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    }
 ];
 
 // Beta B02 (i577): the beta with invented webhook settings (sending off), seeded with fake data
@@ -22530,4 +23156,42 @@ async function i435Grading(page, activityId) {
         const act = await db.activities.get(aid);
         await pages.activityDetail.renderSubmissions(act, excludeDeleted(await db.students.toArray()).filter(s => s.classId === act.classId));
     }, activityId);
+}
+
+// ── Beta B26 (i625, s820): Amendment 6's lists, copied from ShopFlow_Grading_Spec_Amendment6_v1.md (rule (a), section 4) ──
+const B26_PP = ['Teamwork & Collaboration', 'Punctuality & Time Management', 'Personal Responsibility & Accountability', 'Written Communication',
+    'Following Classroom Norms & Expectations', 'Project Management', 'Presentation & Oral Communication', 'Career Readiness & Planning',
+    'Professional Ethics & Law', 'Critical Thinking & Resilience', 'Digital Workplace Skills'];
+const B26_LISTS = {
+    E1: ['Problem Definition & Research', 'Concept Generation & Selection', 'Prototyping, Testing & Iteration', 'Design Analysis: Failure Modes & Life Cycle',
+        'Design Documentation', 'Technical Sketching & Visualization', '3D Solid Modeling (CAD)', 'CAD Assemblies & Motion', 'Technical Drawings & Views',
+        'Dimensioning & Tolerancing', 'Reverse Engineering', 'Blueprint Reading', 'Schematic Reading', 'Material Selection & Properties',
+        'Forces, Stress & Simulation', 'Manufacturing Processes', 'Additive Manufacturing (3D Printing)', 'Subtractive Manufacturing (CNC Milling)',
+        'Precision Measurement', 'Shop & Electrical Safety'],
+    E2: ['Problem Definition & Research', 'Concept Generation & Selection', 'Technical Sketching & Visualization', 'Dimensioning & Tolerancing',
+        'Blueprint Reading', 'Schematic Reading', 'Material Selection & Properties', 'Forces, Stress & Simulation', 'Manufacturing Processes',
+        'Precision Measurement', 'Units & Technical Math', 'Physics of Engineering', 'Electrical Theory & Circuits', 'Motors & Mechanical Drives',
+        'Fluid Power: Hydraulics, Pneumatics & Pumps', 'Prototyping, Testing & Iteration', 'Design Documentation', 'Technical Drawings & Views',
+        'Shop & Electrical Safety', 'Systems Thinking'],
+    E3: ['Schematic Reading', 'Electrical Theory & Circuits', 'Wiring, Connections & Power', 'Robot Systems & Applications', 'Robot Programming & Operation',
+        'Robot Troubleshooting', 'End-of-Arm Tooling', 'Automation & PLC Fundamentals', 'Shop & Electrical Safety', '3D Solid Modeling (CAD)',
+        'Production Planning & Scheduling', 'Subtractive Manufacturing (CNC Milling)', 'Precision Measurement', 'Design Documentation', 'Systems Thinking',
+        'CNC Programming & CAM', 'Units & Technical Math'],
+    E4: ['Problem Definition & Research', 'Concept Generation & Selection', 'Prototyping, Testing & Iteration', 'Design Analysis: Failure Modes & Life Cycle',
+        'Design Documentation', 'Technical Sketching & Visualization', '3D Solid Modeling (CAD)', 'Technical Drawings & Views', 'Dimensioning & Tolerancing',
+        'Blueprint Reading', 'Schematic Reading', 'Material Selection & Properties', 'Forces, Stress & Simulation', 'Manufacturing Processes',
+        'Production Planning & Scheduling', 'Precision Measurement', 'Drone Operation & Airspace']
+};
+// Fixture 22: compute()'s output at the base (7abc178) for its snapshots (FNV-1a of the JSON, and its length), no course set
+const B26_BASE_HASHES = ['d2b9d60d:4768', 'd2b9d60d:4768', 'dae10cd4:4755', 'dae10cd4:4755'];
+const B26_BASE_OFF = '5502c6a8:455';
+// The library's 46 stored names and categories after the Draft 3 migration (the crosswalk's targets), for sample data
+function b26Library() {
+    const src = fs.readFileSync(new URL('../js/features/skillsMigrationCrosswalk.js', import.meta.url), 'utf8');
+    const cw = new Function(src + '; return SKILLS_CROSSWALK_DRAFT3;')();
+    const names = new Map();
+    for (const r of cw.rows) if (r.to) names.set(r.to, r.toCategory);
+    for (const c of cw.createTargets) names.set(c.name, c.category);
+    for (const a of cw.alreadyPresent) names.set(a.name, a.category);
+    return [...names.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, category]) => ({ name, category }));
 }

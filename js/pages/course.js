@@ -272,7 +272,7 @@ pages.course = {
         if (act) {
             const snap = { activitySkills: await db.activitySkills.toArray(), checkpoints: await db.checkpoints.toArray() };
             const hidden = await getHiddenSkillIds();
-            const ids = masteryEngine.activitySkillIds(snap, act).filter(id => !hidden.has(Number(id)) && !hidden.has(String(id)));
+            const ids = [...masteryEngine.activitySkillIds(snap, act)].filter(id => !hidden.has(Number(id)) && !hidden.has(String(id)));
             const skills = await db.skills.toArray();
             const byId = new Map(skills.map(s => [String(s.id), s]));
             const levels = courseData.levelCounts(ids.map(String), d.students.map(s => s.id), await db.skillLevels.toArray());

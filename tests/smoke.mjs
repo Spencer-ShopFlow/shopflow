@@ -14733,8 +14733,9 @@ const tests = [
                 assert(m.open && m.expanded === 'true', 'the menu did not open: ' + JSON.stringify(m));
                 assert(m.now === 'P1 · Test Engineering 1', 'Now: ' + m.now);
                 assert(JSON.stringify(m.courses) === JSON.stringify(['Test Engineering 1 P1', 'Test Engineering 2 P3']), 'courses: ' + JSON.stringify(m.courses));
-                for (const p of ['students', 'inventory', 'calendar', 'tasks', 'settings', 'teams', 'activities', 'progress', 'skills']) assert(m.pages.includes(p), 'menu has no ' + p + ': ' + m.pages.join());
-                for (const p of ['students', 'inventory', 'calendar', 'tasks', 'teams', 'activities', 'progress', 'skills', 'settings']) {
+                // Beta B15 (i619): the interim Teams, Assignments and Progress entries are gone (their homes are the course page's tabs)
+                for (const p of ['students', 'inventory', 'calendar', 'tasks', 'settings', 'skills']) assert(m.pages.includes(p), 'menu has no ' + p + ': ' + m.pages.join());
+                for (const p of ['students', 'inventory', 'calendar', 'tasks', 'skills', 'settings']) {
                     await page.evaluate(() => menuSheet.open());
                     await page.waitForTimeout(150);
                     await page.click(`#app-menu [data-page="${p}"]`);
@@ -14742,12 +14743,12 @@ const tests = [
                     const ok = await page.evaluate(p => !document.getElementById('page-' + p).classList.contains('hidden') && document.getElementById('app-menu').hidden && document.querySelector(`#app-menu [data-page="${p}"]`).getAttribute('aria-current') === 'page', p);
                     assert(ok, 'menu entry did not open ' + p);
                 }
-                // A course opens that class's Assignments (the period filter follows)
+                // A course opens that course's page, Overview first (Beta B15, i619; until B15 it opened today's Assignments page)
                 await page.evaluate(() => menuSheet.open());
                 await page.waitForTimeout(150);
                 await page.click('#menu-courses .menu-sheet__course >> nth=1');
-                await page.waitForTimeout(300);
-                assert(await page.evaluate(() => !document.getElementById('page-activities').classList.contains('hidden') && document.getElementById('period-select').value === '3'), 'the course did not open its assignments');
+                await page.waitForTimeout(500);
+                assert(await page.evaluate(() => !document.getElementById('page-course').classList.contains('hidden') && document.getElementById('course-title').textContent === 'Test Engineering 2' && document.getElementById('page-course').dataset.tab === 'overview'), 'the course did not open its course page');
                 // Now goes back home to the bell's period
                 await page.evaluate(() => menuSheet.open());
                 await page.click('#menu-now');

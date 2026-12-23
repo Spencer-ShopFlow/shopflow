@@ -21582,7 +21582,8 @@ const tests = [
                 await page.evaluate(() => appStorage.local.setItem('automations-enabled', 'false'));
                 await b22Tasks(page);
                 assert(await page.evaluate(() => document.querySelectorAll('.task-row--wildcat').length) === 1, 'automations off, but no Wildcat to-do shows');
-                const old = await page.evaluate(() => ({ piece: !!document.getElementById('dashboard-wildcat-tasks'), list: !!document.getElementById('wildcat-tasks-list'), others: ['old-dashboard-alerts', 'old-dashboard-for-you', 'old-dashboard-stations'].map(id => !!document.querySelector('#old-dashboard-card #' + id)) }));
+                const old = await page.evaluate(() => ({ piece: !!document.getElementById('dashboard-wildcat-tasks'), list: !!document.getElementById('wildcat-tasks-list'), others: ['old-dashboard-stations'].map(id => !!document.querySelector('#old-dashboard-card #' + id)) }));
+                // B14's merge (lesson 3): B11 removed #old-dashboard-alerts and #old-dashboard-for-you (rows #45, #53-#58), so only the stations stay
                 assert(!old.piece && !old.list && old.others.every(Boolean), 'the old-dashboard card: ' + JSON.stringify(old));
                 await b10Home(page);
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));

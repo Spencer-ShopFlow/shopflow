@@ -527,6 +527,7 @@ pages.activityEdit = {
     render: async function(activityId) {
         const renderToken = ++this._renderToken;
         this._formFor = null; // EP24: saving is blocked until this render finishes
+        if (pages.assignmentEditor) pages.assignmentEditor.returnClassroom();   // B19: its Classroom part comes home first
         this._cpRemovalConfirmed.clear();   // s620 (R5 v2): a confirmation never outlives its form
         this._data = {};
         this._materials = [];
@@ -2500,7 +2501,14 @@ pages.activityEdit = {
             return;
         }
 
-        checklist.innerHTML = students.map(s => `
+        // Beta B19 (i623): in the one editor, Privacy mode shows each student's id (no name, no email); Full Edit as before
+        const ids = !!checklist.closest('#ae-classroom-host') && privacyMode.isOn();
+        checklist.innerHTML = students.map(s => ids ? `
+            <label style="display: block; padding: 4px 0;">
+                <input type="checkbox" class="fe-assignee-cb" value="${escapeHtml(s.email)}" checked>
+                ${escapeHtml(s.anonId ? String(s.anonId) : 'Student ' + s.id)}
+            </label>
+        ` : `
             <label style="display: block; padding: 4px 0;">
                 <input type="checkbox" class="fe-assignee-cb" value="${escapeHtml(s.email)}" checked>
                 ${escapeHtml(displayName(s))} <span style="color: var(--color-text-secondary); font-size: var(--font-size-body-small);">(${escapeHtml(s.email)})</span>

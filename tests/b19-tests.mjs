@@ -2,13 +2,14 @@
 // Beta B19 (i623): the one editor, part 1 (board G4). Invented data only (seedFakeData's "Test ..." rows,
 // "Fake ..." values, STU-TEST style ids). Spread into smoke.mjs's list: ...b19Tests({ real, p20Helpers, s620Helpers })
 // ============================================
-import { openApp, seedFakeData, assert } from './harness.mjs';
+import { openApp, seedFakeData, assert, WebhookStub } from './harness.mjs';
 
 // Opens the one editor on an assignment, at a section, and waits until it has drawn
 async function b19Open(page, activityId, section = 'basics') {
-    await page.evaluate(({ id, s }) => pages.assignmentEditor.open(id, s), { id: activityId, s: section });
-    await page.waitForFunction(({ id, s }) => pages.assignmentEditor._ctx && pages.assignmentEditor._id === id
-        && document.querySelector(`#ae-root .ae-nav__item[data-ae-section="${s}"][aria-current="true"]`), { id: activityId, s: section }, { timeout: 8000 });
+    const t0 = await page.evaluate(({ id, s }) => { const t = pages.assignmentEditor._token; pages.assignmentEditor.open(id, s); return t; }, { id: activityId, s: section });
+    await page.waitForFunction(({ id, s, t0 }) => pages.assignmentEditor._ctx && pages.assignmentEditor._id === id
+        && pages.assignmentEditor._token > t0 && pages.assignmentEditor._ready === pages.assignmentEditor._token
+        && document.querySelector(`#ae-root .ae-nav__item[data-ae-section="${s}"][aria-current="true"]`), { id: activityId, s: section, t0 }, { timeout: 8000 });
 }
 async function b19Section(page, s) {
     await page.click(`#ae-root .ae-nav__item[data-ae-section="${s}"]`);
@@ -19,11 +20,12 @@ async function b19Fill(page, selector, value) {
 }
 async function b19Save(page) {
     await page.evaluate(() => { window.__b19toasts = []; if (!ui.__b19) { const t = ui.showToast; ui.showToast = function (m, ...a) { window.__b19toasts.push(String(m)); return t.call(this, m, ...a); }; ui.__b19 = true; } });
+    const t0 = await page.evaluate(() => pages.assignmentEditor._token);
     await page.click('#ae-save');
     await page.waitForTimeout(100);
     const toasts = await page.evaluate(() => window.__b19toasts.slice());
     if (toasts.some(t => /required|Error|blocked|Nothing was saved|Not saved/.test(t))) throw new Error('Save refused: ' + toasts.join(' | '));
-    await page.waitForFunction(() => !guards.isDirty('page-assignment-editor') && pages.assignmentEditor._ctx, null, { timeout: 8000 });
+    await page.waitForFunction(t0 => !guards.isDirty('page-assignment-editor') && pages.assignmentEditor._ctx && pages.assignmentEditor._token > t0 && pages.assignmentEditor._ready === pages.assignmentEditor._token, t0, { timeout: 8000 });
     await page.waitForTimeout(300);
 }
 // Everything stored for one assignment, as JSON, for byte comparisons
@@ -317,6 +319,72 @@ export function b19Tests({ real, p20Helpers, s620Helpers }) {
             }
         },
         {
+            name: 'beta B19 (i623) 5 (i302): the Classroom section holds today\'s controls; after Create and Save on one assignment the next still shows Create; a stale link offers Create, not Update; "Not linked" + Save removes the link; a no-edit Save keeps links',
+            fn: async ({ browser, base }) => {
+                const stub = new WebhookStub();
+                stub.reply('list_classroom_courses', { status: 'success', courses: [{ id: 'FAKE-COURSE-1', name: 'Fake Course 1' }, { id: 'FAKE-COURSE-2', name: 'Fake Course 2' }] });
+                stub.reply('list_classroom_coursework', { status: 'success', coursework: [{ id: 'FAKE-CW-A', title: 'Fake coursework A', maxPoints: 100 }] });
+                stub.reply('list_classroom_topics', { status: 'success', topics: [] });
+                stub.sequence('create_classroom_coursework', [{ status: 'success', courseworkId: 'FAKE-CW-NEW-1', title: 'Fake new 1', maxPoints: 100 }]);
+                const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' } });
+                const ids = await seedFakeData(page);
+                const bId = await page.evaluate(classId => { const t = getTodayString(), now = new Date().toISOString(); return db.activities.add({ name: 'Test Activity B', classId, startDate: t, endDate: t, status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now }); }, ids.classId);
+                const view = () => page.evaluate(() => ({
+                    hosted: !!document.querySelector('#ae-classroom-host #fe-classroom-course'),
+                    create: document.getElementById('fe-create-cw-btn').style.display !== 'none',
+                    update: document.getElementById('fe-update-cw-btn').style.display !== 'none',
+                    helper: document.getElementById('fe-cw-helper').textContent,
+                    cw: document.getElementById('fe-classroom-cw').value,
+                    formHidden: document.getElementById('fe-form-url').closest('[data-ae-hidden]') !== null,
+                }));
+                const load = async () => { await page.click('#ae-classroom-host button[onclick="pages.activityEdit.loadCourses()"]'); await page.waitForTimeout(500); };
+                const pick = async c => { await page.evaluate(c => { const s = document.getElementById('fe-classroom-course'); s.value = c; s.dispatchEvent(new Event('change', { bubbles: true })); }, c); await page.waitForTimeout(500); await page.evaluate(() => pages.assignmentEditor._updateBar()); };
+                const links = id => page.evaluate(id => db.activities.get(id).then(a => a.classroomLinks || null), id);
+                await b19Open(page, ids.activityId, 'classroom');
+                let v = await view();
+                assert(v.hosted && v.formHidden && v.create && !v.update, 'A as opened: ' + JSON.stringify(v));
+                await load();
+                await pick('FAKE-COURSE-1');
+                await page.click('#fe-create-cw-btn');
+                await page.waitForTimeout(400);
+                v = await view();
+                assert(!v.create && !v.update && v.cw === 'PENDING_CREATE', 'A after Create: ' + JSON.stringify(v));
+                assert(/1 change not saved yet/.test(await page.evaluate(() => document.getElementById('ae-save-status').textContent)), 'Create is not counted as a change');
+                await b19Save(page);
+                const aLinks = await links(ids.activityId);
+                assert(aLinks && aLinks['FAKE-COURSE-1'] === 'FAKE-CW-NEW-1', 'A was not linked: ' + JSON.stringify(aLinks));
+                if (process.env.SHOPFLOW_BUILD !== 'beta') assert(stub.callsFor('create_classroom_coursework').length === 1, 'creates: ' + stub.callsFor('create_classroom_coursework').length);
+                // B: Create shows at once and after its course is picked (#70's first fix)
+                await b19Open(page, bId, 'classroom');
+                v = await view();
+                assert(v.create && !v.update && v.helper === '', 'B as opened: ' + JSON.stringify(v));
+                await load();
+                await pick('FAKE-COURSE-1');
+                v = await view();
+                assert(v.create && !v.update && v.cw === '', 'B with course 1: ' + JSON.stringify(v));
+                assert(await page.evaluate(() => document.getElementById('ae-save-status').textContent) === '', 'picking a course alone counted as a change');
+                // A stale stored link: Create, not Update, and it says so (#70's second fix); a no-edit Save keeps it
+                await page.evaluate(id => db.activities.update(id, { classroomLinks: { 'FAKE-COURSE-1': 'FAKE-CW-GONE' } }), bId);
+                await b19Open(page, bId, 'classroom');
+                await load();
+                v = await view();
+                assert(v.create && !v.update && /not found in this course in Classroom/.test(v.helper), 'stale link: ' + JSON.stringify(v));
+                await page.click('#ae-save');
+                await page.waitForTimeout(400);
+                assert(JSON.stringify(await links(bId)) === JSON.stringify({ 'FAKE-COURSE-1': 'FAKE-CW-GONE' }), 'a no-edit Save changed the link');
+                // "Not linked" + Save removes it (#70's third fix)
+                await pick('');
+                await b19Save(page);
+                assert(!(await links(bId)), 'Not linked + Save kept the link: ' + JSON.stringify(await links(bId)));
+                // Full Edit opens afterwards with its Classroom part back in place
+                await page.evaluate(id => modals.openFullEdit(id), bId);
+                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, bId, { timeout: 8000 });
+                assert(await page.evaluate(() => !!document.querySelector('#edit-section-classroom #fe-classroom-course') && !document.querySelector('#ae-classroom-host #fe-classroom-course')), 'Full Edit\'s Classroom part did not come back');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
             name: 'beta B19 (i623) 6: one section at a time keeps unsaved changes across sections; the count line counts them; Undo puts back all of them; leaving asks first and Cancel keeps them (rows #22, #28)',
             fn: async ({ browser, base }) => {
                 const { page, errors, context } = await openApp(browser, base);
@@ -461,6 +529,39 @@ export function b19Tests({ real, p20Helpers, s620Helpers }) {
                 const now = JSON.parse(await payload(activityId));
                 const diff = Object.keys({ ...was, ...now }).filter(k => JSON.stringify(was[k]) !== JSON.stringify(now[k]));
                 assert(diff.every(k => /description/i.test(k)) && diff.length >= 1, 'payload changed beyond the edited field: ' + JSON.stringify(diff.map(k => [k, was[k], now[k]])));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            name: 'beta B19 (i623) 12: Privacy mode: no student name anywhere in the one editor (the Classroom section\'s student ticks show ids); Full Edit\'s own list is as before',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base, { localStorageInit: { 'dashboard-privacy-mode': 'on' } });
+                const ids = await seedFakeData(page);
+                const names = await page.evaluate(async ({ sids, classId }) => {
+                    await db.classes.update(classId, { periods: ['1'] });
+                    let i = 0;
+                    for (const id of sids) await db.students.update(id, { email: `stu-test-${++i}@example.test`, anonId: `STU-TEST-${i}` });
+                    return (await db.students.bulkGet(sids)).flatMap(s => [s.firstName, s.lastName].filter(Boolean));
+                }, { sids: ids.studentIds, classId: ids.classId });
+                for (const sec of ['basics', 'checkpoints', 'guide', 'skills', 'grading', 'classroom', 'hub']) {
+                    await b19Open(page, ids.activityId, sec);
+                    if (sec === 'classroom') {
+                        await page.evaluate(async () => {
+                            const r = document.querySelector('input[name="fe-assignee-mode"][value="INDIVIDUAL_STUDENTS"]');
+                            if (r) r.checked = true;
+                            document.getElementById('fe-assignees-group').style.display = '';
+                            document.getElementById('fe-student-checklist').style.display = '';
+                            await pages.activityEdit._loadStudentChecklist('FAKE-COURSE-1');
+                        });
+                        const list = await page.evaluate(() => document.getElementById('fe-student-checklist').innerText);
+                        assert(/STU-TEST-1/.test(list), 'the ticks do not show ids: ' + list);
+                    }
+                    const text = await page.evaluate(() => document.getElementById('ae-root').innerText);
+                    const shown = names.filter(n => n.length > 1 && new RegExp('\\b' + n + '\\b').test(text));
+                    assert(shown.length === 0, `names shown in ${sec}: ${shown.join(', ')}`);
+                    assert(!/@example\.test/.test(text), `an email shown in ${sec}`);
+                }
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
                 await context.close();
             }

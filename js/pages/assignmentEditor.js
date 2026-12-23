@@ -25,6 +25,7 @@ pages.assignmentEditor = {
     _id: null,
     _section: 'basics',
     _token: 0,
+    _ready: 0,
     _ctx: null,      // what the editor loaded: the stored record, classes, skills, standards, completion counts
     _orig: null,     // the editable values as loaded (or as last saved)
     _draft: null,    // the editable values on screen
@@ -88,11 +89,18 @@ pages.assignmentEditor = {
             repair = true;
         }
         this._ctx = { activity, classes, skills, standards, checkpoints, counts, subs, repair };
+        // Google Classroom: today's controls (Full Edit's Classroom part, rows #166-#171, with #70's i302 fixes) are
+        // shown in this section, loaded for this assignment by today's Full Edit render; Save writes what they hold
+        this.returnClassroom();
+        await pages.activityEdit.render(this._id);
+        if (token !== this._token) return;
+        this._crOpened = this._classroomNow();
         this._openedAt = activity.updatedAt || null;
         this._orig = this._valuesFrom(activity, checkpoints, stdLinks, [...ticked]);
         this._draft = this._clone(this._orig);
         this._draw();
         guards.markClean(this.SCOPE);
+        this._ready = token;   // drawn for this open
     },
 
     // The values the editor edits, read from the stored rows
@@ -171,7 +179,8 @@ pages.assignmentEditor = {
 
     changeCount: function() {
         const cp = this._cpChanges();
-        return this._changedFields().length + cp.edited.length + cp.added.length + cp.removed.length + (cp.reordered ? 1 : 0);
+        return this._changedFields().length + cp.edited.length + cp.added.length + cp.removed.length + (cp.reordered ? 1 : 0)
+            + (this._classroomChanged() ? 1 : 0);
     },
 
     _updateBar: function() {
@@ -217,7 +226,9 @@ pages.assignmentEditor = {
         if (!box) return;
         const label = (this.SECTIONS.find(s => s[0] === this._section) || [])[1] || '';
         const body = this['_section_' + this._section] ? this['_section_' + this._section]() : '';
+        this.returnClassroom();
         box.innerHTML = `<h3 class="section-title" id="ae-section-title">${escapeHtml(label)}</h3>${body}`;
+        if (this._section === 'classroom') this._hostClassroom();
         document.querySelectorAll('#ae-root .ae-nav__item').forEach(b => {
             if (b.dataset.aeSection === this._section) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
         });
@@ -384,8 +395,75 @@ pages.assignmentEditor = {
     },
 
     _section_classroom: function() {
-        return `<p>Google Classroom for this assignment.</p>
-            <p><button type="button" class="btn btn--secondary" data-ae="full-edit-classroom">Edit Google Classroom in Full Edit for now</button></p>`;
+        return `<p class="form-helper">Course, assignment, points, topic, publishing, grade category, students and attachments. Create in Classroom happens when you Save; Update sends now.</p>
+            <div id="ae-classroom-host"></div>`;
+    },
+
+    // Moves today's Classroom controls (with their ids, wiring and state) into this section, and back
+    _hostClassroom: function() {
+        const host = document.getElementById('ae-classroom-host');
+        const body = document.querySelector('#edit-section-classroom > .edit-section__body');
+        if (!host || !body) return;
+        if (!this._crMark) { this._crMark = document.createComment('B19: Full Edit\'s Classroom part'); }
+        if (!this._crMark.parentNode) body.parentNode.insertBefore(this._crMark, body);
+        this._syncFullEditBasics();
+        body.style.display = '';
+        // The form link and responses sheet sit in this part of Full Edit; in the editor they are in Grading setup
+        const form = document.getElementById('fe-form-url');
+        const formBlock = form ? form.closest('.form-group') && form.closest('.form-group').parentElement : null;
+        if (formBlock && body.contains(formBlock)) { formBlock.hidden = true; formBlock.dataset.aeHidden = '1'; }
+        host.appendChild(body);
+        this._crHosted = body;
+    },
+
+    returnClassroom: function() {
+        const body = this._crHosted;
+        if (!body) return;
+        this._crHosted = null;
+        body.querySelectorAll('[data-ae-hidden]').forEach(el => { el.hidden = false; delete el.dataset.aeHidden; });
+        if (this._crMark && this._crMark.parentNode) {
+            this._crMark.parentNode.insertBefore(body, this._crMark);
+            this._crMark.remove();
+        }
+        body.style.display = 'none';
+    },
+
+    // Create and Update read the name, description and dates from Full Edit's own boxes: give them the editor's
+    _syncFullEditBasics: function() {
+        if (!this._draft || !pages.activityEdit._formFor || pages.activityEdit._formFor.id !== this._id) return;
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+        set('fe-name', this._draft.name);
+        set('fe-description', this._draft.description);
+        set('fe-start-date', this._draft.startDate);
+        set('fe-end-date', this._draft.endDate);
+    },
+
+    // What today's Classroom controls would save (Full Edit's own rule, activities.js save: links, attachments,
+    // Max Points as defaultPoints, and the creates waiting for Save)
+    _classroomNow: function() {
+        const ae = pages.activityEdit;
+        if (!ae._formFor || ae._formFor.id !== this._id) return null;
+        const links = { ...(state._classroomLinksTemp || {}) };
+        for (const c of ae._unlinkCourses || []) delete links[c];
+        const courseEl = document.getElementById('fe-classroom-course');
+        const cwSelect = document.getElementById('fe-classroom-cw');
+        const courseId = courseEl ? courseEl.value : '';
+        const cwId = cwSelect ? cwSelect.value : '';
+        if (courseId && cwId && cwId !== 'PENDING_CREATE' && cwSelect.dataset.loadedFor === courseId + '|' + ae._renderToken) links[courseId] = cwId;
+        const pending = Object.keys(state._classroomPendingCreate || {}).filter(c => ae._pendingFor(c));
+        const maxEl = document.getElementById('fe-classroom-max-points');
+        return {
+            links: Object.keys(links).length > 0 ? links : null,
+            materials: JSON.stringify(ae._materials || []),
+            maxPoints: maxEl ? maxEl.value : null,
+            pending: pending.sort(),
+        };
+    },
+
+    _classroomChanged: function() {
+        const now = this._classroomNow();
+        if (!now || !this._crOpened) return false;
+        return !this._same(now, this._crOpened);
     },
 
     _section_hub: function() {
@@ -416,7 +494,8 @@ pages.assignmentEditor = {
     onInput: function(el) {
         if (!this._draft) return;
         const d = el.dataset;
-        if (d.aeField) this._draft[d.aeField] = el.value;
+        if (el.closest && el.closest('#ae-classroom-host')) { this._updateBar(); return; }
+        if (d.aeField) { this._draft[d.aeField] = el.value; if (['name', 'description', 'startDate', 'endDate'].includes(d.aeField)) this._syncFullEditBasics(); }
         else if (d.aeTick) {
             const set = new Set(this._draft[d.aeTick]);
             if (el.checked) set.add(String(el.value)); else set.delete(String(el.value));
@@ -487,9 +566,16 @@ pages.assignmentEditor = {
         this._updateBar();
     },
 
-    undo: function() {
+    undo: async function() {
         if (!this._orig) return;
+        const classroom = this._classroomChanged();
         this._draft = this._clone(this._orig);
+        if (classroom) {
+            // Today's Classroom controls start over from what is saved (Full Edit's own open)
+            this.returnClassroom();
+            await pages.activityEdit.render(this._id);
+            this._crOpened = this._classroomNow();
+        }
         this._drawSection();
         this._updateBar();
     },
@@ -591,6 +677,22 @@ pages.assignmentEditor = {
             });
             patch.rubric = rubric;
         }
+        // Google Classroom (rows #166-#171): today's save rule for links, attachments and Max Points; creates run here, as Full Edit's Save runs them
+        const ae = pages.activityEdit;
+        const crChanged = this._classroomChanged();
+        let linksBeforeCreate = null, crData = null;
+        if (crChanged) {
+            const maxPts = ae._maxPointsToSave(ae._formFor);
+            if (maxPts.error) { ui.showToast(maxPts.error + ' Nothing was saved.', 'error', 8000); return; }
+            const now = this._classroomNow();
+            crData = { classroomLinks: now.links };
+            if (maxPts.value !== undefined) crData.defaultPoints = maxPts.value;
+            linksBeforeCreate = { ...(crData.classroomLinks || {}) };
+            await ae._processPendingClassroomCreates(crData, d.name.trim(), d.description.trim(), d.endDate, ae._renderToken);
+            if (!this._same(crData.classroomLinks || null, stored.classroomLinks || null)) patch.classroomLinks = crData.classroomLinks;
+            if (crData.defaultPoints !== undefined && crData.defaultPoints !== stored.defaultPoints) patch.defaultPoints = crData.defaultPoints;
+            if (now.materials !== JSON.stringify(stored.materials || [])) patch.materials = ae._materials || [];
+        }
         if (has('skills')) {
             const sa = await pages.activityEdit._skillsAssessedFor(stored, this._orig.skills.map(Number), false, d.skills.map(Number));
             if (sa) patch.skillsAssessed = sa;
@@ -609,6 +711,7 @@ pages.assignmentEditor = {
                 if (!Object.keys(patch).length) await db.activities.update(id, { updatedAt: now });
             });
         } catch (err) {
+            if (crData) await keepClassroomLinksAfterFailedSave(id, crData.classroomLinks, linksBeforeCreate);   // #160
             console.error('Assignment editor save error:', err);
             ui.showToast('Error saving: ' + err.message + ' Nothing was saved.', 'error', 10000);
             return;
@@ -616,6 +719,7 @@ pages.assignmentEditor = {
         await logAction('update', 'activity', id, 'Edit: assignment ' + id + ' (' + n + ' change' + (n === 1 ? '' : 's') + ')');
         if (typeof driveSync !== 'undefined') driveSync.markDirty();
         behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
+        if (crData) { state._classroomPendingCreate = {}; state._classroomLinksTemp = {}; }
         ui.showToast('Assignment updated', 'success');
         guards.markClean(this.SCOPE);
         await this.mount(id, this._section);
@@ -703,6 +807,8 @@ document.addEventListener('click', function(e) {
         return;
     }
     if (!t.closest('#ae-root')) return;
+    // Today's Classroom controls (their own handlers): count what they changed once they have run
+    if (t.closest('#ae-classroom-host')) { setTimeout(() => pages.assignmentEditor._updateBar(), 300); setTimeout(() => pages.assignmentEditor._updateBar(), 1500); return; }
     const nav = t.closest('[data-ae-section]');
     if (nav) { pages.assignmentEditor.showSection(nav.dataset.aeSection); return; }
     const btn = t.closest('button[data-ae]');

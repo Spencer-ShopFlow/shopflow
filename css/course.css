@@ -87,3 +87,79 @@
 .student-row__archived { color: var(--warn); font-size: var(--type-label-size); }
 .student-row__foot { margin-top: 0 !important; }
 .student-row__menu { flex-basis: 100%; margin-bottom: 0; }
+
+/* ============================================
+   Beta B16 (i620): the Skills tab, board F4 (the class skills grid). The grid scrolls both ways inside its own
+   box; the header row (top) and the name column (left) stick, each on an opaque surface-1 background with an
+   8 px solid edge (a box-shadow in the same colour), so nothing that scrolls under them shows through or
+   beside them; the corner cell sits above both. Every cell is a 44 px square in its level's shade with its letter.
+   ============================================ */
+.cskills-title { align-items: flex-start; }
+.cskills-title__text { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.cskills-title__text .card__label { margin: 0; }
+.cskills-actions { flex-wrap: wrap; }
+.cskills-actions .btn, .cskills-columns > button { min-height: var(--touch-min); }
+.cskills-box {
+    position: relative; overflow: auto; max-width: 100%;
+    max-height: calc(100dvh - 300px); min-height: 240px;
+    background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-md);
+}
+.cskills-grid { border-collapse: separate; border-spacing: 0; }
+.cskills-grid th, .cskills-grid td { padding: 0; background: var(--surface-1); }
+.cskills-grid thead th {
+    position: sticky; top: 0; z-index: 2;
+    height: 64px; min-width: 64px; max-width: 120px; padding: var(--space-2);
+    vertical-align: bottom; text-align: center;
+    color: var(--ink-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight);
+    box-shadow: 0 8px 0 var(--surface-1);
+}
+.cskills-skill__name { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.cskills-grid .cskills-name {
+    position: sticky; left: 0; z-index: 1;
+    min-width: 160px; max-width: 220px; padding: 0 var(--space-3) 0 var(--space-3);
+    text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    color: var(--ink); font-size: var(--type-body-strong-size); font-weight: var(--type-body-strong-weight);
+    box-shadow: 8px 0 0 var(--surface-1);
+}
+.cskills-grid thead th.cskills-corner {
+    left: 0; z-index: 3; text-align: left; padding-left: var(--space-3);
+    box-shadow: 8px 0 0 var(--surface-1), 0 8px 0 var(--surface-1), 8px 8px 0 var(--surface-1);
+}
+.cskills-td { text-align: center; padding: var(--space-1) !important; }
+.cskills-cell {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: var(--touch-min); height: var(--touch-min); min-width: var(--touch-min); min-height: var(--touch-min);
+    padding: 0; border: 0; border-radius: var(--radius-sm); cursor: pointer;
+    font: inherit; font-size: var(--type-body-strong-size); font-weight: var(--type-body-strong-weight);
+}
+.cskills-cell:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.cskills-cell--b { background: var(--level-b); color: var(--ink); }
+.cskills-cell--d { background: var(--level-d); color: var(--ink); }
+.cskills-cell--p { background: var(--level-p); color: var(--accent-ink); }
+.cskills-cell--a { background: var(--level-a); color: var(--accent-ink); }
+.cskills-cell--none { background: var(--level-none); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.cskills-legend { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin-top: var(--space-3); }
+.cskills-legend__item { display: inline-flex; align-items: center; gap: var(--space-2); }
+.cskills-legend__item .card__label { margin: 0; }
+.cskills-sq { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: var(--radius-sm); font-size: var(--type-chip-size); font-weight: var(--type-chip-weight); }
+.cskills-foot { margin-top: var(--space-2); }
+.cskills-sheet__who { color: var(--ink); font-size: var(--type-body-strong-size); font-weight: var(--type-body-strong-weight); margin: 0 0 var(--space-2); }
+.cskills-levels { display: flex; flex-wrap: wrap; gap: var(--space-2); border: 0; padding: 0; margin: var(--space-3) 0; }
+.cskills-levels legend { flex-basis: 100%; margin-bottom: var(--space-2); }
+/* .cskills-levels in front: B06's label:has(input[type=radio]) rule (44 px) must not win over the 52 px rating-button size */
+.cskills-levels .cskills-level {
+    position: relative; display: inline-flex; align-items: center; justify-content: center;
+    min-width: var(--rating-button); min-height: var(--rating-button); padding: 0 var(--space-2);
+    border-radius: var(--radius-sm); cursor: pointer;
+    font-size: var(--type-section-size); font-weight: var(--type-section-weight);
+}
+.cskills-level input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.cskills-level:has(input:checked) { outline: 3px solid var(--ink); outline-offset: 2px; }
+.cskills-level:has(input:focus-visible) { outline: 3px dashed var(--ink); outline-offset: 2px; }
+.cskills-level--clear { background: var(--surface-2); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-strong); font-size: var(--type-body-strong-size); }
+.cskills-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.cskills-workings { margin-top: var(--space-3); }
+.cskills-workings__cat, .cskills-workings__result { color: var(--ink); margin: var(--space-2) 0; }
+.cskills-workings__table { width: 100%; border-collapse: collapse; }
+.cskills-workings__table th, .cskills-workings__table td { text-align: left; padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--line); color: var(--ink); font-size: var(--type-body-size); }
+.cskills-workings__table th { color: var(--ink-2); font-size: var(--type-label-size); }

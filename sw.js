@@ -96,6 +96,7 @@ const LOCAL_FILES = [
     './js/pages/calendar.js',
     './js/pages/tasks.js',
     './js/pages/course.js',
+    './js/pages/courseSkills.js',
     './js/init.js',
 ];
 

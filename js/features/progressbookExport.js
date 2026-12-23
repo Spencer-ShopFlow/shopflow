@@ -298,10 +298,19 @@ const progressbookExport = {
     // Engineering first, then Professional; each sorted by name. Read-only: uses the preview's result.
     workingsFor: function(studentId) {
         const L = this._last;
-        const st = L && L.result.students.find(x => String(x.studentId) === String(studentId));
+        return L ? this.workingsOf(L.result, studentId).map(x => ({ skillId: x.skillId, name: x.name, category: x.category, assessed: x.assessed, score: x.score })) : [];
+    },
+
+    // Beta B16 (i620, M-6): THE ONE "show workings" function. Pure: from any compute() / recomputeAll result, one
+    // student's open skills in the export's order (Engineering, then Professional, each by name), each with the
+    // engine's own result (score, level) and its ratings in the engine's order (steps: id, at, rating, value, score).
+    // The export's rows above (workingsFor) and the skills grid's cell sheet (courseSkills, F4) both read it; B17's
+    // D5 reuses it. It never calculates: every number is the engine's.
+    workingsOf: function(result, studentId) {
+        const st = result && Array.isArray(result.students) ? result.students.find(x => String(x.studentId) === String(studentId)) : null;
         if (!st) return [];
         const byName = (a, b) => String(a.name).localeCompare(String(b.name));
-        const line = (s, category) => ({ skillId: s.skillId, name: s.name, category, assessed: s.assessed, score: s.score });
+        const line = (s, category) => ({ skillId: s.skillId, name: s.name, category, assessed: s.assessed, score: s.score, level: s.assessed ? s.level : null, steps: (s.steps || []).slice() });
         return [
             ...st.technical.skills.slice().sort(byName).map(s => line(s, 'Engineering')),
             ...st.professional.skills.slice().sort(byName).map(s => line(s, 'Professional'))

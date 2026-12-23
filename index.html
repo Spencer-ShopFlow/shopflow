@@ -178,6 +178,7 @@
     <script src="js/pages/calendar.js"></script>
     <script src="js/pages/tasks.js"></script>
     <script src="js/pages/course.js"></script>
+    <script src="js/pages/courseSkills.js"></script>
     <script src="js/ui/guards.js"></script>
 
     <!-- Router + Init -->
@@ -2765,6 +2766,37 @@
     </div>
     
     <!-- Beta B15 (i619): Import a contract guide from the course page. Settings' own card moves in here while open. -->
+    <!-- Beta B16 (i620): a skills-grid cell's sheet (feature-map row 233: today's grid cell's save; Show workings, M-6) -->
+    <div id="modal-skill-cell" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="skill-cell-title">
+        <div class="modal">
+            <div class="modal__header">
+                <h3 id="skill-cell-title">Skill level</h3>
+                <button type="button" class="modal__close" id="skill-cell-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p class="cskills-sheet__who" id="skill-cell-who"></p>
+                <p class="card__label" id="skill-cell-now"></p>
+                <p class="card__label" id="skill-cell-stored"></p>
+                <fieldset class="cskills-levels" id="skill-cell-levels">
+                    <legend class="form-label">Set the level by hand</legend>
+                    <label class="cskills-level cskills-cell--b"><input type="radio" name="skill-cell-level" value="Beginning"><span aria-hidden="true">B</span><span class="cskills-sr">Beginning</span></label>
+                    <label class="cskills-level cskills-cell--d"><input type="radio" name="skill-cell-level" value="Developing"><span aria-hidden="true">D</span><span class="cskills-sr">Developing</span></label>
+                    <label class="cskills-level cskills-cell--p"><input type="radio" name="skill-cell-level" value="Proficient"><span aria-hidden="true">P</span><span class="cskills-sr">Proficient</span></label>
+                    <label class="cskills-level cskills-cell--a"><input type="radio" name="skill-cell-level" value="Advanced"><span aria-hidden="true">A</span><span class="cskills-sr">Advanced</span></label>
+                    <label class="cskills-level cskills-level--clear"><input type="radio" name="skill-cell-level" value=""><span>None</span></label>
+                </fieldset>
+                <p class="form-helper">A level set here is stored as on today's Student Skills grid. The squares and the marks come from ratings, so a square changes when a rating is added.</p>
+                <button type="button" class="btn btn--secondary" id="skill-cell-show-workings" aria-expanded="false" aria-controls="skill-cell-workings">Show workings</button>
+                <div id="skill-cell-workings" hidden></div>
+            </div>
+            <div class="modal__footer save-bar">
+                <span class="save-bar__status" aria-live="polite"></span>
+                <button type="button" class="btn btn--secondary" id="skill-cell-cancel">Cancel</button>
+                <button type="button" class="btn btn--primary" id="skill-cell-save">Save</button>
+            </div>
+        </div>
+    </div>
+
     <div id="modal-course-guide" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="course-guide-title">
         <div class="modal">
             <div class="modal__header">

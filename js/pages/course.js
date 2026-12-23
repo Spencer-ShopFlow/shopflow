@@ -3,12 +3,12 @@
 // through one entry point, pages.course.open(classId, { tab, period }) (also window.openCoursePage).
 // Header block: the course chip, the course name, "Periods 3 and 4 · 32 students · 8 teams", the period
 // switch ("Which period"; none for a one-period course). Tabs: Overview, Students, Teams, Assignments,
-// Skills (Skills is B16's F4: until then it opens today's Student Skills grid, data-interim="B16").
+// Skills (B16's F4, the class skills grid: js/pages/courseSkills.js).
 // The tab and period she chose are view state only, kept in memory here (never stored).
 // Every number comes from today's rule (js/features/courseData.js, js/features/teamFlags.js).
 // No inline handlers: every control is wired with addEventListener.
 // ============================================
-/* global courseData, teamFlags */
+/* global courseData, teamFlags, courseSkills */
 pages.course = {
     classId: null,
     tab: 'overview',
@@ -682,13 +682,13 @@ pages.course = {
         }
     },
 
-    // ---------- Skills (B16's F4; interim) ----------
-    renderSkills: async function(d, panel) {
-        const c = this.card('Skills', 'course-skills-interim');
-        c.appendChild(this.el('p', 'card__label', 'The skills grid for this course opens on the Skills page until this tab is built.'));
-        c.appendChild(this.btn('Open the Student Skills grid', 'btn btn--secondary', () => this.openSkillsGrid(d.cls.id), { 'data-interim': 'B16', id: 'course-open-skills' }));
-        panel.appendChild(c);
+    // ---------- Skills (B16's F4: the class skills grid, js/pages/courseSkills.js) ----------
+    renderSkills: async function(d, panel, token) {
+        await courseSkills.render(d, panel, token);
     },
+
+    // Today's Student Skills grid for this course (the Skills page, kept whole while B23 is not in the base;
+    // F4 links to it when skills grading is off for the course)
 
     openSkillsGrid: function(classId) {
         pages.skills.matrixClassFilter = Number(classId);
@@ -714,6 +714,7 @@ pages.course = {
         if (done) done.addEventListener('click', () => this.closeGuideImport());
         const sheet = document.getElementById('modal-course-guide');
         if (sheet) new MutationObserver(() => { if (sheet.classList.contains('hidden')) this.returnGuideCard(); }).observe(sheet, { attributes: true, attributeFilter: ['class'] });
+        courseSkills.init();
         document.addEventListener('keydown', e => { if (e.key === 'Escape' && this.isShown()) this.closeMenus(); });
     }
 };

@@ -146,6 +146,7 @@ pages.activities = {
                 <button class="btn btn--secondary" onclick="pages.activityDetail.open(${activity.id})">View Detail</button>
                 <button class="btn btn--secondary" onclick="state.updateCurrentPage('checkpoint')">Mark Checkpoints</button>
                 <button class="btn btn--secondary" onclick="modals.openFullEdit(${activity.id})">Full Edit</button>
+                <button type="button" class="btn btn--secondary" data-ae-open="${activity.id}">Edit</button>
                 <button class="btn btn--secondary" id="behind-mode-btn-${activity.id}" onclick="pages.activities.toggleBehindMode(${activity.id})">Behind list</button>
                 ${hubOn ? `<button class="btn btn--secondary" id="hub-sync-btn-${activity.id}" onclick="hubSync.syncFromCard(${activity.id}, this)">${icon('upload')}Sync to Hub</button>` : ''}
                 <button class="btn btn--danger" onclick="pages.activities.deleteActivity(${activity.id})">Delete</button>
@@ -526,6 +527,7 @@ pages.activityEdit = {
     render: async function(activityId) {
         const renderToken = ++this._renderToken;
         this._formFor = null; // EP24: saving is blocked until this render finishes
+        if (pages.assignmentEditor) pages.assignmentEditor.returnClassroom();   // B19: its Classroom part comes home first
         this._cpRemovalConfirmed.clear();   // s620 (R5 v2): a confirmation never outlives its form
         this._data = {};
         this._materials = [];
@@ -1729,8 +1731,9 @@ pages.activityEdit = {
     // (the links and skillsAssessed agree), and an entry added here is marked addedInApp, so a re-import
     // of the guide keeps it. `repair`: the two places disagreed when the form opened, so it writes even
     // when the ticks didn't change.
-    _skillsAssessedFor: async function(stored, openedIds, repair) {
-        const ticked = Array.from(document.querySelectorAll('.fe-skill-cb:checked')).map(cb => parseInt(cb.value));
+    _skillsAssessedFor: async function(stored, openedIds, repair, tickedIds) {
+        // B19: the one editor passes its ticked ids; Full Edit reads its own boxes, as before
+        const ticked = Array.isArray(tickedIds) ? tickedIds.map(id => parseInt(id)) : Array.from(document.querySelectorAll('.fe-skill-cb:checked')).map(cb => parseInt(cb.value));
         const before = new Set((openedIds || []).map(String));
         const after = new Set(ticked.map(String));
         const removed = new Set([...before].filter(id => !after.has(id)));
@@ -2498,7 +2501,14 @@ pages.activityEdit = {
             return;
         }
 
-        checklist.innerHTML = students.map(s => `
+        // Beta B19 (i623): in the one editor, Privacy mode shows each student's id (no name, no email); Full Edit as before
+        const ids = !!checklist.closest('#ae-classroom-host') && privacyMode.isOn();
+        checklist.innerHTML = students.map(s => ids ? `
+            <label style="display: block; padding: 4px 0;">
+                <input type="checkbox" class="fe-assignee-cb" value="${escapeHtml(s.email)}" checked>
+                ${escapeHtml(s.anonId ? String(s.anonId) : 'Student ' + s.id)}
+            </label>
+        ` : `
             <label style="display: block; padding: 4px 0;">
                 <input type="checkbox" class="fe-assignee-cb" value="${escapeHtml(s.email)}" checked>
                 ${escapeHtml(displayName(s))} <span style="color: var(--color-text-secondary); font-size: var(--font-size-body-small);">(${escapeHtml(s.email)})</span>
@@ -2869,47 +2879,53 @@ pages.activityEdit = {
         if (cpId !== undefined && cpId !== null && cpId !== '') this._cpRemovalConfirmed.add(String(cpId));
     },
 
-    _saveLinkedStandards: async function(activityId) {
+    _saveLinkedStandards: async function(activityId, tickedIds) {
         // s620 (i233): a link still ticked stays the same record; only unticked links are deleted
         // (each deletion goes on the synced list), and only newly ticked ones are added
+        // B19: the one editor passes its ticked ids; Full Edit reads its own boxes, as before
+        const tickedList = Array.isArray(tickedIds) ? tickedIds.map(id => parseInt(id)) : Array.from(document.querySelectorAll('.fe-standard-cb:checked')).map(cb => parseInt(cb.value));
         const existing = await db.activityStandards.where('activityId').equals(activityId).toArray();
-        const ticked = new Set(Array.from(document.querySelectorAll('.fe-standard-cb:checked')).map(cb => String(parseInt(cb.value))));
+        const ticked = new Set(tickedList.map(String));
         const have = new Set();
         for (const link of existing) {
             if (ticked.has(String(link.standardId)) && !have.has(String(link.standardId))) { have.add(String(link.standardId)); continue; }
             await db.activityStandards.delete(link.id);
         }
-        const checked = Array.from(document.querySelectorAll('.fe-standard-cb:checked')).filter(cb => !have.has(String(parseInt(cb.value))));
-        for (const cb of checked) {
-            have.add(String(parseInt(cb.value)));
+        const checked = tickedList.filter(id => !have.has(String(id)));
+        for (const sid of checked) {
+            if (have.has(String(sid))) continue;
+            have.add(String(sid));
             await db.activityStandards.add({
                 activityId,
-                standardId: parseInt(cb.value),
+                standardId: sid,
                 updatedAt: new Date().toISOString()
             });
         }
     },
 
-    _saveLinkedSkills: async function(activityId) {
+    _saveLinkedSkills: async function(activityId, tickedIds) {
         // Links on retired or merged-away skills aren't shown here, so they're kept as they are
         // (hidden history, P16 C3); only the visible links are replaced by the ticked boxes.
         // s620 (i233): a link still ticked stays the same record; only unticked links are deleted
         // (each deletion goes on the synced list), and only newly ticked ones are added.
+        // B19: the one editor passes its ticked ids; Full Edit reads its own boxes, as before
+        const tickedList = Array.isArray(tickedIds) ? tickedIds.map(id => parseInt(id)) : Array.from(document.querySelectorAll('.fe-skill-cb:checked')).map(cb => parseInt(cb.value));
         const hidden = await getHiddenSkillIds();
         const existing = await db.activitySkills.where('activityId').equals(activityId).toArray();
-        const ticked = new Set(Array.from(document.querySelectorAll('.fe-skill-cb:checked')).map(cb => String(parseInt(cb.value))));
+        const ticked = new Set(tickedList.map(String));
         const have = new Set();
         for (const link of existing) {
             if (link.deletedAt || hidden.has(link.skillId)) continue;
             if (ticked.has(String(link.skillId)) && !have.has(String(link.skillId))) { have.add(String(link.skillId)); continue; }
             await db.activitySkills.delete(link.id);
         }
-        const checked = Array.from(document.querySelectorAll('.fe-skill-cb:checked')).filter(cb => !have.has(String(parseInt(cb.value))));
-        for (const cb of checked) {
-            have.add(String(parseInt(cb.value)));
+        const checked = tickedList.filter(id => !have.has(String(id)));
+        for (const kid of checked) {
+            if (have.has(String(kid))) continue;
+            have.add(String(kid));
             await db.activitySkills.add({
                 activityId,
-                skillId: parseInt(cb.value),
+                skillId: kid,
                 updatedAt: new Date().toISOString()
             });
         }

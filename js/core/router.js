@@ -36,6 +36,7 @@ const router = {
             'team-detail': 'teams',
             'activity-detail': 'activities',
             'activity-edit': 'activities',
+            'assignment-editor': 'activities',
         }[page] || page;
         document.querySelectorAll('#app-menu [data-page]').forEach(item => {
             if (item.dataset.page === menuPage) item.setAttribute('aria-current', 'page');
@@ -62,6 +63,7 @@ const router = {
         case 'activities':       pages.activities.render(); break;
         case 'activity-detail':  pages.activityDetail.render(state.selectedActivity); break;
         case 'activity-edit':    pages.activityEdit.render(state.editingActivityId); break;
+        case 'assignment-editor': pages.assignmentEditor.render(); break;   // Beta B19 (i623)
         case 'checkpoint':       pages.checkpoint.render(); break;
         case 'inventory':        pages.inventory.render(); break;
         case 'inventory-detail': pages.inventory.render(); break;

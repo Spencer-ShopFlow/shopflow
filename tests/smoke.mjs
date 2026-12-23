@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as smFixture from './fixtures/skillsMigrationFixture.mjs';
 import { b03Tests } from './b03-tests.mjs';
+import { b19Tests } from './b19-tests.mjs';
 
 // The Hub payload builder as Full Edit had it before hubSync.js (main, 1 Oct), for a byte comparison
 const OLD_HUB_BUILD = `async function (activityId, token, details) {
@@ -22158,6 +22159,27 @@ const tests = [
                 document.getElementById('qe-end-date').value = '2026-12-11';
                 await modals.saveQuickEdit();
             }, x.a1));
+            // Beta B19 (i623) test 10: the one editor's Save (an edited end date) is a save path too
+            const aeOpen = async a1 => {
+                const t0 = pages.assignmentEditor._token;
+                pages.assignmentEditor.open(a1, 'basics');
+                for (let i = 0; i < 80 && !(pages.assignmentEditor._token > t0 && pages.assignmentEditor._ready === pages.assignmentEditor._token); i++) await new Promise(r => setTimeout(r, 50));
+            };
+            got.push(await step('one editor save', async ({ a1, open }) => {
+                await (0, eval)('(' + open + ')')(a1);
+                const el = document.getElementById('ae-f-endDate');
+                el.value = '2026-12-10';
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+                await pages.assignmentEditor.save();
+            }, { a1: x.a1, open: aeOpen.toString() }));
+            // ... and a Save with nothing edited pushes nothing (i611)
+            {
+                const n0 = plans();
+                await page.evaluate(async ({ a1, open }) => { await (0, eval)('(' + open + ')')(a1); await pages.assignmentEditor.save(); }, { a1: x.a1, open: aeOpen.toString() });
+                await page.waitForTimeout(1500);
+                assert(plans() === n0, 'a no-edit Save in the one editor pushed a plan: ' + (plans() - n0));
+                await page.evaluate(() => router.navigate('activities'));
+            }
             // Contract guide import (paste)
             got.push(await step('guide import', async () => {
                 router.navigate('settings');
@@ -22549,7 +22571,9 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
-    }
+    },
+    // Beta B19 (i623): the one editor, part 1 (tests/b19-tests.mjs)
+    ...b19Tests({ real, p20Helpers, s620Helpers })
 ];
 
 // ---- Beta B12 (i597) helpers: Take attendance with invented data (seedFakeData's four students) ----

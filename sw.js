@@ -86,6 +86,7 @@ const LOCAL_FILES = [
     './js/pages/teams.js',
     './js/pages/activities.js',
     './js/pages/activityDetail.js',
+    './js/pages/assignmentEditor.js',
     './js/pages/checkpoint.js',
     './js/pages/settings.js',
     './js/pages/skills.js',

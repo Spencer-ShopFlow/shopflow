@@ -23461,7 +23461,7 @@ const B06_SHEETS = [
     { id: 'modal-student', row: '#72', page: 'students', tap: 'button[onclick="modals.showAddStudent()"]' },
     { id: 'modal-teachers', row: '#76', noOwn: true, page: 'students', pre: 'button[onclick="modals.showAddStudent()"]', tap: 'button[onclick="modals.showTeacherManager()"]', afterHide: 'modal-student' },
     { id: 'modal-team', row: '#99', page: 'teams', tap: 'button[onclick="modals.showAddTeam()"]' },
-    { id: 'modal-quick-edit', row: '#116', page: 'activity-detail', tap: 'button[onclick="modals.showQuickEdit(state.selectedActivity)"]' },
+    { id: 'modal-quick-edit', row: '#116', page: 'activity-detail', pre: '#page-activity-detail [role="tab"][data-tab="edit"]', tap: '#ad-edit-mount button[data-act="quick"]' },
     { id: 'modal-inventory', row: '#205', page: 'inventory', tap: 'button[onclick="modals.showAddInventoryItem()"]' },
     { id: 'modal-checkout', row: '#212', page: 'inventory', tap: 'button[onclick^="pages.inventory.showCheckoutModal"]' },
     { id: 'modal-shopping-list', row: '#207', page: 'inventory', tap: '#inventory-shopping-list-btn' },

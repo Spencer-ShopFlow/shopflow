@@ -1886,3 +1886,21 @@
 .wildcat-remove { min-width: var(--touch-min); min-height: var(--touch-min); border: 1.5px solid var(--warn); color: var(--warn); background: var(--surface-1); border-radius: var(--radius-md); font-size: 20px; line-height: 1; cursor: pointer; }
 /* A hidden control stays hidden even where a button style sets display */
 #page-attendance [hidden], #modal-attendance-more [hidden], #modal-attendance-clear [hidden], #modal-wildcat [hidden], .home-offers [hidden] { display: none !important; }
+
+/* ---- Beta B18 (i622): the assignment page's frame (board G1): title block, status chips, one action row,
+   four tabs at least 44 px (row 119; 34 px before), the Progress switch and the Edit tab's mount point.
+   Tokens only. ---- */
+.activity-detail-page .ad-where { margin: 0; color: var(--ink-3); }
+.activity-detail-page .ad-title-block { margin-bottom: var(--space-4); }
+.activity-detail-page .ad-code-line { margin: 0 0 var(--space-1); color: var(--ink-3); }
+.activity-detail-page .ad-facts { margin: var(--space-1) 0 var(--space-2); color: var(--ink-2); }
+.activity-detail-page .ad-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.activity-detail-page .ad-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
+.activity-detail-page .ad-actions .btn, .activity-detail-page .ad-edit-mount .btn { min-height: var(--touch-min); }
+.activity-detail-page .ad-actions__slot { display: contents; }
+.activity-detail-page .ad-tabs { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-bottom: var(--space-5); border-bottom: 1px solid var(--line); }
+.activity-detail-page .ad-tabs .tab-btn { min-height: var(--touch-min); min-width: var(--touch-min); }
+.activity-detail-page .ad-progress-switch { margin-bottom: var(--space-4); }
+.activity-detail-page .ad-progress-switch button { min-height: var(--touch-min); }
+.activity-detail-page .ad-edit-mount__line { margin: 0 0 var(--space-3); color: var(--ink-2); }
+.activity-detail-page .ad-edit-mount__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }

@@ -22549,8 +22549,167 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
-    }
+    },
+    // ---- Beta B18 (i622): the assignment page, board G1's frame (header, title block, chips, one action row, tabs) ----
+    {
+        name: 'B18 (i622) 1: the way in: View Detail and pages.activityDetail.open land on the new page ("<course> · Assignments", the code line, the facts line); Back returns to the Assignments list (B15 not in this base)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B18_LS, clockTime: '2026-12-16T15:00:00Z' });
+            const ids = await seedFakeData(page);
+            await page.evaluate(() => router.navigate('activities'));
+            await page.waitForSelector(`#page-activities button[onclick="pages.activityDetail.open(${ids.activityId})"]`, { timeout: 8000 });
+            await page.click(`#page-activities button[onclick="pages.activityDetail.open(${ids.activityId})"]`);
+            const h = await b18Head(page);
+            assert(h.where === 'Test Engineering 1 · Assignments', 'where: ' + h.where);
+            assert(h.title === 'Test Activity 1', 'title: ' + h.title);
+            assert(/^Complete \/ incomplete · Now$/.test(h.code), 'code line: ' + h.code);
+            assert(/4 students/.test(h.facts) && /1 checkpoint\b/.test(h.facts) && /Day 1 of 1/.test(h.facts) && /P1/.test(h.facts), 'facts: ' + h.facts);
+            await page.click('#ad-back');
+            await page.waitForTimeout(300);
+            assert(await b18Shown(page) === 'page-activities', 'Back went to ' + await b18Shown(page));
+            await page.evaluate(id => pages.activityDetail.open(id), ids.activityId);
+            assert((await b18Head(page)).title === 'Test Activity 1', 'open() did not land on the page');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B18 (i622) 2: chips read today\'s fields: Hub (lastHubSync), Classroom (classroomLinks), Form (only with a linked form: n of m in); Full Edit\'s Hub summary follows the same rule',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B18_LS });
+            const ids = await seedFakeData(page);
+            await page.evaluate(id => pages.activityDetail.open(id), ids.activityId);
+            let h = await b18Head(page);
+            assert(JSON.stringify(h.chips) === JSON.stringify(['Hub: not synced yet', 'Classroom: not linked']), 'chips: ' + JSON.stringify(h.chips));
+            await page.evaluate(async ({ aid, sids }) => {
+                await db.activities.update(aid, { lastHubSync: '2026-12-16T15:00:00.000Z', classroomLinks: { 'C-TEST-1': 'CW-TEST-1' }, formSpreadsheetId: 'FAKE-SHEET', formUrl: 'https://example.test/form' });
+                for (const sid of sids.slice(0, 3)) await db.submissions.add({ activityId: aid, studentId: sid, status: 'submitted', formResponses: { q1: 'x' }, createdAt: new Date().toISOString() });
+            }, { aid: ids.activityId, sids: ids.studentIds });
+            await page.evaluate(id => pages.activityDetail.open(id), ids.activityId);
+            h = await b18Head(page);
+            assert(h.chips.length === 3 && /^Hub: synced \w{3} \d+$/.test(h.chips[0]) && h.chips[1] === 'Classroom: linked' && h.chips[2] === 'Form: 3 of 4 in', 'chips: ' + JSON.stringify(h.chips));
+            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
+            await page.waitForTimeout(800);
+            const summary = await page.evaluate(() => document.getElementById('edit-summary-hub').textContent.trim());
+            assert(/^Synced \w{3} \d+$/.test(summary), 'Full Edit summary: ' + summary);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B18 (i622) 3: one action row: Open in Checkpoints (primary) opens today\'s Mark Checkpoints page; Check form submissions; Sync to Hub (one sync_to_hub_sheet, the card\'s function); Update in Classroom (one update_classroom_coursework, Full Edit\'s payload); Print step packet only with steps',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: B18_LS });
+            const ids = await seedFakeData(page);
+            await page.evaluate(aid => db.activities.update(aid, { classroomLinks: { 'C-TEST-1': 'CW-TEST-1' }, formSpreadsheetId: 'FAKE-SHEET', defaultPoints: 20 }), ids.activityId);
+            await page.evaluate(id => pages.activityDetail.open(id), ids.activityId);
+            const row = await b18Row(page);
+            assert(JSON.stringify(row.map(b => b.text)) === JSON.stringify(['Open in Checkpoints', 'Check form submissions', 'Sync to Hub', 'Update in Classroom']), 'row: ' + JSON.stringify(row));
+            assert(row[0].primary && row.slice(1).every(b => !b.primary), 'primaries: ' + JSON.stringify(row));
+            await page.click('#ad-sync-hub');
+            await page.waitForTimeout(800);
+            assert(stub.callsFor('sync_to_hub_sheet').length === 1, 'sync calls: ' + stub.callsFor('sync_to_hub_sheet').length);
+            assert((await b18Head(page)).chips[0].startsWith('Hub: synced'), 'Hub chip after sync: ' + (await b18Head(page)).chips[0]);
+            await page.click('#ad-update-classroom');
+            await page.waitForTimeout(800);
+            const up = stub.callsFor('update_classroom_coursework');
+            assert(up.length === 1 && up[0].body.courseId === 'C-TEST-1' && up[0].body.courseWorkId === 'CW-TEST-1' && up[0].body.title === 'Test Activity 1' && up[0].body.maxPoints === 20 && Array.isArray(up[0].body.materials), 'update: ' + JSON.stringify(up.map(c => c.body)));
+            await page.click('#check-form-submissions-btn');
+            await page.waitForTimeout(800);
+            assert(stub.callsFor('check_form_submissions').length === 1, 'form checks: ' + stub.callsFor('check_form_submissions').length);
+            assert(!(await page.$('#activity-print-step-packet')), 'Print step packet shown without steps');
+            await page.click('#ad-open-checkpoints');
+            await page.waitForTimeout(400);
+            assert(await page.evaluate(() => state.currentPage) === 'checkpoint', 'Open in Checkpoints went to ' + await page.evaluate(() => state.currentPage));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B18 (i622) 3b: in the beta, G1\'s Sync to Hub and Update in Classroom each end in one would-send record and no request; the Hub chip and Full Edit\'s summary never say synced (B2W)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context, stub, ids } = await b02Open(browser, base);
+            await page.evaluate(aid => db.activities.update(aid, { classroomLinks: { 'C-TEST-1': 'CW-TEST-1' } }), ids.activityId);
+            await page.evaluate(id => pages.activityDetail.open(id), ids.activityId);
+            await page.waitForSelector('#ad-sync-hub', { state: 'visible', timeout: 8000 });
+            await page.click('#ad-sync-hub');
+            await page.waitForTimeout(800);
+            await b02Expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub' }] });
+            assert((await b18Head(page)).chips[0] === 'Hub: not synced yet', 'Hub chip: ' + (await b18Head(page)).chips[0]);
+            await b02Clear(page);
+            await page.click('#ad-update-classroom');
+            await page.waitForTimeout(800);
+            await b02Expect(page, stub, { items: [{ action: 'update_classroom_coursework', kind: 'Classroom' }] });
+            await b02Clear(page);
+            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
+            await page.waitForTimeout(800);
+            const summary = await page.evaluate(() => document.getElementById('edit-summary-hub').textContent.trim());
+            assert(summary === 'Not synced yet', 'Full Edit summary: ' + summary);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B18 (i622) 4: four tabs (Overview, Progress, Grading, Edit) at least 44 px tall at 1180x820, 820x1180, 1920x1080; Progress holds Teams and Students; Edit is one mount point (today\'s Full Edit and Quick Edit, data-interim="B19"); Open in Checkpoints is secondary on Grading and Edit',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B18_LS });
+            const ids = await seedFakeData(page);
+            await page.evaluate(id => pages.activityDetail.open(id), ids.activityId);
+            await page.waitForSelector('#page-activity-detail [role="tab"]', { timeout: 8000 });
+            for (const [w, hgt] of [[1180, 820], [820, 1180], [1920, 1080]]) {
+                await page.setViewportSize({ width: w, height: hgt });
+                await page.waitForTimeout(150);
+                const tabs = await page.evaluate(() => [...document.querySelectorAll('#page-activity-detail [role="tablist"] [role="tab"]')].map(b => ({ t: b.textContent.trim(), h: b.getBoundingClientRect().height, w: b.getBoundingClientRect().width })));
+                assert(JSON.stringify(tabs.map(t => t.t)) === JSON.stringify(['Overview', 'Progress', 'Grading', 'Edit']), 'tabs: ' + JSON.stringify(tabs));
+                assert(tabs.every(t => t.h >= 44 && t.w >= 44), `tab sizes at ${w}x${hgt}: ` + JSON.stringify(tabs));
+            }
+            await page.click('#page-activity-detail [role="tab"][data-tab="progress"]');
+            await page.waitForTimeout(400);
+            const prog = await page.evaluate(() => ({ teams: !document.getElementById('ad-tab-teams').classList.contains('hidden'), sw: [...document.querySelectorAll('#ad-progress-switch button')].map(b => b.textContent.trim() + ':' + b.getAttribute('aria-pressed')) }));
+            assert(prog.teams && JSON.stringify(prog.sw) === JSON.stringify(['Teams:true', 'Students:false']), 'progress: ' + JSON.stringify(prog));
+            await page.click('#ad-progress-switch button[data-view="students"]');
+            await page.waitForTimeout(300);
+            assert(await page.evaluate(() => !document.getElementById('ad-tab-students').classList.contains('hidden') && document.getElementById('ad-tab-teams').classList.contains('hidden')), 'Students view not shown');
+            for (const tab of ['grading', 'edit']) {
+                await page.click(`#page-activity-detail [role="tab"][data-tab="${tab}"]`);
+                await page.waitForTimeout(400);
+                assert(await page.evaluate(() => document.getElementById('ad-open-checkpoints').classList.contains('btn--secondary')), 'Open in Checkpoints is primary on ' + tab);
+            }
+            const mount = await page.evaluate(() => { const m = document.getElementById('ad-edit-mount'); return m && { interim: m.dataset.interim, vis: !!m.offsetParent, btns: [...m.querySelectorAll('button')].map(b => b.textContent.trim()) }; });
+            assert(mount && mount.interim === 'B19' && mount.vis && JSON.stringify(mount.btns) === JSON.stringify(['Full Edit', 'Quick Edit']), 'mount: ' + JSON.stringify(mount));
+            await page.click('#ad-edit-mount button[data-act="full"]');
+            await page.waitForTimeout(800);
+            assert(await b18Shown(page) === 'page-activity-edit', 'Full Edit did not open: ' + await b18Shown(page));
+            await page.evaluate(() => pages.activityEdit.cancel());
+            await page.waitForTimeout(500);
+            await page.evaluate(id => { state.activityDetailInitialTab = 'edit'; pages.activityDetail.open(id); }, ids.activityId);
+            await page.waitForSelector('#ad-edit-mount button[data-act="quick"]', { state: 'visible', timeout: 8000 });
+            await page.click('#ad-edit-mount button[data-act="quick"]');
+            await page.waitForTimeout(500);
+            assert(await page.evaluate(() => { const m = document.getElementById('modal-quick-edit'); return !!m && !m.classList.contains('hidden'); }), 'Quick Edit did not open');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
 ];
+
+// ---- Beta B18 (i622) helpers: the assignment page's frame, read as shown (invented data only) ----
+const B18_LS = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true', 'ferpa-webhook-acknowledged': 'true' };
+async function b18Head(page) {
+    await page.waitForFunction(() => { const t = document.getElementById('activity-detail-title'); const p = document.getElementById('page-activity-detail'); return t && t.textContent.trim() && p && !p.classList.contains('hidden') && document.getElementById('ad-chips') && document.getElementById('ad-chips').children.length; }, null, { timeout: 8000 });
+    await page.waitForTimeout(200);
+    return page.evaluate(() => {
+        const tx = id => { const el = document.getElementById(id); return el ? el.textContent.replace(/\s+/g, ' ').trim() : null; };
+        return { where: tx('ad-where'), code: tx('ad-code-line'), title: tx('activity-detail-title'), facts: tx('ad-facts'),
+            chips: [...document.querySelectorAll('#ad-chips .ad-chip')].map(c => c.textContent.replace(/\s+/g, ' ').trim()) };
+    });
+}
+function b18Shown(page) { return page.evaluate(() => { const p = document.querySelector('.page:not(.hidden)'); return p ? p.id : null; }); }
+async function b18Row(page) {
+    await b18Head(page);
+    return page.evaluate(() => [...document.querySelectorAll('#ad-actions button')].filter(b => b.offsetParent).map(b => ({ text: b.textContent.replace(/\s+/g, ' ').trim(), primary: b.classList.contains('btn--primary') })));
+}
 
 // ---- Beta B12 (i597) helpers: Take attendance with invented data (seedFakeData's four students) ----
 const B12_LS = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };

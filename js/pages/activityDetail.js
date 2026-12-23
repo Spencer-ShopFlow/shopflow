@@ -66,30 +66,14 @@ pages.activityDetail = {
             // Store data for tab rendering
             this._data = { activity, checkpoints, teams, allStudents, relevantCompletions, allTeamMembers };
 
-            // Set title
-            document.getElementById('activity-detail-title').textContent = activity.name;
+            // Beta B18 (i622): board G1's frame: where you are, the title block, the chips, the action row
+            this._wire();
+            await this.renderFrame(activity, checkpoints, allStudents, periodsForClass);
 
-            // Show/hide Check Form Submissions button based on formSpreadsheetId
-            const checkFormBtn = document.getElementById('check-form-submissions-btn');
-            if (checkFormBtn) {
-                checkFormBtn.style.display = activity.formSpreadsheetId ? '' : 'none';
-            }
-
-            // Check if we should jump to a specific tab (e.g., from a grading auto-task)
+            // Check if we should jump to a specific tab (e.g., from a grading auto-task); setTab marks its button
             const initialTab = state.activityDetailInitialTab || 'overview';
             delete state.activityDetailInitialTab;
             this.setTab(initialTab);
-
-            // Also highlight the correct tab button if not overview
-            if (initialTab !== 'overview') {
-                const tabButtons = document.querySelectorAll('#page-activity-detail .tab-btn');
-                tabButtons.forEach(btn => {
-                    btn.classList.remove('active');
-                    if (btn.textContent.toLowerCase().includes(initialTab)) {
-                        btn.classList.add('active');
-                    }
-                });
-            }
             
             // Hook up Notes
             notesManager.loadNotes('activity', activity.id, 'notes-list-activity');
@@ -162,25 +146,160 @@ pages.activityDetail = {
 
     _data: null,
 
+    // Beta B18 (i622): four tabs (row 119). Today's ids 'teams' and 'students' still work: they open Progress
+    // (board G2) on that view. btn is accepted for old callers; the buttons are marked by data-tab.
     setTab: function(tabId, btn) {
-        ['overview', 'teams', 'students', 'grading'].forEach(t => {
+        if (tabId === 'teams' || tabId === 'students') { this._progressView = tabId; tabId = 'progress'; }
+        if (!['overview', 'progress', 'grading', 'edit'].includes(tabId)) tabId = 'overview';
+        this._tab = tabId;
+        const view = this._progressView === 'students' ? 'students' : 'teams';
+        ['overview', 'progress', 'grading', 'edit'].forEach(t => {
             const el = document.getElementById(`ad-tab-${t}`);
             if (el) el.classList.toggle('hidden', t !== tabId);
         });
-
-        if (btn) {
-            const tabButtons = btn.parentElement.querySelectorAll('.tab-btn');
-            tabButtons.forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
+        ['teams', 'students'].forEach(v => {
+            const el = document.getElementById(`ad-tab-${v}`);
+            if (el) el.classList.toggle('hidden', tabId !== 'progress' || v !== view);
+        });
+        document.querySelectorAll('#ad-progress-switch button[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
+        document.querySelectorAll('#page-activity-detail [role="tab"][data-tab]').forEach(b => {
+            const on = b.dataset.tab === tabId;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-selected', String(on));
+        });
+        // One primary per screen (4.7): Open in Checkpoints on Overview and Progress; on Grading and Edit the tab's
+        // own action is the primary, so it shows as secondary there
+        const open = document.getElementById('ad-open-checkpoints');
+        if (open) {
+            const primary = tabId === 'overview' || tabId === 'progress';
+            open.classList.toggle('btn--primary', primary);
+            open.classList.toggle('btn--secondary', !primary);
         }
 
         if (!this._data) return;
         const { activity, checkpoints, teams, allStudents, relevantCompletions, allTeamMembers } = this._data;
 
         if (tabId === 'overview') this.renderOverview(activity, checkpoints, teams, allStudents, relevantCompletions, allTeamMembers);
-        if (tabId === 'teams') this.renderTeamTab(teams, checkpoints, relevantCompletions, allTeamMembers, allStudents);
-        if (tabId === 'students') this.renderStudentTab(allStudents, checkpoints, relevantCompletions, allTeamMembers, teams);
+        if (tabId === 'progress' && view === 'teams') this.renderTeamTab(teams, checkpoints, relevantCompletions, allTeamMembers, allStudents);
+        if (tabId === 'progress' && view === 'students') this.renderStudentTab(allStudents, checkpoints, relevantCompletions, allTeamMembers, teams);
         if (tabId === 'grading') this.renderSubmissions(activity, allStudents);
+    },
+
+    // ---- Beta B18 (i622): board G1's frame ----
+    // Every control is wired once here (no inline handlers, i475); each reads the assignment shown now.
+    _wire: function() {
+        if (this._wired) return;
+        const page = document.getElementById('page-activity-detail');
+        if (!page) return;
+        this._wired = true;
+        const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
+        // Back (row 115): today's Assignments list (B15's course page is not in this base)
+        on('ad-back', () => router.navigate('activities'));
+        // Open in Checkpoints (row 111): today's Mark Checkpoints call, as the assignment card makes it (B13's
+        // open({ activityId }) is not in this base)
+        on('ad-open-checkpoints', () => state.updateCurrentPage('checkpoint'));
+        on('check-form-submissions-btn', () => this.checkFormSubmissions());
+        // Sync to Hub (rows 113, 174): the card's sync, the same payload builder as Full Edit's (hubSync.js)
+        on('ad-sync-hub', async (e) => {
+            const id = state.selectedActivity;
+            await hubSync.syncFromCard(id, e.currentTarget);
+            const activity = await db.activities.get(id);
+            if (activity && this._data && this._data.activity.id === id) { this._data.activity = activity; this.renderChips(activity, this._formCount); }
+        });
+        // Update in Classroom (row 166's Update): Full Edit's update send, for the saved assignment
+        on('ad-update-classroom', () => this.updateInClassroom(state.selectedActivity));
+        page.querySelectorAll('[role="tab"][data-tab]').forEach(b => b.addEventListener('click', () => this.setTab(b.dataset.tab)));
+        page.querySelectorAll('#ad-progress-switch button[data-view]').forEach(b => b.addEventListener('click', () => { this._progressView = b.dataset.view; this.setTab('progress'); }));
+        // The Edit tab's one mount point: today's Full Edit (row 117) and Quick Edit (row 116) until B19 lands
+        const mount = document.getElementById('ad-edit-mount');
+        if (mount) mount.addEventListener('click', (e) => {
+            const b = e.target.closest('button[data-act]');
+            if (!b) return;
+            if (b.dataset.act === 'full') modals.openFullEdit(state.selectedActivity);
+            if (b.dataset.act === 'quick') modals.showQuickEdit(state.selectedActivity);
+        });
+    },
+
+    // The words for an assignment's Hub status (B2W's rule: a stopped send never stores lastHubSync, so a stored
+    // time is always a real sync; in the beta it came with the copy of her live app, and says so)
+    hubWords: function(activity) {
+        if (!activity || !activity.lastHubSync) return null;
+        const d = new Date(activity.lastHubSync);
+        return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + (betaCopy.isBeta() ? ' in your live app' : '');
+    },
+
+    renderChips: function(activity, formCount) {
+        const box = document.getElementById('ad-chips');
+        if (!box) return;
+        const hub = this.hubWords(activity);
+        const linked = !!(activity.classroomLinks && Object.keys(activity.classroomLinks).length);
+        const chips = [
+            { k: 'hub', t: hub ? 'Hub: synced ' + hub : 'Hub: not synced yet', ok: !!hub },
+            { k: 'classroom', t: linked ? 'Classroom: linked' : 'Classroom: not linked', ok: linked }
+        ];
+        if (activity.formSpreadsheetId && formCount) chips.push({ k: 'form', t: `Form: ${formCount.in} of ${formCount.of} in`, ok: formCount.in >= formCount.of });
+        box.innerHTML = chips.map(c => `<span class="badge ad-chip${c.ok ? ' badge--success' : ''}" data-chip="${c.k}">${escapeHtml(c.t)}</span>`).join('');
+    },
+
+    renderFrame: async function(activity, checkpoints, students, periods) {
+        const cls = activity.classId ? await db.classes.get(activity.classId) : null;
+        const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+        set('ad-where', (cls ? cls.name : 'Unknown class') + ' · Assignments');
+        set('activity-detail-title', activity.name);
+        const scoringLabels = { 'rubric': 'Rubric', 'points': 'Points', 'complete-incomplete': 'Complete / incomplete' };
+        const today = getTodayString();
+        const when = !activity.startDate || !activity.endDate ? '' : (today < activity.startDate ? 'Upcoming' : (today > activity.endDate ? 'Past' : 'Now'));
+        set('ad-code-line', [activity.contractCode, activity.activityType || scoringLabels[activity.scoringType], when].filter(Boolean).join(' · '));
+        const short = s => s ? new Date(s + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+        const pos = activity.startDate && activity.endDate ? getSchoolDayPosition(today, activity.startDate, activity.endDate, await getActiveNonInstructionalDays()) : null;
+        const per = (periods || []).slice().sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true })).map(p => p === 'wildcat' ? 'Wildcat' : 'P' + p);
+        const perText = per.length > 1 ? per.slice(0, -1).join(', ') + ' and ' + per[per.length - 1] : (per[0] || '');
+        set('ad-facts', [
+            activity.startDate && activity.endDate ? `${short(activity.startDate)} to ${short(activity.endDate)}` : '',
+            pos ? `Day ${pos.currentDay} of ${pos.totalDays}` : '',
+            perText,
+            `${students.length} student${students.length === 1 ? '' : 's'}`,
+            `${checkpoints.length} checkpoint${checkpoints.length === 1 ? '' : 's'}`
+        ].filter(Boolean).join(' · '));
+        // Form: today's submissions with form answers (the pipeline's "Imported" count), of the students shown
+        this._formCount = null;
+        if (activity.formSpreadsheetId) {
+            const ids = new Set(students.map(s => s.id));
+            const subs = await db.submissions.where('activityId').equals(activity.id).toArray();
+            this._formCount = { in: new Set(subs.filter(x => x.formResponses && ids.has(x.studentId)).map(x => x.studentId)).size, of: students.length };
+        }
+        this.renderChips(activity, this._formCount);
+        const checkFormBtn = document.getElementById('check-form-submissions-btn');
+        if (checkFormBtn) checkFormBtn.style.display = activity.formSpreadsheetId ? '' : 'none';
+        // Print step packet (row 121): only for an assignment with steps, as on today's Overview
+        const slot = document.getElementById('ad-step-packet-slot');
+        if (slot) {
+            slot.textContent = '';
+            if (stepPacket.hasSteps(activity)) {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'btn btn--secondary';
+                b.id = 'activity-print-step-packet';
+                b.innerHTML = icon('printer') + 'Print step packet';
+                b.addEventListener('click', () => stepPacket.open(activity.id));
+                slot.appendChild(b);
+            }
+        }
+    },
+
+    // Update in Classroom from G1 (row 166): Full Edit's update send (pages.activityEdit.sendCourseworkUpdate),
+    // with what Full Edit's form shows for a saved assignment: each linked course, the name, the default points,
+    // the end date and the same links. In the beta it ends in a would-send record (B02's choke point).
+    updateInClassroom: async function(activityId) {
+        const activity = await db.activities.get(activityId);
+        const links = Object.entries((activity && activity.classroomLinks) || {}).filter(([, cw]) => cw && cw !== 'PENDING_CREATE');
+        if (!activity || links.length === 0) { ui.showToast('No linked Classroom assignment to update', 'error'); return; }
+        for (const [courseId, cwId] of links) {
+            await pages.activityEdit.sendCourseworkUpdate({
+                courseId, cwId, title: activity.name, maxPoints: parseInt(activity.defaultPoints) || 100, endDate: activity.endDate,
+                materials: hubSync.classroomMaterials(activity.sitePageUrl || null, activity.name, activity.materials || [], activity.resourceLinks || [])
+            });
+        }
     },
 
     renderOverview: async function(activity, checkpoints, teams, students, completions, teamMembers) {
@@ -206,7 +325,6 @@ pages.activityDetail = {
             <p><strong>Checkpoints:</strong> ${checkpoints.length}</p>
             <p><strong>Students:</strong> ${students.length}</p>
             ${activity.description ? `<p style="grid-column: 1 / -1; margin-top: var(--space-xs);"><strong>Description:</strong> ${escapeHtml(activity.description)}</p>` : ''}
-            ${stepPacket.hasSteps(activity) ? `<p style="grid-column: 1 / -1; margin-top: var(--space-xs);"><button type="button" class="btn btn--secondary" id="activity-print-step-packet" onclick="stepPacket.open(${activity.id})">${icon('printer')}Print step packet</button></p>` : ''}
         </div>`;
 
         // --- Stats Cards ---

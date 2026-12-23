@@ -819,24 +819,35 @@
             <!-- PAGE: ACTIVITY DETAIL                -->
             <!-- ==================================== -->
             <section id="page-activity-detail" class="page activity-detail-page hidden">
-                <header class="page-header">
+                <!-- Beta B18 (i622): board G1's frame. Where you are and Back (row 115), the title block with its
+                     status chips, one action row (rows 111, 118, 113/174, 166, 121) and four tabs (row 119), each
+                     at least 44 px. No inline handlers: js/pages/activityDetail.js wires every control. -->
+                <header class="page-header ad-head">
                     <div class="page-header__title-group">
-                        <button class="btn btn--secondary" onclick="router.navigate('activities')">← Back to Assignments</button>
-                        <h2 class="page-title" id="activity-detail-title"></h2>
+                        <button type="button" class="btn btn--secondary" id="ad-back">Back to Assignments</button>
+                        <p class="label ad-where" id="ad-where"></p>
                     </div>
-                    <div class="page-header__actions">
-                        <button class="btn btn--secondary" onclick="modals.showQuickEdit(state.selectedActivity)">Quick Edit</button>
-                        <button class="btn btn--primary" onclick="modals.openFullEdit(state.selectedActivity)">Full Edit</button>
-                        <button class="btn btn--secondary" id="check-form-submissions-btn" style="display: none;" onclick="pages.activityDetail.checkFormSubmissions()">Check Form Submissions</button>
-                    </div>
-                  </header>
+                </header>
+                <div class="ad-title-block">
+                    <p class="label ad-code-line" id="ad-code-line"></p>
+                    <h2 class="page-title" id="activity-detail-title"></h2>
+                    <p class="ad-facts" id="ad-facts"></p>
+                    <div class="ad-chips" id="ad-chips" aria-label="Status"></div>
+                </div>
+                <div class="ad-actions" id="ad-actions" role="group" aria-label="Assignment actions">
+                    <button type="button" class="btn btn--primary" id="ad-open-checkpoints">Open in Checkpoints</button>
+                    <button type="button" class="btn btn--secondary" id="check-form-submissions-btn" style="display: none;">Check form submissions</button>
+                    <button type="button" class="btn btn--secondary" id="ad-sync-hub">Sync to Hub</button>
+                    <button type="button" class="btn btn--secondary" id="ad-update-classroom">Update in Classroom</button>
+                    <span id="ad-step-packet-slot" class="ad-actions__slot"></span>
+                </div>
 
                 <!-- Tabs -->
-                <div style="display: flex; gap: var(--space-xs); margin-bottom: var(--space-lg); border-bottom: 1px solid var(--color-border); padding-bottom: var(--space-xs); flex-wrap: wrap;">
-                    <button class="tab-btn active" onclick="pages.activityDetail.setTab('overview', this)">Overview</button>
-                    <button class="tab-btn" onclick="pages.activityDetail.setTab('teams', this)">Team Progress</button>
-                    <button class="tab-btn" onclick="pages.activityDetail.setTab('students', this)">Student Progress</button>
-                    <button class="tab-btn" onclick="pages.activityDetail.setTab('grading', this)">Grading</button>
+                <div class="ad-tabs" role="tablist" aria-label="Assignment sections">
+                    <button type="button" role="tab" class="tab-btn active" data-tab="overview" aria-selected="true">Overview</button>
+                    <button type="button" role="tab" class="tab-btn" data-tab="progress" aria-selected="false">Progress</button>
+                    <button type="button" role="tab" class="tab-btn" data-tab="grading" aria-selected="false">Grading</button>
+                    <button type="button" role="tab" class="tab-btn" data-tab="edit" aria-selected="false">Edit</button>
                 </div>
 
                 <!-- TAB: Overview -->
@@ -859,7 +870,12 @@
                     </details>
                 </div>
 
-                <!-- TAB: Team Progress -->
+                <!-- TAB: Progress (board G2): Teams / Students in one tab -->
+                <div id="ad-tab-progress" class="hidden">
+                <div class="filter-switch ad-progress-switch" id="ad-progress-switch" role="group" aria-label="Show teams or students">
+                    <button type="button" data-view="teams" aria-pressed="true">Teams</button>
+                    <button type="button" data-view="students" aria-pressed="false">Students</button>
+                </div>
                 <div id="ad-tab-teams" class="hidden">
                     <div id="activity-detail-team-status" style="margin-bottom: var(--space-lg);"></div>
                     <div id="activity-detail-teams"></div>
@@ -869,6 +885,8 @@
                 <div id="ad-tab-students" class="hidden">
                     <div id="activity-detail-student-status" style="margin-bottom: var(--space-lg);"></div>
                     <div id="activity-detail-chart" style="overflow-x: auto;"></div>
+                </div>
+
                 </div>
 
                 <!-- TAB: Grading -->
@@ -892,6 +910,20 @@
                     </div>
                     <div id="activity-submissions" style="overflow-x: auto;"></div>
                     <div id="activity-deliverables" class="deliv-panel hidden"></div>
+                </div>
+
+                <!-- TAB: Edit: one mount point (B18). B19's assignmentEditor mounts here when it lands; until then
+                     it opens today's Full Edit (row 117) and Quick Edit (row 116). -->
+                <div id="ad-tab-edit" class="hidden">
+                    <div id="ad-edit-mount" class="card ad-edit-mount" data-mount="assignment-editor" data-interim="B19">
+                        <div class="card__body">
+                            <p class="ad-edit-mount__line">Change this assignment in Full Edit, or change its dates and status in Quick Edit.</p>
+                            <div class="ad-edit-mount__actions">
+                                <button type="button" class="btn btn--primary" data-act="full">Full Edit</button>
+                                <button type="button" class="btn btn--secondary" data-act="quick">Quick Edit</button>
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
             </section>

@@ -3,6 +3,7 @@
 // ----------------------------------------
 pages.activityDetail = {
     open: function(activityId) {
+        this._gradeStep = 'rate';   // Beta B18: opening the page starts Grading on Step 2
         state.selectedActivity = activityId;
         router.navigate('activity-detail');
     },
@@ -63,7 +64,8 @@ pages.activityDetail = {
             // Load team members
             const allTeamMembers = await db.teamMembers.toArray();
             
-            // Store data for tab rendering
+            // Store data for tab rendering. Beta B18: a different assignment starts Grading on Step 2, first student
+            if (!this._data || !this._data.activity || this._data.activity.id !== activity.id) { this._gradeStep = 'rate'; this._oneSid = null; }
             this._data = { activity, checkpoints, teams, allStudents, relevantCompletions, allTeamMembers };
 
             // Beta B18 (i622): board G1's frame: where you are, the title block, the chips, the action row
@@ -182,7 +184,7 @@ pages.activityDetail = {
         if (tabId === 'overview') this.renderOverview(activity, checkpoints, teams, allStudents, relevantCompletions, allTeamMembers);
         if (tabId === 'progress' && view === 'teams') this.renderTeamTab(teams, checkpoints, relevantCompletions, allTeamMembers, allStudents);
         if (tabId === 'progress' && view === 'students') this.renderStudentTab(allStudents, checkpoints, relevantCompletions, allTeamMembers, teams);
-        if (tabId === 'grading') this.renderSubmissions(activity, allStudents);
+        if (tabId === 'grading') { this.setGradeStep(this._gradeStep || 'rate'); this.renderSubmissions(activity, allStudents); }
     },
 
     // ---- Beta B18 (i622): board G1's frame ----
@@ -195,9 +197,9 @@ pages.activityDetail = {
         const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
         // Back (row 115): today's Assignments list (B15's course page is not in this base)
         on('ad-back', () => router.navigate('activities'));
-        // Open in Checkpoints (row 111): today's Mark Checkpoints call, as the assignment card makes it (B13's
-        // open({ activityId }) is not in this base)
-        on('ad-open-checkpoints', () => state.updateCurrentPage('checkpoint'));
+        // Open in Checkpoints (row 111): today's Mark Checkpoints page through its own openAt (q10), on this
+        // assignment; B13's open({ activityId }) is not in this base
+        on('ad-open-checkpoints', () => this.openCheckpoints(null, null));
         on('check-form-submissions-btn', () => this.checkFormSubmissions());
         // Sync to Hub (rows 113, 174): the card's sync, the same payload builder as Full Edit's (hubSync.js)
         on('ad-sync-hub', async (e) => {
@@ -210,6 +212,7 @@ pages.activityDetail = {
         on('ad-update-classroom', () => this.updateInClassroom(state.selectedActivity));
         page.querySelectorAll('[role="tab"][data-tab]').forEach(b => b.addEventListener('click', () => this.setTab(b.dataset.tab)));
         page.querySelectorAll('#ad-progress-switch button[data-view]').forEach(b => b.addEventListener('click', () => { this._progressView = b.dataset.view; this.setTab('progress'); }));
+        this._wireBoards(page);
         // The Edit tab's one mount point: today's Full Edit (row 117) and Quick Edit (row 116) until B19 lands
         const mount = document.getElementById('ad-edit-mount');
         if (mount) mount.addEventListener('click', (e) => {
@@ -254,6 +257,7 @@ pages.activityDetail = {
         const pos = activity.startDate && activity.endDate ? getSchoolDayPosition(today, activity.startDate, activity.endDate, await getActiveNonInstructionalDays()) : null;
         const per = (periods || []).slice().sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true })).map(p => p === 'wildcat' ? 'Wildcat' : 'P' + p);
         const perText = per.length > 1 ? per.slice(0, -1).join(', ') + ' and ' + per[per.length - 1] : (per[0] || '');
+        this._perText = perText;
         set('ad-facts', [
             activity.startDate && activity.endDate ? `${short(activity.startDate)} to ${short(activity.endDate)}` : '',
             pos ? `Day ${pos.currentDay} of ${pos.totalDays}` : '',
@@ -299,6 +303,347 @@ pages.activityDetail = {
                 courseId, cwId, title: activity.name, maxPoints: parseInt(activity.defaultPoints) || 100, endDate: activity.endDate,
                 materials: hubSync.classroomMaterials(activity.sitePageUrl || null, activity.name, activity.materials || [], activity.resourceLinks || [])
             });
+        }
+    },
+
+    // ---- Beta B18 (i622): boards G1-G3's own pieces ----
+    // Privacy mode (s920, row #35): the student's id in place of the name, as Take attendance does; counts stay
+    nameOf: function(student) {
+        if (!student) return 'Unknown';
+        if (typeof privacyMode !== 'undefined' && privacyMode.isOn()) return student.anonId ? String(student.anonId) : `Student ${student.id}`;
+        return displayName(student);
+    },
+
+    // Open in Checkpoints and G2's squares: today's Mark Checkpoints page through its own openAt (q10), on this
+    // assignment, and on a team and checkpoint when given (B13's entry point is not in this base)
+    openCheckpoints: function(teamId, checkpointId) {
+        const a = this._data && this._data.activity;
+        if (!a) { state.updateCurrentPage('checkpoint'); return; }
+        return pages.checkpoint.openAt(a.classId, a.id, teamId == null ? null : teamId, checkpointId == null ? null : checkpointId);
+    },
+
+    _wireBoards: function(page) {
+        const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
+        const fullEdit = () => modals.openFullEdit(state.selectedActivity);
+        // G1: Needs you rows open where each is fixed; the empty Checkpoints card opens Full Edit
+        const overview = document.getElementById('ad-tab-overview');
+        if (overview) overview.addEventListener('click', e => {
+            const n = e.target.closest('button[data-go]');
+            if (n) {
+                if (n.dataset.go === 'progress-students') { this._progressView = 'students'; this.setTab('progress'); }
+                if (n.dataset.go === 'grading-rate') { this._gradeStep = 'rate'; this.setTab('grading'); }
+                if (n.dataset.go === 'grading-collect') { this._gradeStep = 'collect'; this.setTab('grading'); }
+                return;
+            }
+            if (e.target.closest('button[data-act="full-edit"]')) fullEdit();
+        });
+        // G2: a square opens that team at that checkpoint; a "needs a look" line opens the student on Grading
+        const progress = document.getElementById('ad-tab-progress');
+        if (progress) progress.addEventListener('click', e => {
+            const sq = e.target.closest('button[data-sq-team]');
+            if (sq) { this.openCheckpoints(Number(sq.dataset.sqTeam), Number(sq.dataset.sqCp)); return; }
+            const look = e.target.closest('button[data-look-student]');
+            if (look) { this._oneSid = Number(look.dataset.lookStudent); this._gradeStep = 'rate'; this.setTab('grading'); }
+        });
+        // G3: the step switch, Step 1's Check again and editor, Step 2's list and its Previous / Save and next
+        page.querySelectorAll('#ad-grade-steps button[data-step]').forEach(b => b.addEventListener('click', () => this.setGradeStep(b.dataset.step)));
+        on('ad-check-again', () => this.checkFormSubmissions());
+        on('ad-collect-edit', fullEdit);
+        const list = document.getElementById('ad-grade-list');
+        if (list) list.addEventListener('click', e => {
+            const b = e.target.closest('button[data-pick]');
+            if (b) { this._oneSid = Number(b.dataset.pick); this.applyOneStudent(); }
+        });
+        on('ad-prev', () => this.goGradeStudent(-1, false));
+        on('ad-save-next', () => this.goGradeStudent(1, true));
+        const head = document.getElementById('ad-one-head');
+        if (head) head.addEventListener('click', e => {
+            const b = e.target.closest('button[data-act]');
+            if (!b || !this._data) return;
+            if (b.dataset.act === 'history') this.showAttemptHistory(this._data.activity.id, this._oneSid, e);
+            if (b.dataset.act === 'print-one') contractReport.openForStudent(this._oneSid);
+        });
+        const deliv = document.getElementById('ad-one-deliv');
+        if (deliv) {
+            deliv.addEventListener('click', e => this.onOneDeliverable(e));
+            deliv.addEventListener('change', e => this.onOneDeliverable(e));
+        }
+        // The whole-class deliverables table (i411) and the one-student block show the same marks
+        const table = document.getElementById('activity-deliverables');
+        if (table) table.addEventListener('change', () => setTimeout(() => this.renderOneDeliverables(), 400));
+        // Step 3 (rows 137-141, 242): today's functions
+        on('ad-print-reports', () => contractReport.openForClass());
+        on('ad-progressbook-export', () => { if (this._data) progressbookExport.open(this._data.activity.classId); });
+        on('export-grades-progressbook-btn', () => exportManager.prompt((ferpa) => this.exportGradesCSV('progressbook', ferpa)));
+        on('export-grades-classroom-btn', () => exportManager.prompt((ferpa) => this.exportGradesCSV('classroom', ferpa)));
+        on('push-classroom-btn', () => this.pushToClassroom());
+        on('send-feedback-btn', () => this.sendAllFeedback());
+    },
+
+    setGradeStep: function(step) {
+        if (!['collect', 'rate', 'send'].includes(step)) step = 'rate';
+        this._gradeStep = step;
+        ['collect', 'rate', 'send'].forEach(k => {
+            const el = document.getElementById(`ad-step-${k}`);
+            if (el) el.classList.toggle('hidden', k !== step);
+        });
+        document.querySelectorAll('#ad-grade-steps button[data-step]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.step === step)));
+    },
+
+    // G2, Teams: one row per team; a square per checkpoint: Done (the team is done: more than half its members,
+    // the tiles' rule), Late (not done and its target date has passed) or not yet; Pace is today's "Schedule now"
+    // (the team cards' rule: its first unfinished checkpoint's target date passed = Behind, more done than that
+    // checkpoint's number = Ahead, else On time)
+    renderTeamsTable: function(teams, checkpoints, completions, teamMembers) {
+        const box = document.getElementById('ad-teams-table');
+        if (!box) return;
+        const E = escapeHtml;
+        const today = getTodayString();
+        const rows = teams.map(team => ({ team, members: teamMembers.filter(tm => tm.teamId === team.id).map(tm => tm.studentId) })).filter(r => r.members.length);
+        if (!rows.length || !checkpoints.length) {
+            box.innerHTML = `<div class="card__body"><p class="ad-empty">${!checkpoints.length ? 'This assignment has no checkpoints yet.' : 'No teams in this class yet.'}</p>
+                <button type="button" class="btn btn--secondary" data-act="${!checkpoints.length ? 'full-edit' : 'teams'}">${!checkpoints.length ? 'Add them in Full Edit' : 'Open Teams'}</button></div>`;
+            box.querySelector('button').addEventListener('click', () => { if (!checkpoints.length) modals.openFullEdit(state.selectedActivity); else router.navigate('teams'); });
+            return;
+        }
+        const done = (m, cp, all) => { const n = m.filter(sid => completions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed)).length; return all ? n === m.length : n > m.length / 2; };
+        let html = `<div class="card__header"><h3>Teams by checkpoint</h3></div><div class="card__body ad-grid-wrap"><table class="ad-sq-table"><thead><tr><th scope="col">Team</th><th scope="col">Period</th>${checkpoints.map(cp => `<th scope="col">CP${E(String(cp.number))}</th>`).join('')}<th scope="col">Pace</th></tr></thead><tbody>`;
+        rows.forEach(({ team, members }) => {
+            let current = null, completed = 0;
+            for (const cp of checkpoints) { if (done(members, cp, true)) completed++; else if (!current) current = cp; }
+            let pace = 'On time';
+            if (current && current.suggestedDate) {
+                if (today > current.suggestedDate) pace = 'Behind';
+                else if (completed > current.number - 1) pace = 'Ahead';
+            }
+            html += `<tr data-team="${team.id}"><th scope="row">${E(team.name)}</th><td>${team.period ? 'P' + E(String(team.period)) : ''}</td>`;
+            checkpoints.forEach(cp => {
+                const st = done(members, cp, false) ? 'done' : (cp.suggestedDate && cp.suggestedDate < today ? 'late' : 'none');
+                const word = { done: 'Done', late: 'Late', none: '' }[st];
+                html += `<td><button type="button" class="ad-sq ad-sq--${st}" data-sq-team="${team.id}" data-sq-cp="${cp.id}" aria-label="${E(team.name)}, CP${E(String(cp.number))}: ${st === 'none' ? 'not yet' : word.toLowerCase()}">${word}</button></td>`;
+            });
+            html += `<td class="ad-pace ad-pace--${pace.toLowerCase().replace(' ', '-')}">${pace}</td></tr>`;
+        });
+        box.innerHTML = html + '</tbody></table></div>';
+    },
+
+    // G2, Students: everyone with today's status (the submission row's status, as Student Progress and Grading
+    // use) and a square per checkpoint (done with its date, as today's chart showed); then "Students who need a
+    // look": a checkpoint whose target date passed and not done (late), the last attendance mark before today is
+    // Absent (back from absence), fewer checkpoints done than expected (behind)
+    renderStudentsTable: async function(students, checkpoints, completions, teamMembers, teams, highestExpected) {
+        const box = document.getElementById('activity-detail-chart');
+        const look = document.getElementById('ad-needs-look');
+        if (!box || !look) return;
+        const E = escapeHtml;
+        if (students.length === 0) {
+            box.innerHTML = '<div class="card__body"><p class="ad-empty">No students on this assignment yet.</p><button type="button" class="btn btn--secondary" data-act="students">Open Students</button></div>';
+            box.querySelector('button').addEventListener('click', () => router.navigate('students'));
+            look.innerHTML = '';
+            return;
+        }
+        const aid = this._data && this._data.activity ? this._data.activity.id : null;
+        const subs = aid == null ? [] : excludeDeleted(await db.submissions.where('activityId').equals(aid).toArray());
+        const subBy = new Map(subs.map(x => [x.studentId, x]));
+        const teamOf = sid => { const tm = teamMembers.find(m => m.studentId === sid && teams.some(t => t.id === m.teamId)); return tm ? teams.find(t => t.id === tm.teamId) : null; };
+        const words = { 'not-started': 'Not started', 'in-progress': 'In progress', 'submitted': 'Submitted', 'graded': 'Complete' };
+        const today = getTodayString();
+        const att = await db.attendance.where('studentId').anyOf(students.map(s => s.id)).toArray();
+        let html = `<div class="card__header"><h3>Students</h3><p class="ad-card-sub">Everyone, with their status</p></div><div class="card__body ad-grid-wrap"><table class="ad-sq-table ad-st-table"><thead><tr><th scope="col">Student</th><th scope="col">Team</th><th scope="col">Status</th>${checkpoints.map(cp => `<th scope="col">CP${E(String(cp.number))}</th>`).join('')}</tr></thead><tbody>`;
+        const needs = [];
+        students.forEach(st => {
+            const t = teamOf(st.id);
+            const status = (subBy.get(st.id) || {}).status || 'not-started';
+            html += `<tr data-student="${st.id}"><th scope="row">${E(this.nameOf(st))}</th><td>${t ? E(t.name) : ''}</td><td data-status="${E(status)}">${words[status] || E(status)}</td>`;
+            let highest = 0;
+            const late = [];
+            checkpoints.forEach(cp => {
+                const c = completions.find(x => x.checkpointId === cp.id && x.studentId === st.id && x.completed);
+                if (c) highest = cp.number;
+                else if (cp.suggestedDate && cp.suggestedDate < today) late.push(cp.number);
+                const d = c && c.completedAt ? new Date(c.completedAt).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' }) : '';
+                html += `<td class="ad-st-cp ad-st-cp--${c ? 'done' : 'none'}" aria-label="CP${E(String(cp.number))}: ${c ? 'done' + (d ? ' ' + d : '') : 'not yet'}">${c ? 'Done' + (d ? `<br><small>${E(d)}</small>` : '') : ''}</td>`;
+            });
+            html += '</tr>';
+            const flags = late.map(n => `CP${n} late`);
+            const lastMark = att.filter(a => a.studentId === st.id && !a.deletedAt && a.date < today).sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
+            if (lastMark && lastMark.status === 'absent') flags.push('Back from absence');
+            if (highestExpected && highest < highestExpected) flags.push(`${highestExpected - highest} checkpoint${highestExpected - highest === 1 ? '' : 's'} behind`);
+            if (flags.length) needs.push({ st, line: [t ? t.name : 'No team'].concat(flags).join(' · ') });
+        });
+        box.innerHTML = html + '</tbody></table></div>';
+        look.innerHTML = `<div class="card__header"><h3>Students who need a look</h3><p class="ad-card-sub">${needs.length} of ${students.length}</p></div><div class="card__body ad-look">` +
+            (needs.length ? needs.map(n => `<button type="button" class="ad-look__row" data-look-student="${n.st.id}"><strong>${E(this.nameOf(n.st))}</strong><span>${E(n.line)}</span></button>`).join('')
+                : '<p class="ad-empty">Nobody is late, behind or back from an absence.</p>') + '</div>';
+    },
+
+    // G3: the three steps around today's grading lists. Step 1: forms in, Check again, the mapping (moved here
+    // as drawn). Step 2: the student list with today's statuses and #160's Excused tick beside each status, and
+    // one student at a time on the right. Step 3: the sends and exports.
+    renderGradingSteps: async function(activity, students, submissionMap) {
+        const E = escapeHtml;
+        const S = x => String(x);
+        const form = !!activity.formSpreadsheetId;
+        const inCount = students.filter(st => { const x = submissionMap.get(st.id); return x && x.formResponses; }).length;
+        const gradedCount = students.filter(st => (submissionMap.get(st.id) || {}).status === 'graded').length;
+        const set = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+        set('ad-step-sub-collect', form ? `${inCount} of ${students.length} forms in` : 'No form linked');
+        set('ad-step-sub-rate', `${gradedCount} of ${students.length} done`);
+        set('ad-collect-line', form ? `${inCount} of ${students.length} forms in` : 'No form is linked to this assignment. Link one in the editor to collect answers here.');
+        const again = document.getElementById('ad-check-again'), edit = document.getElementById('ad-collect-edit');
+        if (again) again.hidden = !form;
+        if (edit) edit.hidden = form;
+        const mount = document.getElementById('ad-mapping-mount');
+        const mapping = document.querySelector('#activity-submissions #ad-form-mapping');
+        if (mount && mapping) { mount.textContent = ''; mount.appendChild(mapping); }   // one mapping, even after two quick draws
+        // Step 3's words and which exports apply
+        const pr = document.getElementById('ad-print-reports');
+        if (pr) pr.hidden = !contractReport.isContract(activity);
+        set('ad-send-line', `${students.filter(st => { const x = submissionMap.get(st.id); return x && formImport.emailFeedback(x) !== ''; }).length} of ${students.length} students have feedback written.`);
+        // Step 2's list
+        const list = document.getElementById('ad-grade-list');
+        set('ad-grade-list-head', `${students.length} student${students.length === 1 ? '' : 's'}${this._perText ? ' · ' + this._perText : ''}`);
+        this._gradeOrder = students.map(st => st.id);
+        this._gradeSubs = submissionMap;
+        if (!students.some(st => S(st.id) === S(this._oneSid))) this._oneSid = students.length ? students[0].id : null;
+        if (list) {
+            const words = { 'not-started': 'Not started', 'in-progress': 'In progress', 'submitted': 'Submitted', 'graded': 'Done' };
+            list.innerHTML = students.length ? students.map(st => {
+                const sub = submissionMap.get(st.id);
+                const status = (sub && sub.status) || 'not-started';
+                const noForm = form && !(sub && sub.formResponses) && status !== 'graded';
+                return `<div role="listitem" class="ad-gl-row" data-sid="${st.id}"><button type="button" class="ad-gl-pick" data-pick="${st.id}"><span class="ad-gl-name">${E(this.nameOf(st))}</span><span class="ad-gl-status" data-status="${E(status)}">${words[status] || E(status)}${noForm ? ' · No form yet' : ''}</span></button>${this.excusedHtml(activity.id, st, sub)}</div>`;
+            }).join('') : '<p class="ad-empty">No students on this assignment yet.</p><button type="button" class="btn btn--secondary" id="ad-grade-no-students">Open Students</button>';
+            const ns = document.getElementById('ad-grade-no-students');
+            if (ns) ns.addEventListener('click', () => router.navigate('students'));
+        }
+        const nav = document.getElementById('ad-one-nav');
+        if (nav) nav.hidden = !students.length;
+        this.applyOneStudent();
+    },
+
+    applyOneStudent: function() {
+        const S = x => String(x);
+        const sid = S(this._oneSid);
+        document.querySelectorAll('#activity-submissions [data-grade-student]').forEach(el => {
+            const mine = el.dataset.gradeStudent === sid;
+            el.hidden = !mine;
+            if (mine && el.tagName === 'DETAILS') el.open = true;
+        });
+        document.querySelectorAll('#activity-submissions #cq-proposals .cq-student[data-student-id]').forEach(el => { el.hidden = el.dataset.studentId !== sid; });
+        document.querySelectorAll('#ad-grade-list .ad-gl-pick').forEach(b => {
+            const mine = b.dataset.pick === sid;
+            b.classList.toggle('is-current', mine);
+            if (mine) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+        });
+        const head = document.getElementById('ad-one-head');
+        const d = this._data;
+        const st = d && (d.allStudents || []).find(x => S(x.id) === sid);
+        if (head) {
+            if (!st) { head.innerHTML = ''; }
+            else {
+                const sub = this._gradeSubs && this._gradeSubs.get(st.id);
+                const words = { 'not-started': 'Not started', 'in-progress': 'In progress', 'submitted': 'Submitted', 'graded': 'Done' };
+                const attempts = (sub && sub.attempts && sub.attempts.length) || 0;
+                head.innerHTML = `<h3 class="ad-one-name">${escapeHtml(this.nameOf(st))}</h3><span class="badge" data-one-status>${words[(sub && sub.status) || 'not-started'] || ''}</span>
+                    <span class="ad-one-head__gap"></span>
+                    ${attempts ? `<button type="button" class="btn btn--secondary" data-act="history">View History</button>` : ''}
+                    ${d && contractReport.isContract(d.activity) ? '<button type="button" class="btn btn--secondary" data-act="print-one">Print contract report</button>' : ''}`;
+            }
+        }
+        const i = (this._gradeOrder || []).findIndex(x => S(x) === sid);
+        const prev = document.getElementById('ad-prev');
+        if (prev) prev.disabled = i <= 0;
+        this.renderOneDeliverables();
+    },
+
+    // Previous (secondary) and Save and next student (Step 2's one primary). Save writes what today's feedback box
+    // writes when it loses focus (saveFeedback), and only when the text changed; every other mark on the card is
+    // saved by its own tap, as today.
+    goGradeStudent: async function(step, save) {
+        const S = x => String(x);
+        const order = this._gradeOrder || [];
+        const i = order.findIndex(x => S(x) === S(this._oneSid));
+        if (save && this._data && this._oneSid != null) {
+            const ta = document.getElementById(`fb-text-${this._oneSid}`);
+            const sub = this._gradeSubs && this._gradeSubs.get(this._oneSid);
+            if (ta && ta.value !== ((sub && sub.feedback) || '')) {
+                await this.saveFeedback(this._data.activity.id, this._oneSid, ta.value);
+                if (sub) sub.feedback = ta.value;
+            }
+        }
+        const j = i + step;
+        if (j < 0) return;
+        if (j >= order.length) { if (save) ui.showToast('Saved. That was the last student.', 'success'); return; }
+        this._oneSid = order[j];
+        this.applyOneStudent();
+        const one = document.getElementById('ad-grade-one');
+        if (one && one.scrollIntoView) one.scrollIntoView({ block: 'nearest' });
+    },
+
+    // Step 2's Deliverables for the one student (i411, rows 134-136): Complete / Incomplete / Missing (tap again to
+    // clear), a comment, and Set for the whole team, through contractReport's own setMark and copyToTeam (the
+    // same notes rows as the whole-class table). Report only: never a rating, score, export or grade.
+    renderOneDeliverables: async function() {
+        const el = document.getElementById('ad-one-deliv');
+        const d = this._data;
+        if (!el) return;
+        const token = this._delivToken = (this._delivToken || 0) + 1;
+        if (!d || !d.activity || this._oneSid == null || !contractReport.isContract(d.activity)) { el.innerHTML = ''; return; }
+        const E = escapeHtml;
+        const ds = contractReport.deliverablesOf(d.activity);
+        if (!ds.length) {
+            el.innerHTML = '<div class="ad-one-sec"><h4>Deliverables</h4><p class="ad-empty">This assignment lists no deliverables, so only skills are rated here.</p><button type="button" class="btn btn--secondary" data-act="full-edit">Add them in Full Edit</button></div>';
+            return;
+        }
+        const marks = await contractReport.load(d.activity.id);
+        if (token !== this._delivToken) return;
+        const m = marks.get(String(this._oneSid));
+        const group = ((contractReport._panel && contractReport._panel.groups) || []).find(g => g.teamId != null && g.students.some(s => String(s.id) === String(this._oneSid)));
+        el.innerHTML = '<div class="ad-one-sec"><h4>Deliverables</h4>' + ds.map((name, di) => {
+            const cur = (m && m.get(name)) || { status: '', comment: '' };
+            return `<div class="ad-deliv-row" data-d-index="${di}"><span class="ad-deliv-name">${E(name)}</span>
+                <div class="ad-deliv-btns" role="group" aria-label="${E(name)}">${contractReport.STATUSES.map(v => `<button type="button" class="ad-deliv-btn ad-deliv-btn--${v}" data-d-index="${di}" data-status="${v}" aria-pressed="${cur.status === v}">${contractReport.LABELS[v]}</button>`).join('')}</div>
+                <details class="ad-deliv-more"${cur.comment ? ' open' : ''}><summary>Comment</summary><input type="text" class="form-input ad-deliv-comment" maxlength="200" placeholder="Comment (optional)" aria-label="Comment on ${E(name)}" data-d-index="${di}" value="${E(cur.comment)}"></details>
+                ${group ? `<button type="button" class="btn btn--secondary ad-deliv-team" data-d-index="${di}">Set for the whole team</button>` : ''}</div>`;
+        }).join('') + '</div>';
+    },
+
+    onOneDeliverable: async function(e) {
+        const d = this._data;
+        if (!d || !d.activity) return;
+        if (e.type === 'click' && e.target.closest('button[data-act="full-edit"]')) { modals.openFullEdit(d.activity.id); return; }
+        const ds = contractReport.deliverablesOf(d.activity);
+        const sid = this._oneSid;
+        try {
+            if (e.type === 'click') {
+                const b = e.target.closest('button.ad-deliv-btn, button.ad-deliv-team');
+                if (!b) return;
+                const name = ds[Number(b.dataset.dIndex)];
+                if (name === undefined) return;
+                if (b.classList.contains('ad-deliv-btn')) {
+                    const pressed = b.getAttribute('aria-pressed') === 'true';
+                    await contractReport.setMark(d.activity.id, sid, name, { status: pressed ? '' : b.dataset.status });
+                } else {
+                    const marks = await contractReport.load(d.activity.id);
+                    const m = marks.get(String(sid));
+                    const status = m && m.get(name) ? m.get(name).status : '';
+                    const group = ((contractReport._panel && contractReport._panel.groups) || []).find(g => g.teamId != null && g.students.some(s => String(s.id) === String(sid)));
+                    if (!status) { ui.showToast('Mark this student first, then set it for the team', 'info'); return; }
+                    if (!group) return;
+                    const n = await contractReport.copyToTeam(d.activity.id, group.students.map(s => s.id), name, status);
+                    if (n >= 0) ui.showToast(`${contractReport.LABELS[status]} set for ${group.name} (${n} changed)`, 'success');
+                }
+            } else if (e.type === 'change' && e.target.classList.contains('ad-deliv-comment')) {
+                const name = ds[Number(e.target.dataset.dIndex)];
+                if (name === undefined) return;
+                await contractReport.setMark(d.activity.id, sid, name, { comment: e.target.value });
+            } else return;
+            await this.renderOneDeliverables();
+            await contractReport.rerender();
+        } catch (err) {
+            console.error('Deliverable mark failed', err);
+            ui.showToast('Could not save the mark', 'error');
         }
     },
 
@@ -427,57 +772,61 @@ pages.activityDetail = {
             </div>
         `;
 
-        // B06: the overview as stat tiles (label, big number, one-line note)
+        // Beta B18 (G1): the stat tiles, from the same counts as today's (row 120): teams and students on track
+        // (on track or ahead), the expected checkpoint (the highest whose target date passed and that a team has
+        // done), the graded count
+        const withMembers = teams.filter(t => teamMembers.some(tm => tm.teamId === t.id)).length;
+        const expectedCp = checkpoints.find(cp => cp.number === highestExpected) || null;
         const ungraded = Math.max(0, students.length - graded);
         statsContainer.innerHTML = `
-            <div class="card stat-tile">
+            <div class="card stat-tile" data-tile="teams">
                 <div class="stat-tile__label">Teams on track</div>
-                <div class="stat-tile__number stat-tile__number--ok">${teamsOnTrack + teamsAhead}</div>
+                <div class="stat-tile__number stat-tile__number--ok">${teamsOnTrack + teamsAhead} of ${withMembers}</div>
                 <div class="stat-tile__note">${teamsBehind} behind</div>
             </div>
-            <div class="card stat-tile">
+            <div class="card stat-tile" data-tile="students">
                 <div class="stat-tile__label">Students on track</div>
-                <div class="stat-tile__number stat-tile__number--ok">${studentsOnTrack + studentsAhead}</div>
+                <div class="stat-tile__number stat-tile__number--ok">${studentsOnTrack + studentsAhead} of ${students.length}</div>
                 <div class="stat-tile__note">${studentsBehind} behind</div>
             </div>
-            <div class="card stat-tile">
-                <div class="stat-tile__label">Graded</div>
-                <div class="stat-tile__number">${graded}/${students.length}</div>
-                <div class="stat-tile__note">${ungraded} not graded yet</div>
+            <div class="card stat-tile" data-tile="expected">
+                <div class="stat-tile__label">Expected today</div>
+                <div class="stat-tile__number">${expectedCp ? 'CP ' + escapeHtml(String(expectedCp.number)) : '—'}</div>
+                <div class="stat-tile__note">${expectedCp ? escapeHtml(expectedCp.title || '') : 'none due yet'}</div>
             </div>
-            <div class="card stat-tile">
-                <div class="stat-tile__label">Expected checkpoint</div>
-                <div class="stat-tile__number">${highestExpected || '—'}/${checkpoints.length}</div>
-                <div class="stat-tile__note">${highestExpected ? 'reached by a team, date passed' : 'none due yet'}</div>
+            <div class="card stat-tile" data-tile="graded">
+                <div class="stat-tile__label">Graded</div>
+                <div class="stat-tile__number">${graded} of ${students.length}</div>
+                <div class="stat-tile__note">${ungraded} not graded yet</div>
             </div>
         `;
 
-        // --- Checkpoints Summary ---
+        // --- Checkpoints: target date and teams done (a team is done when more than half its members are, as the
+        // tiles count); each checkpoint's recap lists (i434) stay under it ---
         const cpContainer = document.getElementById('activity-detail-checkpoints-summary');
+        const teamDone = (team, cp) => {
+            const members = teamMembers.filter(tm => tm.teamId === team.id).map(tm => tm.studentId);
+            if (members.length === 0) return false;
+            return members.filter(sid => completions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed)).length > members.length / 2;
+        };
         if (checkpoints.length > 0) {
-            let cpHtml = '<div class="card__header"><h3>Checkpoints</h3></div><div class="card__body"><table style="width: 100%; border-collapse: collapse; font-size: var(--font-size-body-small);">';
-            cpHtml += '<thead><tr><th style="text-align: left; padding: var(--space-xs);">#</th><th style="text-align: left; padding: var(--space-xs);">Title</th><th style="text-align: center; padding: var(--space-xs);">Target Date</th><th style="text-align: center; padding: var(--space-xs);">Completion</th></tr></thead><tbody>';
+            const short = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—';
+            let cpHtml = '<div class="card__header"><h3>Checkpoints</h3><p class="ad-card-sub">Target date and teams done</p></div><div class="card__body"><table class="ad-cp-table">';
+            cpHtml += '<thead><tr><th scope="col">Checkpoint</th><th scope="col">Target date</th><th scope="col">Teams done</th><th scope="col">Students done</th></tr></thead><tbody>';
             checkpoints.forEach(cp => {
                 const completed = students.filter(s => completions.some(c => c.checkpointId === cp.id && c.studentId === s.id && c.completed)).length;
-                const pct = students.length > 0 ? Math.round((completed / students.length) * 100) : 0;
-                cpHtml += `<tr>
-                    <td style="padding: var(--space-xs);">${cp.number}</td>
-                    <td style="padding: var(--space-xs);">${escapeHtml(cp.title)}</td>
-                    <td style="text-align: center; padding: var(--space-xs);">${cp.suggestedDate || '—'}</td>
-                    <td style="text-align: center; padding: var(--space-xs);">
-                        <div style="display: flex; align-items: center; gap: var(--space-xs); justify-content: center;">
-                            <div style="flex: 1; max-width: 80px; height: 8px; background: var(--color-border); border-radius: var(--radius-sm); overflow: hidden;">
-                                <div style="width: ${pct}%; height: 100%; background: ${pct === 100 ? 'var(--color-success)' : 'var(--color-info)'}; border-radius: var(--radius-sm);"></div>
-                            </div>
-                            <span>${completed}/${students.length}</span>
-                        </div>
-                    </td>
+                const tDone = teams.filter(t => teamDone(t, cp)).length;
+                cpHtml += `<tr data-cp="${escapeHtml(String(cp.number))}">
+                    <td>CP${escapeHtml(String(cp.number))} · ${escapeHtml(cp.title || '')}</td>
+                    <td>${escapeHtml(short(cp.suggestedDate))}</td>
+                    <td class="ad-cp-teams">${tDone} of ${withMembers}</td>
+                    <td>${completed}/${students.length}</td>
                 </tr>`;
                 // i434 (B09): the checkpoint's recap lists, folded, on her view only (escaped: text, never HTML)
                 const recap = [['sinceLastCheckpoint', 'Since the last checkpoint'], ['beforeNextCheckpoint', 'Before the next checkpoint']]
                     .filter(([field]) => Array.isArray(cp[field]) && cp[field].length);
                 if (recap.length) {
-                    cpHtml += `<tr><td></td><td colspan="3" style="padding: 0 var(--space-xs) var(--space-xs);"><div class="cp-recap cp-recap--detail" data-cp-number="${escapeHtml(String(cp.number))}">${recap.map(([field, heading]) =>
+                    cpHtml += `<tr><td colspan="4"><div class="cp-recap cp-recap--detail" data-cp-number="${escapeHtml(String(cp.number))}">${recap.map(([field, heading]) =>
                         `<details class="cp-recap__list"><summary>${heading}</summary><ul class="cp-recap__items">${cp[field].map(line => `<li>${escapeHtml(String(line))}</li>`).join('')}</ul></details>`).join('')}</div></td></tr>`;
                 }
             });
@@ -485,8 +834,54 @@ pages.activityDetail = {
             cpContainer.innerHTML = cpHtml;
             cpContainer.style.display = '';
         } else {
-            cpContainer.style.display = 'none';
+            cpContainer.innerHTML = '<div class="card__header"><h3>Checkpoints</h3></div><div class="card__body"><p class="ad-empty">This assignment has no checkpoints yet.</p><button type="button" class="btn btn--secondary" data-act="full-edit">Add them in Full Edit</button></div>';
+            cpContainer.style.display = '';
         }
+
+        // --- Needs you on this assignment: counts from today's facts; each row opens where it is fixed ---
+        const needs = await this.needsCounts(activity, students, completions, actSubs, highestExpected);
+        const needsEl = document.getElementById('ad-needs');
+        if (needsEl) {
+            needsEl.innerHTML = '<div class="card__header"><h3>Needs you on this assignment</h3></div><div class="card__body ad-needs">' + needs.map(n =>
+                `<button type="button" class="ad-needs__row" data-need="${n.k}" data-go="${n.go}"><span class="ad-needs__n">${n.n}</span><span class="ad-needs__t">${escapeHtml(n.t)}</span></button>`).join('') + '</div>';
+        }
+    },
+
+    // The "Needs you" counts (G1). Missing: students with no completion on the expected checkpoint. Ratings not
+    // given yet: in a skills-graded class, each student and live linked skill with no live rating on this
+    // assignment (the Grading tab's own observations); otherwise each student and rubric criterion with no score.
+    // Forms not in: with a linked form, students whose row holds no form answers (the chip's count).
+    needsCounts: async function(activity, students, completions, actSubs, highestExpected) {
+        const out = [];
+        const cp = highestExpected ? (this._data && this._data.checkpoints || []).find(c => c.number === highestExpected) : null;
+        if (cp) {
+            const missing = students.filter(s => !completions.some(c => c.checkpointId === cp.id && c.studentId === s.id && c.completed)).length;
+            out.push({ k: 'missing-cp', n: missing, t: `Students missing CP${cp.number}`, go: 'progress-students' });
+        }
+        const subBy = new Map(actSubs.filter(x => !x.deletedAt).map(x => [x.studentId, x]));
+        const mastery = isSkillsGradedMode(await getClassMasteryMode(activity.classId));
+        const links = await getLiveSkillLinks(activity.id);
+        let notRated = 0, rule = null;
+        if (mastery && links.length) {
+            const visible = new Set((await getVisibleSkills()).map(x => x.id));
+            const skillIds = links.map(l => l.skillId).filter(id => visible.has(id));
+            const obs = excludeDeleted(await db.skillObservations.where('activityId').equals(activity.id).toArray());
+            const have = new Set(obs.map(o => o.studentId + '-' + o.skillId));
+            students.forEach(st => skillIds.forEach(k => { if (!have.has(st.id + '-' + k)) notRated++; }));
+            rule = 'Skill ratings not given yet';
+        } else if (activity.scoringType === 'rubric' && activity.rubric && Array.isArray(activity.rubric.criteria) && activity.rubric.criteria.length) {
+            students.forEach(st => { const r = (subBy.get(st.id) || {}).rubricScores || {}; activity.rubric.criteria.forEach(c => { if (!r[c.name]) notRated++; }); });
+            rule = 'Rubric scores not given yet';
+        } else {
+            notRated = students.filter(st => (subBy.get(st.id) || {}).status !== 'graded').length;
+            rule = 'Students not graded yet';
+        }
+        out.push({ k: 'not-rated', n: notRated, t: rule, go: 'grading-rate' });
+        if (activity.formSpreadsheetId) {
+            const notIn = students.filter(st => !(subBy.get(st.id) || {}).formResponses).length;
+            out.push({ k: 'forms', n: notIn, t: 'Form submissions not in', go: 'grading-collect' });
+        }
+        return out;
     },
 
     renderTeamTab: function(teams, checkpoints, completions, teamMembers, students) {
@@ -533,6 +928,7 @@ pages.activityDetail = {
         const classByDate = byDateCountsText(completions.filter(c => teamStudentIds.has(c.studentId)));
         statusHtml += `<p class="by-date-line" id="activity-detail-team-bydate" style="margin-bottom: var(--space-base);">${escapeHtml(classByDate)}</p>`;
         statusContainer.innerHTML = statusHtml;
+        this.renderTeamsTable(teams, checkpoints, completions, teamMembers);
 
         // Team breakdown cards
         this.renderTeamProgress(teams, checkpoints, completions);
@@ -563,9 +959,9 @@ pages.activityDetail = {
                     studentHighest = cp.number;
                 }
             }
-            if (studentHighest > highestExpected) ahead.push(displayName(student));
-            else if (studentHighest < highestExpected) behind.push(displayName(student));
-            else onTrack.push(displayName(student));
+            if (studentHighest > highestExpected) ahead.push(this.nameOf(student));
+            else if (studentHighest < highestExpected) behind.push(this.nameOf(student));
+            else onTrack.push(this.nameOf(student));
         });
 
         let statusHtml = '<div style="display: flex; gap: var(--space-base); flex-wrap: wrap; margin-bottom: var(--space-base);">';
@@ -575,8 +971,8 @@ pages.activityDetail = {
         statusHtml += '</div>';
         statusContainer.innerHTML = statusHtml;
 
-        // Checkpoint completion chart
-        this.renderStudentChart(allStudents, checkpoints, completions);
+        // Beta B18 (G2): the Students table (status and checkpoints, today's chart folded in) and who needs a look
+        this.renderStudentsTable(allStudents, checkpoints, completions, teamMembers, teams, highestExpected);
     },
     
     renderTeamProgress: async function(teams, checkpoints, completions) {
@@ -725,6 +1121,8 @@ pages.activityDetail = {
 
     renderSubmissions: async function(activity, students) {
         const container = document.getElementById('activity-submissions');
+        const mappingMount = document.getElementById('ad-mapping-mount');
+        if (mappingMount) mappingMount.textContent = '';
         const badge = document.getElementById('submissions-scoring-badge');
         const scoringType = activity.scoringType || 'complete-incomplete';
 
@@ -816,6 +1214,7 @@ pages.activityDetail = {
 
         if (students.length === 0) {
             container.innerHTML = '<p style="color: var(--color-text-tertiary);">No students found for this class.</p>';
+            await this.renderGradingSteps(activity, students, submissionMap);
             return;
         }
 
@@ -888,11 +1287,13 @@ pages.activityDetail = {
                 }
             });
         }
+        // Beta B18 (G3): the three steps around today's grading (one student at a time on Step 2)
+        await this.renderGradingSteps(activity, students, submissionMap);
     },
 
     renderCompleteIncompleteGrading: function(container, activity, students, submissionMap, showSendBtns, sentToday, pp) {
-        let html = '<div style="margin-bottom: var(--space-sm); text-align: right;"><button class="btn btn--secondary" style="font-size: var(--type-label-size); padding: 4px 12px;" onclick="(function(btn){ var rows=btn.closest(\'div\').parentElement.querySelectorAll(\'.fb-collapse-row\'); var hide=rows[0]&&rows[0].style.display!==\'none\'; rows.forEach(function(r){r.style.display=hide?\'none\':\'table-row\';}); btn.textContent=hide?\'Expand Feedback\':\'Collapse Feedback\';})(this)">Collapse Feedback</button></div>';
-        html += '<table style="width: 100%; border-collapse: collapse;">';
+        // Beta B18 (i622): Collapse Feedback (row 129) dropped, her yes (Dec 16): Step 2 shows one student at a time
+        let html = '<table style="width: 100%; border-collapse: collapse;">';
         html += '<thead><tr><th style="text-align: left; padding: var(--space-sm); border-bottom: 2px solid var(--color-border);">Student</th>';
         html += '<th style="text-align: center; padding: var(--space-sm); border-bottom: 2px solid var(--color-border);">Status</th></tr></thead><tbody>';
 
@@ -905,15 +1306,12 @@ pages.activityDetail = {
                 'submitted': 'var(--color-info)',
                 'graded': 'var(--color-success)'
             };
-            const bgColors = {
-                'not-started': 'var(--warn)',
-                'in-progress': 'var(--caution)',
-                'submitted': 'var(--ok)',
-                'graded': 'var(--accent)'
-            };
+            // Beta B18: the soft backgrounds (as the points list uses), so the row's text keeps its contrast
+            const bgColors = { 'not-started': 'var(--warn-bg)', 'in-progress': 'var(--caution-bg)', 'submitted': 'var(--ok-bg)', 'graded': 'var(--accent-soft)' };
+            const gs = `data-grade-student="${student.id}"`;
 
-            html += `<tr style="background: ${bgColors[status] || ''};">
-                <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); font-weight: 500;">${escapeHtml(displayName(student))} ${this.excusedHtml(activity.id, student, sub)}</td>
+            html += `<tr ${gs} style="background: ${bgColors[status] || ''};">
+                <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); font-weight: 500;">${escapeHtml(this.nameOf(student))}</td>
                 <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); text-align: center;">
                     <select onchange="pages.activityDetail.saveSubmission(${activity.id}, ${student.id}, this.value, null)" style="padding: 4px 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: ${statusColors[status]};">
                         <option value="not-started" ${status === 'not-started' ? 'selected' : ''}>Not Started</option>
@@ -928,15 +1326,15 @@ pages.activityDetail = {
 
             // s810 (i118 gap): a skills-graded activity with no skill links still has its Professional Practice rating
             if (pp && pp.isMasteryMode) {
-                html += `<tr class="pp-row" style="background: ${bgColors[status] || ''};"><td colspan="2" style="padding: 0 var(--space-sm) var(--space-sm);">${this.professionalPracticeHtml(activity, student, sub, pp.checkpoints, pp.allCompletions)}</td></tr>`;
+                html += `<tr class="pp-row" ${gs} style="background: ${bgColors[status] || ''};"><td colspan="2" style="padding: 0 var(--space-sm) var(--space-sm);">${this.professionalPracticeHtml(activity, student, sub, pp.checkpoints, pp.allCompletions)}</td></tr>`;
             }
 
             // Teacher feedback row
             const hasFbCI = !!sub && formImport.emailFeedback(sub) !== '';
             const sentTodayCI = sentToday.has(student.id);
-            html += `<tr class="fb-collapse-row" style="background: ${bgColors[status] || ''};">
+            html += `<tr class="fb-collapse-row" ${gs} style="background: ${bgColors[status] || ''};">
                 <td colspan="2" style="padding: 0 var(--space-sm) var(--space-sm); border-bottom: 1px solid var(--color-border);">
-                    ${formImport.formFeedbackHtml(sub)}<textarea id="fb-text-${student.id}" placeholder="Add feedback for ${escapeHtml(displayName(student))}..."
+                    ${formImport.formFeedbackHtml(sub)}<textarea id="fb-text-${student.id}" placeholder="Add feedback for ${escapeHtml(this.nameOf(student))}..."
                         onblur="pages.activityDetail.saveFeedback(${activity.id}, ${student.id}, this.value)"
                         oninput="var b=document.getElementById('send-fb-${student.id}'); if(b && !b.textContent.startsWith('✓')) b.disabled=!this.value.trim();"
                         style="width: 100%; min-height: 50px; padding: var(--space-xs); border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: var(--font-size-body-small); font-family: inherit; resize: vertical; box-sizing: border-box;"
@@ -952,7 +1350,7 @@ pages.activityDetail = {
             // Form responses expandable row
             if (sub?.formResponses?.answers?.length > 0) {
                 const fr = sub.formResponses;
-                html += `<tr style="background: ${bgColors[status] || ''};">
+                html += `<tr ${gs} style="background: ${bgColors[status] || ''};">
                     <td colspan="2" style="padding: 0 var(--space-sm) var(--space-sm); border-bottom: 1px solid var(--color-border);">
                         <details>
                             <summary style="cursor: pointer; font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); user-select: none;">
@@ -981,8 +1379,8 @@ pages.activityDetail = {
 
     renderPointsGrading: function(container, activity, students, submissionMap, showSendBtns, sentToday, pp) {
         const maxPoints = activity.defaultPoints || 100;
-        let html = '<div style="margin-bottom: var(--space-sm); text-align: right;"><button class="btn btn--secondary" style="font-size: var(--type-label-size); padding: 4px 12px;" onclick="(function(btn){ var rows=btn.closest(\'div\').parentElement.querySelectorAll(\'.fb-collapse-row\'); var hide=rows[0]&&rows[0].style.display!==\'none\'; rows.forEach(function(r){r.style.display=hide?\'none\':\'table-row\';}); btn.textContent=hide?\'Expand Feedback\':\'Collapse Feedback\';})(this)">Collapse Feedback</button></div>';
-        html += '<table style="width: 100%; border-collapse: collapse;">';
+        // Beta B18 (i622): Collapse Feedback (row 129) dropped, her yes (Dec 16): Step 2 shows one student at a time
+        let html = '<table style="width: 100%; border-collapse: collapse;">';
         html += `<thead><tr>
             <th style="text-align: left; padding: var(--space-sm); border-bottom: 2px solid var(--color-border);">Student</th>
             <th style="text-align: center; padding: var(--space-sm); border-bottom: 2px solid var(--color-border);">Score (/${maxPoints})</th>
@@ -996,9 +1394,10 @@ pages.activityDetail = {
             const pct = score !== '' ? Math.round((score / maxPoints) * 100) : null;
             const statusBgColors = { 'not-started': 'var(--warn-bg)', 'in-progress': 'var(--caution-bg)', 'submitted': 'var(--ok-bg)', 'graded': 'var(--accent-soft)' };
             const bgColor = statusBgColors[status] || '';
+            const gs = `data-grade-student="${student.id}"`;
 
-            html += `<tr style="background: ${bgColor};">
-                <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); font-weight: 500;">${escapeHtml(displayName(student))} ${this.excusedHtml(activity.id, student, sub)}</td>
+            html += `<tr ${gs} style="background: ${bgColor};">
+                <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); font-weight: 500;">${escapeHtml(this.nameOf(student))}</td>
                 <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); text-align: center;">
                     <input type="number" min="0" max="${maxPoints}" value="${score}" placeholder="—"
                         style="width: 70px; text-align: center; padding: 4px; border: 1px solid var(--color-border); border-radius: var(--radius-sm);"
@@ -1019,15 +1418,15 @@ pages.activityDetail = {
 
             // s810 (i118 gap): a skills-graded activity with no skill links still has its Professional Practice rating
             if (pp && pp.isMasteryMode) {
-                html += `<tr class="pp-row" style="background: ${bgColor};"><td colspan="3" style="padding: 0 var(--space-sm) var(--space-sm);">${this.professionalPracticeHtml(activity, student, sub, pp.checkpoints, pp.allCompletions)}</td></tr>`;
+                html += `<tr class="pp-row" ${gs} style="background: ${bgColor};"><td colspan="3" style="padding: 0 var(--space-sm) var(--space-sm);">${this.professionalPracticeHtml(activity, student, sub, pp.checkpoints, pp.allCompletions)}</td></tr>`;
             }
 
             // Teacher feedback row
             const hasFbPts = !!sub && formImport.emailFeedback(sub) !== '';
             const sentTodayPts = sentToday.has(student.id);
-            html += `<tr class="fb-collapse-row" style="background: ${bgColor};">
+            html += `<tr class="fb-collapse-row" ${gs} style="background: ${bgColor};">
                 <td colspan="3" style="padding: 0 var(--space-sm) var(--space-sm); border-bottom: 1px solid var(--color-border);">
-                    ${formImport.formFeedbackHtml(sub)}<textarea id="fb-text-${student.id}" placeholder="Add feedback for ${escapeHtml(displayName(student))}..."
+                    ${formImport.formFeedbackHtml(sub)}<textarea id="fb-text-${student.id}" placeholder="Add feedback for ${escapeHtml(this.nameOf(student))}..."
                         onblur="pages.activityDetail.saveFeedback(${activity.id}, ${student.id}, this.value)"
                         oninput="var b=document.getElementById('send-fb-${student.id}'); if(b && !b.textContent.startsWith('✓')) b.disabled=!this.value.trim();"
                         style="width: 100%; min-height: 50px; padding: var(--space-xs); border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: var(--font-size-body-small); font-family: inherit; resize: vertical; box-sizing: border-box;"
@@ -1043,7 +1442,7 @@ pages.activityDetail = {
             // Form responses expandable row
             if (sub?.formResponses?.answers?.length > 0) {
                 const fr = sub.formResponses;
-                html += `<tr style="background: ${bgColor};">
+                html += `<tr ${gs} style="background: ${bgColor};">
                     <td colspan="3" style="padding: 0 var(--space-sm) var(--space-sm); border-bottom: 1px solid var(--color-border);">
                         <details>
                             <summary style="cursor: pointer; font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); user-select: none;">
@@ -1084,7 +1483,7 @@ pages.activityDetail = {
             ? `<span style="color: var(--color-success);">${icon('check')}Configured</span>`
             : (formQuestionCount > 0 ? `<span style="color: var(--color-warning);">${icon('alert')}Not configured</span>` : `<span style="color: var(--color-text-tertiary);">No form data yet — check submissions first</span>`);
 
-        let mappingHtml = `<div style="border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-base); margin-bottom: var(--space-lg); background: var(--color-background-secondary);">
+        let mappingHtml = `<div id="ad-form-mapping" class="ad-form-mapping" style="border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-base); margin-bottom: var(--space-lg); background: var(--color-background-secondary);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-sm);">
                 <strong style="font-size: var(--font-size-body-small);">${icon('chart')}Form → Rubric Mapping</strong>
                 ${mappingStatus}
@@ -1116,7 +1515,7 @@ pages.activityDetail = {
                 </div>`;
             });
             mappingHtml += `</div>
-                <button class="btn btn--primary" style="margin-top: var(--space-sm); font-size: var(--font-size-body-small);"
+                <button class="btn btn--secondary" style="margin-top: var(--space-sm); font-size: var(--font-size-body-small);"
                     onclick="pages.activityDetail.saveFormMapping(${activity.id})">Save Mapping</button>`;
         }
 
@@ -1160,7 +1559,7 @@ pages.activityDetail = {
                 ? `<span style="color: var(--color-success);">${icon('check')}Configured</span>`
                 : (formQuestionCount > 0 ? `<span style="color: var(--color-warning);">${icon('alert')}Not configured</span>` : `<span style="color: var(--color-text-tertiary);">No form data yet — check submissions first</span>`);
 
-            let mappingHtml = `<div style="border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-base); margin-bottom: var(--space-lg); background: var(--color-background-secondary);">
+            let mappingHtml = `<div id="ad-form-mapping" class="ad-form-mapping" style="border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-base); margin-bottom: var(--space-lg); background: var(--color-background-secondary);">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-sm);">
                     <strong style="font-size: var(--font-size-body-small);">Form → Rubric Mapping</strong>
                     ${mappingStatus}
@@ -1193,7 +1592,7 @@ pages.activityDetail = {
                     </div>`;
                 });
                 mappingHtml += `</div>
-                    <button class="btn btn--primary" style="margin-top: var(--space-sm); font-size: var(--font-size-body-small);"
+                    <button class="btn btn--secondary" style="margin-top: var(--space-sm); font-size: var(--font-size-body-small);"
                         onclick="pages.activityDetail.saveFormMapping(${activity.id})">Save Mapping</button>`;
             }
 
@@ -1215,14 +1614,13 @@ pages.activityDetail = {
             const rubricScores = sub?.rubricScores || {};
             const studentSkillScores = sub?.skillScores || {};
 
-            const statusColors = { 'not-started': 'var(--warn)', 'in-progress': 'var(--caution)', 'submitted': 'var(--ok)', 'graded': 'var(--accent)' };
+            const statusColors = { 'not-started': 'var(--warn-bg)', 'in-progress': 'var(--caution-bg)', 'submitted': 'var(--ok-bg)', 'graded': 'var(--accent-soft)' };
             const statusBorders = { 'not-started': 'var(--warn)', 'in-progress': 'var(--caution)', 'submitted': 'var(--ok)', 'graded': 'var(--accent)' };
             const currentStatus = sub?.status || 'not-started';
 
-            html += `<details data-student-id="${student.id}" style="border: 1px solid ${statusBorders[currentStatus] || 'var(--color-border)'}; border-left: 4px solid ${statusBorders[currentStatus] || 'var(--color-border)'}; border-radius: var(--radius-md); margin-bottom: var(--space-sm); background: ${statusColors[currentStatus] || ''};">
+            html += `<details data-student-id="${student.id}" data-grade-student="${student.id}" style="border: 1px solid ${statusBorders[currentStatus] || 'var(--color-border)'}; border-left: 4px solid ${statusBorders[currentStatus] || 'var(--color-border)'}; border-radius: var(--radius-md); margin-bottom: var(--space-sm); background: ${statusColors[currentStatus] || ''};">
                 <summary style="display: flex; justify-content: space-between; align-items: center; padding: var(--space-base); cursor: pointer; user-select: none;">
-                    <strong>${escapeHtml(displayName(student))}</strong>
-                    <span onclick="event.stopPropagation()">${this.excusedHtml(activity.id, student, sub)}</span>
+                    <strong>${escapeHtml(this.nameOf(student))}</strong>
                     <select onclick="event.stopPropagation()" onchange="pages.activityDetail.saveSubmission(${activity.id}, ${student.id}, this.value, null)" style="padding: 4px 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);">
                         <option value="not-started" ${currentStatus === 'not-started' ? 'selected' : ''}>Not Started</option>
                         <option value="in-progress" ${currentStatus === 'in-progress' ? 'selected' : ''}>In Progress</option>
@@ -1345,7 +1743,7 @@ pages.activityDetail = {
                             <option value="work_product">Work Product</option>
                         </select>
                         <input type="text" id="obs-note-${student.id}-${skill.id}" placeholder="Note (optional)" style="flex: 1; min-width: 80px; padding: 4px 6px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: var(--type-label-size);">
-                        <button class="btn btn--primary" style="font-size: var(--type-label-size); padding: 4px 10px; white-space: nowrap;"
+                        <button class="btn btn--secondary" style="font-size: var(--type-label-size); padding: 4px 10px; white-space: nowrap;"
                             onclick="pages.activityDetail.saveSkillObservation(${activity.id}, ${student.id}, ${skill.id})">Save</button>
                     </div>`;
 
@@ -1407,7 +1805,7 @@ pages.activityDetail = {
             const hasFbRub = !!sub && formImport.emailFeedback(sub) !== '';
             const sentTodayRub = sentToday.has(student.id);
             html += `<div style="margin-top: var(--space-sm); padding-top: var(--space-sm); border-top: 1px solid var(--color-border);">
-                ${formImport.formFeedbackHtml(sub)}<textarea id="fb-text-${student.id}" placeholder="Add feedback for ${escapeHtml(displayName(student))}..."
+                ${formImport.formFeedbackHtml(sub)}<textarea id="fb-text-${student.id}" placeholder="Add feedback for ${escapeHtml(this.nameOf(student))}..."
                     onblur="pages.activityDetail.saveFeedback(${activity.id}, ${student.id}, this.value)"
                     oninput="var b=document.getElementById('send-fb-${student.id}'); if(b && !b.textContent.startsWith('✓')) b.disabled=!this.value.trim();"
                     style="width: 100%; min-height: 50px; padding: var(--space-xs); border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: var(--font-size-body-small); font-family: inherit; resize: vertical; box-sizing: border-box;"
@@ -1809,7 +2207,7 @@ pages.activityDetail = {
             const result = await resp.json();
 
             btn.disabled = false;
-            btn.innerHTML = icon('cap') + 'Push to Classroom';
+            btn.innerHTML = icon('cap') + 'Draft grades to Classroom';
 
             if (result.status === 'success') {
                 let msg = '✓ Pushed ' + result.pushed + '/' + result.total + ' scores to Classroom';
@@ -1830,7 +2228,7 @@ pages.activityDetail = {
             }
         } catch (err) {
             document.getElementById('push-classroom-btn').disabled = false;
-            document.getElementById('push-classroom-btn').innerHTML = icon('cap') + 'Push to Classroom';
+            document.getElementById('push-classroom-btn').innerHTML = icon('cap') + 'Draft grades to Classroom';
             ui.showToast('Error pushing to Classroom: ' + err.message, 'error');
         }
     },
@@ -2357,7 +2755,7 @@ pages.activityDetail = {
             const key = this.conclusionSubmissionKey(sub);
             const same = (o, g) => S(o.studentId) === S(student.id) && S(o.skillId) === S(g.skillId);
             rows += `<div class="cq-student" data-student-id="${escapeHtml(S(student.id))}" style="border-top: 1px solid var(--color-border); padding: var(--space-sm) 0;">
-                <div style="font-weight: 600; margin-bottom: var(--space-xs);">${escapeHtml(displayName(student))}</div>`;
+                <div style="font-weight: 600; margin-bottom: var(--space-xs);">${escapeHtml(this.nameOf(student))}</div>`;
             for (const g of res.skills) {
                 const score = `${g.correct} of ${g.asked} right (${g.pct}%)`;
                 if (!g.level) {
@@ -2385,7 +2783,7 @@ pages.activityDetail = {
                     <span class="cq-status" style="color: var(--color-text-secondary);">${status}</span>
                 </div>`;
             }
-            rows += `<button type="button" class="btn btn--primary cq-save" data-student-id="${escapeHtml(S(student.id))}" style="min-height: 44px; margin-top: var(--space-xs);">Save Form ratings</button></div>`;
+            rows += `<button type="button" class="btn btn--secondary cq-save" data-student-id="${escapeHtml(S(student.id))}" style="min-height: 44px; margin-top: var(--space-xs);">Save Form ratings</button></div>`;
         }
         const warn = [];
         if (notes.unknownSkills.length) warn.push(`Skill not found (not rated): ${notes.unknownSkills.map(escapeHtml).join(', ')}. Fix the guide's "skill" names.`);

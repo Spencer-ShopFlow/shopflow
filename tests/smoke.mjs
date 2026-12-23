@@ -22578,6 +22578,7 @@ const tests = [
     {
         name: 'B18 (i622) 2: chips read today\'s fields: Hub (lastHubSync), Classroom (classroomLinks), Form (only with a linked form: n of m in); Full Edit\'s Hub summary follows the same rule',
         fn: async ({ browser, base }) => {
+            if (process.env.SHOPFLOW_BUILD === 'beta') return;   // /shopflow/ is the beta in that run: B18 3b checks the beta's stopped sends and chips
             const { page, errors, context } = await openApp(browser, base, { localStorageInit: B18_LS });
             const ids = await seedFakeData(page);
             await page.evaluate(id => pages.activityDetail.open(id), ids.activityId);
@@ -22601,6 +22602,7 @@ const tests = [
     {
         name: 'B18 (i622) 3: one action row: Open in Checkpoints (primary) opens today\'s Mark Checkpoints page; Check form submissions; Sync to Hub (one sync_to_hub_sheet, the card\'s function); Update in Classroom (one update_classroom_coursework, Full Edit\'s payload); Print step packet only with steps',
         fn: async ({ browser, base }) => {
+            if (process.env.SHOPFLOW_BUILD === 'beta') return;   // /shopflow/ is the beta in that run: B18 3b checks the beta's stopped sends and chips
             const stub = new WebhookStub();
             const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: B18_LS });
             const ids = await seedFakeData(page);

@@ -273,7 +273,7 @@ const printouts = {
                 : '<p class="printouts__none">No tools or materials are listed on the assignments that day\'s classes are on.</p>'}
             ${r.sources.length ? `<h3 class="printouts__h3">Counted from</h3><ul class="prep-list__sources">${src}</ul>`
                 : '<p class="printouts__none">No class has an active assignment that day.</p>'}
-            <p class="printouts__foot">"Low" uses the Shopping list's reorder-at rule. Totals are for the whole assignment, not for one day. A tool's total is the most one period needs at once; a material's total adds every period.</p>
+            <p class="printouts__foot">"Low" uses the Shopping list's reorder-at rule, and also marks a tool when fewer are on hand than its total. Totals are for the whole assignment, not for one day. A tool's total is the most one period needs at once; a material's total adds every period.</p>
             </section>`;
     },
 

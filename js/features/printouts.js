@@ -6,8 +6,10 @@
 //        comes from each active assignment's requiredTools and requiredMaterials ({ name, quantity }),
 //        not split by day, and says "for this assignment". The total is the quantity times the class's
 //        enrolled count ("per student"), its team count ("per team"), or once ("per class", or a bare
-//        number). Each line: the item, the total and which periods, the Inventory location, the on-hand
-//        count and the low mark by the Shopping list's one rule (inventoryLow, js/features/autoTasks.js).
+//        number). A material's total adds every period; a tool's total is the largest single period's
+//        need, "most in one period (P<n>)" (B32 fix 1, META Dec 22). Each line: the item, the total and
+//        which periods, the Inventory location, the on-hand count and the low mark by the Shopping list's
+//        one rule (inventoryLow, js/features/autoTasks.js), and for a tool also when on-hand is under its total.
 //        Until E4's room count is loaded (s197), the on-hand count reads "Room count not loaded yet".
 //        No student names, no checkpoint lines, no tool-demand line (the weekly kit, B84).
 //   i457 The sub packet (A.2.6, A.6.1, A.6.5, q07): a cover page (the date, that day's bell schedule,
@@ -122,7 +124,12 @@ const printouts = {
             && Number(r.value.guideDay) >= 1);
         rows.sort((a, b) => a.key.localeCompare(b.key));
         const last = rows[rows.length - 1];
-        if (last) return { day: Math.min(Number(last.value.guideDay) + 1, total), total, rule: 'recorded', from: last.key.slice(prefix.length) };
+        // The queue's rule (v28): the newest row's guideDay + 1, capped at that row's guideDays
+        // (the calendar's count when an older row has none)
+        if (last) {
+            const cap = Number(last.value.guideDays) >= 1 ? Number(last.value.guideDays) : total;
+            return { day: Math.min(Number(last.value.guideDay) + 1, cap), total: cap, rule: 'recorded', from: last.key.slice(prefix.length) };
+        }
         return { day: pos.currentDay, total, rule: 'calendar', from: null };
     },
 
@@ -183,27 +190,46 @@ const printouts = {
                 line.parts.push({ period: p.period, q, raw: String(it.quantity == null ? '' : it.quantity).trim(), total: q ? Math.round(q.n * times * 100) / 100 : null });
             }
         }
+        const byPeriod = (a, b) => Number(a) - Number(b) || String(a).localeCompare(String(b));
         const out = [...lines.values()].map(l => {
-            // One sum per unit; "sheet" and "sheets" are one unit (the longer spelling prints)
+            // One total per unit; "sheet" and "sheets" are one unit (the longer spelling prints).
+            // B32 fix 1 (META, Dec 22): a material is used up, so its total is the sum over the periods;
+            // a tool is reused, so its total is the largest single period's need (4 saws in P1 and 4 in P3
+            // is 4, not 8), and the line names that period ("most in one period (P<n>)").
+            const tool = l.kind === 'Tool';
             const byUnit = new Map();
             for (const pt of l.parts) {
                 if (pt.total == null) continue;
                 const u = pt.q.unit.toLowerCase().replace(/s$/, '');
-                const cur = byUnit.get(u) || { n: 0, unit: '' };
-                byUnit.set(u, { n: Math.round((cur.n + pt.total) * 100) / 100, unit: pt.q.unit.length > cur.unit.length ? pt.q.unit : cur.unit });
+                const cur = byUnit.get(u) || { unit: '', per: new Map() };
+                cur.unit = pt.q.unit.length > cur.unit.length ? pt.q.unit : cur.unit;
+                cur.per.set(pt.period, Math.round(((cur.per.get(pt.period) || 0) + pt.total) * 100) / 100);
+                byUnit.set(u, cur);
             }
+            const totals = [...byUnit.values()].map(x => {
+                const vals = [...x.per.values()];
+                if (!tool) return { n: Math.round(vals.reduce((a, v) => a + v, 0) * 100) / 100, unit: x.unit, most: null };
+                const n = Math.max(...vals);
+                return { n, unit: x.unit, most: [...x.per.entries()].filter(([, v]) => v === n).map(([per]) => per).sort(byPeriod) };
+            });
             const unknown = l.parts.filter(pt => pt.total == null);
-            const total = [...byUnit.values()].map(x => (x.unit ? `${x.n} ${x.unit}` : String(x.n)))
+            const total = totals.map(x => (x.unit ? `${x.n} ${x.unit}` : String(x.n)))
                 .concat(unknown.length ? ['amount not given'] : []).join(' + ');
+            // The period(s) with the largest need, for a tool with one numeric total (ties: every such period)
+            const most = tool && totals.length === 1 ? totals[0].most : null;
             const item = inv.get(key(l.name)) || null;
-            const onHand = !item ? 'Not in Inventory' : loaded ? String(inventoryAvailable(item, checkouts)) : this.NOT_LOADED;
+            const available = item ? inventoryAvailable(item, checkouts) : null;
+            const onHand = !item ? 'Not in Inventory' : loaded ? String(available) : this.NOT_LOADED;
+            // Low: the Shopping list's reorder-at rule (row #207); for a tool also when what is on hand is
+            // under the tool's total (the most one period needs at once)
+            const shortTool = tool && totals.length === 1 && !unknown.length && item && available < totals[0].n;
             return {
-                name: l.name, kind: l.kind, total,
-                periods: [...new Set(l.parts.map(pt => pt.period))].sort((a, b) => Number(a) - Number(b)),
+                name: l.name, kind: l.kind, total, most,
+                periods: [...new Set(l.parts.map(pt => pt.period))].sort(byPeriod),
                 parts: l.parts.map(pt => ({ period: pt.period, text: pt.raw || 'amount not given', total: pt.q && pt.q.per !== 'class' ? pt.total : null, unit: pt.q ? pt.q.unit : '' })),
                 location: item ? (String(item.location || '').trim() || 'Location not listed') : 'Not in Inventory',
                 onHand,
-                low: !!(item && loaded && inventoryLow(item, checkouts))
+                low: !!(item && loaded && (inventoryLow(item, checkouts) || shortTool))
             };
         }).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
         return { date, lines: out, sources };
@@ -229,7 +255,7 @@ const printouts = {
         const E = escapeHtml;
         const rows = r.lines.map(l => `<tr class="prep-list__line print-avoid-break">
                 <td><strong>${E(l.name)}</strong><div class="prep-list__kind">${E(l.kind)}</div></td>
-                <td>${E(l.total)} for this assignment<div class="prep-list__parts">${l.parts.map(pt => `P${E(pt.period)}: ${E(pt.text)}${pt.total != null ? ` = ${E(String(pt.total))}${pt.unit ? ' ' + E(pt.unit) : ''}` : ''}`).join('; ')}</div></td>
+                <td>${E(l.total)} for this assignment${l.most ? `, most in one period (${l.most.map(p => 'P' + E(p)).join(', ')})` : ''}<div class="prep-list__parts">${l.parts.map(pt => `P${E(pt.period)}: ${E(pt.text)}${pt.total != null ? ` = ${E(String(pt.total))}${pt.unit ? ' ' + E(pt.unit) : ''}` : ''}`).join('; ')}</div></td>
                 <td>${l.periods.map(p => 'P' + E(p)).join(', ')}</td>
                 <td>${E(l.location)}</td>
                 <td>${E(l.onHand)}</td>
@@ -247,7 +273,7 @@ const printouts = {
                 : '<p class="printouts__none">No tools or materials are listed on the assignments that day\'s classes are on.</p>'}
             ${r.sources.length ? `<h3 class="printouts__h3">Counted from</h3><ul class="prep-list__sources">${src}</ul>`
                 : '<p class="printouts__none">No class has an active assignment that day.</p>'}
-            <p class="printouts__foot">"Low" uses the Shopping list's reorder-at rule. Totals are for the whole assignment, not for one day.</p>
+            <p class="printouts__foot">"Low" uses the Shopping list's reorder-at rule. Totals are for the whole assignment, not for one day. A tool's total is the most one period needs at once; a material's total adds every period.</p>
             </section>`;
     },
 
@@ -367,7 +393,7 @@ const printouts = {
             const myTeams = members.filter(m => !m.deletedAt && S(m.studentId) === sid).map(m => teams.find(t => S(t.id) === S(m.teamId))).filter(t => t && !t.deletedAt);
             const team = myTeams.find(t => cls && S(t.classId) === S(cls.id)) || myTeams[0] || null;
             const report = await progressReport.gather(student.id, cls ? cls.id : null, '');
-            const skills = report ? [].concat(report.technical, report.professional).map(s => ({ name: s.name, level: s.level, trend: s.trendText })) : [];
+            const skills = report ? [].concat(report.technical, report.professional).map(s => ({ skillId: s.skillId, name: s.name, level: s.level, trend: s.trendText })) : [];
             const certRows = certs.filter(c => !c.deletedAt && S(c.studentId) === sid).map(c => {
                 const tool = inventory.find(i => S(i.id) === S(c.toolId));
                 return { name: tool ? tool.name : 'Tool', date: String(c.certifiedAt || '').slice(0, 10) };
@@ -401,7 +427,7 @@ const printouts = {
                 <h3 class="printouts__h3">Checkpoints</h3>
                 ${s.checkpoints.length ? `<table class="printouts__table"><thead><tr><th>Assignment</th><th>Checkpoints complete</th></tr></thead><tbody>${s.checkpoints.map(c => `<tr><td>${E(c.name)}</td><td>${c.done} of ${c.total}</td></tr>`).join('')}</tbody></table>` : '<p class="printouts__none">No checkpoints this school year yet.</p>'}
                 <h3 class="printouts__h3">Skills</h3>
-                ${s.skills.length ? `<table class="printouts__table"><thead><tr><th>Skill</th><th>Level now</th><th>Ratings so far (oldest first)</th></tr></thead><tbody>${s.skills.map(k => `<tr><td>${E(k.name)}</td><td>${E(k.level)}</td><td>${E(k.trend)}</td></tr>`).join('')}</tbody></table>` : '<p class="printouts__none">No skills rated yet.</p>'}
+                ${s.skills.length ? `<table class="printouts__table"><thead><tr><th>Skill</th><th>Level now</th><th>Trend: ratings so far (oldest first)</th></tr></thead><tbody>${s.skills.map(k => `<tr class="conference-sheet__skill" data-skill-id="${E(k.skillId)}"><td>${E(k.name)}</td><td>${E(k.level)}</td><td>${E(k.trend)}</td></tr>`).join('')}</tbody></table>` : '<p class="printouts__none">No skills rated yet.</p>'}
                 <h3 class="printouts__h3">Certifications</h3>
                 ${s.certs.length ? `<ul class="conference-sheet__list">${s.certs.map(c => `<li>${E(c.name)}${c.date ? ` (${E(this.shortDate(c.date))})` : ''}</li>`).join('')}</ul>` : '<p class="printouts__none">No tool certifications yet.</p>'}
                 ${notes.length ? `<h3 class="printouts__h3">Notes</h3><ul class="conference-sheet__list conference-sheet__notes">${notes.map(n => `<li>${n.date ? E(this.shortDate(n.date)) + ': ' : ''}${E(n.text)}</li>`).join('')}</ul>` : ''}

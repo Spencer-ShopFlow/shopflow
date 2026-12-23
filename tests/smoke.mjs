@@ -20996,11 +20996,14 @@ const tests = [
         }
     },
     {
-        name: 'beta B32 (i607) test 1 prep list: on a Friday the paper is for the next school day (Monday, or Tuesday when Monday is a no-school day); one merged list across courses with total, periods, location, on-hand and the reorder-at low mark; totals from each period\'s active assignment for this assignment; the guide day one after the recorded one or from the calendar; "Room count not loaded yet"; no checkpoint or tool-demand line; no student name',
+        name: 'beta B32 (i607) test 1 prep list: on a Friday the paper is for the next school day (Monday, or Tuesday when Monday is a no-school day); one merged list across courses with total, periods, location, on-hand and the reorder-at low mark; totals from each period\'s active assignment for this assignment (a tool: the largest single period\'s need, "most in one period (P<n>)"; a material: summed); the guide day one after the recorded one or from the calendar; "Room count not loaded yet"; no checkpoint or tool-demand line; no student name',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await b32Open(browser, base);
             try {
                 const ids = await b32Seed(page);
+                // B32 fix 1: P3's assignment needs the coping saw too (1 per student x 2), so the tool's total is
+                // the largest single period's need (P1: 4), not the sum (6)
+                await page.evaluate(async gid => { const a = await db.activities.get(gid); await db.activities.update(gid, { requiredTools: a.requiredTools.concat([{ name: 'Fake Coping Saw', quantity: '1 per student' }]) }); }, ids.gearId);
                 await b10Home(page);
                 // C2's Print sheet: the prep list's day chip defaults to the next school day
                 await page.click('#home-print');
@@ -21025,11 +21028,23 @@ const tests = [
                 const saw = line('Fake Coping Saw'), sand = line('Fake Sandpaper'), ruler = line('Fake Ruler'), glue = line('Fake Glue');
                 assert(p.lines.filter(l => /sandpaper/i.test(l[0])).length === 1, 'the item two courses need is not once: ' + JSON.stringify(p.lines));
                 // P1: 4 students, 2 teams; P3: 2 students, 1 team
-                assert(saw && saw[1].startsWith('4 for this assignment') && saw[2] === 'P1' && saw[3] === 'Fake Cabinet A' && saw[4] === 'Room count not loaded yet' && saw[5] === '', 'coping saw: ' + JSON.stringify(saw));
-                assert(sand && sand[1].startsWith('6 sheets for this assignment') && sand[2] === 'P1, P3' && sand[3] === 'Fake Drawer 3' && sand[4] === 'Room count not loaded yet', 'sandpaper summed: ' + JSON.stringify(sand));
-                assert(ruler && ruler[1].startsWith('3 for this assignment') && ruler[2] === 'P3' && ruler[3] === 'Not in Inventory' && ruler[4] === 'Not in Inventory', 'ruler: ' + JSON.stringify(ruler));
+                // A tool: the largest single period's need (P1 4 students, P3 2: 4, not 6), its period named, both periods listed
+                assert(saw && saw[1].startsWith('4 for this assignment, most in one period (P1)') && saw[1].includes('P1: 1 per student = 4; P3: 1 per student = 2') && saw[2] === 'P1, P3' && saw[3] === 'Fake Cabinet A' && saw[4] === 'Room count not loaded yet' && saw[5] === '', 'coping saw (tool = largest period): ' + JSON.stringify(saw));
+                // A material: summed over the periods (4 + 2 sheets)
+                assert(sand && sand[1].startsWith('6 sheets for this assignment') && !sand[1].includes('most in one period') && sand[2] === 'P1, P3' && sand[3] === 'Fake Drawer 3' && sand[4] === 'Room count not loaded yet', 'sandpaper summed: ' + JSON.stringify(sand));
+                assert(ruler && ruler[1].startsWith('3 for this assignment, most in one period (P3)') && ruler[2] === 'P3' && ruler[3] === 'Not in Inventory' && ruler[4] === 'Not in Inventory', 'ruler: ' + JSON.stringify(ruler));
                 assert(glue && glue[1].startsWith('amount not given for this assignment'), 'glue: ' + JSON.stringify(glue));
                 assert(p.lines.length === 4, 'lines: ' + p.lines.length);
+                // The rule on its own (buildPrep, pure): 4 saws in P1 and 4 in P3 is 4 (ties name both periods); 4 + 4 sheets is 8
+                const pure = await page.evaluate(() => {
+                    const act = { name: 'Fake A', requiredTools: [{ name: 'Fake Saw', quantity: '4' }], requiredMaterials: [{ name: 'Fake Board', quantity: '4 sheets' }] };
+                    const r = printouts.buildPrep({ date: '2026-12-21', periods: [{ period: '1', className: 'C1', act, students: 3, teams: 1 }, { period: '3', className: 'C2', act, students: 5, teams: 2 }], inventory: [{ id: 1, name: 'Fake Saw', quantity: 3, threshold: 0 }], checkouts: [], loaded: true });
+                    return r.lines.map(l => ({ name: l.name, total: l.total, most: l.most, periods: l.periods, low: l.low, onHand: l.onHand }));
+                });
+                assert(JSON.stringify(pure) === JSON.stringify([
+                    { name: 'Fake Board', total: '8 sheets', most: null, periods: ['1', '3'], low: false, onHand: 'Not in Inventory' },
+                    { name: 'Fake Saw', total: '4', most: ['1', '3'], periods: ['1', '3'], low: true, onHand: '3' }
+                ]), 'tool = largest period, material = sum: ' + JSON.stringify(pure));
                 // The guide day: P1 recorded Day 3 on Friday, so Day 4; P3 has none recorded: the calendar's Day 4 of 5
                 assert(p.sources.some(s => s.startsWith('P1 · Test Engineering 1 · Test Activity 1 · Day 4 of 8 (one after the day recorded at End class) · 4 students, 2 teams')), 'P1 source: ' + JSON.stringify(p.sources));
                 assert(p.sources.some(s => s.startsWith('P3 · Test Engineering 2 · Fake Gear Train · Day 4 of 5 (from the calendar) · 2 students, 1 team')), 'P3 source: ' + JSON.stringify(p.sources));
@@ -21043,6 +21058,18 @@ const tests = [
                 assert(saw2[4] === '4' && saw2[5] === '' && sand2[4] === '6' && sand2[5] === 'Low', 'loaded: ' + JSON.stringify([saw2, sand2]));
                 const rule = await page.evaluate(async () => { const inv = await db.inventory.toArray(); const co = await db.checkouts.toArray(); return inv.map(i => [i.name, inventoryLow(i, co)]); });
                 assert(JSON.stringify(rule.filter(r => r[1]).map(r => r[0])) === JSON.stringify(['Fake Sandpaper']), 'the shopping list rule: ' + JSON.stringify(rule));
+                // The low mark compares a tool's on-hand with its total: one more saw out leaves 3 on hand for 4 needed
+                // in one period, so Low, although the reorder-at rule (3 above 2) does not mark it
+                const sawLow = await page.evaluate(async saw => {
+                    const sid = (await db.students.toArray())[0].id;
+                    const coId = await db.checkouts.add({ itemId: saw, studentId: sid, quantity: 1, checkedOutAt: new Date().toISOString(), createdAt: new Date().toISOString() });
+                    await printouts.renderSheet();
+                    const tr = [...document.querySelectorAll('#printouts-sheet .prep-list__line')].find(t => t.innerText.startsWith('Fake Coping Saw'));
+                    const out = { cells: [...tr.children].map(td => td.innerText.replace(/\s+/g, ' ').trim()), reorder: inventoryLow(await db.inventory.get(saw), await db.checkouts.toArray()) };
+                    await db.checkouts.delete(coId);
+                    return out;
+                }, ids.saw);
+                assert(sawLow.cells[4] === '3' && sawLow.cells[5] === 'Low' && sawLow.reorder === false, 'tool on hand under its total: ' + JSON.stringify(sawLow));
                 await page.evaluate(() => { printouts.ROOM_COUNT_LOADED = false; printouts.close(); });
                 // Monday a no-school day: the paper is for Tuesday; a Monday holiday is never offered
                 const tue = await page.evaluate(async () => {
@@ -21050,6 +21077,12 @@ const tests = [
                     return printouts.prepDays(getTodayString(), await getActiveNonInstructionalDays());
                 });
                 assert(tue[0] === '2026-12-22' && !tue.includes('2026-12-21'), 'after a Monday holiday: ' + JSON.stringify(tue));
+                // The guide day: the newest row's guideDay + 1, capped at its guideDays (Day 8 of 8 recorded: still Day 8)
+                const capped = await page.evaluate(async aid => {
+                    await db.settings.put({ key: 'end-class-guide-day-1-2026-12-18', value: { activityId: aid, guideDay: 8, guideDays: 8, date: '2026-12-18', period: '1' }, updatedAt: new Date().toISOString() });
+                    return printouts.guideDayFor('1', await db.activities.get(aid), '2026-12-22', await getActiveNonInstructionalDays());
+                }, ids.activityId);
+                assert(capped && capped.day === 8 && capped.total === 8 && capped.rule === 'recorded' && capped.from === '2026-12-18', 'capped guide day: ' + JSON.stringify(capped));
                 assert(ids && real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
@@ -21104,11 +21137,13 @@ const tests = [
         }
     },
     {
-        name: 'beta B32 (i607) test 3 conference sheet: one page per student with the team by name only, attendance counts, checkpoints complete of total, skills with trend, certifications and the ticked notes; notes unticked by default and nothing stored; from C2 one page per student of the class; no contact log part (B33 not in this base)',
+        name: 'beta B32 (i607) test 3 conference sheet: one page per student with the team by name only, attendance counts, checkpoints complete of total, skills with the trend from progressReport.gather (row #86), certifications and the ticked notes; notes unticked by default and nothing stored; from C2 one page per student of the class; no contact log part (B33 not in this base)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await b32Open(browser, base);
             try {
                 const ids = await b32Seed(page);
+                // B32 fix 2: a second rating, so the trend has two steps
+                await page.evaluate(async ids => { await db.skillObservations.add({ studentId: ids.studentIds[0], skillId: ids.skillId, activityId: ids.activityId, rating: 'Proficient', date: '2026-12-17', createdAt: '2026-12-17T15:00:00.000Z' }); }, ids);
                 await b10Home(page);
                 await page.evaluate(id => viewStudent(id), ids.studentIds[0]);
                 await page.waitForSelector('#student-print-conference');
@@ -21131,6 +21166,16 @@ const tests = [
                 assert(t.includes('2 present · 1 absent · 1 late'), 'attendance: ' + t);
                 assert(t.includes('Test Activity 1 1 of 2'), 'checkpoints: ' + t);
                 assert(/Fake Measuring (Developing|Beginning|Proficient|Advanced)/.test(t), 'skills: ' + t);
+                // The trend is progressReport.gather's (the progress report's one engine, row #86), skill by skill
+                const trend = await page.evaluate(async ids => {
+                    const rep = await progressReport.gather(ids.studentIds[0], ids.classId, '');
+                    const want = [].concat(rep.technical, rep.professional).map(s => [s.skillId, s.level, s.trendText]);
+                    const got = [...document.querySelectorAll('#printouts-sheet .conference-sheet__skill')].map(tr => [tr.dataset.skillId, tr.children[1].textContent, tr.children[2].textContent]);
+                    const head = [...document.querySelectorAll('#printouts-sheet .conference-sheet th')].map(th => th.textContent);
+                    return { want, got, head };
+                }, ids);
+                assert(trend.want.length === 1 && JSON.stringify(trend.got) === JSON.stringify(trend.want) && / → /.test(trend.got[0][2]) && trend.got[0][2].startsWith('Developing') && trend.got[0][2].includes('Proficient')
+                    && trend.head.includes('Trend: ratings so far (oldest first)'), 'trend not progressReport.gather\'s: ' + JSON.stringify(trend));
                 assert(t.includes('Fake Coping Saw'), 'certifications: ' + t);
                 assert(!t.includes('Fake note one') && !t.includes('Fake note two'), 'a note printed without a tick');
                 assert(!/contact/i.test(t), 'a contacts part without B33');
@@ -21157,8 +21202,8 @@ const tests = [
                 r = await read();
                 assert(r.pages.length === 4 && r.pages.every(p => p.page), 'class pages: ' + r.pages.length);
                 assert(JSON.stringify(r.pages.map(p => p.text.split(' Test Engineering 1')[0])) === JSON.stringify(['Noah Fixture', "Liam O'Brien", 'Maya Sample', 'Ada Tester']), 'one page each (the app\'s last-name order): ' + JSON.stringify(r.pages.map(p => p.text.slice(0, 20))));
-                const maya = r.pages[2].text;
-                assert(maya.includes('Team: Test Team B') && !/Noah|Ada|Liam/.test(maya.replace('Noah Fixture', '')), 'Maya\'s page holds another student: ' + maya);
+                const stu3 = r.pages[2].text;   // STU-TEST-3's page
+                assert(stu3.includes('Team: Test Team B') && !/Noah|Ada|Liam/.test(stu3.replace('Noah Fixture', '')), 'STU-TEST-3\'s page holds another student\'s name');
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }

@@ -150,7 +150,9 @@ const studentPage = {
             ${ended.map(e => `<div class="sp-enroll" id="enrollment-card-${e.id}"><div class="sp-enroll__line">
                 <span>${label(e)} · ended ${E(formatEndedOn(e.endedOn))}</span>
                 <button type="button" class="btn btn--secondary" id="undo-end-enrollment-${e.id}" data-undo-end="${e.id}">Undo end</button></div></div>`).join('')}
-            ${past.map(e => { const c = d.classMap.get(e.classId); return `<div class="sp-enroll sp-enroll--past"><span>${c ? E(c.name) : 'Unknown class'} · Period ${E(String(e.period || '?'))} · ${E(e.schoolYear)}${e.endedOn ? ' · ended ' + E(formatEndedOn(e.endedOn)) : ' · ended'}</span></div>`; }).join('')}
+            ${past.length ? `<details class="sp-past" id="sp-past-enrollments"><summary class="sp-past__summary">Past enrollments (${past.length})</summary>
+                ${past.map(e => { const c = d.classMap.get(e.classId); return `<div class="sp-enroll sp-enroll--past">${c ? E(c.name) : 'Unknown class'} · Period ${E(String(e.period || '?'))} · ${E(e.schoolYear)}${e.endedOn ? ' · ended ' + E(formatEndedOn(e.endedOn)) : ''}</div>`; }).join('')}
+            </details>` : ''}
         </section>`;
 
         const teamHtml = `<section class="card sp-card" id="sp-team" aria-labelledby="sp-team-title">
@@ -283,12 +285,31 @@ const studentPage = {
             else if (status === 'submitted') chips.push({ text: 'Submitted' });
             else if (status === 'in-progress') chips.push({ text: 'In progress' });
             else chips.push({ text: 'Not submitted' });
+            // Today's score and feedback columns (students.js before B17), kept as chips
+            const score = this.scoreOf(d, a, sub, cps);
+            if (score) chips.push({ text: score });
+            const fb = (d.allNotes || []).some(n => n.entityType === 'feedback-log' && n.entityId === s.id && formImport.feedbackLogIsFor(n, a)) ? 'Sent' : (sub && sub.feedback ? 'Draft' : '—');
+            if (fb !== '—') chips.push({ text: `Feedback ${fb === 'Sent' ? 'sent' : 'draft'}` });
             if (a.classroomCourseWorkId || a.classroomId || a.classroomLink) chips.push({ text: 'Classroom' });
             if (sub && sub.formScore != null) chips.push({ text: `Form ${sub.formScore}${sub.formMax != null ? ' of ' + sub.formMax : ''}` });
             const when = current && pos ? `Day ${pos.currentDay} of ${pos.totalDays} · current`
                 : due ? `due ${this.shortDate(due)}` : (a.startDate ? this.shortDate(a.startDate) : '');
-            return { a, sub, status, missing, current, done, when, squares, chips };
+            return { a, sub, status, missing, current, done, when, squares, chips, feedback: fb };
         });
+    },
+    // Today's score rule (students.js before B17, unchanged): checkpoint-weighted final grade, points, complete/incomplete, rubric
+    scoreOf: function(d, activity, sub, actCheckpoints) {
+        if (!sub) return '';
+        const maxPoints = activity.defaultPoints || 100;
+        const status = sub.status;
+        const scoringType = activity.scoringType || 'complete-incomplete';
+        if ((activity.checkpointGradeWeight || 0) > 0 && actCheckpoints.length > 0) {
+            const result = calculateFinalGrade(activity, d.student.id, sub, actCheckpoints, d.allCompletions);
+            return `${Math.round(result.finalScore * maxPoints * 10) / 10} / ${maxPoints}`;
+        }
+        if (scoringType === 'points' && sub.score != null) return `${sub.score} / ${maxPoints}`;
+        if (scoringType === 'complete-incomplete') return (status === 'graded' || status === 'submitted') ? `${maxPoints} / ${maxPoints}` : `0 / ${maxPoints}`;
+        return '';
     },
     renderAssignments: function(d) {
         const E = escapeHtml;
@@ -305,7 +326,7 @@ const studentPage = {
                 ${this.ASSIGN_FILTERS.map(([k, w]) => `<button type="button" class="btn btn--secondary${k === pick ? ' active' : ''}" data-assign-filter="${k}" aria-pressed="${k === pick}">${w} (${rows.filter(keep[k]).length})</button>`).join('')}
             </div>
             <div class="sp-cards" id="sp-assign-cards">
-                ${shown.length ? shown.map(r => `<article class="card sp-acard" data-activity-id="${r.a.id}">
+                ${shown.length ? shown.map(r => `<article class="card sp-acard" data-activity-id="${r.a.id}" data-feedback="${E(r.feedback)}">
                     <button type="button" class="sp-acard__open" data-open-activity="${r.a.id}">
                         <span class="sp-acard__name">${E(r.a.name || '')}</span>
                         <span class="sp-acard__when">${E([cls ? cls.name : '', r.when].filter(Boolean).join(' · '))}</span>
@@ -423,9 +444,9 @@ const studentPage = {
                 const avg = skillsSummary.average(cat);
                 const n = cat.count;
                 return `<div class="sk5-card stat-tile" id="sk5-card-${key}">
-                    <span class="sk5-card__label stat-tile__label">${E(skillsSummary.CATEGORY_LABELS[key])} · ${E(skillsSummary.CATEGORY_SHARE[key])} in Progressbook</span>
+                    <span class="sk5-card__label stat-tile__label">${E(skillsSummary.CATEGORY_LABELS[key])}</span>
                     <span class="sk5-card__num stat-tile__number" id="sk5-num-${key}">${avg == null ? '—' : avg}</span>
-                    <span class="sk5-card__sub stat-tile__note">${n} skill${n === 1 ? '' : 's'} open so far</span>
+                    <span class="sk5-card__sub stat-tile__note">${n} skill${n === 1 ? '' : 's'} open so far · ${E(skillsSummary.CATEGORY_SHARE[key])} in Progressbook</span>
                 </div>`;
             };
             const rowsOf = key => {
@@ -445,7 +466,9 @@ const studentPage = {
                         <button type="button" class="sp-skill__btn" aria-expanded="false" aria-controls="sp-hist-${E(r.skillId)}">
                             <span class="sp-skill__name">${E(r.name)}</span>
                             <span class="sp-skill__squares" aria-label="${steps.length} rating${steps.length === 1 ? '' : 's'}">${squares}</span>
-                            <span class="sp-skill__level">${r.assessed ? E(r.level) : '<span class="sk5-row__unshown">Not shown yet</span> · Counts as Beginning'}</span>
+                            <span class="sp-skill__level${r.assessed ? '' : ' sk5-row__unshown'}">${r.assessed ? E(r.level) : 'Not shown yet'}</span>
+                            <span class="sp-skill__score" title="${r.assessed ? 'Score after each rating: ' + E(r.stepScores.map(x => x.toFixed(1)).join(', ')) : ''}">${r.score}</span>
+                            <span class="sp-skill__trend">${r.assessed ? E(r.history) : 'Counts as Beginning until shown'}</span>
                         </button>
                         <ul class="sp-skill__hist" id="sp-hist-${E(r.skillId)}" hidden>${hist || '<li>No ratings yet: it counts as Beginning until shown.</li>'}</ul>
                     </li>`;
@@ -462,7 +485,7 @@ const studentPage = {
                 </section>
                 <section class="card sp-card sk5-card--accent" id="sk5-card-fastest" aria-labelledby="sp-fast-title">
                     <h3 class="card__title" id="sp-fast-title">Fastest way up</h3>
-                    ${fast.length ? `<ol class="sk5-fast">${fast.map(f => `<li class="sk5-fast__item" data-skill-id="${E(f.skillId)}">A ${f.first ? 'first' : 'next'} Proficient in <strong>${E(f.name)}</strong> · ${E(f.categoryLabel)} <span class="sk5-fast__nums">${f.from} to ${f.to}</span></li>`).join('')}</ol>` : '<p class="sk5-fast__none" id="sk5-fast-none">No skill would move a category right now.</p>'}
+                    ${fast.length ? `<ol class="sk5-fast">${fast.map(f => `<li class="sk5-fast__item" data-skill-id="${E(f.skillId)}"><strong>${E(f.name)}</strong>: a ${f.first ? 'first' : 'next'} Proficient moves ${E(f.categoryLabel)} <span class="sk5-fast__nums">${f.from} → ${f.to}</span></li>`).join('')}</ol>` : '<p class="sk5-fast__none" id="sk5-fast-none">No skill would move a category right now.</p>'}
                 </section>
                 <section class="card sp-card sk5-summary" id="sk5-summary" aria-label="Summary">
                     <h3 class="card__title">Summary</h3>

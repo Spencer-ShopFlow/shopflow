@@ -1936,6 +1936,8 @@
 .sp-enroll__actions { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; margin-top: var(--space-2); }
 .sp-enroll__actions .form-input { min-height: var(--touch-min); max-width: 12em; }
 .sp-enroll--past { color: var(--ink-2); }
+.sp-past { margin-top: var(--space-2); }
+.sp-past__summary { min-height: var(--touch-min); display: flex; align-items: center; cursor: pointer; font-weight: 600; color: var(--ink); }
 .sp-warn { color: var(--warn); }
 .sp-warn-btn { color: var(--warn) !important; border-color: var(--warn) !important; }
 .sp-empty { margin: 0; color: var(--ink-2); }
@@ -1981,7 +1983,9 @@
 .sp-skill__name { flex: 1 1 180px; font-weight: 600; }
 .sp-skill__squares { display: inline-flex; flex-wrap: wrap; gap: 3px; }
 .sp-lsq { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 4px; font-size: 12px; font-weight: 700; }
-.sp-skill__level { color: var(--ink-2); }
+.sp-skill__level { color: var(--ink); font-weight: 600; min-width: 7em; }
+.sp-skill__score { color: var(--ink-2); min-width: 2.5em; text-align: right; }
+.sp-skill__trend { color: var(--ink-2); font-size: var(--type-label-size); }
 .sp-skill__hist { margin: var(--space-1) 0 var(--space-2) var(--space-4); padding: 0; color: var(--ink-2); }
 .sp-cert { display: flex; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .sp-cert__state { color: var(--ink-2); }

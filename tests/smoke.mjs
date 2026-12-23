@@ -6502,7 +6502,8 @@ const tests = [
             await page.waitForTimeout(400);
             const rows = await page.evaluate(async () => {
                 await pages.studentDetail.renderAssignmentsTab();
-                return [...document.querySelectorAll('#student-assignments-content tbody tr')].map(tr => [...tr.cells].map(td => td.textContent.trim()));
+                // Beta B17 (D3): one card per assignment; today's Feedback column is the card's data-feedback (Sent, Draft or —)
+                return [...document.querySelectorAll('#student-assignments-content .sp-acard')].map(c => [c.querySelector('.sp-acard__name').textContent.trim(), '', '', '', c.dataset.feedback]);
             });
             const row = name => rows.find(r => r[0] === name);
             assert(row('Fake Bridge Lab') && row('Fake Bridge Lab')[4] === 'Sent', 'the student\'s page does not show the feedback as sent: ' + JSON.stringify(rows));
@@ -6527,20 +6528,21 @@ const tests = [
                 await db.enrollments.add({ studentId: other, period: '6', schoolYear: prior, classId: pastClass, createdAt: now });
                 await pages.studentDetail.render(sid);
                 const box = document.getElementById('student-detail-content');
-                const det = [...box.querySelectorAll('details')].find(d => /Past Enrollments/.test(d.querySelector('summary')?.textContent || ''));
+                // Beta B17 (D2): the past years sit folded in the Enrollment card ("Past enrollments (n)", one .sp-enroll--past row each)
+                const det = [...box.querySelectorAll('details')].find(d => /Past enrollments/i.test(d.querySelector('summary')?.textContent || ''));
                 return {
                     summary: det ? det.querySelector('summary').textContent.trim() : null,
-                    rows: det ? [...det.querySelectorAll('.card')].map(c => c.textContent.trim().replace(/\s+/g, ' ')) : [],
+                    rows: det ? [...det.querySelectorAll('.sp-enroll--past')].map(c => c.textContent.trim().replace(/\s+/g, ' ')) : [],
                     current: box.textContent.replace(/\s+/g, ' '),
                     prior, older
                 };
             }, { classId: ids.classId, sid: ids.studentIds[0], other: ids.studentIds[1] });
             assert(r.summary !== null, 'the Past Enrollments section does not show: ' + r.current.slice(0, 300));
-            assert(/Past Enrollments \(2\)/.test(r.summary), 'expected 2 past enrollments: ' + r.summary + ' | ' + r.rows.join(' / '));
+            assert(/Past enrollments \(2\)/i.test(r.summary), 'expected 2 past enrollments: ' + r.summary + ' | ' + r.rows.join(' / '));
             assert(r.rows.length === 2 && r.rows[0].includes('Fake Past Class') && r.rows[0].includes('Period 2') && r.rows[0].includes(r.prior), 'first row should be last year\'s Period 2 in its class: ' + r.rows.join(' / '));
             assert(r.rows[1].includes('Period 3') && r.rows[1].includes(r.older), 'second row should be the older Period 3: ' + r.rows.join(' / '));
             assert(!r.rows.some(t => /Period 4|Period 6/.test(t)), 'a deleted row or another student\'s row is listed: ' + r.rows.join(' / '));
-            assert(/Current Enrollments/.test(r.current) && /Period 1/.test(r.current), 'this year\'s enrollment should still show under Current Enrollments: ' + r.current.slice(0, 300));
+            assert(/Enrollment/.test(r.current) && /Period 1 · \S+ · now/.test(r.current), 'this year\'s enrollment should still show under Current Enrollments: ' + r.current.slice(0, 300));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -6565,7 +6567,8 @@ const tests = [
                 await page.waitForTimeout(400);
                 const rows = await page.evaluate(async () => {
                     await pages.studentDetail.renderAssignmentsTab();
-                    return [...document.querySelectorAll('#student-assignments-content tbody tr')].map(tr => [...tr.cells].map(td => td.textContent.trim()));
+                    // Beta B17 (D3): one card per assignment; today's Feedback column is the card's data-feedback (Sent, Draft or —)
+                return [...document.querySelectorAll('#student-assignments-content .sp-acard')].map(c => [c.querySelector('.sp-acard__name').textContent.trim(), '', '', '', c.dataset.feedback]);
                 });
                 const row = name => rows.find(r => r[0] === name);
                 assert(row('Fake Lab 10') && row('Fake Lab 10')[4] === 'Sent', 'Lab 10 is not shown as sent: ' + JSON.stringify(rows));
@@ -14901,7 +14904,7 @@ const tests = [
                 assert(rows.some(r => r[0] === 'student' && r[1] === ids.studentIds[0] && r[2] === 'Fake quick note for a student') && rows.some(r => r[0] === 'team' && r[1] === ids.teamId), 'stored: ' + JSON.stringify(rows));
                 await page.evaluate(id => router.navigate('student-detail', id), ids.studentIds[0]);
                 await page.waitForTimeout(600);
-                await page.click('#page-student-detail .tab-btn[onclick*="\'notes\'"]');
+                await page.click('#page-student-detail .tab-btn[data-tab="notes"]');   // Beta B17: the tabs are wired without inline handlers
                 await page.waitForTimeout(400);
                 assert(await page.evaluate(() => /Fake quick note for a student/.test(document.getElementById('page-student-detail').textContent)), 'the student\'s Notes do not show it');
                 await page.evaluate(id => router.navigate('team-detail', id), ids.teamId);
@@ -22111,7 +22114,8 @@ const tests = [
             await page.evaluate(() => pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')));
             await page.waitForSelector('#sk5-num-technical', { timeout: 8000 });
             const r = await page.evaluate(() => {
-                const row = name => { const tr = [...document.querySelectorAll('#sk5 .sk5-row')].find(t => t.cells[0].textContent.trim() === name); return tr ? { cells: [...tr.cells].map(c => c.textContent.trim()), title: tr.cells[2].getAttribute('title') || '' } : null; };
+                // Beta B17 (D5): a skill row's name, level, score and history are its spans (it was a table row's cells)
+                const row = name => { const li = [...document.querySelectorAll('#sk5 .sk5-row')].find(t => t.querySelector('.sp-skill__name').textContent.trim() === name); const cells = li ? ['.sp-skill__name', '.sp-skill__level', '.sp-skill__score', '.sp-skill__trend'].map(q => li.querySelector(q)) : []; return li ? { cells: cells.map(c => c.textContent.trim()), title: cells[2].getAttribute('title') || '' } : null; };
                 return {
                     tech: document.getElementById('sk5-num-technical').textContent.trim(),
                     prof: document.getElementById('sk5-num-professional').textContent.trim(),

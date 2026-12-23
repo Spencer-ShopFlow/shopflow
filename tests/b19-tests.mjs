@@ -352,10 +352,18 @@ export function b19Tests({ real, p20Helpers, s620Helpers }) {
                 assert(/1 change not saved yet/.test(await page.evaluate(() => document.getElementById('ae-save-status').textContent)), 'Create is not counted as a change');
                 await b19Save(page);
                 const aLinks = await links(ids.activityId);
-                assert(aLinks && aLinks['FAKE-COURSE-1'] === 'FAKE-CW-NEW-1', 'A was not linked: ' + JSON.stringify(aLinks));
-                if (process.env.SHOPFLOW_BUILD !== 'beta') assert(stub.callsFor('create_classroom_coursework').length === 1, 'creates: ' + stub.callsFor('create_classroom_coursework').length);
+                if (process.env.SHOPFLOW_BUILD === 'beta') {
+                    // Sending is off: the create is stopped and shown (one would-send record), nothing leaves, no made-up link (B2W)
+                    const log = await page.evaluate(() => betaSend.readLog().map(r => r.action));
+                    assert(!aLinks && stub.callsFor('create_classroom_coursework').length === 0 && log.filter(a => a === 'create_classroom_coursework').length === 1, 'beta create: ' + JSON.stringify({ aLinks, log }));
+                    await page.evaluate(() => ui.hideModal('modal-beta-would-send'));
+                } else {
+                    assert(aLinks && aLinks['FAKE-COURSE-1'] === 'FAKE-CW-NEW-1', 'A was not linked: ' + JSON.stringify(aLinks));
+                    assert(stub.callsFor('create_classroom_coursework').length === 1, 'creates: ' + stub.callsFor('create_classroom_coursework').length);
+                }
                 // B: Create shows at once and after its course is picked (#70's first fix)
                 await b19Open(page, bId, 'classroom');
+                if (!(await view()).hosted) throw new Error('not hosted: ' + await page.evaluate(() => JSON.stringify({ host: !!document.getElementById('ae-classroom-host'), sec: pages.assignmentEditor._section, where: document.getElementById('fe-classroom-course')?.closest('section')?.id })));
                 v = await view();
                 assert(v.create && !v.update && v.helper === '', 'B as opened: ' + JSON.stringify(v));
                 await load();

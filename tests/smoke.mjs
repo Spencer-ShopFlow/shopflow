@@ -19412,6 +19412,7 @@ const tests = [
             await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToast(String(m)); return orig.call(this, m, ...rest); }; });
             const sid = ids.studentIds[0];
             await i445Grading(page, x.a1);
+            await page.click(`#ad-grade-list button[data-pick="${sid}"]`);   // Beta B18: Step 2 shows one student at a time
             await page.click(`#extension-${sid} button`);
             await page.waitForFunction(sid => !!(document.getElementById(`extend-date-${sid}`) || {}).value, sid, { timeout: 5000 });
             const def = await page.inputValue(`#extend-date-${sid}`);
@@ -19428,6 +19429,7 @@ const tests = [
             const btnH = await page.evaluate(sid => Math.round(document.querySelector(`#extension-${sid} button`).getBoundingClientRect().height), sid);
             await page.reload(); await waitForStartup(page);
             await i445Grading(page, x.a1);
+            await page.click(`#ad-grade-list button[data-pick="${sid}"]`);   // Beta B18: Step 2 shows one student at a time
             const kept = await page.evaluate(sid => document.getElementById(`extension-${sid}`).textContent.replace(/\s+/g, ' ').trim(), sid);
             await page.click(`#extension-${sid} button`);   // Remove extension
             await page.waitForFunction(sid => /Extend…/.test((document.getElementById(`extension-${sid}`) || {}).textContent || ''), sid, { timeout: 5000 });

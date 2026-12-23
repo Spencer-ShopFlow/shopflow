@@ -160,6 +160,7 @@
     <script src="js/features/behindList.js"></script>
     <script src="js/features/dashKeepers.js"></script>
     <script src="js/features/studentAlerts.js"></script>
+    <script src="js/features/studentPage.js"></script>
     <script src="js/features/endClassKeepers.js"></script>
     <script src="js/features/attendanceEmails.js"></script>
     <script src="js/features/people.js"></script>
@@ -607,28 +608,23 @@
             <!-- PAGE: STUDENT DETAIL                 -->
             <!-- ==================================== -->
             <section id="page-student-detail" class="page student-detail hidden">
-                <header class="page-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-xl);">
-                    <h2 class="page-title">Student Profile</h2>
-                    <div class="header-actions" style="display: flex; gap: var(--space-sm);">
-                        <button class="btn btn--secondary" onclick="router.navigate('students'); pages.students.render();">
-                            ← Back to Students
-                        </button>
-                    </div>
-                </header>
+                <!-- Beta B17 (i621): boards D2-D7. Back (row #77) returns where she came from; the student block
+                     (studentPage.renderHeader) carries the name, the class, period, team and year, Edit and Print -->
+                <div class="sp-back">
+                    <button type="button" class="btn btn--secondary" id="student-back">Back</button>
+                </div>
+                <div id="student-detail-header" class="card sp-block"></div>
 
-                <!-- Student Header (always visible above tabs) -->
-                <div id="student-detail-header" class="card" style="margin-bottom: var(--space-lg);"></div>
-
-                <!-- Tab Navigation -->
-                <div style="display: flex; gap: var(--space-xs); margin-bottom: var(--space-lg); border-bottom: 1px solid var(--color-border); padding-bottom: var(--space-xs); flex-wrap: wrap;">
+                <!-- Tab Navigation (row #78): Alerts first (B11), then D2-D7; scrolls inside its own box if it must -->
+                <div class="sp-tabs" role="group" aria-label="Student sections">
                     <!-- Beta B11 (i587): Alerts, board D1 (js/features/studentAlerts.js); wired in that file, no inline handler -->
                     <button type="button" class="tab-btn" data-tab="alerts" id="sd-tab-btn-alerts">Alerts <span class="count-chip" id="sd-alerts-count" hidden></span></button>
-                    <button class="tab-btn active" data-tab="overview" onclick="pages.studentDetail.setTab('overview', this)">Overview</button>
-                    <button class="tab-btn" data-tab="assignments" onclick="pages.studentDetail.setTab('assignments', this)">Assignments</button>
-                    <button class="tab-btn" data-tab="attendance" onclick="pages.studentDetail.setTab('attendance', this)">Attendance</button>
-                    <button class="tab-btn" data-tab="skills" onclick="pages.studentDetail.setTab('skills', this)">Skills & Certs</button>
-                    <button class="tab-btn" data-tab="standards" onclick="pages.studentDetail.setTab('standards', this)">Standards</button>
-                    <button class="tab-btn" data-tab="notes" onclick="pages.studentDetail.setTab('notes', this)">Notes</button>
+                    <button type="button" class="tab-btn active" data-tab="overview">Overview</button>
+                    <button type="button" class="tab-btn" data-tab="assignments">Assignments</button>
+                    <button type="button" class="tab-btn" data-tab="attendance">Attendance</button>
+                    <button type="button" class="tab-btn" data-tab="skills">Skills &amp; certs</button>
+                    <button type="button" class="tab-btn" data-tab="standards">Standards</button>
+                    <button type="button" class="tab-btn" data-tab="notes">Notes</button>
                 </div>
 
                 <!-- TAB: Alerts (B11) -->
@@ -661,20 +657,21 @@
                     <div id="student-standards-content"></div>
                 </div>
                 
-                <!-- TAB: Notes -->
+                <!-- TAB: Notes (D7) -->
                 <div id="sd-tab-notes" class="hidden">
-                    <div style="display: flex; gap: 10px; margin-bottom: var(--space-md);">
-                        <textarea id="note-input-student" class="form-control" placeholder="Add a note about this student..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);"></textarea>
-                        <button id="save-note-btn-student" class="btn btn--secondary" style="align-self: flex-start;">Save Note</button>
-                    </div>
-                    <!-- Beta B33 (i608, i461): the contact log joins the notes; a Contact filter shows contacts only -->
-                    <div class="contact-log__bar">
-                        <button type="button" id="log-contact-btn-student" class="btn btn--secondary">Log a contact</button>
-                        <div class="filter-switch contact-log__filter" role="group" aria-label="Show notes">
-                            <button type="button" class="btn btn--secondary active" data-notes-filter="all" aria-pressed="true">All notes</button>
-                            <button type="button" class="btn btn--secondary" data-notes-filter="contact" aria-pressed="false">Contact</button>
+                    <div class="filter-switch sp-filter" id="sp-notes-filter" role="group" aria-label="Show notes"></div>
+                    <section class="card sp-card" id="sp-add-note" aria-labelledby="sp-add-note-title">
+                        <h3 class="card__title" id="sp-add-note-title">Add a note</h3>
+                        <textarea id="note-input-student" class="form-input sp-note-input" aria-label="Note" placeholder="What happened, and what you agreed." rows="3"></textarea>
+                        <div class="sp-add-note__row">
+                            <label class="sp-tick" for="note-next-checkin-student"><input type="checkbox" id="note-next-checkin-student"> Bring this up at the next check-in</label>
+                            <div class="sp-add-note__actions">
+                                <!-- Beta B33 (i608, i461): the contact log joins the notes; the Contact filter shows contacts only -->
+                                <button type="button" id="log-contact-btn-student" class="btn btn--secondary">Log a contact</button>
+                                <button type="button" id="save-note-btn-student" class="btn btn--primary">Save note</button>
+                            </div>
                         </div>
-                    </div>
+                    </section>
                     <div id="notes-list-student"></div>
                 </div>
             </section>

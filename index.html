@@ -169,6 +169,7 @@
     <script src="js/pages/teams.js"></script>
     <script src="js/pages/activities.js"></script>
     <script src="js/pages/activityDetail.js"></script>
+    <script src="js/pages/assignmentEditor.js"></script>
     <script src="js/pages/checkpoint.js"></script>
     <script src="js/pages/settings.js"></script>
     <script src="js/pages/skills.js"></script>
@@ -827,6 +828,7 @@
                     <div class="page-header__actions">
                         <button class="btn btn--secondary" onclick="modals.showQuickEdit(state.selectedActivity)">Quick Edit</button>
                         <button class="btn btn--primary" onclick="modals.openFullEdit(state.selectedActivity)">Full Edit</button>
+                        <button type="button" class="btn btn--secondary" id="ad-open-editor" data-ae-open="selected">Edit</button>
                         <button class="btn btn--secondary" id="check-form-submissions-btn" style="display: none;" onclick="pages.activityDetail.checkFormSubmissions()">Check Form Submissions</button>
                     </div>
                   </header>
@@ -894,6 +896,10 @@
                     <div id="activity-deliverables" class="deliv-panel hidden"></div>
                 </div>
 
+            </section>
+            <!-- Beta B19 (i623): the one editor (board G4), part 1; js/pages/assignmentEditor.js draws it -->
+            <section id="page-assignment-editor" class="page hidden">
+                <div class="page-content ae-page" id="ae-root"></div>
             </section>
             <!-- Full Assignment Editor Page -->
             <section id="page-activity-edit" class="page hidden">

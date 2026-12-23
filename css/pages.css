@@ -1886,3 +1886,49 @@
 .wildcat-remove { min-width: var(--touch-min); min-height: var(--touch-min); border: 1.5px solid var(--warn); color: var(--warn); background: var(--surface-1); border-radius: var(--radius-md); font-size: 20px; line-height: 1; cursor: pointer; }
 /* A hidden control stays hidden even where a button style sets display */
 #page-attendance [hidden], #modal-attendance-more [hidden], #modal-attendance-clear [hidden], #modal-wildcat [hidden], .home-offers [hidden] { display: none !important; }
+/* ---- Beta B19 (i623): the one editor (board G4), tokens only ---- */
+.ae-page { max-width: 1180px; margin: 0 auto; }
+.ae-head { margin-bottom: var(--space-4); }
+.ae-head .btn { margin-bottom: var(--space-3); }
+.ae-eyebrow { margin: 0; color: var(--ink-3); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); }
+.ae-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: var(--space-5); align-items: start; }
+.ae-nav { display: flex; flex-direction: column; gap: var(--space-1); }
+.ae-nav__item { min-height: var(--touch-min); text-align: left; padding: var(--space-2) var(--space-3); border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--ink-2); font: inherit; font-weight: 700; cursor: pointer; }
+.ae-nav__item[aria-current="true"] { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-chip); }
+.ae-main { min-width: 0; }
+.ae-section { padding: var(--space-5); }
+.ae-card { border: 1px solid var(--line); border-radius: var(--radius-md); padding: var(--space-4); margin: var(--space-3) 0; background: var(--surface-1); }
+.ae-sub { margin: 0 0 var(--space-3); font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: 800; color: var(--ink); }
+.ae-two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.ae-page .form-input, .ae-page .form-select { min-height: var(--touch-min); }
+.ae-page .btn { min-height: var(--touch-min); }
+.ae-foot { margin-top: var(--space-4); }
+.ae-empty { color: var(--ink-2); margin: var(--space-2) 0; }
+.ae-cp { border: 1px solid var(--line); border-radius: var(--radius-md); padding: var(--space-4); margin: var(--space-3) 0; background: var(--surface-1); }
+.ae-cp__head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); flex-wrap: wrap; }
+.ae-cp__num { font-weight: 800; color: var(--ink); margin-right: auto; }
+.ae-qa, .ae-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: var(--space-2); margin: var(--space-2) 0; align-items: center; }
+.ae-row { grid-template-columns: 1fr auto; }
+.ae-fold { margin-top: var(--space-2); }
+.ae-fold > summary { cursor: pointer; color: var(--ink-2); font-weight: 700; }
+.ae-fold > summary::before { content: "+ "; }
+.ae-fold[open] > summary::before { content: "- "; }
+.ae-levels { border-top: 1px solid var(--line); padding: var(--space-2) 0; }
+.ae-levels__name { margin: 0 0 var(--space-1); font-weight: 700; color: var(--ink); }
+.ae-level { display: grid; grid-template-columns: 96px 1fr; gap: var(--space-2); align-items: start; margin-top: var(--space-1); color: var(--ink-2); }
+.ae-level > span { line-height: var(--touch-min); }
+.ae-ticks { display: flex; flex-direction: column; gap: var(--space-1); max-height: 320px; overflow-y: auto; }
+.ae-tick { min-height: var(--touch-min); display: flex; align-items: center; gap: var(--space-2); color: var(--ink); }
+.ae-tick input { width: 22px; height: 22px; }
+.ae-map { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: var(--space-2) 0; }
+.ae-map__name { min-width: 160px; font-weight: 700; color: var(--ink); }
+.ae-map label { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch-min); color: var(--ink-2); }
+.ae-map .form-input { width: 80px; }
+.ae-save-bar { position: sticky; bottom: 0; background: var(--surface-0); padding-bottom: var(--space-3); z-index: 2; }
+@media (max-width: 900px) {
+    .ae-layout { grid-template-columns: minmax(0, 1fr); }
+    .ae-nav { flex-direction: row; flex-wrap: wrap; }
+    .ae-two { grid-template-columns: minmax(0, 1fr); }
+}
+/* The editor counts its own changes (pages.assignmentEditor.changeCount), so its line is not B06's counted .save-bar__status */
+.ae-status { margin-right: auto; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); color: var(--caution); }

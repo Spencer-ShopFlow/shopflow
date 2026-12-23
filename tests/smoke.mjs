@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as smFixture from './fixtures/skillsMigrationFixture.mjs';
 import { b03Tests } from './b03-tests.mjs';
+import { b19Tests } from './b19-tests.mjs';
 
 // The Hub payload builder as Full Edit had it before hubSync.js (main, 1 Oct), for a byte comparison
 const OLD_HUB_BUILD = `async function (activityId, token, details) {
@@ -22549,7 +22550,9 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
-    }
+    },
+    // Beta B19 (i623): the one editor, part 1 (tests/b19-tests.mjs)
+    ...b19Tests({ real, p20Helpers, s620Helpers })
 ];
 
 // ---- Beta B12 (i597) helpers: Take attendance with invented data (seedFakeData's four students) ----

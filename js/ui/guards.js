@@ -19,7 +19,7 @@ const guards = {
     _dirty: new Set(),
 
     // The page areas whose unsaved changes are guarded on navigation
-    PAGES: { 'page-activity-edit': 'Full Edit', 'page-checkpoint': 'the checkpoint page' },
+    PAGES: { 'page-activity-edit': 'Full Edit', 'page-checkpoint': 'the checkpoint page', 'page-assignment-editor': 'the assignment editor' },   // B19: the one editor
 
     // A run that never finishes (a lost network reply) frees its key after this long
     BUSY_MAX_MS: 90000,

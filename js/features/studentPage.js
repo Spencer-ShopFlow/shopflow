@@ -203,6 +203,7 @@ const studentPage = {
     // Progressbook number "Set": the same field in the student form (row #63), focused
     setProgressbook: async function(studentId) {
         await modals.showEditStudent(studentId);
+        await new Promise(r => setTimeout(r, 120));   // after the sheet's own first focus
         const f = document.getElementById('student-progressbook-id');
         if (f) f.focus();
     },
@@ -412,7 +413,7 @@ const studentPage = {
             </section>
             <section class="card sp-card" id="sp-att-emails" aria-labelledby="sp-att-emails-title">
                 <h3 class="card__title" id="sp-att-emails-title">Emails sent</h3>
-                ${f.emails.length ? `<ul class="sp-list sp-list--plain">${f.emails.map(n => `<li>Absence notice · ${E(this.shortDate(this.localDay(n.createdAt)))}</li>`).join('')}</ul>` : '<p class="sp-empty">No absence notices sent.</p>'}
+                ${f.emails.length ? `<ul class="sp-list sp-list--plain">${f.emails.map(n => { const m = /for (\d{4}-\d{2}-\d{2})/.exec(n.content || ''); return `<li>Absence notice · ${E(this.shortDate(m ? m[1] : this.localDay(n.createdAt)))}</li>`; }).join('')}</ul>` : '<p class="sp-empty">No absence notices sent.</p>'}
             </section>
             <section class="card sp-card" id="sp-att-wildcat" aria-labelledby="sp-att-wildcat-title">
                 <h3 class="card__title" id="sp-att-wildcat-title">Wildcat</h3>

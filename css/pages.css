@@ -1730,6 +1730,47 @@
 .extension__form { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .extension__form[hidden] { display: none; }
 .extension__date { min-height: 44px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+
+/* i434 (B09): recap and look-ahead lists, folded (Mark Checkpoints and her assignment page) */
+#page-checkpoint .cp-recap .cp-recap__list { margin-top: var(--space-sm); margin-bottom: 0; }
+.cp-recap__list summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+#page-checkpoint .cp-recap__list summary { padding: 0 12px; color: var(--ink); }
+.cp-recap--detail .cp-recap__list summary { font-size: var(--font-size-body-small); color: var(--color-text-secondary); }
+.cp-recap__items { margin: 0; padding: var(--space-xs) var(--space-base) var(--space-sm) calc(var(--space-base) + 12px); font-size: var(--font-size-body-small); }
+.cp-recap__items li { margin: 2px 0; }
+
+/* R5 (i399, s950, spec §3.6): the teacher's Skills tab. Two category numbers, never one combined mark.
+   No shadows, no emoji. B08F (i635): B05's tokens only (css/tokens.css), the pairs of B05's own blocks:
+   ink and ink-3 on surface-1 (as .card and .stat-tile), warn for "Not shown yet" (B05's error colour),
+   accent-text on accent-soft for the Fastest way up card (as home's .now-card and its label). */
+#student-skills-portfolio .sk5 { margin-bottom: var(--space-lg); }
+#student-skills-portfolio .sk5__class { margin: 0 0 var(--space-sm); color: var(--accent-text); font-weight: 600; font-size: var(--font-size-body-small); text-transform: uppercase; letter-spacing: 0.04em; }
+#student-skills-portfolio .sk5__none { color: var(--ink-3); }
+#student-skills-portfolio .sk5__h3 { margin: var(--space-lg) 0 var(--space-sm); font-family: var(--font-family-display); font-weight: 700; font-size: 20px; }
+#student-skills-portfolio .sk5__cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-md); }
+#student-skills-portfolio .sk5-card { background: var(--surface-1); border: 1px solid var(--line-strong); border-radius: var(--radius-md); padding: var(--space-base); box-shadow: none; min-width: 0; }
+#student-skills-portfolio .sk5-card__label { font-size: var(--font-size-body-small); font-weight: 600; color: var(--ink-3); }
+#student-skills-portfolio .sk5-card__num { font-family: var(--font-family-display); font-weight: 700; font-size: 48px; line-height: 1.05; color: var(--ink); }
+#student-skills-portfolio .sk5-card__sub { font-size: var(--font-size-body-small); color: var(--ink-3); }
+#student-skills-portfolio .sk5-card--accent { background: var(--accent-soft); border-color: var(--line); color: var(--ink); }
+#student-skills-portfolio .sk5-card__label--accent { color: var(--accent-text); }
+#student-skills-portfolio .sk5-fast { margin: var(--space-sm) 0 0; padding-left: 1.2em; }
+#student-skills-portfolio .sk5-fast__item { margin-bottom: var(--space-xs); }
+#student-skills-portfolio .sk5-fast__nums { font-family: var(--font-family-display); font-weight: 700; font-size: 18px; white-space: nowrap; }
+#student-skills-portfolio .sk5-fast__none { margin: var(--space-sm) 0 0; }
+#student-skills-portfolio .sk5-table { width: 100%; border-collapse: collapse; table-layout: auto; font-size: var(--font-size-body); }
+#student-skills-portfolio .sk5-table th { text-align: left; font-size: var(--font-size-body-small); color: var(--ink-3); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line-strong); }
+#student-skills-portfolio .sk5-table td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+#student-skills-portfolio .sk5-table__score { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#student-skills-portfolio .sk5-row__unshown { color: var(--warn); font-weight: 600; }
+#student-skills-portfolio .sk5-row__history { color: var(--ink-3); }
+#student-skills-portfolio .sk5-summary__list { margin: 0; padding-left: 1.2em; }
+#student-skills-portfolio .sk5-summary__list li { margin-bottom: var(--space-xs); }
+.progress-report__summary-list { margin: 0 0 var(--space-sm); padding-left: 1.2em; }
+/* i435: the Excused mark on the Grading tab (teacher-only): a 44 px tap target, words first */
+.excused-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 8px; margin-left: var(--space-xs); font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); cursor: pointer; vertical-align: middle; }
+.excused-toggle input { width: 22px; height: 22px; margin: 0; cursor: pointer; }
+.excused-toggle:has(input:checked) { color: var(--color-text-primary); }
 /* B28 (i446): the Accommodations card on the student page (her screen only; absent in Privacy mode). No colours of its own */
 .accommodations { margin-bottom: var(--space-lg); }
 .accommodations__where { margin: 4px 0 8px; }

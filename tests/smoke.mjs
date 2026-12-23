@@ -22585,10 +22585,10 @@ const tests = [
                 await page.click('#team-detail-back'); await page.waitForTimeout(600);
                 const back = await page.evaluate(() => ({ shown: !document.getElementById('page-course').classList.contains('hidden'), tab: document.getElementById('page-course').dataset.tab }));
                 assert(back.shown && back.tab === 'teams', 'the team page\'s Back: ' + JSON.stringify(back));
-                await page.click('#course-tab-skills'); await page.waitForTimeout(400);
-                await page.click('#course-open-skills'); await page.waitForTimeout(700);
-                const sk = await page.evaluate(() => ({ shown: !document.getElementById('page-skills').classList.contains('hidden'), tab: pages.skills.currentTab, cls: pages.skills.matrixClassFilter, matrix: !document.getElementById('skills-tab-matrix').classList.contains('hidden') }));
-                assert(sk.shown && sk.tab === 'matrix' && sk.cls === ids.classId && sk.matrix, 'the Skills tab: ' + JSON.stringify(sk));
+                // Beta B16 (i620): the Skills tab is F4 now, the class skills grid for this course on the course page itself
+                await page.click('#course-tab-skills'); await page.waitForTimeout(700);
+                const sk = await page.evaluate(() => ({ shown: !document.getElementById('page-course').classList.contains('hidden'), tab: document.getElementById('page-course').dataset.tab, cls: document.getElementById('page-course').dataset.classId, grid: !!document.querySelector('#course-panel #cskills-grid') }));
+                assert(sk.shown && sk.tab === 'skills' && sk.cls === String(ids.classId) && sk.grid, 'the Skills tab: ' + JSON.stringify(sk));
                 // Today's routes stay callable
                 for (const r of ['teams', 'activities', 'progress', 'students']) {
                     await page.evaluate(r => router.navigate(r), r); await page.waitForTimeout(300);
@@ -22943,7 +22943,7 @@ const tests = [
                     assert(e === line + '|' + btn, tab + ': ' + e);
                 }
                 const ids = await page.evaluate(async () => (await db.classes.toArray()).find(c => c.name === 'Test Engineering 1').id);
-                const want = { overview: '', students: 'Add student', teams: 'Build new teams', assignments: 'New assignment', skills: '' };
+                const want = { overview: '', students: 'Add student', teams: 'Build new teams', assignments: 'New assignment', skills: 'Progressbook export' };   // Beta B16: F4's one primary
                 for (const tab of Object.keys(want)) {
                     await page.evaluate(({ id, tab }) => pages.course.open(id, { tab }), { id: ids, tab }); await page.waitForTimeout(800);
                     const r = await page.evaluate(() => {
@@ -22962,6 +22962,452 @@ const tests = [
                 const inline = parts.map((m, i) => (m.length < 200 ? 'part ' + i + ' not found' : (m.match(/\son[a-z]+="[^"]*"/g) || []).join(' '))).filter(Boolean);
                 for (const fl of ['js/pages/course.js', 'js/features/courseData.js', 'js/features/teamFlags.js']) if (/\son[a-z]+=["'`\\]|\.onclick\s*=/.test(fs.readFileSync(path.join(ROOT, fl), 'utf8'))) inline.push(fl);
                 assert(!inline.length, 'inline handlers: ' + inline.join(' | '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 1 frozen both ways: at 1180 x 820, 820 x 1180 and 1920 x 1080, with 32 students x 20 skills scrolled fully right and fully down, the header row and the name column stay where they were, the point just inside the name column\'s right edge and just above the header row\'s bottom edge is the frozen cell, the corner is on top, no sideways page scroll; the grid renders with no long task over 200 ms',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                await b16Big(page, ids);
+                const out = [];
+                for (const [w, h] of [[1180, 820], [820, 1180], [1920, 1080]]) {
+                    await page.setViewportSize({ width: w, height: h });
+                    await page.evaluate(() => { window.__long = []; if (!window.__lo) { window.__lo = new PerformanceObserver(l => l.getEntries().forEach(e => window.__long.push(Math.round(e.duration)))); window.__lo.observe({ type: 'longtask' }); } });
+                    await page.evaluate(id => { courseSkills.columns = 'open'; return pages.course.open(id, { tab: 'skills' }); }, ids.classId); await page.waitForTimeout(900);
+                    const r = await page.evaluate(async () => {
+                        const box = document.getElementById('cskills-box');
+                        const rect = e => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom }; };
+                        const name = () => box.querySelector('tbody tr:nth-child(3) .cskills-name');
+                        const head = () => box.querySelector('thead th:nth-child(4)');
+                        const corner = () => box.querySelector('thead .cskills-corner');
+                        const hit = (x, y) => { const e = document.elementFromPoint(x, y); return e ? (e.closest('.cskills-name') ? 'name' : e.closest('.cskills-corner') ? 'corner' : e.closest('thead th') ? 'head' : e.closest('.cskills-cell') ? 'cell' : e.tagName) : null; };
+                        const wait = () => new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
+                        const cells = box.querySelectorAll('.cskills-cell').length;
+                        const n0 = rect(name()), h0 = rect(head()), c0 = rect(corner()), b0 = rect(box);
+                        box.scrollLeft = box.scrollWidth; await wait();
+                        const n1 = rect(name()), c1 = rect(corner());
+                        const right = { moved: box.scrollLeft > 0, name: hit(n1.r - 2, (n1.y + n1.b) / 2), corner: hit((c1.x + c1.r) / 2, (c1.y + c1.b) / 2), same: Math.abs(n1.x - n0.x) < 1 && Math.abs(n1.y - n0.y) < 1 };
+                        box.scrollLeft = 0; box.scrollTop = box.scrollHeight; await wait();
+                        const h2 = rect(head()), c2 = rect(corner());
+                        const down = { moved: box.scrollTop > 0, head: hit((h2.x + h2.r) / 2, h2.b - 2), corner: hit((c2.x + c2.r) / 2, (c2.y + c2.b) / 2), same: Math.abs(h2.x - h0.x) < 1 && Math.abs(h2.y - h0.y) < 1 };
+                        box.scrollLeft = box.scrollWidth; await wait();
+                        const c3 = rect(corner());
+                        const both = { corner: hit((c3.x + c3.r) / 2, (c3.y + c3.b) / 2), same: Math.abs(c3.x - c0.x) < 1 && Math.abs(c3.y - c0.y) < 1 };
+                        const bg = getComputedStyle(name()).backgroundColor + '|' + getComputedStyle(head()).backgroundColor + '|' + getComputedStyle(corner()).backgroundColor;
+                        return { cells, wide: box.scrollWidth > box.clientWidth, right, down, both, bg, box: b0, sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth, ms: courseSkills.renderMs };
+                    });
+                    const long = await page.evaluate(() => window.__long.slice());
+                    out.push({ size: w + 'x' + h, ...r, ms: Math.round(r.ms * 10) / 10, long });
+                    assert(r.cells === 32 * 20, w + 'x' + h + ': cells ' + r.cells);
+                    assert((r.right.moved || !r.wide) && r.right.same && r.right.name === 'name' && r.right.corner === 'corner', w + 'x' + h + ' scrolled right: ' + JSON.stringify(r.right));
+                    assert(r.down.moved && r.down.same && r.down.head === 'head' && r.down.corner === 'corner', w + 'x' + h + ' scrolled down: ' + JSON.stringify(r.down));
+                    assert(r.both.corner === 'corner' && r.both.same, w + 'x' + h + ' scrolled both ways: ' + JSON.stringify(r.both));
+                    assert(r.bg.split('|').every(c => c === 'rgb(28, 31, 36)'), 'the frozen cells are not opaque surface-1: ' + r.bg);
+                    assert(!r.sideways, w + 'x' + h + ': the page scrolls sideways');
+                    assert(!long.some(x => x > 200), w + 'x' + h + ': a long task over 200 ms: ' + long.join());
+                }
+                console.log('      B16 frozen grid: ' + JSON.stringify(out));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 2 levels from the one engine: for three students x four skills (one never rated) every square equals R5\'s Skills tab for that student and skill and the masteryEngine.recomputeAll result; the grid makes no compute() call of its own',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                const grid = await b16Grid(page, ids.classId);
+                const engine = await page.evaluate(async ({ classId, sids }) => {
+                    const res = await masteryEngine.recomputeAll(classId);
+                    const out = {};
+                    for (const sid of sids) {
+                        const st = res.students.find(s => String(s.studentId) === String(sid));
+                        for (const sk of [...st.technical.skills, ...st.professional.skills]) out[sid + '|' + sk.name] = sk.assessed ? sk.level : '';
+                    }
+                    return out;
+                }, { classId: ids.classId, sids: ids.three });
+                const table = [];
+                for (const sid of ids.three) {
+                    const r5 = await b16R5(page, sid);
+                    for (const skill of ids.fourNames) {
+                        const g = grid[sid + '|' + skill];
+                        const e = engine[sid + '|' + skill] || '';
+                        const t = r5[skill] || '';
+                        table.push(`${sid} ${skill}: grid ${g || '-'}, R5 ${t || '-'}, engine ${e || '-'}`);
+                        assert(g === e && g === t, `student ${sid}, ${skill}: grid "${g}", R5 "${t}", engine "${e}"`);
+                    }
+                }
+                console.log('      B16 one engine:\n        ' + table.join('\n        '));
+                assert(ids.fourNames.some(n => ids.three.every(sid => !grid[sid + '|' + n])), 'no skill is unrated for all three');
+                assert(ids.fourNames.some(n => ids.three.some(sid => grid[sid + '|' + n])), 'nothing is rated');
+                const src = fs.readFileSync(path.join(ROOT, 'js/pages/courseSkills.js'), 'utf8');
+                assert(!/masteryEngine\.compute\(|scoreHistory\(|levelFor\(|Math\.round/.test(src) && /masteryEngine\.recomputeAll\(/.test(src) && /skillsSummary\.rows\(/.test(src), 'courseSkills.js calculates on its own or skips R5\'s reader');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 3 B27 moves everything together: a saved conclusion-question rating moves the grid square, R5\'s Skills tab and the Progressbook export\'s numbers for that student together; a "Don\'t count" moves none of them (with B26 in the tree: a Professional Practice rating dated before Aug 1, 2026 counts in none of them)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                const [ada, liam] = ids.three;
+                const snap = async () => {
+                    const grid = await b16Grid(page, ids.classId);
+                    const out = {};
+                    for (const sid of [ada, liam]) {
+                        const r5 = await b16R5(page, sid);
+                        const ex = await page.evaluate(async ({ classId, sid }) => {
+                            const rows = progressbookExport.rowsFor(await masteryEngine.recomputeAll(classId), new Map((await db.students.toArray()).map(s => [String(s.id), s])));
+                            const r = rows.find(x => x.studentId === String(sid));
+                            return progressbookExport.mark(r.technical) + '/' + progressbookExport.mark(r.professional);
+                        }, { classId: ids.classId, sid });
+                        out[sid] = { grid: grid[sid + '|Fake Teamwork'] || '', r5: r5['Fake Teamwork'] || '', cards: r5.__cards, export: ex };
+                    }
+                    return out;
+                };
+                const before = await snap();
+                await page.evaluate(async ({ aid, ada, liam, classId }) => {
+                    const now = new Date().toISOString();
+                    const q = n => ({ question: 'Fake B16 Q' + n + '?', optionA: 'a', optionB: 'b', optionC: 'c', optionD: 'd', correctAnswer: 'A', skill: 'Fake Teamwork' });
+                    await db.activities.update(aid, { assessmentQuestions: [q(1), q(2)] });
+                    const ans = ok => [1, 2].map(n => ({ question: 'Fake B16 Q' + n + '?', answer: ok ? 'a' : 'b', score: ok ? 1 : 0, maxPoints: 1 }));
+                    for (const sid of [ada, liam]) await db.submissions.add({ activityId: aid, studentId: sid, status: 'submitted', statusSetBy: 'teacher', submittedAt: '2026-12-15T15:00:00.000Z', updatedAt: now, formResponses: { answers: ans(true), importedAt: now } });
+                    state.selectedActivity = aid;
+                    await pages.activityDetail.renderSubmissions(await db.activities.get(aid), excludeDeleted(await db.students.toArray()));
+                    // Liam: "Don't count"
+                    const sel = document.querySelector(`#cq-proposals .cq-student[data-student-id="${liam}"] select.cq-level`);
+                    sel.value = '';
+                    await pages.activityDetail.saveConclusionRatings(aid, ada);
+                    await pages.activityDetail.saveConclusionRatings(aid, liam);
+                    return classId;
+                }, { aid: ids.gear, ada, liam, classId: ids.classId });
+                const recs = await page.evaluate(() => db.skillObservations.toArray().then(a => a.filter(o => o.evidenceType === 'conclusion-questions').map(o => ({ s: o.studentId, live: !o.deletedAt, nc: !!o.notCounted }))));
+                assert(recs.length === 2 && recs.some(r => r.s === ada && r.live) && recs.some(r => r.s === liam && !r.live && r.nc), 'B27 records: ' + JSON.stringify(recs));
+                const after = await snap();
+                console.log('      B16 B27 move: before ' + JSON.stringify(before) + '\n        after ' + JSON.stringify(after));
+                assert(before[ada].grid === '' && after[ada].grid === 'Proficient' && after[ada].r5 === 'Proficient', 'Ada\'s saved rating did not move the grid and R5 together: ' + JSON.stringify([before[ada], after[ada]]));
+                assert(after[ada].export !== before[ada].export && after[ada].cards === after[ada].export.split('/').map(x => x === '' ? '—' : String(Math.round(Number(x)))).join('/'), 'Ada\'s export numbers did not move with R5\'s cards: ' + JSON.stringify([before[ada], after[ada]]));
+                assert(JSON.stringify(after[liam]) === JSON.stringify(before[liam]), 'Liam\'s "Don\'t count" moved something: ' + JSON.stringify([before[liam], after[liam]]));
+                // B26 (Amendment 6) in the tree: fixture 15d, a Professional Practice rating dated before Aug 1, 2026 is ignored
+                const b26 = await page.evaluate(() => typeof masteryEngine.courseOf === 'function');
+                if (b26) {
+                    const pp = await page.evaluate(async ({ classId, gear, ada }) => {
+                        const now = new Date().toISOString();
+                        const sk = await db.skills.add({ name: 'Teamwork & Collaboration', category: 'Professional', createdAt: now });
+                        await db.activitySkills.add({ activityId: gear, skillId: sk });
+                        const cfg = await db.settings.get('mastery-config-' + classId);
+                        await db.settings.put({ key: 'mastery-config-' + classId, value: { ...((cfg && cfg.value) || {}), course: 'E1', gradedListYear: await getActiveSchoolYear() } });
+                        await db.skillObservations.add({ studentId: ada, skillId: sk, activityId: gear, rating: 'Advanced', observedAt: '2026-07-15T15:00:00.000Z', createdAt: '2026-07-15T15:00:00.000Z' });
+                        const res = await masteryEngine.recomputeAll(classId);
+                        const st = res.students.find(s => String(s.studentId) === String(ada));
+                        return { inEngine: [...st.technical.skills, ...st.professional.skills].some(s => s.name === 'Teamwork & Collaboration' && s.assessed), workings: progressbookExport.workingsOf(res, ada).some(l => l.name === 'Teamwork & Collaboration') };
+                    }, { classId: ids.classId, gear: ids.gear, ada });
+                    const g = await b16Grid(page, ids.classId);
+                    const r5 = await b16R5(page, ada);
+                    console.log('      B16 with B26, fixture 15d: ' + JSON.stringify({ grid: g[ada + '|Teamwork & Collaboration'] || '', r5: r5['Teamwork & Collaboration'] || '', ...pp }));
+                    assert(!g[ada + '|Teamwork & Collaboration'] && !r5['Teamwork & Collaboration'] && !pp.inEngine && !pp.workings, 'a PP rating from last school year counts: ' + JSON.stringify(pp));
+                } else console.log('      B16 test 3: B26 is not in this tree; the fixture 15d case runs once B26 is merged (Beta 6 recipe line)');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 4 setting a level from a cell writes the same skillLevels record, field by field, as today\'s Student Skills grid cell for the same choice (new, changed and cleared); Cancel saves nothing; Bulk update opens today\'s form and applies as today',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                const [ada, liam, maya] = ids.three;
+                const sk = ids.skills[1];   // Fake Sketching
+                const rec = sid => page.evaluate(({ sid, sk }) => db.skillLevels.toArray().then(a => a.filter(l => l.studentId === sid && l.skillId === sk && isLevelLive(l)).map(l => { const { id, uid, studentId, createdAt, updatedAt, ...rest } = l; return { ...rest, types: [typeof studentId, typeof l.skillId], created: !!createdAt, updated: !!updatedAt }; })), { sid, sk });
+                const today = async (sid, value) => {
+                    await page.evaluate(id => { pages.skills.matrixClassFilter = id; pages.skills.currentTab = 'matrix'; router.navigate('skills'); }, ids.classId); await page.waitForTimeout(700);
+                    await page.evaluate(({ sid, sk, value }) => { const s = document.querySelector(`#skills-matrix select[onchange*="saveSkillLevel(${sid}, ${sk},"]`); s.value = value; s.dispatchEvent(new Event('change')); }, { sid, sk, value }); await page.waitForTimeout(400);
+                };
+                const mine = async (sid, value, button = '#skill-cell-save') => {
+                    await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(700);
+                    await page.click(`#cskills-grid .cskills-cell[data-student-id="${sid}"][data-skill-id="${sk}"]`); await page.waitForTimeout(400);
+                    await page.click(`#skill-cell-levels input[value="${value}"]`, { force: true });
+                    await page.click(button); await page.waitForTimeout(500);
+                };
+                // New: Maya by today's grid, Liam by F4
+                await today(maya, 'Advanced'); await mine(liam, 'Advanced');
+                const a = await rec(maya), b = await rec(liam);
+                assert(a.length === 1 && JSON.stringify(a) === JSON.stringify(b), 'new level records differ: ' + JSON.stringify([a, b]));
+                // Changed: both now Developing (an update with updatedAt, as today)
+                await today(maya, 'Developing'); await mine(liam, 'Developing');
+                const c = await rec(maya), d2 = await rec(liam);
+                assert(c.length === 1 && c[0].level === 'Developing' && c[0].updated && JSON.stringify(c) === JSON.stringify(d2), 'changed level records differ: ' + JSON.stringify([c, d2]));
+                // Cancel saves nothing
+                await mine(liam, 'Beginning', '#skill-cell-cancel');
+                assert((await rec(liam))[0].level === 'Developing', 'Cancel saved');
+                // Cleared: today's "—" and F4's None both remove it
+                await today(maya, ''); await mine(liam, '');
+                assert((await rec(maya)).length === 0 && (await rec(liam)).length === 0, 'clearing differs');
+                // Bulk update: today's form in its sheet, unchanged
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(700);
+                await page.click('#cskills-bulk'); await page.waitForTimeout(500);
+                const shown = await page.evaluate(() => !document.getElementById('modal-bulk-skill').classList.contains('hidden') && document.getElementById('bulk-skill-select').options.length > 0);
+                assert(shown, 'Bulk update did not open today\'s form');
+                await page.selectOption('#bulk-skill-select', String(sk));
+                await page.selectOption('#bulk-skill-level', 'Proficient');
+                await page.selectOption('#bulk-skill-target', 'class-' + ids.classId);
+                await page.click('#modal-bulk-skill .modal__footer .btn--primary'); await page.waitForTimeout(900);
+                const bulk = await page.evaluate(({ sk, classId }) => Promise.all([db.skillLevels.toArray(), db.students.toArray()]).then(([lv, st]) => {
+                    const cls = st.filter(s => !s.deletedAt && s.status === 'active' && s.classId === classId).map(s => s.id);
+                    return { want: cls.length, got: lv.filter(l => l.skillId === sk && l.level === 'Proficient' && cls.includes(l.studentId)).length };
+                }), { sk, classId: ids.classId });
+                assert(bulk.want > 0 && bulk.got === bulk.want, 'Bulk update: ' + JSON.stringify(bulk));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 5 Show workings: the cell sheet\'s workings and the Progressbook export sheet\'s show workings for the same student give the same skills, scores and category from one function (progressbookExport.workingsOf), and the cell shows the engine\'s ratings in order and its result',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                const ada = ids.three[0], sk = ids.skills[1];   // Fake Sketching: D then P
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(800);
+                await page.click('#cskills-progressbook'); await page.waitForTimeout(800);
+                const exp = await page.evaluate(ada => {
+                    const i = progressbookExport._last.rows.findIndex(r => r.studentId === String(ada));
+                    document.getElementById('progressbook-workings-toggle-' + i).click();
+                    return [...document.querySelectorAll('#progressbook-workings-' + i + ' .progressbook-workings-line')].map(tr => [...tr.cells].map(c => c.textContent.trim()).join('/'));
+                }, ada);
+                await page.click('#modal-progressbook-export .modal__close'); await page.waitForTimeout(300);
+                await page.click(`#cskills-grid .cskills-cell[data-student-id="${ada}"][data-skill-id="${sk}"]`); await page.waitForTimeout(400);
+                await page.click('#skill-cell-show-workings'); await page.waitForTimeout(500);
+                const cell = await page.evaluate(() => ({
+                    cat: document.querySelector('#skill-cell-workings .cskills-workings__cat').textContent,
+                    steps: [...document.querySelectorAll('#skill-cell-workings .cskills-workings__step')].map(tr => [...tr.cells].map(c => c.textContent.trim()).join('/')),
+                    result: document.querySelector('#skill-cell-workings .cskills-workings__result').textContent,
+                    expanded: document.getElementById('skill-cell-show-workings').getAttribute('aria-expanded')
+                }));
+                const eng = await page.evaluate(async ({ ada, sk, classId }) => {
+                    const h = await masteryEngine.recomputeSkillScore(ada, sk, classId);
+                    const same = JSON.stringify(progressbookExport.workingsOf(await masteryEngine.recomputeAll(classId), ada).map(x => [x.name, x.category, x.score]));
+                    progressbookExport._last = { result: await masteryEngine.recomputeAll(classId) };
+                    return { steps: h.steps.map(s => s.rating + '/' + s.score), score: h.score, level: h.level, same, forRows: JSON.stringify(progressbookExport.workingsFor(ada).map(x => [x.name, x.category, x.score])) };
+                }, { ada, sk, classId: ids.classId });
+                const sketchLine = exp.find(x => x.startsWith('Fake Sketching/'));
+                assert(sketchLine === `Fake Sketching/Engineering/${eng.score}`, 'the export\'s workings line: ' + JSON.stringify(exp));
+                assert(cell.cat === 'Category: Engineering' && cell.result === `Result: ${eng.score} (${eng.level})` && cell.expanded === 'true', 'the cell\'s workings: ' + JSON.stringify(cell));
+                assert(JSON.stringify(cell.steps.map(s => s.split('/').slice(2).join('/'))) === JSON.stringify(eng.steps), 'the ratings in order: ' + JSON.stringify([cell.steps, eng.steps]));
+                assert(eng.same === eng.forRows, 'workingsFor and workingsOf disagree: ' + eng.same + ' vs ' + eng.forRows);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 6 exports byte-identical: the Progressbook export\'s two CSVs and the ratings CSV made from F4 equal the ones made from today\'s homes (Settings > Classes Progressbook button, Settings > Export ratings) and the fixture\'s expected text; neither goes through a Full / FERPA-Safe step, as today',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                await page.evaluate(() => {
+                    window.__files = [];
+                    const dl = window.downloadCSV;
+                    window.downloadCSV = (csv, name) => { window.__files.push(name + '\n' + csv); };
+                    window.__dl = dl;
+                    const t = ratingsExport.toCsv.bind(ratingsExport);
+                    ratingsExport.toCsv = rows => { const s = t(rows); window.__files.push('ratings\n' + s); return s; };
+                    window.__prompts = 0;
+                    const p = exportManager.prompt.bind(exportManager);
+                    exportManager.prompt = (...a) => { window.__prompts++; return p(...a); };
+                });
+                const make = async open => {
+                    await page.evaluate(() => { window.__files = []; });
+                    await open();
+                    await page.waitForTimeout(800);
+                    await page.evaluate(() => { progressbookExport.download('technical'); progressbookExport.download('professional'); progressbookExport.close(); });
+                    await page.evaluate(() => ratingsExport.open());
+                    await page.selectOption('#ratings-export-rating', 'letter');
+                    await page.click('#ratings-export-make'); await page.waitForTimeout(500);
+                    await page.evaluate(() => { ratingsExport.download(); ui.hideModal('modal-ratings-export'); });
+                    return page.evaluate(() => window.__files.slice());
+                };
+                const fromF4 = await make(async () => {
+                    await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(800);
+                    await page.click('#cskills-progressbook');
+                });
+                // F4's own Export ratings button opens the same dialog
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(800);
+                await page.click('#cskills-ratings-export'); await page.waitForTimeout(300);
+                const ratingsOpen = await page.evaluate(() => !document.getElementById('modal-ratings-export').classList.contains('hidden'));
+                await page.evaluate(() => ui.hideModal('modal-ratings-export'));
+                const fromToday = await make(async () => {
+                    await page.evaluate(() => router.navigate('settings')); await page.waitForTimeout(500);
+                    await page.evaluate(id => progressbookExport.open(id), ids.classId);
+                });
+                const want = [
+                    'Progressbook_Test_Engineering_1_Engineering_Skills\nStudent Number,First Name,Last Name,Mark\n',
+                    'Progressbook_Test_Engineering_1_Professional_Practice\nStudent Number,First Name,Last Name,Mark\n'
+                ];
+                assert(ratingsOpen, 'F4\'s Export ratings did not open today\'s dialog');
+                assert(fromF4.length === 3 && JSON.stringify(fromF4) === JSON.stringify(fromToday), 'files differ:\n' + JSON.stringify(fromF4) + '\n' + JSON.stringify(fromToday));
+                assert(fromF4[0] === want[0] + "456,Liam,O'Brien,60\n789,Maya,Sample,50\n123,Ada,Tester,71.58\n" && fromF4[1] === want[1] + '789,Maya,Sample,100\n' && fromF4[2].startsWith('ratings\n\ufeffStudent,Skill,Date,Rating\r\nAda Tester,Fake Sketching,2026-12-08,D\r\nMaya Sample,Fake Writing,2026-12-11,A\r\nAda Tester,Fake Sketching,2026-12-12,P\r\n'), 'the fixture\'s files: ' + JSON.stringify(fromF4));
+                console.log('      B16 export files: ' + JSON.stringify(fromF4));
+                assert(await page.evaluate(() => window.__prompts) === 0, 'a Full / FERPA-Safe step was asked');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 7 columns and rows: "This unit" lists the current assignment\'s skills, "All open skills" lists every skill in the shown students\' opportunity sets (the engine\'s), the switch is a pressed button, and the period switch filters the rows',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                const cols = () => page.evaluate(() => ({ cols: [...document.querySelectorAll('#cskills-grid thead .cskills-skill')].map(t => t.getAttribute('aria-label')).join('|'), rows: [...document.querySelectorAll('#cskills-grid tbody tr')].map(t => t.dataset.studentId).join(','), title: document.getElementById('cskills-title').textContent, pressed: document.querySelector('#cskills-columns [aria-pressed="true"]').dataset.columns }));
+                await page.evaluate(id => { courseSkills.columns = 'unit'; return pages.course.open(id, { tab: 'skills' }); }, ids.classId); await page.waitForTimeout(800);
+                const unit = await cols();
+                assert(unit.cols === 'Fake Calipers|Fake Sketching|Fake Teamwork|Fake Writing' && unit.title === 'Skills open this unit' && unit.pressed === 'unit', 'This unit: ' + JSON.stringify(unit));
+                await page.click('#cskills-columns [data-columns="open"]'); await page.waitForTimeout(800);
+                const open = await cols();
+                const want = await page.evaluate(async ({ classId, rows }) => {
+                    const res = await masteryEngine.recomputeAll(classId);
+                    const names = new Set();
+                    res.students.filter(s => rows.includes(String(s.studentId))).forEach(s => [...s.technical.skills, ...s.professional.skills].forEach(k => names.add(k.name)));
+                    return [...names].sort((a, b) => a.localeCompare(b)).join('|');
+                }, { classId: ids.classId, rows: open.rows.split(',') });
+                assert(open.cols === want && open.cols.includes('Fake Bridge Skill') && !open.cols.includes('Fake Teamwork') && open.title === 'All open skills' && open.pressed === 'open', 'All open skills: ' + JSON.stringify(open) + ' want ' + want);
+                assert(open.rows.split(',').length === 5, 'rows: ' + open.rows);
+                await page.click('#course-period-switch button[data-period="3"]'); await page.waitForTimeout(800);
+                const p3 = await cols();
+                assert(p3.rows === String(ids.zed), 'P3 rows: ' + p3.rows);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 8 the Skills entry: B23 is not in this base, so the menu\'s interim Skills entry stays and today\'s Skills page keeps its four tabs (Skill Library, Student Skills, Certifications, Standards), each drawing as today; F4\'s Skill library opens the Skill Library tab',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                const b23 = await page.evaluate(() => !!document.querySelector('[data-settings-tab="program"], #settings-program'));
+                assert(!b23, 'B23 is in this tree: test 8 must take its other case');
+                const entry = await page.evaluate(() => [...document.querySelectorAll('#app-menu [data-interim="B16"]')].map(b => b.dataset.page).join());
+                assert(entry === 'skills', 'the interim Skills entry: ' + entry);
+                await page.evaluate(() => menuSheet.open()); await page.waitForTimeout(300);
+                await page.click('#app-menu [data-interim="B16"][data-page="skills"]'); await page.waitForTimeout(600);
+                const tabs = await page.evaluate(() => [...document.querySelectorAll('#page-skills .tab-btn')].map(b => b.textContent.trim()).join('|'));
+                assert(tabs === 'Skill Library|Student Skills|Certifications|Standards', 'tabs: ' + tabs);
+                const drawn = {};
+                for (const [t, sel] of [['library', '#skills-library-grid'], ['matrix', '#skills-matrix'], ['certs', '#certs-list'], ['standards', '#standards-list']]) {
+                    await page.evaluate(t => pages.skills.setTab(t), t); await page.waitForTimeout(500);
+                    drawn[t] = await page.evaluate(sel => !document.querySelector(sel).closest('[id^="skills-tab-"]').classList.contains('hidden') && document.querySelector(sel).innerHTML.length > 0, sel);
+                }
+                assert(Object.values(drawn).every(Boolean), 'tabs drawn: ' + JSON.stringify(drawn));
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(800);
+                await page.click('#cskills-library'); await page.waitForTimeout(600);
+                const lib = await page.evaluate(() => ({ shown: !document.getElementById('page-skills').classList.contains('hidden'), tab: pages.skills.currentTab, vis: !document.getElementById('skills-tab-library').classList.contains('hidden') }));
+                assert(lib.shown && lib.tab === 'library' && lib.vis, 'Skill library: ' + JSON.stringify(lib));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 9 Privacy mode: the name column, the cells\' labels and the cell sheet show ids, never names; the levels stay',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                await page.evaluate(() => privacyMode.set(true));
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(800);
+                await page.click(`#cskills-grid .cskills-cell[data-student-id="${ids.three[0]}"][data-skill-id="${ids.skills[1]}"]`); await page.waitForTimeout(400);
+                await page.click('#skill-cell-show-workings'); await page.waitForTimeout(400);
+                const t = await page.evaluate(() => ['page-course', 'modal-skill-cell'].map(id => document.getElementById(id).innerText + ' ' + [...document.querySelectorAll('#' + id + ' [aria-label], #' + id + ' [title]')].map(e => (e.getAttribute('aria-label') || '') + ' ' + (e.getAttribute('title') || '')).join(' ')).join(' '));
+                const names = ['Ada', 'Tester', 'Liam', "O'Brien", 'Maya', 'Sample', 'Noah', 'Fixture', 'Zed', 'Example'];
+                const hits = names.filter(n => t.includes(n));
+                assert(!hits.length, 'names in Privacy mode: ' + hits.join());
+                assert(/STU-TEST-1/.test(t) && /STU-TEST-1 · Fake Sketching/.test(t), 'no ids: ' + t.slice(0, 300));
+                const lv = await page.evaluate(() => document.querySelectorAll('#cskills-grid .cskills-cell[data-level="Proficient"]').length);
+                assert(lv > 0, 'the levels went');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 10 empty states: no students in the course shows its line and a button to the Students tab; no skills rated in this unit shows its line and a button to the current assignment; skills grading off says so and keeps the way to today\'s grid',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                const empty = () => page.evaluate(() => { const b = document.querySelector('#course-panel .course-empty'); return b ? b.id + '|' + b.querySelector('p').textContent + '|' + b.querySelector('button').textContent : ''; });
+                await page.evaluate(id => setClassMasteryMode(id, 'weighted-average'), ids.e3);
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.e3); await page.waitForTimeout(800);
+                assert(await empty() === 'cskills-empty-students|No students in this course yet.|Open the Students tab', 'no students: ' + await empty());
+                await page.click('#cskills-empty-students button'); await page.waitForTimeout(600);
+                assert(await page.evaluate(() => document.getElementById('page-course').dataset.tab) === 'students', 'the button did not open the Students tab');
+                await page.evaluate(async e3 => { const now = new Date().toISOString(); const s = await db.students.add({ firstName: 'Fake', lastName: 'Lone', name: 'Fake Lone', classId: e3, status: 'active', anonId: 'STU-TEST-9', createdAt: now }); await db.enrollments.add({ studentId: s, period: '2', schoolYear: await getActiveSchoolYear(), createdAt: now }); }, ids.e3);
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.e3); await page.waitForTimeout(800);
+                assert(await empty() === 'cskills-empty-skills|No skills rated in this unit yet.|Open Fake Mini Factory A', 'no skills: ' + await empty());
+                await page.click('#cskills-empty-skills button'); await page.waitForTimeout(700);
+                assert(await page.evaluate(() => !document.getElementById('page-activity-detail').classList.contains('hidden')), 'the button did not open the assignment');
+                await page.evaluate(id => setClassMasteryMode(id, 'off'), ids.classId);
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(800);
+                assert(/^cskills-off\|Skills grading is off for this course/.test(await empty()), 'grading off: ' + await empty());
+                await page.click('#course-open-skills'); await page.waitForTimeout(700);
+                assert(await page.evaluate(() => pages.skills.currentTab === 'matrix' && !document.getElementById('page-skills').classList.contains('hidden')), 'grading off: today\'s grid did not open');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 11 keyboard, labels and the look: every cell is labelled "<student>, <skill>: <level>" and reachable from one Tab stop by arrow keys; Enter opens its sheet and Escape closes it; a picked level asks before closing with the x; every tap target on F4 is at least 44 px and the B / D / P / A choices 52 px; one primary on F4 (Progressbook export) and on the sheet (Save); no inline handlers in what B16 writes',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(800);
+                const lab = await page.evaluate(() => { const c = [...document.querySelectorAll('#cskills-grid .cskills-cell')]; return { n: c.length, bad: c.filter(b => !/^.+, .+: (Beginning|Developing|Proficient|Advanced|not rated)$/.test(b.getAttribute('aria-label'))).length, stops: c.filter(b => b.tabIndex === 0).length }; });
+                assert(lab.n === 20 && lab.bad === 0 && lab.stops === 1, 'labels and Tab stops: ' + JSON.stringify(lab));
+                await page.focus('#cskills-grid .cskills-cell[tabindex="0"]');
+                await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowDown');
+                const at = await page.evaluate(() => { const a = document.activeElement; return a.dataset.row + ',' + a.dataset.col + ',' + a.tabIndex; });
+                assert(at === '1,1,0', 'arrow keys: ' + at);
+                await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+                assert(await page.evaluate(() => !document.getElementById('modal-skill-cell').classList.contains('hidden')), 'Enter did not open the sheet');
+                const look = await page.evaluate(() => {
+                    const vis = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+                    const levels = [...document.querySelectorAll('#skill-cell-levels .cskills-level')].map(l => l.getBoundingClientRect()).map(r => Math.round(Math.min(r.width, r.height)));
+                    return { levels, primary: [...document.querySelectorAll('#modal-skill-cell .btn--primary')].filter(vis).map(b => b.textContent).join() };
+                });
+                assert(look.levels.length === 5 && look.levels.every(x => x >= 52) && look.primary === 'Save', 'the sheet: ' + JSON.stringify(look));
+                await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+                assert(await page.evaluate(() => document.getElementById('modal-skill-cell').classList.contains('hidden')), 'Escape did not close the sheet');
+                // A picked level, then the x: "Close without saving?" (row #28)
+                await page.click('#cskills-grid .cskills-cell[data-row="0"][data-col="0"]'); await page.waitForTimeout(300);
+                await page.click('#skill-cell-levels input[value="Advanced"]', { force: true });
+                const asked = [];
+                page.once('dialog', d => { asked.push(d.message()); d.dismiss(); });
+                await page.evaluate(() => { window.confirm = m => { window.__asked = m; return false; }; });
+                await page.click('#skill-cell-close'); await page.waitForTimeout(300);
+                const kept = await page.evaluate(() => ({ asked: window.__asked || '', open: !document.getElementById('modal-skill-cell').classList.contains('hidden') }));
+                assert(/^Close without saving\?/.test(kept.asked) && kept.open, 'the x did not ask: ' + JSON.stringify(kept));
+                await page.click('#skill-cell-cancel'); await page.waitForTimeout(300);
+                const f4 = await page.evaluate(() => {
+                    const vis = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+                    const small = [...document.querySelectorAll('#course-panel button, #course-panel input, #course-panel select, #course-panel a')].filter(vis)
+                        .map(e => [e, e.getBoundingClientRect()]).filter(([, r]) => r.height < 44 || r.width < 44).map(([e, r]) => (e.id || e.className) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
+                    return { small, primary: [...document.querySelectorAll('#page-course .btn--primary')].filter(vis).map(b => b.textContent).join(), pressed: [...document.querySelectorAll('#cskills-columns button')].map(b => b.getAttribute('aria-pressed')).join() };
+                });
+                assert(!f4.small.length && f4.primary === 'Progressbook export' && f4.pressed === 'true,false', 'F4: ' + JSON.stringify(f4));
+                const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+                const i = html.indexOf('<div id="modal-skill-cell"');
+                const sheet = html.slice(i, html.indexOf('<div id="modal-course-guide"', i));
+                const js = fs.readFileSync(path.join(ROOT, 'js/pages/courseSkills.js'), 'utf8');
+                assert(sheet.length > 500 && !/\son[a-z]+="/.test(sheet) && !/\son[a-z]+=["'`\\]|\.onclick\s*=|innerHTML/.test(js), 'inline handlers in B16\'s sheet or courseSkills.js');
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
@@ -23357,6 +23803,76 @@ async function b15Seed(page) {
         return { zed, teamB, teamC, teamD, gear, arm, cps, tool, skills: [calipers, sketching, teamwork] };
     }, ids);
     return { ...ids, ...more };
+}
+
+// ---- Beta B16 (i620) helpers: the class skills grid (F4) on b15Seed, all invented ----
+// b15Seed plus: a fourth skill on Fake Gear Train (Fake Writing, Professional), a skill on the ended Fake Bridge
+// Build (Fake Bridge Skill: open for everyone, rated by nobody), Ada's Sketching D then P, Maya's Writing A,
+// and Progressbook numbers for Ada, Liam and Maya. Fake Teamwork is never rated. three = Ada, Liam, Maya.
+async function b16Seed(page) {
+    const ids = await b15Seed(page);
+    const more = await page.evaluate(async ids => {
+        const now = new Date().toISOString();
+        const [ada, liam, maya] = ids.studentIds;
+        const [calipers, sketching, teamwork] = ids.skills;
+        const writing = await db.skills.add({ name: 'Fake Writing', category: 'Professional', createdAt: now });
+        await db.activitySkills.add({ activityId: ids.gear, skillId: writing });
+        const bridgeSkill = await db.skills.add({ name: 'Fake Bridge Skill', category: 'Fake', createdAt: now });
+        await db.activitySkills.add({ activityId: ids.activityId, skillId: bridgeSkill });
+        const obs = (studentId, skillId, rating, at) => db.skillObservations.add({ studentId, skillId, activityId: ids.gear, rating, evidenceType: 'checkpoint_conversation', observedAt: at, createdAt: at });
+        await obs(ada, sketching, 'Developing', '2026-12-08T15:00:00.000Z');
+        await obs(ada, sketching, 'Proficient', '2026-12-12T15:00:00.000Z');
+        await obs(maya, writing, 'Advanced', '2026-12-11T15:00:00.000Z');
+        await db.students.update(ada, { progressbookId: '00123' });
+        await db.students.update(liam, { progressbookId: '456' });
+        await db.students.update(maya, { progressbookId: '789' });
+        return { writing, bridgeSkill, three: [ada, liam, maya], skills: [calipers, sketching, teamwork, writing], fourNames: ['Fake Calipers', 'Fake Sketching', 'Fake Teamwork', 'Fake Writing'] };
+    }, ids);
+    return { ...ids, ...more };
+}
+
+// 27 more invented students in period 1 and 16 more skills open through Fake Bridge Build: 32 students x 20 open skills
+async function b16Big(page, ids) {
+    await page.evaluate(async ids => {
+        const now = new Date().toISOString();
+        const year = await getActiveSchoolYear();
+        for (let i = 1; i <= 27; i++) {
+            const s = await db.students.add({ firstName: 'Fake' + i, lastName: 'Bulk' + i, name: 'Fake' + i + ' Bulk' + i, classId: ids.classId, status: 'active', anonId: 'STU-BULK-' + i, createdAt: now });
+            await db.enrollments.add({ studentId: s, period: '1', schoolYear: year, createdAt: now });
+            if (i % 3 === 0) await db.skillObservations.add({ studentId: s, skillId: ids.bridgeSkill, activityId: ids.activityId, rating: ['Beginning', 'Developing', 'Proficient', 'Advanced'][i % 4], observedAt: '2026-12-10T15:00:00.000Z', createdAt: now });
+        }
+        for (let i = 1; i <= 16; i++) {
+            const k = await db.skills.add({ name: 'Fake Open Skill With A Long Name ' + i, category: 'Fake', createdAt: now });
+            await db.activitySkills.add({ activityId: ids.activityId, skillId: k });
+        }
+    }, ids);
+}
+
+// The grid's squares: { "<studentId>|<skill name>": level or '' }, This unit columns
+async function b16Grid(page, classId) {
+    await page.evaluate(id => { courseSkills.columns = 'unit'; return pages.course.open(id, { tab: 'skills' }); }, classId);
+    await page.waitForTimeout(700);
+    return page.evaluate(() => {
+        const names = [...document.querySelectorAll('#cskills-grid thead .cskills-skill')].map(t => t.getAttribute('aria-label'));
+        const out = {};
+        document.querySelectorAll('#cskills-grid .cskills-cell').forEach(b => { out[b.dataset.studentId + '|' + names[Number(b.dataset.col)]] = b.dataset.level; });
+        return out;
+    });
+}
+
+// R5's Skills tab (B08) for one student: { "<skill name>": level or '' (Not shown yet), __cards: "E/P" }
+async function b16R5(page, sid) {
+    await page.evaluate(id => { const old = document.getElementById('sk5'); if (old) old.remove(); return viewStudent(id); }, sid);
+    await page.waitForSelector('#student-print-progress');
+    await page.evaluate(() => pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')));
+    await page.waitForSelector('#sk5', { timeout: 8000 });
+    return page.evaluate(() => {
+        const out = {};
+        document.querySelectorAll('#sk5 .sk5-row').forEach(tr => { const lv = tr.cells[1].textContent.trim(); out[tr.cells[0].textContent.trim()] = lv === 'Not shown yet' ? '' : lv; });
+        const n = id => { const e = document.getElementById(id); return e ? e.textContent.trim() : ''; };
+        out.__cards = n('sk5-num-technical') + '/' + n('sk5-num-professional');
+        return out;
+    });
 }
 
 run(tests);

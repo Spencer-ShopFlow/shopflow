@@ -128,6 +128,7 @@
     <script src="js/core/db.js"></script>
     <script src="js/core/webhook.js"></script>
     <script src="js/core/betaSend.js"></script>
+    <script src="js/core/heldSend.js"></script>
 
     <!-- UI -->
     <script src="js/ui/toasts.js"></script>
@@ -161,6 +162,7 @@
     <script src="js/features/studentAlerts.js"></script>
     <script src="js/features/endClassKeepers.js"></script>
     <script src="js/features/attendanceEmails.js"></script>
+    <script src="js/features/people.js"></script>
 
     <!-- Pages -->
     <script src="js/pages/dashboard.js"></script>
@@ -485,6 +487,16 @@
                     <!-- Beta B12 (B12-1): "Absence emails for Period n were not sent · Review", one line each, dated;
                          they carry over until she reviews them and never send by themselves -->
                     <div id="home-absence-offers" class="home-offers" hidden></div>
+                    <!-- Beta B30 (i600, i454): "Before you go", what is still open today, from 2:55 PM (or the end of
+                         the last class on an early-dismissal day); drawn by homeView.renderCloseout, hidden otherwise -->
+                    <section id="home-closeout" class="card home-card home-closeout" aria-labelledby="home-closeout-title" hidden>
+                        <div class="home-closeout__head">
+                            <h3 class="card__title" id="home-closeout-title">Before you go</h3>
+                            <span class="home-closeout__count" id="home-closeout-count"></span>
+                        </div>
+                        <div class="home-card__body"></div>
+                        <div class="home-card__foot"><button type="button" id="home-closeout-done" class="btn btn--secondary">Done for today</button></div>
+                    </section>
                     <!-- Fix 5: two columns as the board: left Today's classes, Active assignments; right the Morning list
                          (only with items), Follow-ups, Behind, then the tiles. A hidden card takes no space. -->
                     <div class="home-c2-cols">
@@ -655,6 +667,14 @@
                         <textarea id="note-input-student" class="form-control" placeholder="Add a note about this student..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);"></textarea>
                         <button id="save-note-btn-student" class="btn btn--secondary" style="align-self: flex-start;">Save Note</button>
                     </div>
+                    <!-- Beta B33 (i608, i461): the contact log joins the notes; a Contact filter shows contacts only -->
+                    <div class="contact-log__bar">
+                        <button type="button" id="log-contact-btn-student" class="btn btn--secondary">Log a contact</button>
+                        <div class="filter-switch contact-log__filter" role="group" aria-label="Show notes">
+                            <button type="button" class="btn btn--secondary active" data-notes-filter="all" aria-pressed="true">All notes</button>
+                            <button type="button" class="btn btn--secondary" data-notes-filter="contact" aria-pressed="false">Contact</button>
+                        </div>
+                    </div>
                     <div id="notes-list-student"></div>
                 </div>
             </section>
@@ -745,7 +765,11 @@
                         <button class="btn btn--secondary" onclick="router.navigate('teams')">← Back</button>
                         <h2 class="page-title" id="team-detail-title">Team Name</h2>
                     </div>
-                    <button class="btn btn--secondary" id="edit-team-btn">Edit</button>
+                    <div class="team-detail__actions">
+                        <!-- Beta B33 (i608, i464): one message to every member's school address, held 30 s with Undo -->
+                        <button type="button" class="btn btn--secondary" id="team-email-btn">Email the team</button>
+                        <button class="btn btn--secondary" id="edit-team-btn">Edit</button>
+                    </div>
                 </header>
                 
                 <!-- Team Members -->
@@ -3795,6 +3819,103 @@
 
     <!-- Beta B02 (i577): what a stopped send would have sent (js/core/betaSend.js). Last in the page, so it
          sits above any sheet that is open when a send is stopped (End of Class). -->
+    <!-- Beta B33 (i608): the contact log sheet (i461), the team email sheet (i464), the quick-look card (i467); js/features/people.js -->
+    <div id="modal-contact-log" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="contact-log-title">
+        <div class="modal" style="max-width: 520px;">
+            <div class="modal__header">
+                <h3 class="modal__title" id="contact-log-title">Log a contact</h3>
+                <button type="button" class="modal__close" id="contact-log-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <div class="form-group">
+                    <label class="form-label" for="contact-log-who">Who</label>
+                    <select id="contact-log-who" class="form-select"></select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="contact-log-how">How</label>
+                    <select id="contact-log-how" class="form-select"></select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="contact-log-date">When</label>
+                    <input type="date" id="contact-log-date" class="form-input">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="contact-log-text">What was said</label>
+                    <textarea id="contact-log-text" class="form-textarea" rows="4"></textarea>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="contact-log-followup">Follow-up date (optional; puts a reminder in Tasks)</label>
+                    <input type="date" id="contact-log-followup" class="form-input">
+                </div>
+                <p class="card__label contact-log__error" id="contact-log-error" role="alert"></p>
+            </div>
+            <div class="modal__footer save-bar">
+                <span class="save-bar__status" aria-live="polite"></span>
+                <button type="button" id="contact-log-cancel" class="btn btn--secondary">Cancel</button>
+                <button type="button" id="contact-log-save" class="btn btn--primary">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-team-email" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="team-email-title">
+        <div class="modal" style="max-width: 560px;">
+            <div class="modal__header">
+                <h3 class="modal__title" id="team-email-title">Email the team</h3>
+                <button type="button" class="modal__close" id="team-email-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p class="team-email__to"><span class="card__label">To</span> <strong id="team-email-count">0 members</strong> <span class="text-secondary text-sm" id="team-email-names"></span></p>
+                <p class="text-secondary text-sm" id="team-email-missing" hidden></p>
+                <div class="form-group">
+                    <label class="form-label" for="team-email-subject">Subject</label>
+                    <input type="text" id="team-email-subject" class="form-input" maxlength="120">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="team-email-message">Message</label>
+                    <textarea id="team-email-message" class="form-textarea" rows="5"></textarea>
+                </div>
+                <p class="text-secondary text-sm">It goes to each member's school address, 30 seconds after Send, with Undo.</p>
+                <p class="card__label contact-log__error" id="team-email-error" role="alert"></p>
+            </div>
+            <div class="modal__footer">
+                <button type="button" id="team-email-cancel" class="btn btn--secondary">Cancel</button>
+                <button type="button" id="team-email-send" class="btn btn--primary">Send</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-quick-look" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="quick-look-title">
+        <div class="modal" style="max-width: 480px;">
+            <div class="modal__header">
+                <h3 class="modal__title" id="quick-look-title">Quick look</h3>
+                <button type="button" class="modal__close" id="quick-look-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body" id="quick-look-body"></div>
+            <div class="modal__footer">
+                <button type="button" id="quick-look-done" class="btn btn--secondary">Close</button>
+                <button type="button" id="quick-look-open-page" class="btn btn--primary">Open student page</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Beta B30 (i600, i449): held sends the app closed on (js/core/heldSend.js); asked once on the next open -->
+    <div id="modal-held-sends" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="held-sends-title">
+        <div class="modal" style="max-width: 560px;">
+            <div class="modal__header">
+                <h3 class="modal__title" id="held-sends-title">Emails were waiting when ShopFlow closed</h3>
+                <button type="button" class="modal__close" id="held-sends-close" aria-label="Close (they keep waiting)">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p class="text-secondary text-sm">Nothing goes until you tap Send.</p>
+                <div id="held-sends-list" class="held-sends"></div>
+            </div>
+            <div class="modal__footer">
+                <button type="button" class="btn btn--ghost" id="held-sends-discard-all">Discard all</button>
+                <button type="button" class="btn btn--primary" id="held-sends-send-all">Send all</button>
+            </div>
+        </div>
+    </div>
+
     <div id="modal-beta-would-send" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="beta-would-send-title">
         <div class="modal" style="max-width: 560px;">
             <div class="modal__header">

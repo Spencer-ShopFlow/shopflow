@@ -1935,8 +1935,10 @@ pages.activityDetail = {
             // Confirm before sending
             if (!confirm(`Send feedback emails to ${feedbacks.length} student(s)?`)) return;
 
-            // Send to webhook
-            const response = await webhookFetch(webhookUrl, {
+            // Send to webhook (B30, i449: after heldSend's hold with Undo; the same request, unchanged)
+            const response = await heldSend.hold({ key: 'feedback-all-' + activity.id,
+                what: sendWords.count(feedbacks.length, 'feedback email', 'feedback emails') + ' for ' + activity.name, urlKeys: ['webhook_absent', 'webhook_wildcat'],
+                after: { type: 'feedback', activityId: activity.id, studentIds: feedbacks.map(f => f.studentId) } }, webhookUrl, {
                 method: 'POST',
                 body: JSON.stringify({
                     action: 'send_feedback',
@@ -1944,6 +1946,7 @@ pages.activityDetail = {
                     token: token
                 })
             });
+            if (!response) return;   // B30: undone, or already waiting; nothing was sent
             const result = await response.json();
 
             if (result.status === 'success') {
@@ -2058,7 +2061,10 @@ pages.activityDetail = {
             // Disable button while sending
             if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
 
-            const response = await webhookFetch(webhookUrl, {
+            // B30 (i449): after heldSend's hold with Undo; the same request, unchanged
+            const response = await heldSend.hold({ key: 'feedback-' + activityId + '-' + studentId,
+                what: '1 feedback email for ' + activity.name, urlKeys: ['webhook_absent', 'webhook_wildcat'],
+                after: { type: 'feedback', activityId, studentIds: [studentId] } }, webhookUrl, {
                 method: 'POST',
                 body: JSON.stringify({
                     action: 'send_feedback',
@@ -2066,6 +2072,10 @@ pages.activityDetail = {
                     token: token
                 })
             });
+            if (!response) {   // B30: undone (null) puts the button back; a second tap while held (false) changes nothing
+                if (response === null && btn) { btn.innerHTML = icon('send') + 'Send'; btn.disabled = false; }
+                return;
+            }
             const result = await response.json();
 
             if (result.status === 'success') {

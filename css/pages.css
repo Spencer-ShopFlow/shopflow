@@ -1886,3 +1886,21 @@
 .wildcat-remove { min-width: var(--touch-min); min-height: var(--touch-min); border: 1.5px solid var(--warn); color: var(--warn); background: var(--surface-1); border-radius: var(--radius-md); font-size: 20px; line-height: 1; cursor: pointer; }
 /* A hidden control stays hidden even where a button style sets display */
 #page-attendance [hidden], #modal-attendance-more [hidden], #modal-attendance-clear [hidden], #modal-wildcat [hidden], .home-offers [hidden] { display: none !important; }
+
+/* Beta B33 (i608): the contact log on the Notes tab, the quick-look opener and card, the team email sheet */
+.contact-log__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: var(--space-md); }
+.contact-log__bar .btn, .contact-log__filter > button { min-height: 44px; }
+.contact-log__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
+.contact-log__chip { display: inline-block; background: var(--accent-soft); color: var(--accent-text); border-radius: var(--radius-pill); padding: 2px 10px; font-size: var(--type-label-size); font-weight: 700; }
+.contact-log__meta { color: var(--ink-2); font-size: var(--type-label-size); }
+.contact-log__actions { display: flex; gap: 8px; margin-top: 8px; }
+.contact-log__actions .btn { min-height: 44px; min-width: 44px; }
+.contact-log__error { color: var(--warn); }
+.contact-log__error:empty { display: none; }
+.quick-look-btn { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; gap: 6px; }
+.student-badge .quick-look-btn { margin-left: auto; }
+.quick-look__row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.quick-look__value { text-align: right; color: var(--ink); overflow-wrap: anywhere; }
+.team-detail__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.team-detail__actions .btn { min-height: 44px; }
+.team-email__to { margin-bottom: 4px; }

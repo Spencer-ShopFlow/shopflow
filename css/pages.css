@@ -1932,3 +1932,19 @@
 }
 /* The editor counts its own changes (pages.assignmentEditor.changeCount), so its line is not B06's counted .save-bar__status */
 .ae-status { margin-right: auto; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); color: var(--caution); }
+/* ---- Beta B20 (i624): the Student guide's folding parts (board G4), tokens only ---- */
+.ae-g-lead { margin: 0 0 var(--space-3); color: var(--ink-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); }
+.ae-g-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.ae-parts { border-top: 1px solid var(--line); }
+.ae-part { border-bottom: 1px solid var(--line); }
+.ae-part__toggle { width: 100%; min-height: var(--touch-min); display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-2); background: transparent; border: 0; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.ae-part__name { font-weight: 700; flex: 1 1 auto; min-width: 0; }
+.ae-part__sum { color: var(--ink-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); text-align: right; }
+.ae-part__mark { width: 1.5em; text-align: center; font-weight: 800; color: var(--ink-2); }
+.ae-part__body { padding: 0 var(--space-2) var(--space-4); }
+.ae-g-list { margin: var(--space-3) 0; }
+.ae-g-list__title { margin: var(--space-3) 0 var(--space-2); font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: 800; color: var(--ink); }
+.ae-g-row { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.ae-g-actions { display: flex; gap: var(--space-2); padding-bottom: var(--space-3); }
+.ae-teacher-only { display: inline-block; margin-left: var(--space-2); padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); }
+.ae-page textarea.form-input { max-width: 100%; }

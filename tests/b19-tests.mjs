@@ -74,7 +74,7 @@ const B19_KEPT = ['scoringType', 'contractCode', 'contractBrief', 'unit', 'lesso
 export function b19Tests({ real, p20Helpers, s620Helpers }) {
     return [
         {
-            name: 'beta B19 (i623) 1 way in: Edit on the assignment page and on its card opens the one editor; seven sections in order, one at a time; Quick Edit and Full Edit still open; the Student guide link opens Full Edit at its guide',
+            name: 'beta B19 (i623) 1 way in: Edit on the assignment page and on its card opens the one editor; seven sections in order, one at a time; Quick Edit and Full Edit still open; the Student guide section holds its folding parts (B20)',
             fn: async ({ browser, base }) => {
                 const { page, errors, context } = await openApp(browser, base);
                 const { activityId } = await seedFakeData(page);
@@ -103,11 +103,10 @@ export function b19Tests({ real, p20Helpers, s620Helpers }) {
                 await page.evaluate(() => modals.hideQuickEdit());
                 await page.evaluate(() => modals.openFullEdit(state.selectedActivity));
                 await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
-                // The Student guide section's link opens today's Full Edit at its Activity Guide
+                // B20 (i624): the Student guide section holds its folding parts; B19's link to Full Edit is gone
                 await b19Open(page, activityId, 'guide');
                 assert(/What students see on the assignment page\./.test(await page.evaluate(() => document.getElementById('ae-section').textContent)), 'guide line');
-                await page.click('#ae-root button[data-ae="full-edit-guide"]');
-                await page.waitForFunction(() => document.getElementById('edit-section-student-guide')?.classList.contains('edit-section--open'), null, { timeout: 8000 });
+                assert(await page.evaluate(() => !document.querySelector('#ae-root [data-ae="full-edit-guide"]') && document.querySelectorAll('#ae-root button[data-ae-part][aria-expanded]').length === 10), 'the guide parts are not there (or the old link is)');
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
                 await context.close();
             }
@@ -414,7 +413,7 @@ export function b19Tests({ real, p20Helpers, s620Helpers }) {
                 assert(await page.evaluate(() => document.getElementById('ae-f-name').value) === 'Fake Changed', 'Cancel lost the change');
                 // Opening today's Full Edit from the editor asks too
                 await page.evaluate(() => { document.querySelector('#ae-root .ae-nav__item[data-ae-section="guide"]').click(); });
-                await page.click('#ae-root button[data-ae="full-edit-guide"]');
+                await page.evaluate(() => pages.assignmentEditor.openFullEdit('student-guide'));   // B20: the guide link is gone; the same call
                 await page.waitForTimeout(200);
                 assert((await page.evaluate(() => window.__asked)).length === 2, 'opening Full Edit did not ask');
                 await page.click('#ae-undo');

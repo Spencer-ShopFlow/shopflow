@@ -3,7 +3,7 @@
 // One editor for an assignment, one section at a time, with one save bar.
 //   pages.assignmentEditor.open(assignmentId, sectionId)   navigates to the editor page
 //   pages.assignmentEditor.mount(assignmentId, sectionId)  draws it into #ae-root (B18's Edit tab mounts it the same way)
-// Sections: Basics and dates, Checkpoints, Student guide (B20 builds it; a pointer to Full Edit for now),
+// Sections: Basics and dates, Checkpoints, Student guide (B20: its folding parts, below),
 // Skills and standards, Grading setup, Google Classroom, Student Hub.
 // Today's Quick Edit and Full Edit stay as they are until B20 retires them.
 // Save writes only what she changed (i611: a Save with no edits writes nothing and sends nothing).
@@ -125,6 +125,7 @@ pages.assignmentEditor = {
             standards: [...new Set(stdLinks.map(l => String(l.standardId)))].sort(),
             skills: [...new Set(tickedSkills.map(String))].sort(),
             checkpoints: checkpoints.map(cp => this._cpValues(cp)),
+            g: this._guideValuesFrom(activity),   // B20: the Student guide's fields
         };
     },
 
@@ -180,7 +181,7 @@ pages.assignmentEditor = {
     changeCount: function() {
         const cp = this._cpChanges();
         return this._changedFields().length + cp.edited.length + cp.added.length + cp.removed.length + (cp.reordered ? 1 : 0)
-            + (this._classroomChanged() ? 1 : 0);
+            + (this._classroomChanged() ? 1 : 0) + this._guideChanged().length;
     },
 
     _updateBar: function() {
@@ -273,11 +274,6 @@ pages.assignmentEditor = {
                 <button type="button" class="btn btn--secondary" data-ae="delete">Delete assignment</button>
                 <p class="form-helper">It goes to Deleted items (Settings), where you can restore it.</p>
             </div>`;
-    },
-
-    _section_guide: function() {
-        return `<p>What students see on the assignment page.</p>
-            <p><button type="button" class="btn btn--secondary" data-ae="full-edit-guide">Edit the student guide in Full Edit for now</button></p>`;
     },
 
     _levelSkillsFor: function(cp) {
@@ -495,6 +491,7 @@ pages.assignmentEditor = {
         if (!this._draft) return;
         const d = el.dataset;
         if (el.closest && el.closest('#ae-classroom-host')) { this._updateBar(); return; }
+        if (d.aeG !== undefined) { if (this.onGuideInput(el)) { this._refreshSums(); this._updateBar(); } return; }
         if (d.aeField) { this._draft[d.aeField] = el.value; if (['name', 'description', 'startDate', 'endDate'].includes(d.aeField)) this._syncFullEditBasics(); }
         else if (d.aeTick) {
             const set = new Set(this._draft[d.aeTick]);
@@ -528,7 +525,6 @@ pages.assignmentEditor = {
             case 'save': return this.save();
             case 'undo': return this.undo();
             case 'delete': return this.deleteAssignment();
-            case 'full-edit-guide': return this.openFullEdit('student-guide');
             case 'full-edit-classroom': return this.openFullEdit('classroom');
             case 'hub-sync': return this.syncToHub(btn);
             case 'copy': return pages.activityEdit.copyWidgetUrl(btn.dataset.aeCopy);
@@ -558,6 +554,9 @@ pages.assignmentEditor = {
             }
             case 'qa-add': if (idx >= 0) list[idx].questions.push({ question: '', expectedResponse: '' }); break;
             case 'qa-remove': if (idx >= 0) list[idx].questions.splice(Number(btn.dataset.aeQaIndex), 1); break;
+            case 'g-add': case 'g-remove': case 'g-up': case 'g-down':
+                if (!this.onGuideAction(act, btn)) return;
+                break;
             case 'list-add': this._draft[btn.dataset.aeListName].push(''); break;
             case 'list-remove': this._draft[btn.dataset.aeListName].splice(Number(btn.dataset.aeIndex), 1); break;
             default: return;
@@ -646,7 +645,14 @@ pages.assignmentEditor = {
             ui.showToast('Not saved. Your changes are still on screen.', 'info', 8000);
             return;
         }
-        const patch = {};
+        // B20: the contract code is what re-imports match on: changing it asks first
+        const guideChanged = this._guideChanged();
+        if (guideChanged.includes('contractCode')
+            && !confirm(`Change the contract code from "${this._orig.g.contractCode}" to "${d.g.contractCode.trim()}"?\n\nRe-imports match on this code: a re-import of the guide for "${this._orig.g.contractCode}" would no longer update this assignment.\n\nOK saves. Cancel saves nothing and keeps this form open.`)) {
+            ui.showToast('Not saved. Your changes are still on screen.', 'info', 8000);
+            return;
+        }
+        const patch = this._guidePatch(stored, guideChanged);
         const has = k => fields.includes(k);
         if (has('name')) patch.name = d.name.trim();
         if (has('description')) patch.description = d.description.trim();
@@ -793,6 +799,321 @@ pages.assignmentEditor = {
         }
         return list;
     },
+
+    // ============================================
+    // Beta B20 (i624): the one editor, part 2 (board G4): the Student guide's folding parts.
+    // Ten parts (the eight drawn, plus "Guide details" first and "Get ready" before the steps, META Dec 18).
+    // Each part is a real disclosure (a button with aria-expanded). Only the part she last opened in this
+    // session is open (kept in memory only: no stored field, no device key). Every field edits as today's
+    // Full Edit does and saves through the save bar; Save writes only the guide fields she changed (i611).
+    // ============================================
+    _openPart: null,   // the part she last opened in this page session (memory only)
+
+    // Plain fields: [draft key, stored path, label, kind, teacher-only]
+    GUIDE_PLAIN: [
+        ['contractCode', 'contractCode', 'Contract code', 'text'],
+        ['unit', 'unit', 'Unit', 'text'],
+        ['lesson', 'lesson', 'Lesson', 'text'],
+        ['activityType', 'activityType', 'Type', 'activityType'],
+        ['phase', 'phase', 'Phase', 'phase'],
+        ['scaffoldingLevel', 'scaffoldingLevel', 'Scaffolding level', 'scaffolding', true],
+        ['classPeriods', 'classPeriods', 'Duration (class periods)', 'text'],
+        ['studentGuideText', 'studentGuideText', 'Activity overview', 'textarea'],
+        ['briefClient', 'contractBrief.clientName', 'Client', 'text'],
+        ['briefProblem', 'contractBrief.problemStatement', 'Problem statement', 'textarea'],
+        ['slidesUrl', 'slidesUrl', 'Student instructions (Google Slides)', 'url'],
+        ['getReadyTime', 'getReadyTime', 'Get ready time', 'text'],
+        ['getReadyRoleTasks', 'getReadyRoleTasks', 'Role tasks', 'textarea', true],
+        ['conclusionSubmissionMethod', 'conclusionSubmissionMethod', 'Submission method', 'text'],
+    ],
+    // Lists: [draft key, stored path, item kind]
+    GUIDE_LISTS: [
+        ['briefConstraints', 'contractBrief.constraints', 'text'],
+        ['briefDeliverables', 'contractBrief.deliverables', 'text'],
+        ['learningGoals', 'learningGoals', 'text'],
+        ['fusionGoals', 'fusionGoals', 'text'],
+        ['requiredTools', 'requiredTools', 'qty'],
+        ['requiredMaterials', 'requiredMaterials', 'qty'],
+        ['resourceLinks', 'resourceLinks', 'link'],
+        ['certificationsRequired', 'certificationsRequired', 'cert'],
+        ['certificationsAvailable', 'certificationsAvailable', 'cert'],
+        ['getReadyTasks', 'getReadyTasks', 'text'],
+        ['instructionSteps', 'instructionSteps', 'step'],
+        ['conclusionQuestions', 'conclusionQuestions', 'text'],
+        ['assessmentQuestions', 'assessmentQuestions', 'aq'],
+        ['documentationChecklist', 'documentationChecklist', 'text'],
+        ['portfolioPrompts', 'portfolioPrompts', 'prompt'],
+        ['appendixItems', 'appendixItems', 'appendix'],
+    ],
+    GUIDE_OPTIONS: {
+        activityType: ['Activity', 'Project', 'Problem', 'Contract'],
+        phase: ['Phase 1 (Onboarding)', 'Phase 2 (Bootcamp)', 'Phase 3 (PLTW Curriculum)'],
+        scaffolding: ['Full', 'Moderate', 'Light'],
+    },
+    GUIDE_PARTS: [
+        ['details', 'Guide details'],
+        ['brief', 'The brief'],
+        ['goals', 'Goals'],
+        ['tools', 'Tools and materials'],
+        ['links', 'Links and videos'],
+        ['certs', 'Certifications'],
+        ['getready', 'Get ready'],
+        ['steps', 'Step-by-step instructions'],
+        ['questions', 'Questions and submission'],
+        ['portfolio', 'Portfolio and appendix'],
+    ],
+    // List words for labels: [one item, list name]
+    LIST_WORDS: {
+        briefConstraints: ['constraint', 'Constraints'], briefDeliverables: ['deliverable', 'Deliverables'],
+        learningGoals: ['learning goal', 'Learning goals'], fusionGoals: ['fusion goal', 'Fusion goals'],
+        requiredTools: ['tool', 'Tools'], requiredMaterials: ['material', 'Materials'],
+        resourceLinks: ['link', 'Links and videos'], certificationsRequired: ['required certification', 'Required certifications'],
+        certificationsAvailable: ['available certification', 'Certifications available'], getReadyTasks: ['get ready task', 'Get ready tasks'],
+        instructionSteps: ['step', 'Steps'], conclusionQuestions: ['conclusion question', 'Conclusion questions'],
+        assessmentQuestions: ['assessment question', 'Assessment questions'], documentationChecklist: ['checklist item', 'Submission checklist'],
+        portfolioPrompts: ['portfolio prompt', 'Portfolio prompts'], appendixItems: ['appendix item', 'Appendix items'],
+    },
+    GUIDE_TEACHER_ONLY: ['scaffoldingLevel', 'certificationsAvailable', 'getReadyRoleTasks', 'assessmentQuestions.skill'],
+
+    _gPath: function(obj, path) {
+        return path.split('.').reduce((o, k) => (o != null && typeof o === 'object' ? o[k] : undefined), obj);
+    },
+    _asList: function(v) { return Array.isArray(v) ? v : (v == null || v === '' ? [] : [String(v)]); },
+
+    // The guide's editable values, read from the stored row (lists copied; a single-string brief list shows as one item, as Full Edit)
+    _guideValuesFrom: function(activity) {
+        const g = {};
+        for (const [key, path] of this.GUIDE_PLAIN) {
+            const v = this._gPath(activity, path);
+            g[key] = v == null ? '' : (typeof v === 'object' ? pages.activityEdit._readable(v) : String(v));
+        }
+        for (const [key, path] of this.GUIDE_LISTS) {
+            const v = this._gPath(activity, path);
+            g[key] = this._clone(path.startsWith('contractBrief.') ? this._asList(v) : (Array.isArray(v) ? v : []));
+        }
+        return g;
+    },
+    GUIDE_KEYS: function() { return this.GUIDE_PLAIN.map(p => p[0]).concat(this.GUIDE_LISTS.map(l => l[0])); },
+    _guideChanged: function() {
+        if (!this._orig || !this._draft || !this._orig.g) return [];
+        return this.GUIDE_KEYS().filter(k => !this._same(this._orig.g[k], this._draft.g[k]));
+    },
+
+    // ── Drawing the parts ──
+    _teacherOnly: function() { return ' <span class="ae-teacher-only">Teacher only</span>'; },
+    _gField: function(key, label, kind, teacherOnly) {
+        const v = this._draft.g[key] != null ? String(this._draft.g[key]) : '';
+        const id = 'ae-g-' + key;
+        const lab = `<label class="form-label" for="${id}">${escapeHtml(label)}${teacherOnly ? this._teacherOnly() : ''}</label>`;
+        if (kind === 'textarea') return `<div class="form-group">${lab}<textarea id="${id}" class="form-input" rows="3" data-ae-g="${key}">${escapeHtml(v)}</textarea></div>`;
+        if (this.GUIDE_OPTIONS[kind]) {
+            const opts = [''].concat(this.GUIDE_OPTIONS[kind]);
+            if (v && !opts.includes(v)) opts.push(v);   // a stored value not in the list is shown, so Save never changes it
+            return `<div class="form-group">${lab}<select id="${id}" class="form-select" data-ae-g="${key}">${opts.map(o => `<option value="${escapeHtml(o)}"${o === v ? ' selected' : ''}>${escapeHtml(o || 'Select...')}</option>`).join('')}</select></div>`;
+        }
+        return `<div class="form-group">${lab}<input type="${kind === 'url' ? 'url' : 'text'}" id="${id}" class="form-input" value="${escapeHtml(v)}" data-ae-g="${key}"></div>`;
+    },
+    _plain: function(key) {
+        const p = this.GUIDE_PLAIN.find(x => x[0] === key);
+        return this._gField(p[0], p[2], p[3], !!p[4]);
+    },
+    _in: function(key, i, prop, label, value, opts = {}) {
+        const id = `ae-g-${key}-${i}${prop ? '-' + prop.replace('.', '-') : ''}`;
+        const attrs = `id="${id}" data-ae-g="${key}" data-ae-gi="${i}"${prop ? ` data-ae-gp="${prop}"` : ''}`;
+        const lab = `<label class="form-label" for="${id}">${escapeHtml(label)}${opts.teacherOnly ? this._teacherOnly() : ''}</label>`;
+        const v = value == null ? '' : (typeof value === 'object' ? pages.activityEdit._readable(value) : String(value));
+        if (opts.textarea) return `<div class="form-group">${lab}<textarea class="form-input" rows="${opts.rows || 3}" ${attrs}>${escapeHtml(v)}</textarea></div>`;
+        if (opts.options) return `<div class="form-group">${lab}<select class="form-select" ${attrs}>${opts.options.map(([o, t]) => `<option value="${escapeHtml(o)}"${o === v ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></div>`;
+        return `<div class="form-group">${lab}<input type="${opts.type || 'text'}" class="form-input" value="${escapeHtml(v)}" ${attrs}${opts.list ? ` list="${opts.list}"` : ''}></div>`;
+    },
+    _rowButtons: function(key, i, n, word, move) {
+        const N = i + 1;
+        const up = move ? `<button type="button" class="btn btn--secondary" data-ae="g-up" data-ae-g="${key}" data-ae-gi="${i}" aria-label="Move ${word} ${N} up"${i === 0 ? ' disabled' : ''}>Up</button>
+            <button type="button" class="btn btn--secondary" data-ae="g-down" data-ae-g="${key}" data-ae-gi="${i}" aria-label="Move ${word} ${N} down"${i === n - 1 ? ' disabled' : ''}>Down</button>` : '';
+        return `${up}<button type="button" class="btn btn--secondary" data-ae="g-remove" data-ae-g="${key}" data-ae-gi="${i}" aria-label="Remove ${word} ${N}">Remove</button>`;
+    },
+    _list: function(key, opts = {}) {
+        const [word, title] = this.LIST_WORDS[key];
+        const kind = this.GUIDE_LISTS.find(l => l[0] === key)[2];
+        const list = this._draft.g[key];
+        const Word = word.charAt(0).toUpperCase() + word.slice(1);
+        const rows = list.map((item, i) => {
+            const N = i + 1;
+            const head = `<div class="ae-cp__head"><span class="ae-cp__num">${escapeHtml(this._itemHead(key, item, i))}</span>${this._rowButtons(key, i, list.length, word, kind === 'step')}</div>`;
+            if (kind === 'text') return `<div class="ae-row ae-g-row">${this._in(key, i, '', `${Word} ${N}`, item)}<div class="ae-g-actions">${this._rowButtons(key, i, list.length, word, false)}</div></div>`;
+            if (kind === 'cert') return `<div class="ae-row ae-g-row">${this._in(key, i, 'name', `${Word} ${N}`, pages.activityEdit._certName(item), { teacherOnly: opts.teacherOnly })}<div class="ae-g-actions">${this._rowButtons(key, i, list.length, word, false)}</div></div>`;
+            let body = '';
+            if (kind === 'qty') body = `<div class="ae-two">${this._in(key, i, 'name', `${Word} ${N} name`, item.name)}${this._in(key, i, 'quantity', `${Word} ${N} quantity`, item.quantity)}</div>`;
+            else if (kind === 'link') body = `<div class="ae-two">${this._in(key, i, 'title', `Link ${N} title`, item.title)}${this._in(key, i, 'url', `Link ${N} address`, item.url, { type: 'url' })}</div>`;
+            else if (kind === 'prompt') body = this._in(key, i, 'title', `Prompt ${N} title`, item.title) + this._in(key, i, 'promptText', `Prompt ${N} text`, item.promptText, { textarea: true, rows: 2 }) + this._in(key, i, 'linkedCheckpoint', `Prompt ${N} linked checkpoint number (optional)`, item.linkedCheckpoint);
+            else if (kind === 'appendix') body = this._in(key, i, 'title', `Appendix item ${N} title`, item.title) + this._in(key, i, 'content', `Appendix item ${N} content`, item.content, { textarea: true });
+            else if (kind === 'aq') body = this._in(key, i, 'question', `Question ${N} text`, item.question, { textarea: true, rows: 2 })
+                + `<div class="ae-two">${['A', 'B', 'C', 'D'].map(L => this._in(key, i, 'option' + L, `Question ${N} option ${L}`, item['option' + L])).join('')}</div>`
+                + `<div class="ae-two">${this._in(key, i, 'correctAnswer', `Question ${N} answer`, item.correctAnswer, { options: [['', 'Answer'], ['A', 'A'], ['B', 'B'], ['C', 'C'], ['D', 'D']] })}${this._in(key, i, 'explanation', `Question ${N} explanation`, item.explanation)}</div>`
+                + this._in(key, i, 'skill', `Question ${N} Skill (optional)`, typeof item.skill === 'string' ? item.skill : '', { list: 'ae-aq-skill-names', teacherOnly: true });
+            else if (kind === 'step') {
+                const banner = this._bannerOf(item);
+                body = `<div class="ae-two">${this._in(key, i, 'title', `Step ${N} title`, item.title)}${banner ? '' : this._in(key, i, 'time', `Step ${N} time`, item.time)}</div>`
+                    + this._in(key, i, 'body', `Step ${N} what students do`, item.body, { textarea: true })
+                    + (banner ? '' : `<div class="ae-two">${stepPacket.ROLES.map(([r, name]) => this._in(key, i, 'roles.' + r, `Step ${N} ${name} (blank hides it)`, item.roles && item.roles[r])).join('')}</div>`);
+            }
+            return `<div class="ae-cp ae-g-item">${head}${body}</div>`;
+        }).join('');
+        const add = kind === 'step' ? 'Add step' : 'Add ' + word;
+        return `<div class="ae-g-list" data-ae-glist="${key}"><h5 class="ae-g-list__title">${escapeHtml(title)}${opts.teacherOnly ? this._teacherOnly() : ''}</h5>${rows || `<p class="ae-empty">No ${escapeHtml(title.toLowerCase())} yet.</p>`}
+            <button type="button" class="btn btn--secondary" data-ae="g-add" data-ae-g="${key}">${escapeHtml(add)}</button></div>`;
+    },
+    _bannerOf: function(step) {
+        const k = pages.settings.stepKind(step);
+        return stepPacket.BANNERS[k] ? k : '';
+    },
+    _itemHead: function(key, item, i) {
+        const kind = this.GUIDE_LISTS.find(l => l[0] === key)[2];
+        if (kind === 'step') { const b = this._bannerOf(item); return b ? `Step ${i + 1}: ${stepPacket.BANNERS[b]}` : `Step ${i + 1}`; }
+        const [word] = this.LIST_WORDS[key];
+        return word.charAt(0).toUpperCase() + word.slice(1) + ' ' + (i + 1);
+    },
+
+    _n: function(n, one, many) { return `${n} ${n === 1 ? one : (many || one + 's')}`; },
+    // Each part's count summary, from the values on screen
+    _partSummary: function(part) {
+        const g = this._draft.g, d = this._draft;
+        switch (part) {
+            case 'details': {
+                const keys = ['contractCode', 'unit', 'lesson', 'activityType', 'phase', 'scaffoldingLevel', 'classPeriods', 'studentGuideText'];
+                return `${keys.filter(k => String(g[k]).trim()).length} of ${keys.length} filled`;
+            }
+            case 'brief': return [g.briefClient.trim() ? 'client' : 'no client', g.briefProblem.trim() ? 'problem' : 'no problem',
+                this._n(g.briefConstraints.length, 'constraint'), this._n(g.briefDeliverables.length, 'deliverable')].join(', ');
+            case 'goals': return this._n(g.learningGoals.length, 'learning goal') + (g.fusionGoals.length ? ', ' + this._n(g.fusionGoals.length, 'fusion goal') : '');
+            case 'tools': return this._n(g.requiredTools.length, 'tool') + ', ' + this._n(g.requiredMaterials.length, 'material');
+            case 'links': return this._n(g.resourceLinks.length, 'link') + (g.slidesUrl.trim() ? ', slides' : '');
+            case 'certs': return this._n(g.certificationsRequired.length, 'required', 'required') + (g.certificationsAvailable.length ? ', ' + g.certificationsAvailable.length + ' available' : '');
+            case 'getready': return this._n(g.getReadyTasks.length, 'task') + (g.getReadyTime.trim() ? ', ' + g.getReadyTime.trim() : '');
+            case 'steps': {
+                // Steps: the standard steps (banners are not counted, as the step packet numbers them);
+                // days: the day list's rule (each endOfDay banner closes a day; steps after the last make one more)
+                const steps = g.instructionSteps.filter(s => !this._bannerOf(s)).length;
+                const days = pages.settings.contractStepDays(g.instructionSteps);
+                return this._n(steps, 'step') + (days ? ' over ' + this._n(days.length, 'day') : '');
+            }
+            case 'questions': return this._n(g.conclusionQuestions.length + g.assessmentQuestions.length, 'question') + ', ' + (String(d.formUrl).trim() ? '1 form' : 'no form');
+            case 'portfolio': return this._n(g.portfolioPrompts.length, 'prompt') + ', ' + this._n(g.appendixItems.length, 'item') + (g.documentationChecklist.length ? ', ' + this._n(g.documentationChecklist.length, 'checklist item') : '');
+            default: return '';
+        }
+    },
+    _partBody: function(part) {
+        switch (part) {
+            case 'details': return ['contractCode', 'unit', 'lesson', 'activityType', 'phase', 'scaffoldingLevel', 'classPeriods'].map(k => this._plain(k)).join('')
+                + '<p class="form-helper">Re-imports of the contract guide match on the contract code.</p>' + this._plain('studentGuideText');
+            case 'brief': return this._plain('briefClient') + this._plain('briefProblem') + this._list('briefConstraints') + this._list('briefDeliverables');
+            case 'goals': return this._list('learningGoals') + this._list('fusionGoals');
+            case 'tools': return this._list('requiredTools') + this._list('requiredMaterials');
+            case 'links': return this._list('resourceLinks') + this._plain('slidesUrl');
+            case 'certs': return this._list('certificationsRequired') + this._list('certificationsAvailable', { teacherOnly: true });
+            case 'getready': return '<p class="form-helper">Get ready time is used only when steps are drafted from the checkpoints.</p>' + this._plain('getReadyTime') + this._list('getReadyTasks') + this._plain('getReadyRoleTasks');
+            case 'steps': return '<p class="form-helper">Banner steps (end of day, checkpoint, upcoming goals, before moving on) keep their banner. A step added here is a standard step.</p>' + this._list('instructionSteps');
+            case 'questions': return this._list('conclusionQuestions') + this._plain('conclusionSubmissionMethod') + this._list('assessmentQuestions')
+                + '<datalist id="ae-aq-skill-names">' + this._ctx.skills.filter(s => typeof s.name === 'string' && s.name.trim()).map(s => s.name).sort((a, b) => a.localeCompare(b)).map(n => `<option value="${escapeHtml(n)}"></option>`).join('') + '</datalist>'
+                + `<h5 class="ae-g-list__title">Google Form</h5>${this._field('formUrl', 'Google Form link')}${this._field('formSpreadsheetId', 'Responses sheet ID')}`;
+            case 'portfolio': return this._list('documentationChecklist') + this._list('portfolioPrompts') + this._list('appendixItems');
+            default: return '';
+        }
+    },
+    _section_guide: function() {
+        return `<div class="ae-g-head"><p class="ae-g-lead">What students see on the assignment page. Each part opens on its own.</p></div>
+            <div class="ae-parts">${this.GUIDE_PARTS.map(([part, label]) => {
+                const open = this._openPart === part;
+                return `<div class="ae-part" data-ae-part-box="${part}">
+                    <button type="button" class="ae-part__toggle" id="ae-part-${part}" data-ae-part="${part}" aria-expanded="${open}" aria-controls="ae-part-body-${part}">
+                        <span class="ae-part__name">${escapeHtml(label)}${part === 'details' ? '' : ''}</span>
+                        <span class="ae-part__sum" data-ae-sum="${part}">${escapeHtml(this._partSummary(part))}</span>
+                        <span class="ae-part__mark" aria-hidden="true">${open ? '-' : '+'}</span>
+                    </button>
+                    <div class="ae-part__body" id="ae-part-body-${part}"${open ? '' : ' hidden'}>${open ? this._partBody(part) : ''}</div>
+                </div>`;
+            }).join('')}</div>`;
+    },
+    togglePart: function(part) {
+        this._openPart = this._openPart === part ? null : part;
+        this._drawSection();
+        const b = document.getElementById('ae-part-' + part);
+        if (b) b.focus();
+    },
+    _refreshSums: function() {
+        document.querySelectorAll('#ae-root [data-ae-sum]').forEach(el => { el.textContent = this._partSummary(el.dataset.aeSum); });
+    },
+
+    // ── Editing the guide draft ──
+    onGuideInput: function(el) {
+        const d = el.dataset, key = d.aeG;
+        if (!this._draft.g || !(key in this._draft.g)) return false;
+        if (d.aeGi === undefined) { this._draft.g[key] = el.value; return true; }
+        const i = Number(d.aeGi);
+        const list = this._draft.g[key];
+        const kind = this.GUIDE_LISTS.find(l => l[0] === key)[2];
+        if (kind === 'text') { list[i] = el.value; return true; }
+        if (kind === 'cert') {
+            // Full Edit's setCertName: an imported { name, toolId } keeps its shape; a changed name clears the tool link
+            const cur = list[i];
+            const orig = this._orig.g[key][i];
+            list[i] = (cur && typeof cur === 'object') ? { ...cur, name: el.value, toolId: (orig && typeof orig === 'object' && el.value === orig.name) ? orig.toolId : (el.value === cur.name ? cur.toolId : null) } : el.value;
+            return true;
+        }
+        const item = list[i];
+        if (!item || typeof item !== 'object') return true;
+        const prop = d.aeGp;
+        if (prop.startsWith('roles.')) { if (!item.roles || typeof item.roles !== 'object') item.roles = {}; item.roles[prop.slice(6)] = el.value; }
+        else if (kind === 'aq' && prop === 'skill') { const v = el.value.trim(); if (v) item.skill = v; else delete item.skill; }   // B27: blank removes the tag
+        else item[prop] = el.value;
+        return true;
+    },
+    onGuideAction: function(act, btn) {
+        const key = btn.dataset.aeG;
+        if (!this._draft.g || !(key in this._draft.g)) return false;
+        const list = this._draft.g[key];
+        const kind = this.GUIDE_LISTS.find(l => l[0] === key)[2];
+        const i = Number(btn.dataset.aeGi);
+        if (act === 'g-add') {
+            // The shapes today's Full Edit adds
+            const blank = { text: '', cert: '', qty: { name: '', quantity: '' }, link: { url: '', title: '' }, prompt: { title: '', promptText: '', linkedCheckpoint: '' },
+                appendix: { title: '', content: '' }, aq: { question: '', optionA: '', optionB: '', optionC: '', optionD: '', correctAnswer: '', explanation: '' },
+                step: { title: '', time: '', body: '', roles: { leader: '', recorder: '', materials: '', timekeeper: '' } } }[kind];
+            list.push(this._clone(blank));
+        } else if (act === 'g-remove') list.splice(i, 1);
+        else if (act === 'g-up' || act === 'g-down') {
+            const j = act === 'g-up' ? i - 1 : i + 1;
+            if (j < 0 || j >= list.length) return true;
+            const item = list.splice(i, 1)[0];
+            list.splice(j, 0, item);
+        } else return false;
+        return true;
+    },
+
+    // ── Saving the guide fields: only the ones changed, by today's Full Edit rules ──
+    _guidePatch: function(stored, changed) {
+        const patch = {};
+        const g = this._draft.g;
+        const briefKeys = ['briefClient', 'briefProblem', 'briefConstraints', 'briefDeliverables'];
+        for (const [key, path, , kind] of this.GUIDE_PLAIN) {
+            if (!changed.includes(key) || path.startsWith('contractBrief.')) continue;
+            const v = String(g[key]);
+            patch[path] = this.GUIDE_OPTIONS[kind] ? (v || null) : (v.trim() || null);
+        }
+        for (const [key, path, kind] of this.GUIDE_LISTS) {
+            if (!changed.includes(key) || path.startsWith('contractBrief.')) continue;
+            patch[path] = this._clone(g[key]);
+            if (kind === 'aq') patch[path].forEach(q => { if (q && typeof q.skill === 'string') { const v = q.skill.trim(); if (v) q.skill = v; else delete q.skill; } });
+        }
+        if (briefKeys.some(k => changed.includes(k))) {
+            // Full Edit writes the brief as one object with its four keys (a single-string list becomes a one-item list);
+            // any other key a guide stored in the brief is kept
+            const was = stored.contractBrief && typeof stored.contractBrief === 'object' && !Array.isArray(stored.contractBrief) ? stored.contractBrief : {};
+            patch.contractBrief = { ...was, clientName: g.briefClient.trim() || '', problemStatement: g.briefProblem.trim() || '',
+                constraints: this._clone(g.briefConstraints), deliverables: this._clone(g.briefDeliverables) };
+        }
+        return patch;
+    },
 };
 
 // ── Wiring (no inline handlers, i475) ──
@@ -809,6 +1130,8 @@ document.addEventListener('click', function(e) {
     if (!t.closest('#ae-root')) return;
     // Today's Classroom controls (their own handlers): count what they changed once they have run
     if (t.closest('#ae-classroom-host')) { setTimeout(() => pages.assignmentEditor._updateBar(), 300); setTimeout(() => pages.assignmentEditor._updateBar(), 1500); return; }
+    const part = t.closest('button[data-ae-part]');
+    if (part) { pages.assignmentEditor.togglePart(part.dataset.aePart); return; }
     const nav = t.closest('[data-ae-section]');
     if (nav) { pages.assignmentEditor.showSection(nav.dataset.aeSection); return; }
     const btn = t.closest('button[data-ae]');

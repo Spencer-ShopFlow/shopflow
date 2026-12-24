@@ -1538,7 +1538,8 @@ const modals = {
         }
     },
 
-    showEndClass: async function() {
+    // Beta B14 (i604): E3. periodOverride (optional): open on that period (B30's "Before you go" line)
+    showEndClass: async function(periodOverride) {
         // Load end-class step visibility from settings
         const stepsSetting = await db.settings.get('end-class-steps');
         const steps = stepsSetting?.value || {
@@ -1561,15 +1562,17 @@ const modals = {
             }
         });
 
+        endClassSheet.reset();
         ui.showModal('modal-end-class');
         
         // Auto-select current period
-        const period = state.currentPeriod;
+        const period = periodOverride != null ? String(periodOverride) : state.currentPeriod;
         if (period && period !== 'wildcat') {
             document.getElementById('end-class-period').value = period;
             await this.loadEndClassTeams();
             await this.loadBorrowedTools();
         }
+        await endClassSheet.open();
     },
 
     loadBorrowedTools: async function() {
@@ -1583,77 +1586,92 @@ const modals = {
         }
         
         try {
-            // Get all active checkouts for this period
-            const allCheckouts = await db.checkouts.toArray();
-            const activeCheckouts = allCheckouts.filter(c => 
-                !c.returnedAt && 
-                String(c.period) === String(selectedPeriod)
-            );
-            
-            if (activeCheckouts.length === 0) {
-                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No tools checked out this period</p>';
-                return;
-            }
-            
-            // Get student and item details
+            // Beta B14 (rows #196, #197): one row per check-out of this period (the same records as Inventory's
+            // check-outs, row #214): the open ones, and the ones returned today with a "Back" chip
+            const allCheckouts = excludeDeleted(await db.checkouts.toArray());
+            const today = getTodayString();
+            const backToday = c => c.returnedAt && formatDateString(new Date(c.returnedAt)) === today;
+            const rows = allCheckouts.filter(c => String(c.period) === String(selectedPeriod) && (!c.returnedAt || backToday(c)));
+            const open = rows.filter(c => !c.returnedAt);
+            container.innerHTML = '';
+            if (rows.length === 0) { endClassSheet.refresh(); return; }
+
             const allStudents = excludeDeleted(await db.students.toArray());
             const allItems = await db.inventory.toArray();
-            
-            // Group by student
-            const studentCheckouts = {};
-            activeCheckouts.forEach(checkout => {
-                if (!studentCheckouts[checkout.studentId]) {
-                    studentCheckouts[checkout.studentId] = [];
+            rows.sort((x, y) => (x.returnedAt ? 1 : 0) - (y.returnedAt ? 1 : 0));
+            const list = document.createElement('ul');
+            list.className = 'end-class-tools';
+            for (const c of rows) {
+                const item = allItems.find(i => i.id === c.itemId);
+                const tool = item ? item.name : 'Unknown Item';
+                const student = allStudents.find(st => st.id === parseInt(c.studentId));
+                const li = document.createElement('li');
+                li.className = 'end-class-tool';
+                li.dataset.checkoutId = c.id;
+                li.dataset.back = c.returnedAt ? 'true' : 'false';
+                const what = document.createElement('span');
+                what.className = 'end-class-tool__what';
+                const t = document.createElement('span'); t.className = 'end-class-tool__name'; t.textContent = tool;
+                const w = document.createElement('span'); w.className = 'end-class-tool__who'; w.textContent = student ? endClassSheet.nameOf(student) : '';
+                what.append(t, w);
+                li.appendChild(what);
+                if (c.returnedAt) {
+                    const chip = document.createElement('span');
+                    chip.className = 'end-class-chip';
+                    chip.textContent = 'Back';
+                    li.appendChild(chip);
+                } else {
+                    const b = document.createElement('button');
+                    b.type = 'button';
+                    b.className = 'btn btn--secondary end-class-tool__back';
+                    b.dataset.markBack = c.id;
+                    b.textContent = 'Mark back';
+                    b.setAttribute('aria-label', `${tool}, out: Mark back`);
+                    li.appendChild(b);
                 }
-                studentCheckouts[checkout.studentId].push(checkout);
-            });
-            
-            // Render
-            container.innerHTML = '';
-            
-            // Add "Return All" button at top
-            const returnAllBtn = document.createElement('button');
-            returnAllBtn.className = 'btn btn--primary';
-            returnAllBtn.textContent = `✓ Return All Tools (${activeCheckouts.length} items)`;
-            returnAllBtn.style.marginBottom = 'var(--space-base)';
-            returnAllBtn.onclick = () => this.returnAllTools(selectedPeriod);
-            container.appendChild(returnAllBtn);
-            
-            // Render each student's borrowed tools
-            for (const studentId of Object.keys(studentCheckouts)) {
-                const student = allStudents.find(s => s.id === parseInt(studentId));
-                if (!student) continue;
-                
-                const checkouts = studentCheckouts[studentId];
-                
-                const studentCard = document.createElement('div');
-                studentCard.style.cssText = 'border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm); margin-bottom: var(--space-sm); background: var(--color-background);';
-                
-                const itemsList = checkouts.map(checkout => {
-                    const item = allItems.find(i => i.id === checkout.itemId);
-                    return item ? item.name : 'Unknown Item';
-                }).join(', ');
-                
-                studentCard.innerHTML = `
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <div>
-                            <strong>${escapeHtml(displayName(student))}</strong>
-                            <p style="color: var(--color-text-secondary); margin-top: var(--space-xs); font-size: var(--font-size-body-small);">
-                                ${itemsList}
-                            </p>
-                        </div>
-                        <button class="btn btn--secondary btn--sm" onclick="modals.returnStudentTools(${studentId}, '${selectedPeriod}')">
-                            ✓ Returned
-                        </button>
-                    </div>
-                `;
-                
-                container.appendChild(studentCard);
+                list.appendChild(li);
             }
-            
+            container.appendChild(list);
+            if (open.length > 0) {
+                // Row #197: Return all, behind a question naming the count (Cancel is the safe choice)
+                const all = document.createElement('button');
+                all.type = 'button';
+                all.id = 'end-class-return-all';
+                all.className = 'btn btn--secondary end-class-tools__all';
+                all.textContent = 'Return all';
+                all.setAttribute('aria-label', `Return all ${open.length} tools still out`);
+                const ask = document.createElement('div');
+                ask.id = 'end-class-return-confirm';
+                ask.className = 'end-class-confirm';
+                ask.setAttribute('role', 'group');
+                ask.setAttribute('aria-labelledby', 'end-class-return-confirm-text');
+                ask.hidden = true;
+                ask.innerHTML = `<p id="end-class-return-confirm-text" class="end-class-confirm__text">Mark all ${open.length} ${open.length === 1 ? 'tool' : 'tools'} still out as back?</p>
+                    <div class="end-class-confirm__buttons"><button type="button" class="btn btn--secondary" data-return-cancel>Cancel</button>
+                    <button type="button" class="btn btn--secondary" data-return-go>Mark all ${open.length} back</button></div>`;
+                container.append(all, ask);
+            }
+            endClassSheet.refresh();
         } catch (error) {
             console.error('Error loading borrowed tools:', error);
-            container.innerHTML = '<p style="color: var(--color-error);">Failed to load borrowed tools</p>';
+            container.innerHTML = '<p class="end-class-step__note">Failed to load borrowed tools</p>';
+        }
+    },
+
+    // Beta B14 (row #196): Mark back on one check-out writes what today's Returned button writes (returnedAt)
+    returnCheckout: async function(checkoutId, period) {
+        try {
+            const c = await db.checkouts.get(checkoutId);
+            if (!c || c.returnedAt) return;
+            await db.checkouts.update(checkoutId, { returnedAt: new Date().toISOString() });
+            ui.showToast('1 item(s) returned', 'success');
+            await this.loadBorrowedTools();
+            if (!document.getElementById('page-inventory').classList.contains('hidden')) {
+                pages.inventory.render();
+            }
+        } catch (error) {
+            console.error('Error returning a tool:', error);
+            ui.showToast('Failed to return tools', 'error');
         }
     },
 
@@ -1691,11 +1709,9 @@ const modals = {
         }
     },
 
+    // Beta B14 (row #197): End class asks first in the Tools back step ("Mark all n tools still out as back?",
+    // Cancel the safe choice), so this writes at once, as today's did after its confirm
     returnAllTools: async function(period) {
-        if (!confirm('Mark all borrowed tools as returned?')) {
-            return;
-        }
-        
         try {
             // Get all active checkouts for this period
             const allCheckouts = await db.checkouts.toArray();
@@ -1728,19 +1744,22 @@ const modals = {
         }
     },
 
-    loadEndClassAbsences: async function() {
-        const container = document.getElementById('end-class-absent-list');
-        const period = document.getElementById('end-class-period').value;
+    // Beta B12 (i597): the same absence step also draws C2's "Absence emails ... were not sent · Review"
+    // sheet (opts: into, period, date), for the day of the absences; End Class passes nothing (today).
+    loadEndClassAbsences: async function(opts = {}) {
+        const container = document.getElementById(opts.into || 'end-class-absent-list');
+        const period = opts.period != null ? String(opts.period) : document.getElementById('end-class-period').value;
         // 2-05 (X6): if the period changes while this list is loading, only the newest load may draw it
-        const loadId = this._absenceLoadId = (this._absenceLoadId || 0) + 1;
-        const stale = () => loadId !== this._absenceLoadId;
+        const idKey = opts.into ? '_reviewLoadId' : '_absenceLoadId';
+        const loadId = this[idKey] = (this[idKey] || 0) + 1;
+        const stale = () => loadId !== this[idKey];
         if (!period || period === 'wildcat') {
             container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">Select a class period to see absences.</p>';
             return;
         }
 
         try {
-            const todayStr = getTodayString();
+            const todayStr = opts.date || getTodayString();   // B12: the review sheet's day, else today
 
             // Get today's absences for this period
             const todayAttendance = await db.attendance
@@ -1781,6 +1800,9 @@ const modals = {
             );
 
             const rows = document.createDocumentFragment();
+            // Beta B14 (from B12's review): the missed-work line says "today" only for today's absences
+            const dayWord = todayStr === getTodayString() ? 'today'
+                : 'on ' + parseDateString(todayStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
             // Check if automations are enabled and webhook is configured
             const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
@@ -1829,7 +1851,7 @@ const modals = {
                             missedItems.push(`${activity.name}${dayLabel} — CP ${cpNums} completed by team`);
                         } else if (dayPos) {
                             // Activity is active today but no checkpoints completed — still mention it
-                            missedItems.push(`${activity.name}${dayLabel} — no checkpoints completed today`);
+                            missedItems.push(`${activity.name}${dayLabel} — no checkpoints completed ${dayWord}`);
                         }
                     } else if (dayPos) {
                         // Student has no team but activity is active today
@@ -1839,7 +1861,7 @@ const modals = {
 
                 const missedSummary = missedItems.length > 0
                     ? missedItems.join('; ')
-                    : 'No active assignments today';
+                    : `No active assignments ${dayWord}`;
 
                 const alreadySent = alreadyEmailedIds.has(student.id);
                 const hasEmail = student.email && student.email.trim();
@@ -1849,6 +1871,7 @@ const modals = {
                 row.innerHTML = `
                     <input type="checkbox" class="absent-email-checkbox"
                         data-period="${escapeHtml(String(period))}"
+                        data-date="${escapeHtml(todayStr)}"
                         data-student-id="${student.id}"
                         data-student-name="${escapeHtml(displayName(student))}"
                         data-student-email="${escapeHtml(student.email || '')}"
@@ -1857,7 +1880,7 @@ const modals = {
                         ${!hasEmail || !automationsEnabled || !webhookUrl ? 'disabled' : ''}
                         style="margin-top: 3px;">
                     <div style="flex: 1;">
-                        <strong>${escapeHtml(displayName(student))}</strong>
+                        <strong>${escapeHtml(endClassSheet.nameOf(student))}</strong>
                         ${alreadySent ? '<span style="background: var(--color-background-info); color: var(--color-text-info); padding: 1px 6px; border-radius: var(--radius-sm); font-size: var(--type-label-size); margin-left: 6px;">' + icon('send') + 'Sent</span>' : ''}
                         ${!hasEmail ? '<span style="background: var(--color-background-warning); color: var(--color-text-warning); padding: 1px 6px; border-radius: var(--radius-sm); font-size: var(--type-label-size); margin-left: 6px;">No email</span>' : ''}
                         <p style="color: var(--color-text-secondary); font-size: var(--font-size-body-small); margin-top: 2px;">
@@ -1885,6 +1908,7 @@ const modals = {
         endClassKeepers.clear();   // B29 (R4): the Suggested groups and the win card go with the lists
         wildcatSuggest.clear();    // B31 (i452): Behind on checkpoints goes with them
         guideDay.clear();          // B31 (i451): the guide-day line
+        endClassSheet.clear();     // B14 (i604): the step states, "Where we left off" and the Wildcat sheet's section
     },
 
     loadEndClassTeams: async function() {
@@ -1897,7 +1921,8 @@ const modals = {
         try {
             // Load students enrolled in this period
             const allEnrollments = await db.enrollments.toArray();
-            const periodEnrollments = allEnrollments.filter(e => e.period === period && !enrollmentEnded(e));
+            // Beta B14 (from B29's review): String-safe, as the rest of the app compares periods
+            const periodEnrollments = allEnrollments.filter(e => String(e.period) === String(period) && !enrollmentEnded(e));
             const allStudents = excludeDeleted(await db.students.toArray());
             
             // i392 / i402: a student is in this period's lists (teams and Wildcat) only
@@ -1926,25 +1951,37 @@ const modals = {
                 return teamStudentIds.some(sid => teamPeriodStudentIds.has(sid));
             });
             
-            // Render team checkout list
+            // Render team checkout list (Beta B14, row #199: Good / Needs work per team, today's record shown)
             if (periodTeams.length === 0) {
-                teamsContainer.innerHTML = '<p style="color: var(--color-text-tertiary);">No teams in this period.</p>';
+                teamsContainer.innerHTML = '';
             } else {
                 teamsContainer.innerHTML = '';
-                periodTeams.forEach(team => {
+                const today = getTodayString();
+                for (const team of periodTeams) {
+                    const rec = await db.stationCheckouts.where('[date+teamId]').equals([today, team.id]).first();
                     const div = document.createElement('div');
                     div.className = 'end-class-station';   // B29 (R4 K3): the cleanup board counts these rows
                     div.dataset.teamId = team.id;
-                    div.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs);';
-                    div.innerHTML = `
-                        <span>${escapeHtml(team.name)}</span>
-                        <div style="display: flex; gap: var(--space-xs);">
-                            <button class="btn btn--success" style="padding: var(--space-xs) var(--space-sm);" onclick="modals.markStationStatus(${team.id}, 'good', this)">✓ Good</button>
-                            <button class="btn btn--danger" style="padding: var(--space-xs) var(--space-sm);" onclick="modals.markStationStatus(${team.id}, 'needs-work', this)">✗ Needs Work</button>
-                        </div>
-                    `;
+                    if (rec && (rec.status === 'good' || rec.status === 'needs-work')) div.dataset.status = rec.status;
+                    const name = document.createElement('span');
+                    name.className = 'end-class-station__name';
+                    name.textContent = team.name;
+                    const btns = document.createElement('div');
+                    btns.className = 'end-class-station__buttons';
+                    for (const [status, label] of [['good', 'Good'], ['needs-work', 'Needs work']]) {
+                        const b = document.createElement('button');
+                        b.type = 'button';
+                        b.className = 'btn btn--secondary end-class-station__btn';
+                        b.dataset.station = status;
+                        b.dataset.teamId = team.id;
+                        b.textContent = label;
+                        b.setAttribute('aria-pressed', div.dataset.status === status ? 'true' : 'false');
+                        b.setAttribute('aria-label', `${team.name}: ${label}`);
+                        btns.appendChild(b);
+                    }
+                    div.append(name, btns);
                     teamsContainer.appendChild(div);
-                });
+                }
             }
             
             // Render wildcat student selection
@@ -1959,7 +1996,7 @@ const modals = {
                     label.style.cssText = 'display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-xs); cursor: pointer;';
                     label.innerHTML = `
                         <input type="checkbox" class="wildcat-student-checkbox" value="${student.id}">
-                        ${escapeHtml(displayName(student))}
+                        ${escapeHtml(endClassSheet.nameOf(student))}
                     `;
                     wildcatContainer.appendChild(label);
                 });
@@ -1972,6 +2009,7 @@ const modals = {
         // B31 (i452, i451): Behind on checkpoints beside K1's groups (same pick list), and the guide-day line
         await wildcatSuggest.render(period);
         await guideDay.render(period);
+        endClassSheet.refresh();
         } catch (error) {
             console.error('Error loading end class data:', error);
             ui.showToast('Failed to load period data', 'error');
@@ -2007,10 +2045,12 @@ const modals = {
                 });
             }
             
-            // Visual feedback
+            // Visual feedback (Beta B14: the pressed button and the row's state; the step's line and count)
             const buttons = buttonElement.parentElement.querySelectorAll('button');
-            buttons.forEach(btn => btn.style.opacity = '0.5');
-            buttonElement.style.opacity = '1';
+            buttons.forEach(btn => btn.setAttribute('aria-pressed', btn === buttonElement ? 'true' : 'false'));
+            const row = buttonElement.closest('.end-class-station');
+            if (row) row.dataset.status = status;
+            endClassSheet.refresh();
             
             if (status === 'needs-work') {
                 ui.showToast('Marked as needs work - saved to history', 'warning');
@@ -2023,19 +2063,13 @@ const modals = {
         }
     },
 
-    saveWildcatAttendees: async function() {
-        const checkedBoxes = document.querySelectorAll('.wildcat-student-checkbox:checked');
-        const studentIds = Array.from(checkedBoxes).map(cb => parseInt(cb.value));
-
-        if (studentIds.length === 0) {
-            ui.showToast('No students selected for Wildcat', 'info');
-            return;
-        }
-
+    // The day a Wildcat pick saved now is for: today, or (once today's Wildcat is over, or on a day without one)
+    // the next school day. Beta B14 fix 1: also the week B31's "already scheduled that week" reads (Mon-Sun of it).
+    wildcatTargetDate: async function(at) {
         // Local date helper — avoids UTC offset bug (s730: the one helper, formatDateString)
         const localDateStr = (d) => formatDateString(d);
 
-        const now = new Date();
+        const now = at || new Date();
         const todayStr = localDateStr(now);
         const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
@@ -2076,9 +2110,21 @@ const modals = {
             return localDateStr(candidate);
         };
 
-        const targetDate = wildcatAlreadyHappened
-            ? await findNextWildcatDay(now)
-            : todayStr;
+        return wildcatAlreadyHappened ? findNextWildcatDay(now) : todayStr;
+    },
+
+    saveWildcatAttendees: async function() {
+        const checkedBoxes = document.querySelectorAll('.wildcat-student-checkbox:checked');
+        const studentIds = Array.from(checkedBoxes).map(cb => parseInt(cb.value));
+
+        if (studentIds.length === 0) {
+            ui.showToast('No students selected for Wildcat', 'info');
+            return;
+        }
+
+        const now = new Date();
+        const todayStr = formatDateString(now);
+        const targetDate = await this.wildcatTargetDate(now);
 
         // Save to IndexedDB — skip students already scheduled for this date
         let addedCount = 0;
@@ -2185,9 +2231,9 @@ const modals = {
                     : 'Never';
                 
                 const label = document.createElement('label');
-                label.style.cssText = 'display: flex; align-items: flex-start; gap: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs); cursor: pointer;';
+                label.className = 'end-class-tick';
                 label.innerHTML = `
-                    <input type="checkbox" class="hub-sync-checkbox" value="${activity.id}" style="margin-top: 3px;">
+                    <input type="checkbox" class="hub-sync-checkbox" value="${activity.id}" ${endClassSheet.switchOn('end-class-hub-switch') ? '' : 'disabled'}>
                     <div style="flex: 1;">
                         <strong>${escapeHtml(activity.name)}</strong>
                         <p style="color: var(--color-text-tertiary); font-size: var(--font-size-body-small); margin-top: 2px;">Last synced: ${lastSync}</p>
@@ -2195,10 +2241,70 @@ const modals = {
                 `;
                 container.appendChild(label);
             }
+            endClassSheet.refresh();
         } catch (error) {
             console.error('Error loading hub activities:', error);
             card.style.display = 'none';
         }
+    },
+
+    // The absence step's send (rows #198, #259): send_absence_summary with today's fields, recipients and
+    // text, unchanged. Beta B12 (i597): moved out of completeEndClass so C2's review sheet sends the same
+    // way for the day of the absences. Returns the script's status ('success' also for a stopped send).
+    sendAbsenceEmails: async function(checkedAbsent, period, dateStr) {
+        let sent = null;
+        const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
+        const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
+
+        if (automationsEnabled && webhookUrl) {
+            const todayStr = dateStr;
+            const teacherEmail = appStorage.local.getItem('teacher_email') || '';
+            const absences = [];
+
+            for (const cb of checkedAbsent) {
+                absences.push({
+                    studentName: cb.dataset.studentName,
+                    studentEmail: cb.dataset.studentEmail,
+                    teacherEmail: teacherEmail,
+                    date: todayStr,
+                    missedItems: cb.dataset.missed
+                });
+            }
+
+            try {
+                const response = await webhookFetch(webhookUrl, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        action: 'send_absence_summary',
+                        absences: absences,
+                        token: appStorage.local.getItem('webhook_token') || ''
+                    })
+                });
+                const result = await response.json();
+                sent = result.status;
+
+                if (result.status === 'success') {
+                    // Log each email in db.notes for dashboard badges (Task 4.4); B2W (i615): not for a stopped send
+                    if (!betaSend.stopped(result)) for (const cb of checkedAbsent) {
+                        const studentId = parseInt(cb.dataset.studentId);
+                        await db.notes.add({
+                            entityType: 'email-log',
+                            entityId: studentId,
+                            content: `Absence notification sent for ${todayStr} (Period ${period}). Missed: ${cb.dataset.missed}`,
+                            createdAt: new Date().toISOString()
+                        });
+                    }
+                    sendWords.toast(`Sent ${absences.length} absence notification(s)`, 'success', `${sendWords.count(absences.length, 'absence notice', 'absence notices')} not sent`);
+                } else {
+                    console.error('Absence email error:', result);
+                    ui.showToast('Failed to send absence emails — check console', 'error');
+                }
+            } catch (err) {
+                console.error('Absence email fetch failed:', err);
+                ui.showToast('Failed to send absence emails — check console', 'error');
+            }
+        }
+        return sent;
     },
 
     completeEndClass: async function() {
@@ -2217,70 +2323,26 @@ const modals = {
         }
         // B31 (i451, app half): the guide day for this class period and date (a settings row; nothing is sent)
         try { await guideDay.save(period); } catch (err) { console.error('Error saving the guide day:', err); }
+        // B14 (i450, i604): "Where we left off" (B10's field) beside the guide day, and the "End class done" mark
+        try { await endClassSheet.saveLeftOff(period); await endClassSheet.markDone(period); } catch (err) { console.error('Error saving Where we left off:', err); }
 
         // Steps turned off in Settings are skipped, even if their boxes are ticked
         const endClassSteps = (await db.settings.get('end-class-steps'))?.value || {};
         const stepOn = key => endClassSteps[key] !== false;
 
         // Send absence notification emails for checked students (after confirming)
-        // 2-05 (X6): only rows drawn for this period
+        // 2-05 (X6): only rows drawn for this period; B12: only End Class's own rows (the review sheet has its own)
         const checkedAbsent = stepOn('absentNotifications')
-            ? [...document.querySelectorAll('.absent-email-checkbox:checked')].filter(cb => cb.dataset.period === String(period)) : [];
+            ? [...document.querySelectorAll('#modal-end-class .absent-email-checkbox:checked')].filter(cb => cb.dataset.period === String(period)) : [];
         if (checkedAbsent.length > 0 &&
             !confirm(`Send absence emails for ${checkedAbsent.length} student(s) now?`)) {
             ui.showToast('Absence emails not sent', 'info');
         } else if (checkedAbsent.length > 0) {
-            const webhookUrl = appStorage.local.getItem('webhook_absent') || appStorage.local.getItem('webhook_wildcat');
-            const automationsEnabled = appStorage.local.getItem('automations-enabled') === 'true';
-
-            if (automationsEnabled && webhookUrl) {
-                const todayStr = getTodayString();
-                const teacherEmail = appStorage.local.getItem('teacher_email') || '';
-                const absences = [];
-
-                for (const cb of checkedAbsent) {
-                    absences.push({
-                        studentName: cb.dataset.studentName,
-                        studentEmail: cb.dataset.studentEmail,
-                        teacherEmail: teacherEmail,
-                        date: todayStr,
-                        missedItems: cb.dataset.missed
-                    });
-                }
-
-                try {
-                    const response = await webhookFetch(webhookUrl, {
-                        method: 'POST',
-                        body: JSON.stringify({
-                            action: 'send_absence_summary',
-                            absences: absences,
-                            token: appStorage.local.getItem('webhook_token') || ''
-                        })
-                    });
-                    const result = await response.json();
-
-                    if (result.status === 'success') {
-                        // Log each email in db.notes for dashboard badges (Task 4.4); B2W (i615): not for a stopped send
-                        if (!betaSend.stopped(result)) for (const cb of checkedAbsent) {
-                            const studentId = parseInt(cb.dataset.studentId);
-                            await db.notes.add({
-                                entityType: 'email-log',
-                                entityId: studentId,
-                                content: `Absence notification sent for ${todayStr} (Period ${period}). Missed: ${cb.dataset.missed}`,
-                                createdAt: new Date().toISOString()
-                            });
-                        }
-                        sendWords.toast(`Sent ${absences.length} absence notification(s)`, 'success', `${sendWords.count(absences.length, 'absence notice', 'absence notices')} not sent`);
-                    } else {
-                        console.error('Absence email error:', result);
-                        ui.showToast('Failed to send absence emails — check console', 'error');
-                    }
-                } catch (err) {
-                    console.error('Absence email fetch failed:', err);
-                    ui.showToast('Failed to send absence emails — check console', 'error');
-                }
-            }
+            await this.sendAbsenceEmails(checkedAbsent, period, getTodayString());
         }
+        // Beta B12 (i597): End Class's absence step reviews this period's absences for today, so C2's
+        // "Absence emails for Period n were not sent" line does not offer them again
+        if (stepOn('absentNotifications') && typeof attendanceEmails !== 'undefined') await attendanceEmails.markReviewed(getTodayString(), period);
         // Sync checked activities to Student Hub
         const hubCheckboxes = stepOn('hubSync') ? document.querySelectorAll('.hub-sync-checkbox:checked') : [];
         if (hubCheckboxes.length > 0) {
@@ -2826,6 +2888,7 @@ const modals = {
 
     // Task modal functions
     showAddTask: function() {
+        this._taskForm(null);   // Beta B22: a new task (the same form opens an existing one: showEditTask)
         ui.showModal('modal-add-task');
         
         // Set default due date to tomorrow at 8am
@@ -2836,8 +2899,56 @@ const modals = {
         document.getElementById('task-due-date').value = formatted;
     },
 
+    // Beta B22 (i598, row #221): the Tasks page opens a task in this same form, filled in, with its sheet's
+    // extras (Open linked item, Snooze, Delete; wired in js/pages/tasks.js). Save writes to that task.
+    _taskEditingRow: null,
+    _taskEditing: null,
+    _taskForm: function(task) {
+        this._taskEditingRow = task ? task.id : null;
+        this._taskEditing = task ? { ...task } : null;
+        const title = document.getElementById('task-modal-title');
+        if (title) title.textContent = task ? 'Task' : 'Add Task';
+        const save = document.querySelector('#modal-add-task .modal__footer .btn--primary');
+        if (save) save.textContent = task ? 'Save task' : 'Add Task';
+        const more = document.getElementById('task-sheet-more');
+        if (more) more.hidden = !task;
+        const del = document.getElementById('task-delete-btn');
+        if (del) del.hidden = !task;
+    },
+    // The datetime-local value a stored due date shows as ('YYYY-MM-DD' shows as 8:00 AM that day)
+    _taskDueValue: function(due) {
+        if (!due) return '';
+        const s = String(due);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s + 'T08:00';
+        const d = parseDateString(s);
+        if (!d) return '';
+        return `${formatDateString(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    },
+    showEditTask: async function(task) {
+        this._taskForm(task);
+        ui.showModal('modal-add-task');
+        document.getElementById('task-description').value = task.description || '';
+        const due = this._taskDueValue(task.dueDate);
+        this._taskEditing._dueShown = due;
+        document.getElementById('task-due-date').value = due;
+        document.getElementById('task-priority').value = ['low', 'medium', 'high'].includes(task.priority) ? task.priority : 'medium';
+        const type = document.getElementById('task-link-type');
+        type.value = task.linkedEntityType && [...type.options].some(o => o.value === task.linkedEntityType) ? task.linkedEntityType : '';
+        if (type.value) {
+            await this.onTaskLinkTypeChange();
+            const sel = document.getElementById('task-link-entity-id');
+            if (task.linkedEntityId != null && ![...sel.options].some(o => o.value === String(task.linkedEntityId))) {
+                const o = document.createElement('option');
+                o.value = String(task.linkedEntityId); o.textContent = `Linked item #${task.linkedEntityId}`;
+                sel.appendChild(o);
+            }
+            sel.value = task.linkedEntityId != null ? String(task.linkedEntityId) : '';
+        }
+    },
+
     hideAddTask: function() {
         ui.hideModal('modal-add-task');
+        this._taskForm(null);
         document.getElementById('task-description').value = '';
         document.getElementById('task-due-date').value = '';
         document.getElementById('task-priority').value = 'medium';
@@ -2859,6 +2970,33 @@ const modals = {
 
         const linkType = document.getElementById('task-link-type').value || null;
         const linkId = document.getElementById('task-link-entity-id').value ? parseInt(document.getElementById('task-link-entity-id').value) : null;
+
+        // Beta B22: an open task's sheet saves to that task (its kind, status and links stay as they are)
+        const editing = this._taskEditing;
+        if (editing) {
+            try {
+                const changes = {
+                    // Privacy mode shows the words with ids for names: unchanged words keep the stored ones
+                    description: editing._shownDescription != null && description === editing._shownDescription.trim() ? editing.description : description,
+                    // An unchanged due date keeps its stored form (a date-only due date stays date-only)
+                    dueDate: dueDate === editing._dueShown ? (editing.dueDate || null) : (dueDate || null),
+                    priority: priority,
+                    linkedEntityType: linkType && linkId ? linkType : null,
+                    linkedEntityId: linkType && linkId ? linkId : null,
+                    updatedAt: new Date().toISOString()
+                };
+                await db.tasks.update(editing.id, changes);
+                driveSync.markDirty();
+                logAction('update', 'task', editing.id, changes.description);
+                ui.showToast('Task saved', 'success');
+                this.hideAddTask();
+                if (typeof pages !== 'undefined' && pages.tasks && !document.getElementById('page-tasks').classList.contains('hidden')) await pages.tasks.loadTasks();
+            } catch (error) {
+                console.error('Error saving task:', error);
+                ui.showToast('Failed to save task', 'error');
+            }
+            return;
+        }
 
         try {
             const taskData = {
@@ -2884,6 +3022,7 @@ const modals = {
             ui.showToast('Task added!', 'success');
             this.hideAddTask();
             pages.dashboard.loadTasks();
+            if (typeof pages !== 'undefined' && pages.tasks && !document.getElementById('page-tasks').classList.contains('hidden')) pages.tasks.loadTasks();   // Beta B22
         } catch (error) {
             console.error('Error saving task:', error);
             ui.showToast('Failed to save task', 'error');

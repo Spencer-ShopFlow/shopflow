@@ -5,7 +5,8 @@
 //        card's one rule (behindList.compute, rows #42 and #109; no second rule here). Nobody is ticked on
 //        open; a tick adds the student to that step's own pick list (the boxes Change and Save read);
 //        nothing is stored until the step's existing save. Left out: students already scheduled for Wildcat
-//        this school week (META's call), and students a ticked K1 group already put in the pick.
+//        in the Mon-Sun week of the day the pick is for (META's call; B14 fix 1: the target date's week,
+//        modals.wildcatTargetDate), and students a ticked K1 group already put in the pick.
 //   i465 Attendance patterns, counts only: absent in PATTERN_MIN or more of the last PATTERN_WINDOW
 //        meetings on the same weekday, or of the same period, becomes one more alert kind in B11's
 //        gathering function (studentAlerts.entryFor). Computed on the device each time; never stored.
@@ -103,17 +104,17 @@ const wildcatSuggest = {
         return typeof privacyMode !== 'undefined' && privacyMode.isOn();
     },
 
-    // Monday to Sunday of the week `today` is in
-    weekOf: function(today) {
-        const d = attendancePatterns.dow(today);
-        const mon = addDaysToDateString(today, d === 0 ? -6 : 1 - d);
+    // Monday to Sunday of the week `day` is in (a Sunday ends its week: it counts with the Monday before)
+    weekOf: function(day) {
+        const d = attendancePatterns.dow(day);
+        const mon = addDaysToDateString(day, d === 0 ? -6 : 1 - d);
         return { from: mon, to: addDaysToDateString(mon, 6) };
     },
 
     // Pure. entry: behindList.compute's entry for this period (or null). Returns [{ studentId, reasons }],
     // one per student, from the Behind card's own lines: a missing graded assignment, or the student's team
     // late on a checkpoint. members: Map(teamId -> [student ids]); pickable: Set of String ids (End Class's
-    // pick list); scheduled: Set of String ids already scheduled for Wildcat this week.
+    // pick list); scheduled: Set of String ids already scheduled for Wildcat in the week of the pick's day.
     list: function({ entry, members, pickable, scheduled }) {
         if (!entry) return [];
         const by = new Map();
@@ -141,7 +142,10 @@ const wildcatSuggest = {
             if (!members.has(k)) members.set(k, []);
             members.get(k).push(String(m.studentId));
         }
-        const wk = this.weekOf(today);
+        // B14 fix 1: the Mon-Sun week of the day the pick is for (modals.wildcatTargetDate, the save's own rule),
+        // not of today: after Friday's Wildcat the pick is for Monday, so Monday's week counts
+        const target = (typeof modals !== 'undefined' && modals.wildcatTargetDate) ? await modals.wildcatTargetDate() : today;
+        const wk = this.weekOf(target);
         const scheduled = new Set(excludeDeleted(await db.wildcatSchedule.toArray())
             .filter(r => r.status !== 'cancelled' && String(r.targetDate || '') >= wk.from && String(r.targetDate || '') <= wk.to)
             .map(r => String(r.studentId)));

@@ -432,101 +432,57 @@ updateHeaderPeriod: function() {
     }
 },
 
+// Beta B22 (i598, row #52): the Wildcat email to-dos are on the Tasks page now, as Automatic tasks read from
+// wildcatTodos() below (today's to-do source, unchanged: no task record is written for them). Their piece of
+// home's "From the old dashboard" card (#dashboard-wildcat-tasks) is gone; this name stays for its callers.
 loadWildcatTasks: async function() {
-    const container = document.getElementById('wildcat-tasks-list');
-    const section = document.getElementById('dashboard-wildcat-tasks');
-    
-    const isAutomationEnabled = appStorage.local.getItem('automations-enabled') === 'true'; 
-    if (isAutomationEnabled) {
-        if (section) section.classList.add('hidden');
-        return;
-    }
+    const tasksPage = document.getElementById('page-tasks');
+    if (typeof pages !== 'undefined' && pages.tasks && tasksPage && !tasksPage.classList.contains('hidden')) await pages.tasks.loadTasks();
+},
+
+// The Wildcat email to-dos, as today's dashboard box listed them: { hidden, items }. hidden is true while
+// automations are on (the app sends those emails itself, i148), and then items is empty. Each item:
+//   { kind: 'signup', id: <wildcatSchedule id>, student, dueDate: <its targetDate> }   a sign-up email
+//   { kind: 'noshow', id: <student id>, student, dueDate: <today> }                    a no-show email
+wildcatTodos: async function() {
+    const isAutomationEnabled = appStorage.local.getItem('automations-enabled') === 'true';
+    if (isAutomationEnabled) return { hidden: true, items: [] };
 
     const today = new Date();
     const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    const items = [];
+    const allStudents = excludeDeleted(await db.students.toArray());
 
-    try {
-        const allStudents = excludeDeleted(await db.students.toArray());
-        container.innerHTML = '';
-        let hasPendingTasks = false;
+    // --- SIGN-UP EMAILS: scheduled students not yet emailed (today or future only) ---
+    const pendingSchedules = await db.wildcatSchedule
+        .filter(r => (r.status === 'pending' || r.status === 'attendance-created') && r.targetDate >= todayString)
+        .toArray();
+    pendingSchedules.forEach(record => {
+        const student = allStudents.find(s => s.id === record.studentId);
+        if (!student) return;
+        items.push({ kind: 'signup', id: record.id, student, dueDate: record.targetDate });
+    });
 
-        // --- SIGN-UP EMAILS: scheduled students not yet emailed (today or future only) ---
-        const pendingSchedules = await db.wildcatSchedule
-            .filter(r => (r.status === 'pending' || r.status === 'attendance-created') && r.targetDate >= todayString)
-            .toArray();
-
-        pendingSchedules.forEach(record => {
-            const student = allStudents.find(s => s.id === record.studentId);
-            if (!student) return;
-
-            hasPendingTasks = true;
-            const div = document.createElement('div');
-            div.style.cssText = 'display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: var(--color-background);';
-            div.id = `wildcat-task-signup-${record.id}`;
-            div.innerHTML = `
-                <input type="checkbox" id="wildcat-check-signup-${record.id}" onchange="pages.dashboard.markWildcatComplete(${record.id}, 'signup')">
-                <label for="wildcat-check-signup-${record.id}" style="flex: 1; cursor: pointer;">
-                    <strong>${escapeHtml(displayName(student))}</strong>${escapeHtml(student.wildcatTeacher) ? ` → ${escapeHtml(student.wildcatTeacher)}` : ''}
-                    <div style="font-size: var(--type-label-size); color: var(--color-text-tertiary);">Sign-up Notification · ${escapeHtml(state.flexPeriodName)} on ${escapeHtml(record.targetDate)}</div>
-                </label>
-                <span class="badge badge--warning">Email Needed</span>
-                <button onclick="pages.dashboard.cancelWildcatSignup(${record.id})" style="margin-left: var(--space-xs); background: none; border: 1px solid var(--color-error); color: var(--color-error); border-radius: var(--radius-sm); padding: 2px 8px; cursor: pointer; font-size: var(--type-label-size);">Cancel</button>
-            `;
-            container.appendChild(div);
-        });
-
-        // --- NO-SHOW EMAILS: DROP-IN students absent at Wildcat today ---
-        // Enrolled Wildcat students don't need no-show emails (they're YOUR students)
-        const wildcatAttendance = await db.attendance
-            .where('[date+period]')
-            .equals([todayString, 'wildcat'])
-            .toArray();
-        
-        const enrolledWildcatIds = await pages.dashboard.wildcatEnrolledIds();
-        
-        const absentees = wildcatAttendance.filter(a => a.status === 'absent' && !enrolledWildcatIds.has(String(a.studentId)));
-        
-        // Check which have already been marked as emailed in wildcatSchedule
-        const noshowSchedules = await db.wildcatSchedule
-            .filter(r => r.targetDate === todayString && r.status === 'noshow-emailed')
-            .toArray();
-        const emailedStudentIds = new Set(noshowSchedules.map(r => r.studentId));
-
-        absentees.forEach(record => {
-            if (emailedStudentIds.has(parseInt(record.studentId))) return;
-            
-            const student = allStudents.find(s => s.id === parseInt(record.studentId));
-            if (!student) return;
-            
-            hasPendingTasks = true;
-            const div = document.createElement('div');
-            div.style.cssText = 'display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-error); border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: var(--warn-bg);';
-            div.id = `wildcat-task-noshow-${record.studentId}`;
-            div.innerHTML = `
-                <input type="checkbox" id="wildcat-check-noshow-${record.studentId}" onchange="pages.dashboard.markWildcatComplete(${record.studentId}, 'noshow')">
-                <label for="wildcat-check-noshow-${record.studentId}" style="flex: 1; cursor: pointer;">
-                    <strong>${escapeHtml(displayName(student))}</strong>${escapeHtml(student.wildcatTeacher) ? ` → ${escapeHtml(student.wildcatTeacher)}` : ''}
-                    <div style="font-size: var(--type-label-size); color: var(--color-error);">No-Show Notification</div>
-                </label>
-                <span class="badge badge--error">Email Needed</span>
-            `;
-            container.appendChild(div);
-        });
-
-        // The dashboard-wildcat-tasks id was lost on 1 May (a5a645a) and restored later; keep the guard
-        if (section) section.classList.remove('hidden');
-        if (!hasPendingTasks) {
-            container.innerHTML = `<p style="color: var(--color-text-tertiary); font-style: italic;">No pending ${escapeHtml(state.flexPeriodName)} emails</p>`;
-        } else if (privacyMode.isOn()) {
-            // s920: counts only (the rows carry names); turn privacy mode off to tick them
-            const n = container.children.length;
-            container.innerHTML = privacyMode.countHtml(`${privacyMode.plural(n, 'email', 'emails')} needed`);
-        }
-
-    } catch (error) {
-        console.error('Error loading wildcat tasks:', error);
-        container.innerHTML = '<p style="color: var(--color-error);">Error loading tasks</p>';
-    }
+    // --- NO-SHOW EMAILS: DROP-IN students absent at Wildcat today ---
+    // Enrolled Wildcat students don't need no-show emails (they're YOUR students)
+    const wildcatAttendance = await db.attendance
+        .where('[date+period]')
+        .equals([todayString, 'wildcat'])
+        .toArray();
+    const enrolledWildcatIds = await pages.dashboard.wildcatEnrolledIds();
+    const absentees = wildcatAttendance.filter(a => a.status === 'absent' && !enrolledWildcatIds.has(String(a.studentId)));
+    // Check which have already been marked as emailed in wildcatSchedule
+    const noshowSchedules = await db.wildcatSchedule
+        .filter(r => r.targetDate === todayString && r.status === 'noshow-emailed')
+        .toArray();
+    const emailedStudentIds = new Set(noshowSchedules.map(r => r.studentId));
+    absentees.forEach(record => {
+        if (emailedStudentIds.has(parseInt(record.studentId))) return;
+        const student = allStudents.find(s => s.id === parseInt(record.studentId));
+        if (!student) return;
+        items.push({ kind: 'noshow', id: student.id, student, dueDate: todayString });
+    });
+    return { hidden: false, items };
 },
 
 cancelWildcatSignup: async function(scheduleId) {
@@ -541,38 +497,27 @@ cancelWildcatSignup: async function(scheduleId) {
     this.loadWildcatRoster();
 },
 
-markWildcatComplete: async function(id, taskType) {
-    const checkbox = document.getElementById(`wildcat-check-${taskType}-${id}`);
-    const taskDiv = document.getElementById(`wildcat-task-${taskType}-${id}`);
-    
-    if (checkbox.checked) {
-        taskDiv.style.opacity = '0.5';
-        taskDiv.querySelector('.badge').className = 'badge badge--success';
-        taskDiv.querySelector('.badge').textContent = 'Email Sent';
-        
-        setTimeout(async () => {
-            if (taskType === 'signup') {
-                // Mark as emailed in the schedule record
-                await db.wildcatSchedule.update(id, { status: 'emailed', updatedAt: new Date().toISOString() });
-            } else if (taskType === 'noshow') {
-                // Find and update the schedule record for this student today
-                const today = new Date();
-                const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-                const record = await db.wildcatSchedule
-                    .filter(r => r.studentId === id && r.targetDate === todayString)
-                    .first();
-                if (record) {
-                    await db.wildcatSchedule.update(record.id, { status: 'noshow-emailed', updatedAt: new Date().toISOString() });
-                }
-            }
-            
-            taskDiv.remove();
-            
-            const container = document.getElementById('wildcat-tasks-list');
-            if (container.children.length === 0) {
-                container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No pending Wildcat emails</p>';
-            }
-        }, 1000);
+// The tick on a Wildcat email to-do (today's "Email Sent"): it records that she emailed by hand. It sends nothing.
+markWildcatDone: async function(id, taskType) {
+    if (taskType === 'signup') {
+        // Mark as emailed in the schedule record
+        await db.wildcatSchedule.update(id, { status: 'emailed', updatedAt: new Date().toISOString() });
+    } else if (taskType === 'noshow') {
+        // Find and update the schedule record for this student today
+        const today = new Date();
+        const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+        // B30 (from B22's review), carried onto B22's Tasks rows by B14's merge: compare ids as strings, and a
+        // drop-in who came without a sign-up has no schedule row: write one marked noshow-emailed, so the ticked
+        // row stays gone (before, nothing was written and the row came back on the next draw)
+        const record = await db.wildcatSchedule
+            .filter(r => String(r.studentId) === String(id) && r.targetDate === todayString)
+            .first();
+        const at = new Date().toISOString();
+        if (record) {
+            await db.wildcatSchedule.update(record.id, { status: 'noshow-emailed', updatedAt: at });
+        } else {
+            await db.wildcatSchedule.add({ studentId: Number(id), targetDate: todayString, status: 'noshow-emailed', createdAt: at, updatedAt: at });
+        }
     }
 },
 
@@ -729,9 +674,16 @@ loadWildcatRoster: async function() {
             });
         } catch (e) { /* ignore */ }
 
+        // Beta B12 (row #96): the drop-ins' no-show email step, as the attendance page's Save ran it
+        const noShowBtn = document.getElementById('btn-wildcat-noshow-emails');
+        if (noShowBtn && !noShowBtn.dataset.wired) {
+            noShowBtn.dataset.wired = 'true';
+            noShowBtn.addEventListener('click', async () => { await pages.attendance.sendWildcatNoShows(); pages.dashboard.loadWildcatRoster(); });
+        }
         if (dropInRecords.length === 0 && pendingStudentIds.length === 0) {
             container.innerHTML = `<p style="color: var(--color-text-tertiary); font-style: italic;">No ${escapeHtml(state.flexPeriodName)} drop-ins today</p>`;
             document.getElementById('btn-send-roster-emails').style.display = 'none';
+            if (noShowBtn) noShowBtn.hidden = true;
             return;
         }
 
@@ -740,6 +692,19 @@ loadWildcatRoster: async function() {
         const automationsOn = appStorage.local.getItem('automations-enabled') === 'true';
         const webhookExists = !!appStorage.local.getItem('webhook_wildcat');
         rosterBtn.style.display = (automationsOn && webhookExists) ? 'inline-flex' : 'none';
+        if (noShowBtn) noShowBtn.hidden = !(automationsOn && webhookExists && dropInRecords.length > 0);
+        // Beta B12 (row #96): each drop-in's remove (x), as the attendance page's Wildcat list had it
+        const removeBtn = (student) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'wildcat-remove btn--icon';
+            b.dataset.studentId = String(student.id);
+            b.setAttribute('aria-label', `Remove ${displayName(student)} from today's ${state.flexPeriodName || 'Wildcat'} list`);
+            b.title = 'Remove student from list';
+            b.textContent = '\u00d7';
+            b.addEventListener('click', () => pages.attendance.removeWildcatStudent(student.id, todayString));
+            return b;
+        };
         
         // Get student names
         const allStudents = excludeDeleted(await db.students.toArray());
@@ -779,6 +744,8 @@ loadWildcatRoster: async function() {
                 <strong>${escapeHtml(displayName(student))}</strong>
                 <span class="badge ${badgeClass}">${statusText}</span>
             `;
+            div.className = 'wildcat-row';
+            div.prepend(removeBtn(student));
             container.appendChild(div);
         });
 
@@ -796,6 +763,8 @@ loadWildcatRoster: async function() {
                 <strong>${escapeHtml(displayName(student))}</strong>
                 <span class="badge badge--warning">Expected (pending)</span>
             `;
+            div.className = 'wildcat-row';
+            div.prepend(removeBtn(student));
             container.appendChild(div);
         });
 
@@ -946,7 +915,10 @@ sendRosterNotifications: async function() {
         const sentIds = [];
         groups.forEach(g => g.students.forEach(s => { sentIds.push(s.id); delete s.id; }));
 
-        webhookFetch(webhookUrl, {
+        // B30 (i449): the emails wait heldSend.HOLD_SECONDS with Undo; then today's request goes unchanged.
+        // Undo (null) puts the button back; a second tap while held (false) changes nothing.
+        heldSend.hold({ key: 'roster-' + todayString, what: 'the Wildcat roster emails', urlKeys: ['webhook_wildcat'],
+            after: { type: 'roster', date: todayString, sentIds } }, webhookUrl, {
             method: 'POST',
             body: JSON.stringify({
                 action: 'send_roster_notifications',
@@ -954,7 +926,12 @@ sendRosterNotifications: async function() {
                 date: todayString,
                 token: appStorage.local.getItem('webhook_token') || ''
             })
-        }).then(response => response.json()).then(async result => {
+        }).then(response => {
+            if (response) return response.json();
+            if (response === null) { btn.disabled = false; btn.textContent = 'Notify teachers'; }
+            return undefined;
+        }).then(async result => {
+            if (result === undefined) return;   // B30: undone or already held; nothing was sent
             // 1-19 / i236: the script's reply says what was sent; a lost reply or a script error is
             // not reported as success (webhookFetch turns a lost reply into an error reply)
             if (!result || result.status !== 'success') throw new Error((result && result.message) || 'no reply from the script');

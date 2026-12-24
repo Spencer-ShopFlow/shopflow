@@ -384,7 +384,11 @@ for (const [file, src] of Object.entries(sources)) {
 // In index.html, css/, js/, sw.js and the manifests: no <link rel="stylesheet"> or preconnect / dns-prefetch /
 // preload to another host, no @import or @font-face url() to another host, and no URL of a font host, a font
 // file, a stylesheet or an icon-font package (a script such as Phosphor's injects its own font). The CSP's
-// style-src and font-src name no outside host. Outside script libraries are not this check's business.
+// style-src and font-src name no outside host.
+// Beta I609 (i609): no script from outside either. No <script src> to another host, no importScripts() or
+// import() / import ... from of an http(s) address, no script element given an outside src, no outside
+// address in sw.js's cache lists (EXTERNAL_SCRIPTS, LOCAL_FILES), and the CSP's default-src, script-src and
+// worker-src name no outside host. Libraries are carried inside the app (vendor/dexie-4.0.8.js).
 {
     const files = ['index.html', 'sw.js', 'manifest.json', 'manifest-beta.json', ...jsFiles,
         ...fs.readdirSync(path.join(ROOT, 'css')).filter(f => f.endsWith('.css')).map(f => path.join('css', f))].filter(f => fs.existsSync(path.join(ROOT, f)));
@@ -402,12 +406,30 @@ for (const [file, src] of Object.entries(sources)) {
         for (const m of text.matchAll(/@import\s+(?:url\(\s*)?["']?([^"')\s;]+)/gi)) if (EXTERNAL.test(m[1])) problems.push(`${f}:${lineOf(text, m.index)} imports the stylesheet ${m[1]} from outside the app`);
         for (const m of text.matchAll(/@font-face\s*\{([^}]*)\}/gi)) for (const u of m[1].matchAll(/url\(\s*["']?([^"')]+)/gi)) if (EXTERNAL.test(u[1])) problems.push(`${f}:${lineOf(text, m.index)} @font-face loads ${u[1]} from outside the app`);
         for (const m of text.matchAll(/(?:https?:)?\/\/[a-z0-9.-]+\.[a-z]{2,}[^\s'"`)<>;]*/gi)) if (FONTISH.test(m[0])) problems.push(`${f}:${lineOf(text, m.index)} names ${m[0]}: a font, stylesheet or icon font from outside the app`);
+        // I609: scripts
+        for (const m of text.matchAll(/<script\b[^>]*?\bsrc\s*=\s*["']?([^"'\s>]+)/gi)) if (EXTERNAL.test(m[1])) problems.push(`${f}:${lineOf(text, m.index)} loads the script ${m[1]} from outside the app`);
+        for (const m of text.matchAll(/\b(?:importScripts|import)\s*\(([^)]*)\)/g)) for (const u of m[1].matchAll(/["'`]((?:https?:)?\/\/[^"'`]+)/gi)) problems.push(`${f}:${lineOf(text, m.index)} imports the script ${u[1]} from outside the app`);
+        for (const m of text.matchAll(/\bfrom\s+["'`]((?:https?:)?\/\/[^"'`]+)/gi)) problems.push(`${f}:${lineOf(text, m.index)} imports the module ${m[1]} from outside the app`);
+        for (const m of text.matchAll(/\.src\s*=\s*["'`]((?:https?:)?\/\/[^"'`]+)/gi)) problems.push(`${f}:${lineOf(text, m.index)} sets a src to ${m[1]} from outside the app`);
+    }
+    {
+        const swText = read('sw.js');
+        for (const list of ['EXTERNAL_SCRIPTS', 'LOCAL_FILES']) {
+            const at = swText.indexOf(list + ' = [');
+            if (at < 0) continue;
+            for (const u of swText.slice(at, swText.indexOf('];', at)).matchAll(/["'`]((?:https?:)?\/\/[^"'`]+)/gi)) problems.push(`sw.js:${lineOf(swText, at)} ${list} caches ${u[1]} from outside the app (carry it in the app's own files instead)`);
+        }
     }
     const csp = (read('index.html').match(/http-equiv="Content-Security-Policy"\s+content="([^"]*)"/i) || [])[1] || '';
     for (const dir of ['style-src', 'font-src']) {
         const v = (csp.split(';').map(x => x.trim()).find(x => x.startsWith(dir + ' ')) || '').slice(dir.length).trim();
         const hosts = v.split(/\s+/).filter(x => /^(https?:)?\/\/|^[a-z0-9-]+\.[a-z0-9.-]+$/i.test(x));
         if (hosts.length) problems.push(`index.html Content-Security-Policy ${dir} allows ${hosts.join(' ')}; the app loads no stylesheet or font from outside`);
+    }
+    for (const dir of ['default-src', 'script-src', 'worker-src']) {
+        const v = (csp.split(';').map(x => x.trim()).find(x => x.startsWith(dir + ' ')) || '').slice(dir.length).trim();
+        const hosts = v.split(/\s+/).filter(x => /^(https?:)?\/\/|^[a-z0-9-]+\.[a-z0-9.-]+$|^https?:$/i.test(x));
+        if (hosts.length) problems.push(`index.html Content-Security-Policy ${dir} allows ${hosts.join(' ')}; the app loads no script from outside (I609)`);
     }
 }
 
@@ -458,7 +480,20 @@ for (const [file, src] of Object.entries(sources)) {
     }
 }
 
+// ---- B30 (i600): the held sends and the close-out's "Done for today" stay on the device ----
+// heldSend's record (Local Storage key held-sends) and the close-out date (closeout-done-date) are device-only:
+// no sync, backup, Hub, webhook, Classroom or export code may name them.
+{
+    const NAMES = [/held-sends/, /\bheldSend\s*\.\s*(readStore|writeStore|waiting|STORE_KEY)/, /closeout-done-date/, /CLOSEOUT_DONE_KEY/];
+    const WHOLE = ['js/features/driveSync.js', 'js/features/hubSync.js', 'js/core/webhook.js', 'js/core/betaSend.js',
+        'js/features/exportManager.js', 'js/features/progressbookExport.js', 'js/features/ratingsExport.js', 'js/features/formImport.js', 'js/features/betaCopy.js'];
+    for (const f of WHOLE) if (sources[f] !== undefined) for (const re of NAMES) if (re.test(sources[f])) problems.push(`${f} names a device-only B30 record (${re}); held sends and "Done for today" stay on the device (B30, i600)`);
+    const settingsSrc = sources['js/pages/settings.js'] || '';
+    for (const re of NAMES) if (re.test(settingsSrc)) problems.push(`js/pages/settings.js names a device-only B30 record (${re}) (B30, i600)`);
+}
+
 const unique = [...new Set(problems)];
 if (unique.length) { console.log(unique.map(p => 'FAIL  ' + p).join('\n')); console.log(`\n${unique.length} problem(s)`); process.exit(1); }
-console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete; storage only through js/core/storage.js; nothing sends except through the webhook choke point; colours only from css/tokens.css; no emoji; one font family (DM Sans); token contrast; no stylesheet, font or icon font from outside; the cleanup board has one caller');
+console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete; storage only through js/core/storage.js; nothing sends except through the webhook choke point; colours only from css/tokens.css; no emoji; one font family (DM Sans); token contrast; no stylesheet, font, icon font or script from outside; the cleanup board has one caller');
 console.log('PASS  B28 accommodation flags: not named by sync, backup, Hub, webhook, Classroom or export code');
+console.log('PASS  B30 held sends and "Done for today": not named by sync, backup, copy-in, Hub, webhook, Classroom, settings or export code');

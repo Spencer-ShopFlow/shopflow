@@ -546,5 +546,86 @@ export function b20PortTests({ real }) {
                 await context.close();
             }
         },
+        {
+            // Twin of "full edit: unticking and ticking skills writes skillsAssessed (descriptors kept, ...); an unchanged save leaves it as stored (s370)"
+            name: 'beta B20 (i624) port s370 skills: unticking and ticking skills in the editor writes skillsAssessed (descriptors kept, the unticked skill gone, the new one added in-app); a save that leaves the skills alone keeps it as stored',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const { activityId } = await seedFakeData(page);
+                const ids = await page.evaluate(async aid => {
+                    const now = new Date().toISOString();
+                    const s1 = await db.skills.add({ name: 'Fake Skill One', category: 'Fabrication', createdAt: now });
+                    const s2 = await db.skills.add({ name: 'Fake Skill Two', category: 'Design', createdAt: now });
+                    const s3 = await db.skills.add({ name: 'Fake Skill Three', category: 'Design', createdAt: now });
+                    await db.activitySkills.add({ activityId: aid, skillId: s1 });
+                    await db.activitySkills.add({ activityId: aid, skillId: s2 });
+                    const sa = [
+                        { skillName: 'Fake Skill One', skillId: s1, checkpoints: [1], levels: { Beginning: 'Fake B text', Proficient: 'Fake P text' } },
+                        { skillName: 'Fake Skill Two', skillId: s2, checkpoints: [], levels: { Developing: 'Fake D text' } }
+                    ];
+                    await db.activities.update(aid, { skillsAssessed: sa });
+                    return { s1, s2, s3, sa };
+                }, activityId);
+                const stored = () => page.evaluate(async id => {
+                    const a = await db.activities.get(id);
+                    const engine = [...masteryEngine.activitySkillIds({ activitySkills: await db.activitySkills.toArray() }, a)].sort();
+                    return { sa: a.skillsAssessed, engine };
+                }, activityId);
+                await pOpen(page, activityId, 'basics');
+                await page.fill('#ae-f-description', 'Fake description');
+                await pSave(page);
+                const r1 = await stored();
+                assert(JSON.stringify(r1.sa) === JSON.stringify(ids.sa), 'an unchanged save changed skillsAssessed: ' + JSON.stringify(r1.sa));
+                await pSection(page, 'skills');
+                await page.setChecked(`#ae-root input[data-ae-tick="skills"][value="${ids.s2}"]`, false);
+                await page.setChecked(`#ae-root input[data-ae-tick="skills"][value="${ids.s3}"]`, true);
+                await pSave(page);
+                const r2 = await stored();
+                const want = [ids.sa[0], { skillName: 'Fake Skill Three', skillId: ids.s3, checkpoints: [], levels: {}, addedInApp: true }];
+                assert(!(r2.sa || []).some(e => e.skillId === ids.s2), 'the unticked Fake Skill Two is still in skillsAssessed: ' + JSON.stringify(r2.sa));
+                assert(JSON.stringify(r2.sa) === JSON.stringify(want), 'skillsAssessed after the save: ' + JSON.stringify(r2.sa) + '\nexpected ' + JSON.stringify(want));
+                assert(JSON.stringify(r2.engine) === JSON.stringify([String(ids.s1), String(ids.s3)].sort()), 'the mastery engine still counts the unticked skill: ' + JSON.stringify(r2.engine));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            // Twin of "full edit: Max Points saves as the assignment's points (defaultPoints); left alone it keeps the stored value; a bad value saves nothing (s1010)"
+            name: 'beta B20 (i624) port s1010 points: Max Points in the editor\'s Classroom section saves as defaultPoints; left alone it keeps the stored value; a bad value saves nothing',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const { activityId } = await seedFakeData(page);
+                const points = () => page.evaluate(id => db.activities.get(id).then(a => a.defaultPoints), activityId);
+                await pOpen(page, activityId, 'basics');
+                await page.fill('#ae-f-description', 'Fake description');
+                await pSave(page);
+                assert(await points() === undefined, 'an untouched Max Points wrote defaultPoints: ' + await points());
+                await pSection(page, 'classroom');
+                await page.evaluate(() => { const el = document.getElementById('fe-classroom-max-points'); el.value = '25'; el.dispatchEvent(new Event('input', { bubbles: true })); });   // shown once a course is chosen; set as the old test set it
+                await pSave(page);
+                assert(await points() === 25, 'Max Points 25 was not saved: ' + await points());
+                await pOpen(page, activityId, 'classroom');
+                const shownPts = await page.evaluate(() => document.getElementById('fe-classroom-max-points').value);
+                assert(shownPts === '25', 'Max Points shows ' + shownPts);
+                await pSection(page, 'basics');
+                await page.fill('#ae-f-description', 'Fake description 2');
+                await pSave(page);
+                assert(await points() === 25, 'an unrelated save changed defaultPoints');
+                // 0 is refused: nothing saved
+                const before = await page.evaluate(id => db.activities.get(id), activityId);
+                await page.evaluate(() => { window.__toasts = []; const o = ui.showToast.bind(ui); ui.showToast = (m, t, d) => { window.__toasts.push(String(m)); return o(m, t, d); }; });
+                await pSection(page, 'classroom');
+                await page.evaluate(() => { const el = document.getElementById('fe-classroom-max-points'); el.value = '0'; el.dispatchEvent(new Event('input', { bubbles: true })); });   // shown once a course is chosen; set as the old test set it
+                await pSection(page, 'basics');
+                await page.fill('#ae-f-description', 'Should not save');
+                await page.click('#ae-save');
+                await page.waitForTimeout(600);
+                const after = await page.evaluate(id => db.activities.get(id), activityId);
+                assert(after.updatedAt === before.updatedAt && after.description === before.description && after.defaultPoints === 25, 'a Max Points of 0 was saved: ' + JSON.stringify({ d: after.description, p: after.defaultPoints }));
+                assert((await page.evaluate(() => window.__toasts)).some(t => /Max Points must be a number above 0/.test(t)), 'no message for the bad value: ' + JSON.stringify(await page.evaluate(() => window.__toasts)));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
     ];
 }

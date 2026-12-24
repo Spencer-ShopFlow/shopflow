@@ -43,6 +43,8 @@ async function keepClassroomLinksAfterFailedSave(activityId, links, before) {
                 for (const c of created) merged[c] = links[c];
                 await db.activities.update(activityId, { classroomLinks: merged });
                 kept = true;
+                // i435 fix 2 (META, Dec 15): the kept link changes the missing-work plan's Classroom field: push it at once (quiet)
+                if (typeof behindList !== 'undefined') behindList.pushMissingPlan('assignment-save');
             }
         } catch (e) { console.error('Keeping the Classroom link failed:', e); }
     }

@@ -548,7 +548,7 @@ pages.activityEdit = {
             resetClassroomSection();
             const activity = await db.activities.get(activityId);
             if (renderToken !== this._renderToken) return; // EP24
-            if (!activity) { router.navigate('activities'); return; }
+            if (!activity) { pages.course.openFor(null, 'assignments'); return; }   // Beta B15 fix 1
             this._data.activity = activity;
 
             // Populate fields
@@ -1182,7 +1182,9 @@ pages.activityEdit = {
             state.selectedActivity = this._data.activity.id;
             router.navigate('activity-detail');
         } else {
-            router.navigate('activities');
+            // Beta B15 fix 1: a new assignment's Cancel goes to the Assignments tab of the course chosen on the form
+            const sel = document.getElementById('fe-class-id');
+            pages.course.openFor(sel && sel.value ? sel.value : null, 'assignments');
         }
     },
     save: async function() {

@@ -10,7 +10,7 @@ pages.activityDetail = {
     render: async function() {
         const activityId = state.selectedActivity;
         if (!activityId) {
-            router.navigate('activities');
+            pages.course.openFor(null, 'assignments');   // Beta B15 fix 1: no assignment, so the header's course
             return;
         }
         
@@ -19,7 +19,7 @@ pages.activityDetail = {
             const activity = await db.activities.get(activityId);
             if (!activity) {
                 ui.showToast('Activity not found', 'error');
-                router.navigate('activities');
+                pages.course.openFor(null, 'assignments');   // Beta B15 fix 1: the record is gone, so the header's course
                 return;
             }
             

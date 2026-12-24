@@ -4,6 +4,9 @@
 
 const router = {
     navigate: function(page, id) {
+        // Beta B15 (i619) fix 1: today's Teams, Assignments and Progress routes open the course page (Teams,
+        // Assignments or Overview) for the header's course, or the first course. Today's pages stay in the code.
+        if (typeof pages !== 'undefined' && pages.course && pages.course.ROUTE_TABS[page]) { pages.course.openFor(null, pages.course.ROUTE_TABS[page]); return; }
         // Beta B12 (i597): attendance saves each tap, so there is nothing to ask about here. Leaving the
         // page after marking Wildcat drop-ins today runs their no-show step, as Save did.
         if (typeof pages !== 'undefined' && pages.attendance && pages.attendance.onPage && pages.attendance.onPage()) pages.attendance.leaving();

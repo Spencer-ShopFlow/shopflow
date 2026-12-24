@@ -22,7 +22,7 @@ pages.course = {
     // ---------- The one way in ----------
     open: async function(classId, opts) {
         opts = opts || {};
-        const id = Number(classId);
+        const id = classId == null || classId === '' ? null : Number(classId);
         if (this.classId !== id) { this.period = 'all'; this.query = ''; this.assignFilter = 'all'; }
         this.classId = id;
         this.tab = opts.tab && this.TABS.some(t => t[0] === opts.tab) ? opts.tab : 'overview';
@@ -30,6 +30,18 @@ pages.course = {
         router.navigate('course');
         await this._rendering;
     },
+
+    // B15 fix 1: a caller that knows its class (an assignment's classId) opens that course on a tab; one that
+    // does not (no record, or a class that is gone) opens the header's course, or the first course (pickDefaultCourse)
+    openFor: async function(classId, tab) {
+        let id = classId == null || classId === '' ? null : Number(classId);
+        if (id != null) { const c = await db.classes.get(id); if (!c || c.deletedAt) id = null; }
+        if (id == null) id = await this.pickDefaultCourse();
+        return this.open(id, { tab });
+    },
+
+    // Today's routes 'teams', 'activities' and 'progress' land here (router.navigate): Teams, Assignments, Overview
+    ROUTE_TABS: { teams: 'teams', activities: 'assignments', progress: 'overview' },
 
     // A course for a period (the header's period, a team's or a student's): its class
     classForPeriod: async function(period) {
@@ -267,15 +279,22 @@ pages.course = {
         });
         grid.appendChild(teamsCard);
 
-        // Skills this unit: students at each stored level
+        // Skills this unit: students at each level of the one engine (fix 6: recomputeAll through skillsSummary.rows)
         const skillsCard = this.card('Skills this unit', 'course-skills-card');
-        if (act) {
+        const graded = act ? isSkillsGradedMode(await getClassMasteryMode(d.cls.id)) : false;
+        if (act && !graded) {
+            const off = this.el('p', 'card__label', 'Skills grading is off for this course (Settings, Classes), so the grading engine gives no levels to show here.');
+            off.id = 'course-skills-off';
+            skillsCard.appendChild(off);
+        } else if (act) {
             const snap = { activitySkills: await db.activitySkills.toArray(), checkpoints: await db.checkpoints.toArray() };
             const hidden = await getHiddenSkillIds();
             const ids = [...masteryEngine.activitySkillIds(snap, act)].filter(id => !hidden.has(Number(id)) && !hidden.has(String(id)));
             const skills = await db.skills.toArray();
             const byId = new Map(skills.map(s => [String(s.id), s]));
-            const levels = courseData.levelCounts(ids.map(String), d.students.map(s => s.id), await db.skillLevels.toArray());
+            const result = await masteryEngine.recomputeAll(d.cls.id, d.today);
+            if (token !== this._token) return;
+            const levels = courseData.levelCounts(ids.map(String), d.students.map(s => s.id), result);
             if (!levels.length) skillsCard.appendChild(this.el('p', 'card__label', 'This assignment rates no skills.'));
             else skillsCard.appendChild(this.el('p', 'card__label', 'Students at each level'));
             levels.forEach(l => {
@@ -707,6 +726,12 @@ pages.course = {
             const i = list.indexOf(this.tab) + (e.key === 'ArrowRight' ? 1 : -1);
             this.setTab(list[(i + list.length) % list.length]);
             setTimeout(() => { const b = tabs.querySelector('[aria-selected="true"]'); if (b) b.focus(); }, 0);
+        });
+        // The assignment view's Back (index.html): the Assignments tab of that assignment's course
+        const back = document.getElementById('activity-detail-back');
+        if (back) back.addEventListener('click', async () => {
+            const a = state.selectedActivity != null ? await db.activities.get(state.selectedActivity) : null;
+            this.openFor(a ? a.classId : null, 'assignments');
         });
         const close = document.getElementById('course-guide-close');
         if (close) close.addEventListener('click', () => this.closeGuideImport());

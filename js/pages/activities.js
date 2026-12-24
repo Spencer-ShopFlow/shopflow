@@ -766,6 +766,11 @@ pages.activityEdit = {
                     ? (betaCopy.isBeta() ? 'Last synced in your live app: ' : 'Last synced: ') + new Date(activity.lastHubSync).toLocaleString()
                     : 'Not synced yet';
             }
+            // Beta B18 (i622): the section's summary was a fixed "Not synced"; it now follows the same rule
+            // (B2W: a stopped send stores no time, so it never says synced for one)
+            safeSet('edit-summary-hub', 'textContent', activity.lastHubSync
+                ? 'Synced ' + pages.activityDetail.hubWords(activity)
+                : 'Not synced yet');
             if (activity.lastHubSync) {
                 pages.activityEdit.updateWidgetUrls();
             }
@@ -821,6 +826,7 @@ pages.activityEdit = {
             safeSet('fe-site-page-url', 'value', '');
             document.getElementById('fe-resource-links-list').innerHTML = '';
             safeSet('hub-sync-status', 'textContent', 'Not synced yet');
+            safeSet('edit-summary-hub', 'textContent', 'Not synced yet');   // B18 (i622)
 
             // Reset Activity Guide fields
             safeSet('fe-unit', 'value', '');
@@ -2216,6 +2222,9 @@ pages.activityEdit = {
                     }
                 });
                 if (statusEl) statusEl.textContent = sendWords.text('Last synced: ' + new Date(now).toLocaleString(), 'Not synced (sending is off)');
+                // B18 (i622): the section summary says synced only for a real sync (a stopped send keeps it)
+                const summaryEl = document.getElementById('edit-summary-hub');
+                if (summaryEl && !stopped) summaryEl.textContent = 'Synced ' + pages.activityDetail.hubWords({ lastHubSync: now });
                 // i388: "not synced yet" goes (only if this form still shows the synced assignment)
                 if (this._formFor && this._formFor.id === activityId) showGuideImportTag(document.getElementById('fe-guide-version-tag'), await db.activities.get(activityId));
                 sendWords.toast('Synced to Student Hub', 'success', 'the Student Hub not updated');
@@ -2690,6 +2699,15 @@ pages.activityEdit = {
         const title = document.getElementById('fe-name').value.trim();
         const maxPoints = parseInt(document.getElementById('fe-classroom-max-points').value) || 100;
         const endDate = document.getElementById('fe-end-date').value;
+        // The same links a new assignment gets. The webhook (P29f) lists the ones not attached yet in
+        // the description; it's always sent, even empty, so removing the last link clears that list.
+        const materials = hubSync.classroomMaterials(this._data?.activity?.sitePageUrl || null, title, this._materials, this._resourceLinks);
+        return this.sendCourseworkUpdate({ courseId, cwId, title, maxPoints, endDate, materials });
+    },
+
+    // Beta B18 (i622): the one Classroom update send, for Full Edit's Update and the assignment page's
+    // "Update in Classroom" (G1). The payload and the toasts are unchanged from Full Edit's.
+    sendCourseworkUpdate: async function({ courseId, cwId, title, maxPoints, endDate, materials }) {
         const webhook = appStorage.local.getItem('webhook_wildcat');
         const token = appStorage.local.getItem('webhook_token') || '';
 
@@ -2708,9 +2726,7 @@ pages.activityEdit = {
                 maxPoints: maxPoints
             };
             if (endDate && endDate > getTodayString()) payload.dueDate = endDate;   // s730: today on her calendar, not UTC
-            // The same links a new assignment gets. The webhook (P29f) lists the ones not attached yet in
-            // the description; it's always sent, even empty, so removing the last link clears that list.
-            payload.materials = hubSync.classroomMaterials(this._data?.activity?.sitePageUrl || null, title, this._materials, this._resourceLinks);
+            payload.materials = materials;
 
             const resp = await webhookFetch(webhook, {
                 method: 'POST',

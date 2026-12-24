@@ -157,6 +157,8 @@ const contractReport = {
         this._panel = { activityId: activity.id, deliverables, studentIds: students.map(s => s.id), groups };
         const marks = await this.load(activity.id);
         const E = escapeHtml;
+        // Beta B18: names on the panel follow Privacy mode (s920: the id in place of the name); the printed report is unchanged
+        const nm = s => (typeof pages !== 'undefined' && pages.activityDetail && pages.activityDetail.nameOf) ? pages.activityDetail.nameOf(s) : displayName(s);
         const openTeams = new Set([...el.querySelectorAll('details[data-deliv-team]')].filter(d => d.open).map(d => d.getAttribute('data-deliv-team')));
 
         let html = `<div class="deliv-panel__head">
@@ -177,7 +179,7 @@ const contractReport = {
             html += `<details class="deliv-team" data-deliv-team="${E(gkey)}"${openTeams.has(gkey) ? ' open' : ''}>
                 <summary class="deliv-team__summary"><strong>${E(g.name)}</strong> · ${g.students.length} student${g.students.length === 1 ? '' : 's'}${total ? ` · ${marked} of ${total} marked` : ''}</summary>
                 <div class="deliv-team__body"><table class="deliv-table"><thead><tr><th class="deliv-table__d">Deliverable</th>${g.teamId != null ? '<th class="deliv-table__team">Whole team</th>' : ''}${g.students.map(s =>
-                    `<th class="deliv-table__s" data-student-id="${E(String(s.id))}">${E(displayName(s))}<br><button type="button" class="btn btn--secondary deliv-panel__btn deliv-print-one" onclick="contractReport.openForStudent(${JSON.stringify(s.id).replace(/"/g, '&quot;')})">${icon('printer')}Print contract report</button></th>`).join('')}</tr></thead><tbody>`;
+                    `<th class="deliv-table__s" data-student-id="${E(String(s.id))}">${E(nm(s))}<br><button type="button" class="btn btn--secondary deliv-panel__btn deliv-print-one" onclick="contractReport.openForStudent(${JSON.stringify(s.id).replace(/"/g, '&quot;')})">${icon('printer')}Print contract report</button></th>`).join('')}</tr></thead><tbody>`;
             deliverables.forEach((d, di) => {
                 html += `<tr data-d-index="${di}"><td class="deliv-table__d">${E(d)}</td>`;
                 if (g.teamId != null) {
@@ -202,7 +204,7 @@ const contractReport = {
             });
             if (old.length) {
                 html += `<div class="deliv-old"><strong>No longer on the list</strong> <span class="deliv-panel__note">(kept, not printed)</span><ul>${old.map(o =>
-                    `<li class="deliv-old__item" data-student-id="${E(String(o.s.id))}">${E(displayName(o.s))}: “${E(o.d)}”: ${E(this.LABELS[o.x.status])}${o.x.comment ? ' · ' + E(o.x.comment) : ''}</li>`).join('')}</ul></div>`;
+                    `<li class="deliv-old__item" data-student-id="${E(String(o.s.id))}">${E(nm(o.s))}: “${E(o.d)}”: ${E(this.LABELS[o.x.status])}${o.x.comment ? ' · ' + E(o.x.comment) : ''}</li>`).join('')}</ul></div>`;
             }
             html += '</div></details>';
         });

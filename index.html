@@ -819,79 +819,147 @@
             <!-- PAGE: ACTIVITY DETAIL                -->
             <!-- ==================================== -->
             <section id="page-activity-detail" class="page activity-detail-page hidden">
-                <header class="page-header">
+                <!-- Beta B18 (i622): board G1's frame. Where you are and Back (row 115), the title block with its
+                     status chips, one action row (rows 111, 118, 113/174, 166, 121) and four tabs (row 119), each
+                     at least 44 px. No inline handlers: js/pages/activityDetail.js wires every control. -->
+                <header class="page-header ad-head">
                     <div class="page-header__title-group">
-                        <button class="btn btn--secondary" onclick="router.navigate('activities')">← Back to Assignments</button>
-                        <h2 class="page-title" id="activity-detail-title"></h2>
+                        <button type="button" class="btn btn--secondary" id="ad-back">Back to Assignments</button>
+                        <p class="label ad-where" id="ad-where"></p>
                     </div>
-                    <div class="page-header__actions">
-                        <button class="btn btn--secondary" onclick="modals.showQuickEdit(state.selectedActivity)">Quick Edit</button>
-                        <button class="btn btn--primary" onclick="modals.openFullEdit(state.selectedActivity)">Full Edit</button>
-                        <button class="btn btn--secondary" id="check-form-submissions-btn" style="display: none;" onclick="pages.activityDetail.checkFormSubmissions()">Check Form Submissions</button>
-                    </div>
-                  </header>
-
-                <!-- Tabs -->
-                <div style="display: flex; gap: var(--space-xs); margin-bottom: var(--space-lg); border-bottom: 1px solid var(--color-border); padding-bottom: var(--space-xs); flex-wrap: wrap;">
-                    <button class="tab-btn active" onclick="pages.activityDetail.setTab('overview', this)">Overview</button>
-                    <button class="tab-btn" onclick="pages.activityDetail.setTab('teams', this)">Team Progress</button>
-                    <button class="tab-btn" onclick="pages.activityDetail.setTab('students', this)">Student Progress</button>
-                    <button class="tab-btn" onclick="pages.activityDetail.setTab('grading', this)">Grading</button>
+                </header>
+                <div class="ad-title-block">
+                    <p class="label ad-code-line" id="ad-code-line"></p>
+                    <h2 class="page-title" id="activity-detail-title"></h2>
+                    <p class="ad-facts" id="ad-facts"></p>
+                    <div class="ad-chips" id="ad-chips" aria-label="Status"></div>
+                </div>
+                <div class="ad-actions" id="ad-actions" role="group" aria-label="Assignment actions">
+                    <button type="button" class="btn btn--primary" id="ad-open-checkpoints">Open in Checkpoints</button>
+                    <button type="button" class="btn btn--secondary" id="check-form-submissions-btn" style="display: none;">Check form submissions</button>
+                    <button type="button" class="btn btn--secondary" id="ad-sync-hub">Sync to Hub</button>
+                    <button type="button" class="btn btn--secondary" id="ad-update-classroom">Update in Classroom</button>
+                    <span id="ad-step-packet-slot" class="ad-actions__slot"></span>
                 </div>
 
-                <!-- TAB: Overview -->
-                <div id="ad-tab-overview">
-                    <div id="activity-detail-info" class="card" style="margin-bottom: var(--space-lg);"></div>
-                    <div id="activity-pipeline-status" style="margin-bottom: var(--space-lg);"></div>
-                    <div id="activity-detail-stats" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-base); margin-bottom: var(--space-lg);"></div>
-                    <div id="activity-detail-checkpoints-summary" class="card" style="margin-bottom: var(--space-lg);"></div>
+                <!-- Tabs -->
+                <div class="ad-tabs" role="tablist" aria-label="Assignment sections">
+                    <button type="button" role="tab" class="tab-btn active" data-tab="overview" aria-selected="true">Overview</button>
+                    <button type="button" role="tab" class="tab-btn" data-tab="progress" aria-selected="false">Progress</button>
+                    <button type="button" role="tab" class="tab-btn" data-tab="grading" aria-selected="false">Grading</button>
+                    <button type="button" role="tab" class="tab-btn" data-tab="edit" aria-selected="false">Edit</button>
+                </div>
 
-                    <!-- Collapsible Notes -->
-                    <details style="margin-bottom: var(--space-lg);">
-                        <summary style="cursor: pointer; font-weight: 600; padding: var(--space-sm); background: var(--color-surface); border-radius: var(--radius-md); border: 1px solid var(--color-border);"><span data-icon="note"></span>Assignment Notes (Next Year Improvements, etc.)</summary>
-                        <div style="padding: var(--space-base); border: 1px solid var(--color-border); border-top: none; border-radius: 0 0 var(--radius-md) var(--radius-md);">
-                            <div style="display: flex; gap: 10px; margin-bottom: var(--space-md);">
-                                <textarea id="note-input-activity" class="form-control" placeholder="Jot down thoughts on how this assignment went, things to fix next year..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);"></textarea>
-                                <button id="save-note-btn-activity" class="btn btn--secondary" style="align-self: flex-start;">Save Note</button>
+                <!-- TAB: Overview (board G1): stat tiles, Checkpoints, Needs you, the pipeline, Notes for next year -->
+                <div id="ad-tab-overview">
+                    <div id="activity-detail-stats" class="ad-tiles"></div>
+                    <div class="ad-overview-grid">
+                        <div id="activity-detail-checkpoints-summary" class="card"></div>
+                        <div id="ad-needs" class="card"></div>
+                    </div>
+                    <div id="activity-pipeline-status" class="ad-pipeline"></div>
+                    <div id="ad-notes" class="card ad-notes">
+                        <div class="card__header"><h3>Notes for next year</h3></div>
+                        <div class="card__body">
+                            <div class="ad-notes__row">
+                                <textarea id="note-input-activity" class="form-control" aria-label="Notes for next year" placeholder="Jot down thoughts on how this assignment went, things to fix next year..." rows="2"></textarea>
+                                <button type="button" id="save-note-btn-activity" class="btn btn--secondary">Save Note</button>
                             </div>
                             <div id="notes-list-activity"></div>
                         </div>
-                    </details>
+                    </div>
+                    <div id="activity-detail-info" class="card ad-info"></div>
                 </div>
 
-                <!-- TAB: Team Progress -->
+                <!-- TAB: Progress (board G2): Teams / Students in one tab -->
+                <div id="ad-tab-progress" class="hidden">
+                <div class="filter-switch ad-progress-switch" id="ad-progress-switch" role="group" aria-label="Show teams or students">
+                    <button type="button" data-view="teams" aria-pressed="true">Teams</button>
+                    <button type="button" data-view="students" aria-pressed="false">Students</button>
+                </div>
+                <p class="ad-hint" id="ad-progress-hint">Tap a square to open that team at that checkpoint.</p>
                 <div id="ad-tab-teams" class="hidden">
+                    <div id="ad-teams-table" class="card"></div>
+                    <h3 class="ad-subhead">Schedule now and by date</h3>
                     <div id="activity-detail-team-status" style="margin-bottom: var(--space-lg);"></div>
                     <div id="activity-detail-teams"></div>
                 </div>
 
                 <!-- TAB: Student Progress -->
                 <div id="ad-tab-students" class="hidden">
+                    <div id="ad-needs-look" class="card"></div>
+                    <div id="activity-detail-chart" class="card"></div>
                     <div id="activity-detail-student-status" style="margin-bottom: var(--space-lg);"></div>
-                    <div id="activity-detail-chart" style="overflow-x: auto;"></div>
                 </div>
 
-                <!-- TAB: Grading -->
+                </div>
+
+                <!-- TAB: Grading (board G3): three steps, each its own view with at most one primary -->
                 <div id="ad-tab-grading" class="hidden">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-base); flex-wrap: wrap; gap: var(--space-sm);">
-                        <span id="submissions-scoring-badge" class="badge badge--info"></span>
-                        <div style="display: flex; gap: var(--space-sm); align-items: center; flex-wrap: wrap;">
-                            <button id="export-grades-classroom-btn" class="btn btn--secondary" onclick="exportManager.prompt((ferpa) => pages.activityDetail.exportGradesCSV('classroom', ferpa))" style="display: none; font-size: var(--font-size-body-small);">
-                                <span data-icon="download"></span>Export Classroom CSV
-                            </button>
-                            <button id="export-grades-progressbook-btn" class="btn btn--secondary" onclick="exportManager.prompt((ferpa) => pages.activityDetail.exportGradesCSV('progressbook', ferpa))" style="display: none; font-size: var(--font-size-body-small);">
-                                <span data-icon="download"></span>Export Progressbook CSV
-                            </button>
-                            <button id="push-classroom-btn" class="btn btn--secondary" onclick="pages.activityDetail.pushToClassroom()" style="display: none; font-size: var(--font-size-body-small);">
-                                <span data-icon="cap"></span>Push to Classroom
-                            </button>
-                            <button id="send-feedback-btn" class="btn btn--primary" onclick="pages.activityDetail.sendAllFeedback()" style="display: none; font-size: var(--font-size-body-small);">
-                                <span data-icon="send"></span>Send All Feedback
-                            </button>
+                    <div class="ad-steps" id="ad-grade-steps" role="group" aria-label="Grading steps">
+                        <button type="button" class="ad-step" data-step="collect" aria-pressed="false"><span class="ad-step__n">Step 1</span><span class="ad-step__t">Collect</span><span class="ad-step__sub" id="ad-step-sub-collect"></span></button>
+                        <button type="button" class="ad-step" data-step="rate" aria-pressed="true"><span class="ad-step__n">Step 2</span><span class="ad-step__t">Rate and mark</span><span class="ad-step__sub" id="ad-step-sub-rate"></span></button>
+                        <button type="button" class="ad-step" data-step="send" aria-pressed="false"><span class="ad-step__n">Step 3</span><span class="ad-step__t">Send and export</span><span class="ad-step__sub" id="ad-step-sub-send">Feedback, Classroom, Progressbook</span></button>
+                    </div>
+                    <!-- Step 1, Collect: forms in, Check again (row 118), the form-question mapping (row 130) -->
+                    <div id="ad-step-collect" class="hidden">
+                        <div class="card"><div class="card__body ad-collect">
+                            <p class="ad-collect__line" id="ad-collect-line"></p>
+                            <div class="ad-collect__actions" id="ad-collect-actions">
+                                <button type="button" class="btn btn--secondary" id="ad-check-again">Check again</button>
+                                <button type="button" class="btn btn--secondary" id="ad-collect-edit">Open the editor</button>
+                            </div>
+                        </div></div>
+                        <div id="ad-mapping-mount"></div>
+                    </div>
+                    <!-- Step 2, Rate and mark: one student at a time -->
+                    <div id="ad-step-rate">
+                        <div class="ad-grade-two">
+                            <div class="card ad-grade-list">
+                                <p class="label" id="ad-grade-list-head"></p>
+                                <div id="ad-grade-list" role="list" aria-label="Students"></div>
+                            </div>
+                            <div class="card ad-grade-one" id="ad-grade-one">
+                                <div id="ad-one-head" class="ad-one-head"></div>
+                                <div id="ad-one-deliv"></div>
+                                <span id="submissions-scoring-badge" class="badge badge--info"></span>
+                                <div id="activity-submissions" style="overflow-x: auto;"></div>
+                                <div class="ad-one-nav" id="ad-one-nav">
+                                    <button type="button" class="btn btn--secondary" id="ad-prev">Previous</button>
+                                    <button type="button" class="btn btn--primary" id="ad-save-next">Save and next student</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="activity-deliverables" class="deliv-panel hidden"></div>
+                    </div>
+                    <!-- Step 3, Send and export (rows 137-141, 242) -->
+                    <div id="ad-step-send" class="hidden">
+                        <div class="card"><div class="card__body ad-send">
+                            <p class="ad-send__line" id="ad-send-line"></p>
+                            <div class="ad-send__actions">
+                                <button type="button" id="ad-print-reports" class="btn btn--secondary"><span data-icon="printer"></span>Print contract reports</button>
+                                <button type="button" id="ad-progressbook-export" class="btn btn--secondary"><span data-icon="download"></span>Progressbook export</button>
+                                <button type="button" id="export-grades-progressbook-btn" class="btn btn--secondary" style="display: none;"><span data-icon="download"></span>Progressbook grades CSV</button>
+                                <button type="button" id="export-grades-classroom-btn" class="btn btn--secondary" style="display: none;"><span data-icon="download"></span>Export grades CSV for Classroom</button>
+                                <button type="button" id="push-classroom-btn" class="btn btn--secondary" style="display: none;"><span data-icon="cap"></span>Draft grades to Classroom</button>
+                                <button type="button" id="send-feedback-btn" class="btn btn--primary" style="display: none;"><span data-icon="send"></span>Send all feedback</button>
+                            </div>
+                        </div></div>
+                    </div>
+                </div>
+
+                <!-- TAB: Edit: one mount point (B18). B19's assignmentEditor mounts here when it lands; until then
+                     it opens today's Full Edit (row 117) and Quick Edit (row 116). -->
+                <div id="ad-tab-edit" class="hidden">
+                    <div id="ad-edit-mount" class="card ad-edit-mount" data-mount="assignment-editor" data-interim="B19">
+                        <div class="card__body">
+                            <p class="ad-edit-mount__line">Change this assignment in Full Edit, or change its dates and status in Quick Edit.</p>
+                            <div class="ad-edit-mount__actions">
+                                <button type="button" class="btn btn--primary" data-act="full">Full Edit</button>
+                                <button type="button" class="btn btn--secondary" data-act="quick">Quick Edit</button>
+                            </div>
                         </div>
                     </div>
-                    <div id="activity-submissions" style="overflow-x: auto;"></div>
-                    <div id="activity-deliverables" class="deliv-panel hidden"></div>
                 </div>
 
             </section>

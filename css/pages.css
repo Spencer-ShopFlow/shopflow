@@ -1886,3 +1886,86 @@
 .wildcat-remove { min-width: var(--touch-min); min-height: var(--touch-min); border: 1.5px solid var(--warn); color: var(--warn); background: var(--surface-1); border-radius: var(--radius-md); font-size: 20px; line-height: 1; cursor: pointer; }
 /* A hidden control stays hidden even where a button style sets display */
 #page-attendance [hidden], #modal-attendance-more [hidden], #modal-attendance-clear [hidden], #modal-wildcat [hidden], .home-offers [hidden] { display: none !important; }
+
+/* ---- Beta B18 (i622): the assignment page's frame (board G1): title block, status chips, one action row,
+   four tabs at least 44 px (row 119; 34 px before), the Progress switch and the Edit tab's mount point.
+   Tokens only. ---- */
+.activity-detail-page .ad-where { margin: 0; color: var(--ink-3); }
+.activity-detail-page .ad-title-block { margin-bottom: var(--space-4); }
+.activity-detail-page .ad-code-line { margin: 0 0 var(--space-1); color: var(--ink-3); }
+.activity-detail-page .ad-facts { margin: var(--space-1) 0 var(--space-2); color: var(--ink-2); }
+.activity-detail-page .ad-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.activity-detail-page .ad-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
+.activity-detail-page .ad-actions .btn, .activity-detail-page .ad-edit-mount .btn { min-height: var(--touch-min); }
+.activity-detail-page .ad-actions__slot { display: contents; }
+.activity-detail-page .ad-tabs { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-bottom: var(--space-5); border-bottom: 1px solid var(--line); }
+.activity-detail-page .ad-tabs .tab-btn { min-height: var(--touch-min); min-width: var(--touch-min); }
+.activity-detail-page .ad-progress-switch { margin-bottom: var(--space-4); }
+.activity-detail-page .ad-progress-switch button { min-height: var(--touch-min); }
+.activity-detail-page .ad-edit-mount__line { margin: 0 0 var(--space-3); color: var(--ink-2); }
+.activity-detail-page .ad-edit-mount__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+/* ---- Beta B18 (i622) parts 2-4: Overview (G1), Progress (G2), Grading in three steps (G3). Tokens only; every
+   control at least 44 px; no red (warn for late and behind). ---- */
+.activity-detail-page [hidden] { display: none !important; }
+.activity-detail-page .ad-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); }
+.activity-detail-page .ad-overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); align-items: start; }
+.activity-detail-page .ad-card-sub { margin: 0; color: var(--ink-3); font-size: var(--type-label-size); }
+.activity-detail-page .ad-cp-table, .activity-detail-page .ad-sq-table { width: 100%; border-collapse: collapse; }
+.activity-detail-page .ad-cp-table th, .activity-detail-page .ad-cp-table td, .activity-detail-page .ad-sq-table th, .activity-detail-page .ad-sq-table td { text-align: left; padding: var(--space-2); border-bottom: 1px solid var(--line); color: var(--ink); }
+.activity-detail-page .ad-cp-table thead th, .activity-detail-page .ad-sq-table thead th { color: var(--ink-2); font-size: var(--type-label-size); }
+.activity-detail-page .ad-needs { display: flex; flex-direction: column; gap: var(--space-2); }
+.activity-detail-page .ad-needs__row, .activity-detail-page .ad-look__row { display: flex; align-items: center; gap: var(--space-3); min-height: var(--touch-min); width: 100%; padding: var(--space-2) var(--space-3); background: var(--surface-2); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-md); text-align: left; cursor: pointer; font: inherit; }
+.activity-detail-page .ad-needs__n { font-size: var(--type-section-size); font-weight: var(--type-section-weight); min-width: 2.5em; }
+.activity-detail-page .ad-look { display: flex; flex-direction: column; gap: var(--space-2); }
+.activity-detail-page .ad-look__row span { color: var(--ink-2); }
+.activity-detail-page .ad-pipeline { margin-bottom: var(--space-4); }
+.activity-detail-page .ad-notes, .activity-detail-page .ad-info { margin-bottom: var(--space-4); }
+.activity-detail-page .ad-notes__row { display: flex; gap: var(--space-2); margin-bottom: var(--space-3); flex-wrap: wrap; }
+.activity-detail-page .ad-notes__row textarea { flex: 1 1 240px; min-height: var(--touch-min); resize: vertical; }
+.activity-detail-page .ad-notes__row .btn { min-height: var(--touch-min); align-self: flex-start; }
+.activity-detail-page .ad-empty { margin: 0 0 var(--space-2); color: var(--ink-2); }
+.activity-detail-page .ad-hint { margin: 0 0 var(--space-3); color: var(--ink-2); }
+.activity-detail-page .ad-subhead { margin: var(--space-4) 0 var(--space-2); font-size: var(--type-section-size); }
+.activity-detail-page #ad-teams-table, .activity-detail-page #ad-needs-look, .activity-detail-page #activity-detail-chart { margin-bottom: var(--space-4); }
+.activity-detail-page .ad-grid-wrap { overflow-x: auto; }
+.activity-detail-page .ad-sq { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 var(--space-2); border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--surface-1); color: var(--ink); font: inherit; font-size: var(--type-label-size); cursor: pointer; }
+.activity-detail-page .ad-sq--done { background: var(--ok-bg); border-color: var(--ok); }
+.activity-detail-page .ad-sq--late { background: var(--warn-bg); border-color: var(--warn); }
+.activity-detail-page .ad-pace--behind { color: var(--warn); font-weight: 700; }
+.activity-detail-page .ad-st-cp--done { color: var(--ink); }
+.activity-detail-page .ad-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); margin-bottom: var(--space-4); }
+.activity-detail-page .ad-step { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: var(--touch-min); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--surface-1); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.activity-detail-page .ad-step[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.activity-detail-page .ad-step__n { font-size: var(--type-label-size); color: var(--ink-2); }
+.activity-detail-page .ad-step__t { font-weight: 700; }
+.activity-detail-page .ad-step__sub { font-size: var(--type-label-size); color: var(--ink-2); }
+.activity-detail-page .ad-collect__actions, .activity-detail-page .ad-send__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.activity-detail-page .ad-collect .btn, .activity-detail-page .ad-send .btn, .activity-detail-page .ad-one-nav .btn, .activity-detail-page .ad-one-head .btn, .activity-detail-page .ad-deliv-team, .activity-detail-page .ad-one-sec .btn { min-height: var(--touch-min); }
+.activity-detail-page .ad-grade-two { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 2.4fr); gap: var(--space-3); margin-bottom: var(--space-4); align-items: start; }
+@media (max-width: 900px) { .activity-detail-page .ad-grade-two { grid-template-columns: minmax(0, 1fr); } }
+.activity-detail-page .ad-grade-list, .activity-detail-page .ad-grade-one { padding: var(--space-3); min-width: 0; }
+.activity-detail-page #ad-grade-list { display: flex; flex-direction: column; gap: var(--space-1); }
+.activity-detail-page .ad-gl-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.activity-detail-page .ad-gl-pick { flex: 1 1 140px; display: flex; flex-direction: column; align-items: flex-start; min-height: var(--touch-min); padding: var(--space-1) var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-1); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.activity-detail-page .ad-gl-pick.is-current { border-color: var(--accent); background: var(--accent-soft); }
+.activity-detail-page .ad-gl-status { font-size: var(--type-label-size); color: var(--ink-2); }
+.activity-detail-page .ad-one-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
+.activity-detail-page .ad-one-name { margin: 0; font-size: var(--type-section-size); }
+.activity-detail-page .ad-one-head__gap { flex: 1; }
+.activity-detail-page .ad-one-sec { margin-bottom: var(--space-3); }
+.activity-detail-page .ad-one-sec h4 { margin: 0 0 var(--space-2); }
+.activity-detail-page .ad-deliv-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
+.activity-detail-page .ad-deliv-name { flex: 1 1 180px; color: var(--ink); }
+.activity-detail-page .ad-deliv-btns { display: flex; gap: var(--space-1); }
+.activity-detail-page .ad-deliv-btn { min-height: var(--touch-min); min-width: var(--touch-min); padding: 0 var(--space-3); border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--surface-1); color: var(--ink); font: inherit; cursor: pointer; }
+.activity-detail-page .ad-deliv-btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.activity-detail-page .ad-deliv-btn--missing[aria-pressed="true"], .activity-detail-page .ad-deliv-btn--incomplete[aria-pressed="true"] { background: var(--warn-bg); border-color: var(--warn); color: var(--ink); }
+.activity-detail-page .ad-deliv-more summary { min-height: var(--touch-min); display: flex; align-items: center; cursor: pointer; color: var(--ink-2); }
+.activity-detail-page .ad-deliv-more input { min-height: var(--touch-min); }
+.activity-detail-page .ad-one-nav { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-3); }
+/* Step 2's one-student card: today's rating buttons, selects and inputs at least 44 px (B / D / P / A are 44 px, as drawn;
+   Checkpoints' in-class buttons are 52 px, these are not) */
+.activity-detail-page #activity-submissions .mastery-rating-btn, .activity-detail-page #activity-submissions td > button { min-width: var(--touch-min) !important; min-height: var(--touch-min) !important; }
+.activity-detail-page #activity-submissions select, .activity-detail-page #activity-submissions input, .activity-detail-page #activity-submissions .btn, .activity-detail-page #ad-mapping-mount input, .activity-detail-page #ad-mapping-mount .btn { min-height: var(--touch-min) !important; }
+.activity-detail-page #activity-submissions summary, .activity-detail-page #ad-mapping-mount summary { min-height: var(--touch-min); display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }

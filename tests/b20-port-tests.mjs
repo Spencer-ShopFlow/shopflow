@@ -856,5 +856,51 @@ export function b20PortTests({ real, i422Setup, i422Guide }) {
                 await context.close();
             }
         },
+        {
+            // Twin of the Full Edit part of "classroom: Full Edit with a course chosen has no Skill & PP Assignments box; Full Edit and quick-form saves keep ppClassroomLinks, skill links and category keys (i301)"
+            // (its quick-form part drives the old Create / Edit Activity dialog, row #291, dropped with her yes)
+            name: 'beta B20 (i624) port i301: the editor\'s Classroom section with a course chosen has no Skill & PP Assignments box; an editor save keeps ppClassroomLinks, skill links and category keys; nothing is created in Classroom',
+            fn: async ({ browser, base }) => {
+                const { WebhookStub } = await import('./harness.mjs');
+                const stub = new WebhookStub();
+                const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token',
+                    'classroom-skills-category-FAKE-COURSE-1': 'FAKE-CAT-S', 'classroom-pp-category-FAKE-COURSE-1': 'FAKE-CAT-P' };
+                const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+                const { activityId } = await seedFakeData(page);
+                const skillId = await page.evaluate(async activityId => {
+                    const now = new Date().toISOString();
+                    const id = await db.skills.add({ name: 'Fake Skill Alpha', category: 'Design', classroomLinks: { 'FAKE-COURSE-1': 'FAKE-SKILL-CW' }, createdAt: now });
+                    await db.activitySkills.add({ activityId, skillId: id, createdAt: now });
+                    await db.activities.update(activityId, { classroomLinks: { 'FAKE-COURSE-1': 'OWN-CW' }, ppClassroomLinks: { 'FAKE-COURSE-1': 'FAKE-PP-CW' } });
+                    return id;
+                }, activityId);
+                stub.reply('list_classroom_courses', { status: 'success', courses: [{ id: 'FAKE-COURSE-1', name: 'Fake Course', gradeCategories: [{ id: 'FAKE-CAT-S', name: 'Fake Skills', weight: 500000 }] }] });
+                stub.reply('list_classroom_coursework', { status: 'success', coursework: [{ id: 'OWN-CW', title: 'Test Activity 1', maxPoints: 100 }] });
+                stub.reply('list_classroom_topics', { status: 'success', topics: [] });
+                await pOpen(page, activityId, 'classroom');
+                await page.evaluate(() => pages.activityEdit.loadCourses());
+                await page.waitForFunction(() => document.getElementById('fe-classroom-course').value === 'FAKE-COURSE-1' && document.getElementById('fe-cw-group').style.display !== 'none', null, { timeout: 5000 });
+                await page.waitForTimeout(300);
+                const shown = await page.evaluate(() => ({
+                    box: !!document.getElementById('fe-skill-link-status'),
+                    text: document.getElementById('ae-root').innerText.includes('Skill & PP Assignments'),
+                    buttons: [...document.querySelectorAll('#ae-root button')].map(b => b.textContent.trim()).filter(t => /Create (Skill|PP) Assignment/.test(t)),
+                }));
+                assert(!shown.box && !shown.text && shown.buttons.length === 0, 'the Skill & PP box is in the editor: ' + JSON.stringify(shown));
+                await pSection(page, 'basics');
+                await page.fill('#ae-f-description', 'Fake i301 edit');
+                await pSave(page);
+                const got = await page.evaluate(async ({ activityId, skillId }) => {
+                    const a = await db.activities.get(activityId);
+                    return { own: a.classroomLinks, pp: a.ppClassroomLinks, skill: (await db.skills.get(skillId)).classroomLinks,
+                        cats: [localStorage.getItem('classroom-skills-category-FAKE-COURSE-1'), localStorage.getItem('classroom-pp-category-FAKE-COURSE-1')] };
+                }, { activityId, skillId });
+                const want = JSON.stringify({ own: { 'FAKE-COURSE-1': 'OWN-CW' }, pp: { 'FAKE-COURSE-1': 'FAKE-PP-CW' }, skill: { 'FAKE-COURSE-1': 'FAKE-SKILL-CW' }, cats: ['FAKE-CAT-S', 'FAKE-CAT-P'] });
+                assert(JSON.stringify(got) === want, 'after the editor save: ' + JSON.stringify(got));
+                assert(stub.callsFor('create_classroom_coursework').length === 0, 'a Classroom assignment was created');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
     ];
 }

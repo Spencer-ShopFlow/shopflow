@@ -746,5 +746,45 @@ export function b20PortTests({ real, i422Setup, i422Guide }) {
                 await context.close();
             }
         },
+        {
+            // Twin of the Full Edit part of "unsaved changes: Full Edit and the checkpoint page ask before leaving; Save doesn't; ... (3-15, DL16, X16)"
+            // (its checkpoint page and Delete parts don't drive a removed form and stay as they are)
+            name: 'beta B20 (i624) port 3-15: the editor asks before leaving only with unsaved changes (none: no question; typed: asks, Cancel stays); Save asks nothing and keeps two Classroom links; a list row added in a guide part counts as a change',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const ids = await seedFakeData(page);
+                const dialogs = [];
+                await page.exposeFunction('__recordConfirm', m => { dialogs.push(m); });
+                await page.evaluate(() => { window.__answer = false; window.confirm = m => { window.__recordConfirm(String(m)); return window.__answer; }; });
+                const setAnswer = v => page.evaluate(a => { window.__answer = a; }, v);
+                const visible = () => page.evaluate(() => document.querySelector('.page:not(.hidden)')?.id);
+                await pOpen(page, ids.activityId, 'basics');
+                await page.evaluate(() => router.navigate('activities'));
+                assert(dialogs.length === 0 && await visible() === 'page-activities', 'the editor with no change asked: ' + JSON.stringify(dialogs));
+                await page.evaluate(aid => db.activities.update(aid, { classroomLinks: { 'FAKE-COURSE-1': 'FAKE-CW-1', 'FAKE-COURSE-2': 'FAKE-CW-2' } }), ids.activityId);
+                await pOpen(page, ids.activityId, 'basics');
+                await page.click('#ae-f-name');
+                await page.keyboard.press('End');
+                await page.keyboard.type(' edited');
+                await page.evaluate(() => router.navigate('activities'));
+                assert(dialogs.length === 1 && await visible() === 'page-assignment-editor', 'the editor typed, leave: ' + JSON.stringify(dialogs));
+                await page.click('#ae-save');
+                await page.waitForTimeout(800);
+                const afterSave = await page.evaluate(async aid => { const a = await db.activities.get(aid); return { name: a.name, links: a.classroomLinks }; }, ids.activityId);
+                assert(dialogs.length === 1 && afterSave.name === 'Test Activity 1 edited', 'the editor Save: ' + JSON.stringify({ dialogs, afterSave }));
+                assert(JSON.stringify(afterSave.links) === JSON.stringify({ 'FAKE-COURSE-1': 'FAKE-CW-1', 'FAKE-COURSE-2': 'FAKE-CW-2' }), 'Classroom links after Cancel, stay, Save: ' + JSON.stringify(afterSave.links));
+                await page.evaluate(() => router.navigate('activities'));
+                assert(dialogs.length === 1 && await visible() === 'page-activities', 'leaving after Save asked: ' + JSON.stringify(dialogs));
+                // A list row added by a tap counts as a change
+                await pOpen(page, ids.activityId, 'guide');
+                await pPart(page, 'goals');
+                await page.click('#ae-root [data-ae="g-add"][data-ae-g="learningGoals"]');
+                await setAnswer(true);
+                await page.evaluate(() => router.navigate('activities'));
+                assert(dialogs.length === 2 && await visible() === 'page-activities', 'the editor row added, leave (OK): ' + JSON.stringify(dialogs));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
     ];
 }

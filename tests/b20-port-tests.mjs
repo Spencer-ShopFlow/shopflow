@@ -404,5 +404,147 @@ export function b20PortTests({ real }) {
                 } finally { await context.close(); }
             }
         },
+        {
+            // Twin of "full edit: opening fake A then fake B shows B's Classroom link (or none), and Save doesn't copy A's (1-11)"
+            name: 'beta B20 (i624) port 1-11: opening A then B in the editor shows B\'s Classroom link (or none), and an editor Save of B doesn\'t copy A\'s',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const { classId, activityId: aId } = await seedFakeData(page);
+                const bId = await page.evaluate(async classId => {
+                    const today = getTodayString(), now = new Date().toISOString();
+                    return db.activities.add({ name: 'Test Activity B', classId, startDate: today, endDate: today, status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
+                }, classId);
+                await page.evaluate(id => db.activities.update(id, { classroomLinks: { 'FAKE-COURSE-1': 'FAKE-CW-A' } }), aId);
+                await page.evaluate(() => { window.confirm = () => true; });
+                await pOpen(page, aId, 'classroom');
+                await page.evaluate(() => {
+                    document.getElementById('fe-classroom-course').innerHTML = '<option value="">Not linked</option><option value="FAKE-COURSE-1">Fake Course</option>';
+                    document.getElementById('fe-classroom-course').value = 'FAKE-COURSE-1';
+                    document.getElementById('fe-classroom-cw').innerHTML = '<option value="">Select assignment...</option><option value="FAKE-CW-A">Fake coursework A</option>';
+                    document.getElementById('fe-classroom-cw').value = 'FAKE-CW-A';
+                });
+                await pOpen(page, bId, 'classroom');
+                const shown = await page.evaluate(() => ({ course: document.getElementById('fe-classroom-course').value, cw: document.getElementById('fe-classroom-cw').value, inEditor: !!document.querySelector('#ae-classroom-host #fe-classroom-course') }));
+                assert(shown.inEditor && !shown.course && !shown.cw, 'B\'s editor still shows A\'s Classroom selection: ' + JSON.stringify(shown));
+                await pSection(page, 'basics');
+                await page.fill('#ae-f-description', 'Fake B edit');
+                await pSave(page);
+                const links = await page.evaluate(id => db.activities.get(id).then(a => a.classroomLinks || null), bId);
+                assert(!links, 'saving B linked it to: ' + JSON.stringify(links));
+                const aLinks = await page.evaluate(id => db.activities.get(id).then(a => a.classroomLinks), aId);
+                assert(aLinks && aLinks['FAKE-COURSE-1'] === 'FAKE-CW-A', 'A lost its own Classroom link');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            // Twin of "full edit: a Drive pull that applies while it is open is not overwritten without asking; ... (s370)"
+            name: 'beta B20 (i624) port s370: a Drive pull that applies while the editor is open is not overwritten without asking; No saves nothing and keeps the changes, Yes saves; an unchanged record and her own Sync to Hub ask nothing',
+            fn: async ({ browser, base }) => {
+                const { WebhookStub } = await import('./harness.mjs');
+                const stub = new WebhookStub();
+                const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
+                const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+                const { activityId } = await seedFakeData(page);
+                const stored = () => page.evaluate(id => db.activities.get(id).then(a => ({ desc: a.description, unit: a.unit })), activityId);
+                const ask = answer => page.evaluate(a => { window.__asked = []; window.confirm = q => { window.__asked.push(q); return a; }; }, answer);
+                // 1. Nothing changed underneath: no question
+                await pOpen(page, activityId, 'basics');
+                await ask(false);
+                await page.fill('#ae-f-description', 'Fake description 1');
+                await pSave(page);
+                let r = { ...(await stored()), asked: await page.evaluate(() => window.__asked) };
+                assert(r.asked.length === 0 && r.desc === 'Fake description 1', 'an unchanged record asked or did not save: ' + JSON.stringify(r));
+                // 2. A pull applies while the editor is open (bulk write, the other device's later stamp); No
+                await page.evaluate(async id => {
+                    const cur = await db.activities.get(id);
+                    const later = new Date(Date.parse(cur.updatedAt) + 1000).toISOString();
+                    await db.transaction('rw', db.activities, async () => { syncHooks.markBulk(); await db.activities.update(id, { unit: 'Fake Unit From PC', updatedAt: later }); });
+                }, activityId);
+                await page.fill('#ae-f-description', 'Fake description 2');
+                await ask(false);
+                await page.click('#ae-save');
+                await page.waitForTimeout(600);
+                r = { ...(await stored()), asked: await page.evaluate(() => window.__asked), onScreen: await page.inputValue('#ae-f-description'), n: await page.evaluate(() => pages.assignmentEditor.changeCount()) };
+                assert(r.asked.length === 1 && /changed after you opened it/.test(r.asked[0]), 'the question: ' + JSON.stringify(r.asked));
+                assert(r.desc === 'Fake description 1' && r.unit === 'Fake Unit From PC', 'No still wrote: ' + JSON.stringify(r));
+                assert(r.onScreen === 'Fake description 2' && r.n === 1, 'No lost her changes: ' + JSON.stringify(r));
+                // 3. Save again; Yes: her change is saved, the pulled field she didn't touch stays
+                await ask(true);
+                await pSave(page);
+                r = { ...(await stored()), asked: await page.evaluate(() => window.__asked) };
+                assert(r.asked.length === 1 && r.desc === 'Fake description 2' && r.unit === 'Fake Unit From PC', 'Yes: ' + JSON.stringify(r));
+                // 4. Her own Sync to Hub while the editor is open doesn't count as a change from elsewhere
+                await pSection(page, 'hub');
+                await page.click('#ae-root [data-ae="hub-sync"]');
+                await page.waitForFunction(id => db.activities.get(id).then(a => !!a.lastHubSync), activityId, { timeout: 8000 });
+                await page.waitForTimeout(300);
+                assert(stub.callsFor('sync_to_hub_sheet').length === 1, 'the Hub sync did not run');
+                await pSection(page, 'basics');
+                await page.fill('#ae-f-description', 'Fake description 4');
+                await ask(false);
+                await pSave(page);
+                r = { ...(await stored()), asked: await page.evaluate(() => window.__asked) };
+                assert(r.asked.length === 0 && r.desc === 'Fake description 4', 'after her own Sync to Hub, Save asked or did not save: ' + JSON.stringify(r));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            // Twin of "s1070 (i473): ... text typed in Full Edit is still there after unlocking"
+            name: 'beta B20 (i624) port s1070: text typed in the editor (a guide part) is still there after the PIN lock and unlock',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-07T09:00:00-05:00' });
+                const ids = await seedFakeData(page);
+                await page.evaluate(async () => {
+                    localStorage.setItem('pin-hash', await pinLock.hash('1357'));
+                    localStorage.setItem('pin-recovery-hash', await pinLock.hash('fake phrase one'));
+                    let vis = 'visible';
+                    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => vis });
+                    Object.defineProperty(document, 'hidden', { configurable: true, get: () => vis === 'hidden' });
+                    window.__setVis = v => { vis = v; document.dispatchEvent(new Event('visibilitychange')); };
+                });
+                await pOpen(page, ids.activityId);
+                await pPart(page, 'details');
+                await page.fill('#ae-g-studentGuideText', 'Fake typed text, not saved yet');
+                const locked = () => page.evaluate(() => document.getElementById('pin-lock-screen').style.display !== 'none');
+                await page.evaluate(() => window.__setVis('hidden'));
+                await page.clock.fastForward(61000);
+                await page.evaluate(() => window.__setVis('visible'));
+                assert(await locked(), 'a 61 s hide did not lock the app');
+                await page.evaluate(async () => { document.getElementById('pin-input').value = '1357'; await pinLock.attemptUnlock(); });
+                const after = await page.evaluate(() => ({ locked: document.getElementById('pin-lock-screen').style.display !== 'none', text: (document.getElementById('ae-g-studentGuideText') || {}).value, n: pages.assignmentEditor.changeCount() }));
+                assert(!after.locked && after.text === 'Fake typed text, not saved yet' && after.n === 1, 'after unlocking: ' + JSON.stringify(after));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            // Twin of "s1040 (i468, B07 check of D-047 A): ... through opening it and through a Full Edit Save"
+            name: 'beta B20 (i624) port s1040: an assignment with an odd stored title keeps it, its links and its Hub (widget) entry through opening it in the editor and an editor Save of a guide part',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const ids = await seedFakeData(page);
+                const act = await importGuide(page, { contractCode: 'E1-2627-C7', checkpoints: [{ number: 1, title: 'Fake CP 1' }] });
+                const odd = 'E1-2627-C7 - Fake odd old title (v2)';
+                const links = { classroomLinks: { '1': { url: 'https://example.test/c/1', id: 'fake-cw-1' } }, formUrl: 'https://example.test/form', slidesUrl: 'https://example.test/slides', sitePageUrl: 'https://example.test/site' };
+                await page.evaluate(({ id, odd, classId, links }) => db.activities.update(id, { name: odd, classId, startDate: '2026-12-01', endDate: '2026-12-11', ...links }), { id: act.id, odd, classId: ids.classId, links });
+                const snap = () => page.evaluate(async id => { const a = await db.activities.get(id); return JSON.stringify({ name: a.name, classroomLinks: a.classroomLinks, formUrl: a.formUrl, slidesUrl: a.slidesUrl, sitePageUrl: a.sitePageUrl }); }, act.id);
+                const hub = () => page.evaluate(async id => JSON.stringify(await hubSync.buildPayload(await db.activities.get(id), 'test-token', {})), act.id);
+                const s0 = await snap(), h0 = await hub();
+                await pOpen(page, act.id, 'basics');
+                assert(await page.inputValue('#ae-f-name') === odd, 'the editor shows another name');
+                await pSection(page, 'guide');
+                await pPart(page, 'details');
+                await page.fill('#ae-g-lesson', 'Fake lesson 1040');
+                await pSave(page);
+                const s2 = await snap(), h2 = await hub();
+                assert(s2 === s0, 'opening it or an editor Save changed the name or a link: ' + s0 + ' → ' + s2);
+                const idOf = h => JSON.stringify((JSON.parse(h).activities || []).map(a => [a.name, a.title]));
+                assert(idOf(h2) === idOf(h0) && JSON.parse(h0).activities.length === 1, 'opening it or an editor Save changed the Hub (widget) name: ' + idOf(h0) + ' → ' + idOf(h2));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
     ];
 }

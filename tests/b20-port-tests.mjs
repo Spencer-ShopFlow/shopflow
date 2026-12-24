@@ -3,7 +3,7 @@
 // Full Edit's Activity Guide (or Quick Edit), each keeping the old test's assertion (lesson 3). The old tests
 // stay in smoke.mjs until the retirement (task file 4.5 step 5) removes the forms; each twin's name says which
 // old test it twins. Invented data only (seedFakeData's "Test ..." rows, "Fake ..." values).
-// Spread into smoke.mjs's list: ...b20PortTests({ real, i422Setup, i422Guide })
+// Spread into smoke.mjs's list: ...b20PortTests({ real, i422Setup, i422Guide, b02: { b02Open, b02Clear, b02Expect, b02Sheet } })
 // ============================================
 import { openApp, seedFakeData, assert } from './harness.mjs';
 import { openBeta, copyIn } from './b03-tests.mjs';
@@ -42,7 +42,7 @@ const importGuide = (page, g) => page.evaluate(async g => {
     return (await db.activities.toArray()).find(a => a.contractCode === g.contractCode) || null;
 }, g);
 
-export function b20PortTests({ real, i422Setup, i422Guide }) {
+export function b20PortTests({ real, i422Setup, i422Guide, b02 }) {
     return [
         {
             // Twin of "contract import: a fake v6-shaped guide shows 3 warnings, and Full Edit opens it cleanly (1-12)"
@@ -965,6 +965,74 @@ export function b20PortTests({ real, i422Setup, i422Guide }) {
                     await page.evaluate(id => db.activities.update(id, { lastHubSync: '2026-12-01T12:00:00.000Z' }), ids.activityId);
                     await pOpen(page, ids.activityId, 'hub');
                     assert(/^Last synced in your live app: /.test(await page.evaluate(() => document.getElementById('ae-hub-status').textContent)), 'the copied sync time: ' + await page.evaluate(() => document.getElementById('ae-hub-status').textContent));
+                    assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                } finally { await context.close(); }
+            }
+        },
+        {
+            // Twin of the Full Edit part of "hidden skills: retired and merged-away skills are hidden everywhere, with Restore and the delete refusal (P16 C3)"
+            name: 'beta B20 (i624) port P16 C3: the editor\'s Skills and standards lists no retired or merged-away skill, keeps the live link ticked, and a save there keeps the hidden links (hidden history)',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const ids = await seedFakeData(page);
+                const s = await page.evaluate(async ({ aid }) => {
+                    const now = new Date().toISOString(); const M = new Date(Date.now() - 86400000).toISOString();
+                    const keep = await db.skills.add({ name: 'Fake Kept Skill', category: 'Design', createdAt: now });
+                    const retired = await db.skills.add({ name: 'Fake Retired Skill', category: 'Design', createdAt: now, retiredAt: M, updatedAt: M });
+                    const target = await db.skills.add({ name: 'Fake Target Skill', category: 'Design', createdAt: M });
+                    const merged = await db.skills.add({ name: 'Fake Old Skill', category: 'Design', createdAt: now, deletedAt: M, mergedInto: target, updatedAt: M });
+                    const extra = await db.skills.add({ name: 'Fake Extra Skill', category: 'Design', createdAt: now });
+                    await db.activitySkills.add({ activityId: aid, skillId: keep });
+                    await db.activitySkills.add({ activityId: aid, skillId: retired });
+                    await db.activitySkills.add({ activityId: aid, skillId: merged, deletedAt: M, mergedInto: target });
+                    return { keep, retired, target, merged, extra };
+                }, { aid: ids.activityId });
+                await pOpen(page, ids.activityId, 'skills');
+                const fe = await page.evaluate(() => [...document.querySelectorAll('#ae-root input[data-ae-tick="skills"]')].map(cb => ({ name: cb.parentElement.textContent.trim(), checked: cb.checked, id: cb.value })));
+                assert(!fe.some(x => /Retired|Old Skill/.test(x.name)), 'the editor lists a hidden skill: ' + JSON.stringify(fe));
+                assert(fe.find(x => x.name === 'Fake Kept Skill')?.checked, 'the editor lost the live link');
+                // A save in this section (one more skill ticked) keeps the links on hidden skills
+                await page.setChecked(`#ae-root input[data-ae-tick="skills"][value="${s.extra}"]`, true);
+                await pSave(page);
+                const linksAfter = await page.evaluate(aid => db.activitySkills.where('activityId').equals(aid).toArray(), ids.activityId);
+                assert(linksAfter.some(l => l.skillId === s.retired && !l.deletedAt) && linksAfter.some(l => l.skillId === s.merged && l.deletedAt) && linksAfter.some(l => l.skillId === s.extra && !l.deletedAt), 'the editor save removed links on hidden skills (hidden history): ' + JSON.stringify(linksAfter));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            // Twin of "beta B02 (i577) Google Classroom in Full Edit (#166-#171): Load Courses still reads; Create, Update and New Topic are stopped and shown; nothing leaves"
+            name: 'beta B20 (i624) port B02 Classroom: in the editor\'s Classroom section Load Courses still reads; New Topic, Update and a create on Save are stopped and shown; nothing leaves',
+            fn: async ({ browser, base }) => {
+                const { b02Open, b02Clear, b02Expect, b02Sheet } = b02;
+                const { page, errors, stub, context, ids } = await b02Open(browser, base);
+                try {
+                    stub.reply('list_classroom_courses', { status: 'success', courses: [{ id: 'FAKE-COURSE-1', name: 'Fake Course One', section: '' }] });
+                    await pOpen(page, ids.activityId, 'classroom');
+                    await page.evaluate(() => pages.activityEdit.loadCourses());
+                    await page.waitForTimeout(300);
+                    const options = await page.evaluate(() => [...document.querySelectorAll('#ae-classroom-host #fe-classroom-course option')].map(o => o.textContent));
+                    assert(stub.callsFor('list_classroom_courses').length === 1 && options.includes('Fake Course One'), 'Load Courses: ' + JSON.stringify(options));
+                    assert(!(await b02Sheet(page)), 'a read opened the sheet');
+                    await b02Clear(page);
+                    await page.evaluate(() => { document.getElementById('fe-classroom-course').value = 'FAKE-COURSE-1'; return pages.activityEdit.createTopic(); });
+                    await page.waitForTimeout(300);
+                    await b02Expect(page, stub, { items: [{ action: 'create_classroom_topic', kind: 'Classroom', count: 1, has: ['FAKE-COURSE-1'] }] });
+                    await b02Clear(page);
+                    await page.evaluate(() => { const cw = document.getElementById('fe-classroom-cw'); cw.innerHTML = '<option value="FAKE-CW-1">Fake CW</option>'; cw.value = 'FAKE-CW-1'; return pages.activityEdit.updateCoursework(); });
+                    await page.waitForTimeout(300);
+                    await b02Expect(page, stub, { items: [{ action: 'update_classroom_coursework', kind: 'Classroom', count: 1, has: ['FAKE-CW-1', 'Test Activity 1'] }] });
+                    // Create: waiting for the editor's Save, then stopped and shown
+                    await b02Clear(page);
+                    await page.evaluate(() => {
+                        document.getElementById('fe-classroom-cw').innerHTML = '<option value="">Select assignment...</option>';
+                        state._classroomPendingCreate = { 'FAKE-COURSE-1': { courseId: 'FAKE-COURSE-1', maxPoints: 100, renderToken: pages.activityEdit._renderToken } };
+                    });
+                    await pSection(page, 'basics');
+                    await page.fill('#ae-f-name', 'Fake New Assignment');
+                    await page.click('#ae-save');
+                    await page.waitForTimeout(800);
+                    await b02Expect(page, stub, { items: [{ action: 'create_classroom_coursework', kind: 'Classroom', count: 1, has: ['Fake New Assignment'] }], autoPlans: 1 });
                     assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
                 } finally { await context.close(); }
             }

@@ -22578,7 +22578,7 @@ const tests = [
     ...b19Tests({ real, p20Helpers, s620Helpers }),
     // Beta B20 (i624): the one editor, part 2 (tests/b20-tests.mjs)
     ...b20Tests({ real, p20Helpers }),
-    ...b20PortTests({ real, i422Setup, i422Guide })
+    ...b20PortTests({ real, i422Setup, i422Guide, b02: { b02Open, b02Clear, b02Expect, b02Sheet } })
 ];
 
 // ---- Beta B12 (i597) helpers: Take attendance with invented data (seedFakeData's four students) ----

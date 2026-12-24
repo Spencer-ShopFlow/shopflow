@@ -327,7 +327,7 @@ export function b20Tests({ real, p20Helpers }) {
             }
         },
         {
-            name: 'beta B20 (i624) 6 re-import from the note: one changed field updates and status, dates, class, name, Form URL and responses sheet stay; a guide that changes checkpoints asks first and Cancel imports nothing; a guide for another code asks first and Cancel imports nothing; unsaved changes ask first; the note shows the import date and the version tag',
+            name: 'beta B20 (i624) 6 re-import from the note: one changed field updates and status, dates, class, name, Form URL and responses sheet stay; a guide that removes or adds a checkpoint asks first and Cancel imports nothing; a guide for another code asks first and Cancel imports nothing; unsaved changes ask first; the note shows the import date and the version tag',
             fn: async ({ browser, base }) => {
                 const { page, errors, context } = await openApp(browser, base);
                 const ids = await seedFakeData(page);
@@ -367,6 +367,15 @@ export function b20Tests({ real, p20Helpers }) {
                 await paste({ ...G, unit: 'Fake Unit R3', checkpoints: [{ number: 1, title: 'Fake R CP1' }] });
                 assert((await page.evaluate(() => window.__asked)).length >= 1, 'removing a checkpoint did not ask');
                 assert(await page.evaluate(id => db.activities.get(id).then(a => JSON.stringify(a)), id) === rowA, 'Cancel imported something');
+                await page.click('#ae-reimport-sheet [data-ae-sheet="close"]');
+                // A guide that adds a checkpoint asks first too (task file test 6); Cancel imports nothing
+                await page.evaluate(() => { window.__asked = []; });
+                const cpsA = await page.evaluate(id => db.checkpoints.where('activityId').equals(id).count(), id);
+                await paste({ ...G, unit: 'Fake Unit R4', checkpoints: [...G.checkpoints, { number: 3, title: 'Fake R CP3' }] });
+                const askedAdd = await page.evaluate(() => window.__asked);
+                assert(askedAdd.length >= 1 && /1 new checkpoint/.test(askedAdd[0]), 'adding a checkpoint did not ask: ' + JSON.stringify(askedAdd));
+                assert(await page.evaluate(id => db.activities.get(id).then(a => JSON.stringify(a)), id) === rowA, 'Cancel (add) imported something');
+                assert(await page.evaluate(id => db.checkpoints.where('activityId').equals(id).count(), id) === cpsA, 'Cancel (add) added a checkpoint');
                 await page.click('#ae-reimport-sheet [data-ae-sheet="close"]');
                 // A guide for another code asks first; Cancel imports nothing
                 await page.evaluate(() => { window.__asked = []; });

@@ -6,6 +6,8 @@
 // Spread into smoke.mjs's list: ...b20PortTests({ real })
 // ============================================
 import { openApp, seedFakeData, assert } from './harness.mjs';
+import { openBeta, copyIn } from './b03-tests.mjs';
+import { B20_GUIDE } from './b20-tests.mjs';
 
 async function pOpen(page, activityId, section = 'guide') {
     const t0 = await page.evaluate(({ id, s }) => { const t = pages.assignmentEditor._token; pages.assignmentEditor.open(id, s); return t; }, { id: activityId, s: section });
@@ -285,6 +287,121 @@ export function b20PortTests({ real }) {
                 assert(quickPlans === 1 && edPlans === 1, `missing-work pushes: Quick Edit ${quickPlans}, editor ${edPlans}`);
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
                 await context.close();
+            }
+        },
+        {
+            // Twin of "form link: an old non-Forms link saves unchanged through Full Edit; a changed one is still refused (3-02 follow-up, B7)"
+            // (its quick-form twin, "... through the quick edit ...", drives the old Create / Edit Activity dialog, row #291, dropped with her yes)
+            name: 'beta B20 (i624) port 3-02 B7: an old non-Forms link saves unchanged through the editor (Questions and submission); a changed one is still refused with the same message; a changed bad sheet id too',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base, {});
+                const ids = await seedFakeData(page);
+                const OLD_URL = 'https://example.test/old-student-link', OLD_SHEET = 'old-sheet-1';
+                await page.evaluate(({ aid, u, s }) => db.activities.update(aid, { formUrl: u, formSpreadsheetId: s }), { aid: ids.activityId, u: OLD_URL, s: OLD_SHEET });
+                await page.evaluate(() => { window.__toasts = []; const orig = ui.showToast.bind(ui); ui.showToast = (m, t, d) => { window.__toasts.push({ m, t }); return orig(m, t, d); }; });
+                const stored = () => page.evaluate(id => db.activities.get(id).then(a => ({ u: a.formUrl, s: a.formSpreadsheetId, d: a.description })), ids.activityId);
+                // Unchanged old values: an unrelated edit saves, and the link and sheet id stay exactly as they were
+                await pOpen(page, ids.activityId, 'basics');
+                await page.fill('#ae-f-description', 'Fake edited description');
+                await pSave(page);
+                let r = await stored();
+                assert(r.d === 'Fake edited description' && r.u === OLD_URL && r.s === OLD_SHEET, 'unchanged old link did not save as it was: ' + JSON.stringify(r));
+                // A changed link that isn't a Forms link is refused, with the same message, and nothing is saved
+                await pOpen(page, ids.activityId, 'guide');
+                await pPart(page, 'questions');
+                assert(await page.inputValue('#ae-root #ae-f-formUrl') === OLD_URL, 'the stored link is not shown');
+                await page.fill('#ae-root #ae-f-formUrl', 'https://example.test/another-link');
+                await pSection(page, 'basics');
+                await page.fill('#ae-f-description', 'Should not save');
+                await page.evaluate(() => { window.__toasts = []; });
+                await page.click('#ae-save');
+                await page.waitForTimeout(500);
+                let t = await page.evaluate(() => window.__toasts);
+                r = await stored();
+                assert(t.some(x => x.t === 'error' && /^The Google Form URL must be a Google Forms link .*Nothing was saved\.$/.test(x.m)), 'no refusal for a changed non-Forms link: ' + JSON.stringify(t));
+                assert(r.u === OLD_URL && r.d === 'Fake edited description', 'a refused save changed the record: ' + JSON.stringify(r));
+                // A changed sheet id is checked too
+                await pOpen(page, ids.activityId, 'guide');
+                await page.evaluate(() => { const d = pages.assignmentEditor; if (d.changeCount()) d.undo(); });
+                await pPart(page, 'questions');
+                await page.fill('#ae-root #ae-f-formSpreadsheetId', 'short');
+                await page.evaluate(() => { window.__toasts = []; });
+                await page.click('#ae-save');
+                await page.waitForTimeout(500);
+                t = await page.evaluate(() => window.__toasts);
+                assert(t.some(x => x.t === 'error' && /Spreadsheet ID should be the long id/.test(x.m)), 'a changed bad sheet id was not refused: ' + JSON.stringify(t));
+                assert((await stored()).s === OLD_SHEET, 'the refused sheet id was saved');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            // Task file 6.4: the golden copy-in walk (B03's golden backup, made-up data)
+            name: 'beta B20 (i624) golden copy-in walk (6.4): copied-in assignments (one from a guide, one with no guide, one with a single-string constraints) open in the Student guide parts and save with every field kept; the re-import note shows only for the guide one; Auto-Sync stays off',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openBeta(browser, base);
+                try {
+                    const msg = await copyIn(page, 'PC');
+                    assert(/^Copied from the PC file of/.test(msg), 'copy-in: ' + msg);
+                    const list = () => page.evaluate(() => db.activities.toArray().then(l => l.filter(a => !a.deletedAt).map(a => ({ id: a.id, code: a.contractCode || '', c: a.contractBrief && a.contractBrief.constraints, cls: a.classId, s: a.startDate, e: a.endDate }))));
+                    let acts = await list();
+                    // The golden file holds no assignment from a guide: copied-in assignment 1 gets a contract code, then the
+                    // invented every-key guide (B20_GUIDE, made-up) is imported for that code by today's importer, so it updates that row
+                    if (!acts.some(a => a.code)) {
+                        const first = acts[0].id;
+                        await page.evaluate(id => db.activities.update(id, { contractCode: 'FAKE-B20' }), first);
+                        const g = { ...B20_GUIDE }; delete g.importedAt; delete g.scoringType; delete g.formUrl; delete g.formSpreadsheetId;
+                        await page.evaluate(() => { window.confirm = () => true; });
+                        await importGuide(page, g);
+                        acts = await list();
+                        assert(acts.length === 8 && acts.find(a => a.id === first).code === 'FAKE-B20', 'the guide did not update copied-in assignment ' + first + ': ' + JSON.stringify(acts));
+                    }
+                    const guided = acts.find(a => a.code && a.cls && a.s && a.e);
+                    const plain = acts.find(a => !a.code && a.cls && a.s && a.e);
+                    assert(guided && plain, 'the golden file has no assignment from a guide, or none without: ' + JSON.stringify(acts));
+                    // A single-string constraints: the copied-in row's own, or (if the golden has none) the guide row's constraints made one string, as an old import stored it
+                    let single = acts.find(a => typeof a.c === 'string' && a.c && a.cls && a.s && a.e && a.id !== guided.id);
+                    let madeSingle = false;
+                    if (!single) {
+                        single = acts.find(a => a.cls && a.s && a.e && a.id !== guided.id && a.id !== plain.id) || plain;
+                        await page.evaluate(id => db.activities.get(id).then(a => db.activities.update(id, { contractBrief: { ...(a.contractBrief || {}), constraints: 'Fake single constraint' } })), single.id);
+                        madeSingle = true;
+                    }
+                    const walk = async (id, label) => {
+                        const before = await page.evaluate(id => db.activities.get(id), id);
+                        await pOpen(page, id);
+                        const note = await page.evaluate(() => !!document.getElementById('ae-reimport-note'));
+                        for (const part of ['details', 'brief', 'goals', 'tools', 'links', 'certs', 'getready', 'steps', 'questions', 'portfolio']) await pPart(page, part);
+                        assert(await page.evaluate(() => pages.assignmentEditor.changeCount()) === 0, label + ': opening every part made changes');
+                        await pPart(page, 'details');
+                        const unit = 'Fake walk unit ' + id;
+                        await page.fill('#ae-g-unit', unit);
+                        await pSave(page);
+                        const after = await page.evaluate(id => db.activities.get(id), id);
+                        const strip = a => { const o = { ...a }; delete o.updatedAt; delete o.unit; return o; };
+                        assert(after.unit === unit, label + ': the edit did not save');
+                        assert(JSON.stringify(strip(after)) === JSON.stringify(strip(before)), label + ': a field changed:\n' + JSON.stringify(strip(after)) + '\nwas\n' + JSON.stringify(strip(before)));
+                        return { note, after };
+                    };
+                    const g = await walk(guided.id, 'from a guide');
+                    const p = await walk(plain.id, 'no guide');
+                    assert(g.note && !p.note, 'the re-import note: guide ' + g.note + ', no guide ' + p.note);
+                    const s1 = await walk(single.id, 'single-string constraints');
+                    assert(typeof s1.after.contractBrief.constraints === 'string', 'a save that did not touch the brief changed the single-string constraints (i611 rule)');
+                    // Saved through the brief, it becomes a one-item list (today's Full Edit rule)
+                    await pOpen(page, single.id);
+                    await pPart(page, 'brief');
+                    await page.fill('#ae-g-briefClient', 'Fake walk client');
+                    await pSave(page);
+                    const s2 = await page.evaluate(id => db.activities.get(id).then(a => a.contractBrief.constraints), single.id);
+                    assert(Array.isArray(s2) && s2.length === 1, 'the brief save did not make a one-item list: ' + JSON.stringify(s2));
+                    // Auto-Sync is still off and disabled
+                    await page.evaluate(() => { router.navigate('settings'); pages.settings.initDriveSyncToggle(); });
+                    const t = await page.evaluate(() => ({ checked: document.getElementById('drive-sync-toggle').checked, disabled: document.getElementById('drive-sync-toggle').disabled }));
+                    assert(!t.checked && t.disabled, 'Auto-Sync is ' + JSON.stringify(t));
+                    console.log('      golden walk: guide #' + guided.id + ' (' + guided.code + '), no guide #' + plain.id + ', single-string #' + single.id + (madeSingle ? ' (made single-string by the test: the golden file has none)' : ''));
+                    assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                } finally { await context.close(); }
             }
         },
     ];

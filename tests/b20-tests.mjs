@@ -267,6 +267,66 @@ export function b20Tests({ real, p20Helpers }) {
             }
         },
         {
+            name: 'beta B20 (i624) 5 + Assignment: "+ Create Assignment" opens the one editor in create mode (Basics and dates); Save creates one assignment whose record equals today\'s Full Edit create for the same values, field by field, with one missing-work push each; Undo and leaving create nothing',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const ids = await seedFakeData(page);
+                // Every create entry point, by script over the markup: one, "+ Create Assignment"
+                const entries = await page.evaluate(() => [...document.querySelectorAll('[data-ae-create], [onclick*="openFullEdit(null"], [onclick*="showAddActivity"]')].map(e => e.id || e.textContent.trim()));
+                assert(JSON.stringify(entries) === JSON.stringify(['activities-create']), 'create entry points: ' + JSON.stringify(entries));
+                await page.evaluate(() => router.navigate('activities'));
+                await page.waitForSelector('#activities-create');
+                await page.click('#activities-create');
+                await page.waitForFunction(() => pages.assignmentEditor._create && pages.assignmentEditor._ready === pages.assignmentEditor._token, null, { timeout: 8000 });
+                assert(await page.evaluate(() => document.getElementById('ae-title').textContent === 'Create assignment' && document.querySelector('#ae-root .ae-nav__item[aria-current="true"]').dataset.aeSection === 'basics' && document.getElementById('ae-f-name').value === ''), 'create mode did not open at Basics with empty fields');
+                const countBefore = await page.evaluate(() => db.activities.count());
+                // Undo discards; leaving with a change asks, Cancel stays; nothing is created
+                await page.fill('#ae-f-name', 'Fake Undo');
+                await page.click('#ae-undo');
+                assert(await page.evaluate(() => document.getElementById('ae-f-name').value) === '', 'Undo kept the name');
+                await page.fill('#ae-f-name', 'Fake Leave');
+                await page.evaluate(() => { window.__asked = []; window.confirm = m => { window.__asked.push(String(m)); return false; }; });
+                await page.evaluate(() => router.navigate('activities'));
+                await page.waitForTimeout(200);
+                assert((await page.evaluate(() => window.__asked)).length === 1, 'leaving did not ask');
+                assert(await page.evaluate(() => db.activities.count()) === countBefore, 'Undo or leaving created something');
+                await page.evaluate(() => { window.confirm = () => true; });
+                await page.click('#ae-undo');
+                // The same values through the editor and through today's Full Edit create
+                await page.evaluate(() => { window.__plans = 0; const p = behindList.pushMissingPlan; behindList.pushMissingPlan = function (...a) { window.__plans++; return p.apply(this, a); }; });
+                const fill = { name: 'Fake Created', description: 'Fake created description', start: '2026-12-01', end: '2026-12-18' };
+                await page.fill('#ae-f-name', fill.name + ' A');
+                await page.fill('#ae-f-description', fill.description);
+                await page.selectOption('#ae-f-classId', String(ids.classId));
+                await page.fill('#ae-f-startDate', fill.start);
+                await page.fill('#ae-f-endDate', fill.end);
+                await page.evaluate(() => { window.__t5 = []; const t = ui.showToast; ui.showToast = function (m, ...a) { window.__t5.push(String(m)); return t.call(this, m, ...a); }; });
+                await page.click('#ae-save');
+                await page.waitForFunction(() => !document.getElementById('page-activity-detail').classList.contains('hidden'), null, { timeout: 8000 }).catch(async e => { throw new Error('create did not finish: ' + JSON.stringify(await page.evaluate(() => window.__t5)) + ' ' + real(errors).join(' | ')); });
+                await page.waitForTimeout(300);
+                const plansA = await page.evaluate(() => window.__plans);
+                await page.evaluate(() => modals.openFullEdit(null));
+                await page.waitForFunction(() => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'create', null, { timeout: 8000 });
+                await page.evaluate(({ f, cls }) => {
+                    const set = (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+                    set('fe-name', f.name + ' B'); set('fe-description', f.description); set('fe-class-id', String(cls)); set('fe-start-date', f.start); set('fe-end-date', f.end);
+                }, { f: fill, cls: ids.classId });
+                await page.evaluate(() => pages.activityEdit.save());
+                await page.waitForTimeout(800);
+                const plansB = await page.evaluate(() => window.__plans) - plansA;
+                const rows = await page.evaluate(async () => (await db.activities.toArray()).filter(a => /^Fake Created /.test(a.name)));
+                assert(rows.length === 2, 'created: ' + rows.length);
+                const [A, B] = ['Fake Created A', 'Fake Created B'].map(n => rows.find(r => r.name === n));
+                const skip = new Set(['id', 'name', 'createdAt', 'updatedAt', 'uid']);
+                const keys = [...new Set([...Object.keys(A), ...Object.keys(B)])].filter(k => !skip.has(k)).sort();
+                const diff = keys.filter(k => JSON.stringify(A[k]) !== JSON.stringify(B[k]));
+                assert(diff.length === 0, 'the records differ in ' + diff.map(k => `${k}: ${JSON.stringify(A[k])} vs ${JSON.stringify(B[k])}`).join('; '));
+                assert(plansA === 1 && plansB === 1, `missing-work pushes: editor ${plansA}, Full Edit ${plansB}`);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
             name: 'beta B20 (i624) 6 re-import from the note: one changed field updates and status, dates, class, name, Form URL and responses sheet stay; a guide that changes checkpoints asks first and Cancel imports nothing; a guide for another code asks first and Cancel imports nothing; unsaved changes ask first; the note shows the import date and the version tag',
             fn: async ({ browser, base }) => {
                 const { page, errors, context } = await openApp(browser, base);

@@ -33,6 +33,7 @@ pages.assignmentEditor = {
     _newCpKey: 0,
 
     open: function(assignmentId, sectionId) {
+        state.editorCreate = false;
         state.editorActivityId = assignmentId;
         state.editorSection = sectionId || 'basics';
         router.navigate('assignment-editor');
@@ -40,7 +41,39 @@ pages.assignmentEditor = {
 
     // Router entry
     render: function() {
-        return this.mount(state.editorActivityId, state.editorSection);
+        return state.editorCreate ? this.mountCreate() : this.mount(state.editorActivityId, state.editorSection);
+    },
+
+    // B20 4.4: "+ Assignment": the one editor in create mode (Basics and dates open, every field at today's create defaults)
+    openCreate: function() {
+        state.editorCreate = true;
+        state.editorActivityId = null;
+        state.editorSection = 'basics';
+        router.navigate('assignment-editor');
+    },
+    _create: false,
+    mountCreate: async function() {
+        const token = ++this._token;
+        const root = document.getElementById('ae-root');
+        if (!root) return;
+        this._create = true;
+        this._id = null;
+        this._section = 'basics';
+        pages.activityEdit._cpRemovalConfirmed.clear();
+        const [classes, skills, standards] = await Promise.all([db.classes.toArray(), getVisibleSkills(), db.standards.toArray()]);
+        if (token !== this._token) return;
+        const activity = {};
+        this._ctx = { activity, classes, skills, standards, checkpoints: [], counts: {}, subs: [], repair: false, create: true };
+        this.returnClassroom();
+        await pages.activityEdit.render(null);   // today's Classroom controls, in today's create state
+        if (token !== this._token) return;
+        this._crOpened = this._classroomNow();
+        this._openedAt = null;
+        this._orig = this._valuesFrom(activity, [], [], []);
+        this._draft = this._clone(this._orig);
+        this._draw();
+        guards.markClean(this.SCOPE);
+        this._ready = token;
     },
 
     _clone: function(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); },
@@ -50,6 +83,8 @@ pages.assignmentEditor = {
         const token = ++this._token;
         const root = document.getElementById('ae-root');
         if (!root) return;
+        this._create = false;
+        state.editorCreate = false;
         this._id = assignmentId != null ? Number(assignmentId) : null;
         this._section = this.SECTIONS.some(s => s[0] === sectionId) ? sectionId : 'basics';
         // #135/#136 (i233): a checkpoint-removal confirmation never outlives the form it was given in
@@ -201,9 +236,9 @@ pages.assignmentEditor = {
         const cls = this._ctx.classes.find(c => String(c.id) === String(a.classId));
         root.innerHTML = `
             <div class="ae-head">
-                <button type="button" class="btn btn--secondary" data-ae="back">Back to the assignment</button>
-                <p class="ae-eyebrow">${escapeHtml(cls ? cls.name : 'No class')} · Edit</p>
-                <h2 class="page-title" id="ae-title">${escapeHtml(a.name || 'Untitled assignment')}</h2>
+                <button type="button" class="btn btn--secondary" data-ae="back">${this._create ? 'Back to Assignments' : 'Back to the assignment'}</button>
+                <p class="ae-eyebrow">${this._create ? 'New assignment' : escapeHtml(cls ? cls.name : 'No class') + ' · Edit'}</p>
+                <h2 class="page-title" id="ae-title">${this._create ? 'Create assignment' : escapeHtml(a.name || 'Untitled assignment')}</h2>
             </div>
             ${this._reimportNote(a)}
             <div class="ae-layout">
@@ -271,10 +306,10 @@ pages.assignmentEditor = {
                 </div>
                 ${this._field('behindListMode', 'Behind list', { options: behindList.MODES.map(m => [m, behindList.MODE_LABELS[m]]) })}
             </div>
-            <div class="ae-foot">
+            ${this._create ? '' : `<div class="ae-foot">
                 <button type="button" class="btn btn--secondary" data-ae="delete">Delete assignment</button>
                 <p class="form-helper">It goes to Deleted items (Settings), where you can restore it.</p>
-            </div>`;
+            </div>`}`;
     },
 
     _levelSkillsFor: function(cp) {
@@ -439,7 +474,7 @@ pages.assignmentEditor = {
     // Max Points as defaultPoints, and the creates waiting for Save)
     _classroomNow: function() {
         const ae = pages.activityEdit;
-        if (!ae._formFor || ae._formFor.id !== this._id) return null;
+        if (!ae._formFor || (this._create ? ae._formFor.mode !== 'create' : ae._formFor.id !== this._id)) return null;
         const links = { ...(state._classroomLinksTemp || {}) };
         for (const c of ae._unlinkCourses || []) delete links[c];
         const courseEl = document.getElementById('fe-classroom-course');
@@ -584,6 +619,7 @@ pages.assignmentEditor = {
 
     // Leaving asks first when something is not saved (the router asks through guards.confirmLeave)
     back: function() {
+        if (this._create) { router.navigate('activities'); return; }
         if (this._id && this._ctx) { state.selectedActivity = this._id; router.navigate('activity-detail'); }
         else router.navigate('activities');
     },
@@ -617,7 +653,7 @@ pages.assignmentEditor = {
     },
 
     syncToHub: async function(btn) {
-        if (this.changeCount() > 0) { ui.showToast('Save your changes first: Sync sends what is saved.', 'info', 6000); return; }
+        if (this._create || this.changeCount() > 0) { ui.showToast('Save your changes first: Sync sends what is saved.', 'info', 6000); return; }
         await hubSync.syncFromCard(this._id, btn);
         const a = await db.activities.get(this._id);
         if (a && this._ctx) {
@@ -640,6 +676,7 @@ pages.assignmentEditor = {
         if (!d.name.trim()) { ui.showToast('Assignment name is required', 'error'); return; }
         if (!d.classId) { ui.showToast('Please select a class', 'error'); return; }
         if (!d.startDate || !d.endDate) { ui.showToast('Start and end dates are required', 'error'); return; }
+        if (this._create) return this._saveCreate();
         const stored = await db.activities.get(id);
         if (!stored || stored.deletedAt) { ui.showToast('Save blocked: nothing was saved. This assignment is no longer on this device.', 'error', 10000); return; }
         // s370: a sync (or another screen) changed it after the editor opened: ask first
@@ -732,6 +769,66 @@ pages.assignmentEditor = {
         ui.showToast('Assignment updated', 'success');
         guards.markClean(this.SCOPE);
         await this.mount(id, this._section);
+    },
+
+    // B20 4.4: Save in create mode writes the record today's Full Edit create writes for the same values
+    // (activities.js saveActivity, create branch): every field, in its create shape, then checkpoints and links.
+    _saveCreate: async function() {
+        const d = this._draft, g = d.g, ae = pages.activityEdit;
+        const ff = formImport.cleanFormFields(d.formUrl, d.formSpreadsheetId, null);
+        if (ff.error) { ui.showToast(ff.error + ' Nothing was saved.', 'error', 8000); return; }
+        const maxPts = ae._maxPointsToSave(ae._formFor);
+        if (maxPts.error) { ui.showToast(maxPts.error + ' Nothing was saved.', 'error', 8000); return; }
+        const trimOrNull = v => String(v || '').trim() || null;
+        const now0 = this._classroomNow() || { links: null };
+        const data = {
+            name: d.name.trim(), description: d.description.trim(), classId: parseInt(d.classId), startDate: d.startDate, endDate: d.endDate,
+            status: 'active', scoringType: 'mastery', formUrl: ff.formUrl, formSpreadsheetId: ff.formSpreadsheetId,
+            classroomLinks: Object.keys(now0.links || {}).length ? now0.links : null,
+            materials: ae._materials || [], studentGuideText: trimOrNull(g.studentGuideText), sitePageUrl: trimOrNull(d.sitePageUrl), resourceLinks: this._clone(g.resourceLinks),
+            unit: trimOrNull(g.unit), lesson: trimOrNull(g.lesson), activityType: g.activityType || null, phase: g.phase || null, scaffoldingLevel: g.scaffoldingLevel || null, classPeriods: trimOrNull(g.classPeriods),
+            learningGoals: this._clone(g.learningGoals), fusionGoals: this._clone(g.fusionGoals), requiredTools: this._clone(g.requiredTools), requiredMaterials: this._clone(g.requiredMaterials),
+            slidesUrl: trimOrNull(g.slidesUrl), instructionSteps: this._clone(g.instructionSteps),
+            getReadyTime: trimOrNull(g.getReadyTime), getReadyTasks: this._clone(g.getReadyTasks), getReadyRoleTasks: trimOrNull(g.getReadyRoleTasks),
+            conclusionQuestions: this._clone(g.conclusionQuestions), conclusionSubmissionMethod: trimOrNull(g.conclusionSubmissionMethod), assessmentQuestions: this._clone(g.assessmentQuestions),
+            documentationChecklist: this._clone(g.documentationChecklist), appendixItems: this._clone(g.appendixItems), contractCode: trimOrNull(g.contractCode),
+            contractBrief: { clientName: g.briefClient.trim() || '', problemStatement: g.briefProblem.trim() || '', constraints: this._clone(g.briefConstraints), deliverables: this._clone(g.briefDeliverables) },
+            certificationsRequired: this._clone(g.certificationsRequired), certificationsAvailable: this._clone(g.certificationsAvailable), portfolioPrompts: this._clone(g.portfolioPrompts),
+            pacingMilestones: { ahead: d.pacingAhead.trim() || '', onTime: d.pacingOnTime.trim() || '', behind: d.pacingBehind.trim() || '' },
+            webxamCoverage: d.webxamCoverage.slice(),
+        };
+        if (maxPts.value !== undefined) data.defaultPoints = maxPts.value;
+        if (d.behindListMode !== 'auto' && behindList.MODES.includes(d.behindListMode)) data.behindListMode = d.behindListMode;
+        const sa = await ae._skillsAssessedFor(null, [], false, d.skills.map(Number));
+        if (sa) data.skillsAssessed = sa;
+        const linksBeforeCreate = { ...(data.classroomLinks || {}) };
+        await ae._processPendingClassroomCreates(data, data.name, data.description, data.endDate, ae._renderToken);
+        let id;
+        try {
+            await saveTogether(['activities', 'checkpoints', 'checkpointCompletions', 'activityStandards', 'activitySkills', 'skills'], async () => {
+                const now = new Date().toISOString();
+                data.createdAt = now;
+                data.updatedAt = now;
+                id = await db.activities.add(data);
+                await this._saveCheckpoints(id, { edited: [], added: d.checkpoints, removed: [], reordered: false }, now);
+                if (d.standards.length) await ae._saveLinkedStandards(id, d.standards.map(Number));
+                if (d.skills.length) await ae._saveLinkedSkills(id, d.skills.map(Number));
+            });
+        } catch (err) {
+            await keepClassroomLinksAfterFailedSave(null, data.classroomLinks, linksBeforeCreate);   // #160
+            console.error('Assignment editor create error:', err);
+            ui.showToast('Error saving: ' + err.message + ' Nothing was saved.', 'error', 10000);
+            return;
+        }
+        logAction('create', 'activity', id, 'Created assignment ' + id);
+        if (typeof driveSync !== 'undefined') driveSync.markDirty();
+        behindList.pushMissingPlan('assignment-save');   // i435: as today's create
+        state._classroomPendingCreate = {}; state._classroomLinksTemp = {};
+        ui.showToast('Assignment created', 'success');
+        guards.markClean(this.SCOPE);
+        this._create = false;
+        state.selectedActivity = id;
+        router.navigate('activity-detail');
     },
 
     // Checkpoints: edited rows update only their own fields; new rows with a title are added; removed rows go
@@ -1275,6 +1372,8 @@ document.addEventListener('click', function(e) {
     const t = e.target && e.target.closest ? e.target : null;
     if (!t) return;
     // The editor's way in: "Edit" on today's assignment page and on each assignment card
+    // B20 4.4: every create entry point opens the editor in create mode
+    if (t.closest('[data-ae-create]')) { pages.assignmentEditor.openCreate(); return; }
     const opener = t.closest('[data-ae-open]');
     if (opener) {
         const id = opener.dataset.aeOpen === 'selected' ? state.selectedActivity : Number(opener.dataset.aeOpen);

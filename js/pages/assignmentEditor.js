@@ -205,6 +205,7 @@ pages.assignmentEditor = {
                 <p class="ae-eyebrow">${escapeHtml(cls ? cls.name : 'No class')} · Edit</p>
                 <h2 class="page-title" id="ae-title">${escapeHtml(a.name || 'Untitled assignment')}</h2>
             </div>
+            ${this._reimportNote(a)}
             <div class="ae-layout">
                 <nav class="ae-nav" aria-label="Edit sections">
                     ${this.SECTIONS.map(([id, label]) => `<button type="button" class="ae-nav__item" data-ae-section="${id}"${id === this._section ? ' aria-current="true"' : ''}>${escapeHtml(label)}</button>`).join('')}
@@ -527,6 +528,8 @@ pages.assignmentEditor = {
             case 'delete': return this.deleteAssignment();
             case 'full-edit-classroom': return this.openFullEdit('classroom');
             case 'hub-sync': return this.syncToHub(btn);
+            case 'preview': return this.openPreview();
+            case 'reimport': return this.openReimport();
             case 'copy': return pages.activityEdit.copyWidgetUrl(btn.dataset.aeCopy);
             case 'cp-add':
                 list.push({ key: 'new' + (++this._newCpKey), id: null, title: '', description: '', suggestedDate: '', milestone: '', lookFor: '', questions: [], levels: {} });
@@ -1021,7 +1024,8 @@ pages.assignmentEditor = {
         }
     },
     _section_guide: function() {
-        return `<div class="ae-g-head"><p class="ae-g-lead">What students see on the assignment page. Each part opens on its own.</p></div>
+        return `<div class="ae-g-head"><p class="ae-g-lead">What students see on the assignment page. Each part opens on its own.</p>
+            <button type="button" class="btn btn--secondary" data-ae="preview">Preview as a student</button></div>
             <div class="ae-parts">${this.GUIDE_PARTS.map(([part, label]) => {
                 const open = this._openPart === part;
                 return `<div class="ae-part" data-ae-part-box="${part}">
@@ -1114,6 +1118,156 @@ pages.assignmentEditor = {
         }
         return patch;
     },
+    // ── B20 4.2: "Preview as a student" ──
+    // What students would see on the assignment page, built by the Hub payload builder (hubSync.buildPayload)
+    // from the saved row plus the changes not saved yet. Read-only; it sends nothing, writes nothing and makes
+    // no would-send record (the builder only reads the store). Teacher-only fields are left out (Template 12).
+    PREVIEW_LEFT_OUT: ['guideVersion', 'scaffoldingLevel', 'certificationsAvailable', 'getReadyRoleTasks', 'pacingMilestones', 'webxamCoverage', 'skillsAssessed'],
+    _draftActivity: async function() {
+        const stored = await db.activities.get(this._id);
+        const a = { ...this._clone(stored), ...this._guidePatch(stored, this._guideChanged()) };
+        const d = this._draft;
+        for (const k of this._changedFields()) {
+            if (['name', 'description'].includes(k)) a[k] = d[k].trim();
+            else if (['startDate', 'endDate', 'formUrl', 'formSpreadsheetId', 'sitePageUrl'].includes(k)) a[k] = d[k];
+            else if (k === 'classId') a.classId = parseInt(d.classId);
+        }
+        return a;
+    },
+    previewPayload: async function() {
+        const a = await this._draftActivity();
+        const p = await hubSync.buildPayload(a, '', {});
+        const act = this._clone(p.activities[0]);
+        // Only student-facing fields (Template v6.10 section 12's teacher-only list; the roster rows are not guide content)
+        for (const k of this.PREVIEW_LEFT_OUT) delete act[k];
+        delete act.students;
+        delete act.scoringType;
+        act.assessmentQuestions = (act.assessmentQuestions || []).map(q => { const c = { ...q }; delete c.skill; return c; });
+        return act;
+    },
+    openPreview: async function() {
+        if (!this._ctx) return;
+        const act = await this.previewPayload();
+        const n = this.changeCount();
+        const E = escapeHtml;
+        const list = (title, items, fmt) => items && items.length ? `<h4 class="ae-sub">${E(title)}</h4><ul class="ae-pv-list">${items.map(i => `<li>${fmt ? fmt(i) : E(typeof i === 'string' ? i : pages.activityEdit._readable(i))}</li>`).join('')}</ul>` : '';
+        const line = (label, v) => v ? `<p class="ae-pv-line"><span class="ae-pv-k">${E(label)}:</span> ${E(String(v))}</p>` : '';
+        const brief = act.contractBrief || {};
+        const asList = v => this._asList(v);
+        // Steps by the step packet's rules (row #121): banners by their label, a checkpoint's lists as tick boxes
+        const steps = (Array.isArray(act.instructionSteps) ? act.instructionSteps : []).map((s, i) => {
+            const b = this._bannerOf(s);
+            const head = b ? stepPacket.BANNERS[b] : 'Step ' + ((act.instructionSteps.slice(0, i + 1).filter(x => !this._bannerOf(x)).length));
+            const roles = b ? '' : stepPacket.ROLES.filter(([r]) => s.roles && String(s.roles[r] || '').trim()).map(([r, name]) => `<li>${E(name)}: ${E(String(s.roles[r]).trim())}</li>`).join('');
+            return `<div class="ae-pv-step${b ? ' ae-pv-step--banner' : ''}"><p class="ae-pv-step__head"><strong>${E(head)}</strong> ${E(s.title || '')}${!b && s.time ? ' · ' + E(String(s.time)) : ''}</p>
+                ${String(s.body || '').trim() ? stepPacket.bodyHtml(s.body, b === 'checkpoint', (act.appendixItems || []).map(x => x && x.title).filter(Boolean)) : ''}${roles ? `<ul class="ae-pv-list">${roles}</ul>` : ''}</div>`;
+        }).join('');
+        const html = `
+            <p class="ae-g-lead">Close to what students see. The Student Hub draws the real page.</p>
+            ${n ? `<p class="ae-status" id="ae-pv-unsaved">Includes ${n} change${n === 1 ? '' : 's'} not saved yet</p>` : ''}
+            <h3 class="section-title">${E(act.title || '')}</h3>
+            ${line('Dates', [act.startDate, act.endDate].filter(Boolean).join(' to '))}
+            ${act.description ? `<p>${E(act.description)}</p>` : ''}
+            ${act.studentGuideText ? `<p>${E(act.studentGuideText)}</p>` : ''}
+            ${line('Contract', act.contractCode)}${line('Unit', act.unit)}${line('Lesson', act.lesson)}${line('Type', act.activityType)}${line('Phase', act.phase)}${line('Class periods', act.classPeriods)}
+            ${brief.clientName || brief.problemStatement ? `<h4 class="ae-sub">The brief</h4>${line('Client', brief.clientName)}${brief.problemStatement ? `<p>${E(brief.problemStatement)}</p>` : ''}` : ''}
+            ${list('Constraints', asList(brief.constraints))}${list('Deliverables', asList(brief.deliverables))}
+            ${list('Learning goals', act.learningGoals)}${list('Fusion goals', act.fusionGoals)}
+            ${list('Tools', act.requiredTools, t => E(`${t.name}${t.quantity ? ' (' + t.quantity + ')' : ''}`))}${list('Materials', act.requiredMaterials, t => E(`${t.name}${t.quantity ? ' (' + t.quantity + ')' : ''}`))}
+            ${list('Links and videos', act.resourceLinks, l => E(`${l.title || l.name || ''}${(l.url) ? ' · ' + l.url : ''}`))}
+            ${line('Student instructions (Google Slides)', act.slidesUrl)}
+            ${list('Certifications required', act.certificationsRequired, c => E(pages.activityEdit._certName(c)))}
+            ${act.getReadyTime || (act.getReadyTasks || []).length ? `<h4 class="ae-sub">Get ready</h4>${line('Time', act.getReadyTime)}` : ''}${list('Get ready tasks', act.getReadyTasks)}
+            ${steps ? `<h4 class="ae-sub">Step-by-step instructions</h4>${steps}` : ''}
+            ${list('Checkpoints', act.checkpoints, c => E(`CP ${c.number}: ${c.title}${c.suggestedDate ? ' · target ' + c.suggestedDate : ''}${c.description ? ' · ' + c.description : ''}`))}
+            ${list('Conclusion questions', act.conclusionQuestions)}${line('Submission', act.conclusionSubmissionMethod)}
+            ${list('Questions', act.assessmentQuestions, q => E(q.question || '') + ['A', 'B', 'C', 'D'].filter(L => q['option' + L]).map(L => `<br>${L}. ${E(q['option' + L])}`).join(''))}
+            ${line('Google Form', act.formUrl)}
+            ${list('Submission checklist', act.documentationChecklist)}
+            ${list('Portfolio prompts', act.portfolioPrompts, p => E(`${p.title || ''}${p.promptText ? ': ' + p.promptText : ''}`))}
+            ${list('Appendix', act.appendixItems, x => E(`${x.title || ''}${x.content ? ': ' + x.content : ''}`))}`;
+        this._sheet('ae-preview-sheet', 'Preview as a student', html);
+    },
+    // A sheet over the editor (B06's share-sheet look; jsSheets keeps Tab inside and Escape closes it)
+    _sheet: function(id, title, html) {
+        this.closeSheet();
+        const wrap = document.createElement('div');
+        wrap.className = 'share-sheet ae-sheet';
+        wrap.id = id;
+        wrap.innerHTML = `<div class="share-sheet__panel ae-sheet__panel" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
+            <div class="ae-sheet__head"><h2 class="section-title" id="${id}-title">${escapeHtml(title)}</h2>
+            <button type="button" class="btn btn--secondary share-sheet__cancel" data-ae-sheet="close">Close</button></div>
+            <div class="ae-sheet__body">${html}</div></div>`;
+        document.body.appendChild(wrap);
+        const c = wrap.querySelector('[data-ae-sheet="close"]');
+        if (c) c.focus();
+        return wrap;
+    },
+    closeSheet: function() {
+        document.querySelectorAll('.ae-sheet').forEach(s => s.remove());
+    },
+
+    // ── B20 4.3: the re-import note and "Re-import guide" (row #278; i468) ──
+    // The importer keeps the class, dates, scoring, the Form URL and responses sheet, the name and the status
+    // on an update (settings.js importContractGuide, Step 6), so the note's sentence is true at this base.
+    _reimportNote: function(a) {
+        if (!a || typeof a.contractCode !== 'string' || !a.contractCode.trim()) return '';
+        const tag = guideImportTag(a);
+        const at = a.importedAt ? new Date(a.importedAt) : null;
+        const day = at && !isNaN(at.getTime()) ? at.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: at.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }) : '';
+        return `<div class="ae-reimport" id="ae-reimport-note">
+            <p class="ae-reimport__text">${day ? `Imported from the contract guide on ${escapeHtml(day)}.` : 'Imported from a contract guide.'} Re-importing keeps your status and dates.</p>
+            ${tag ? `<p class="ae-reimport__tag" id="ae-guide-tag">${escapeHtml(tag.label)}${tag.notSynced ? ' · <strong class="ae-reimport__unsynced">not synced to students yet</strong>' : ''}</p>` : ''}
+            <button type="button" class="btn btn--secondary" data-ae="reimport">Re-import guide</button></div>`;
+    },
+    openReimport: function() {
+        const code = this._ctx.activity.contractCode;
+        const html = `<p class="ae-g-lead">Today's contract guide import, for ${escapeHtml(code)}. Checkpoint changes and removed level lines ask first; Cancel imports nothing.</p>
+            <div class="form-group"><label class="form-label" for="ae-reimport-json">Contract guide JSON</label>
+            <textarea id="ae-reimport-json" class="form-input" rows="8"></textarea></div>
+            <div class="ae-sheet__actions">
+                <button type="button" class="btn btn--secondary" data-ae-sheet="paste">Import from Paste</button>
+                <label class="btn btn--secondary ae-file-btn" for="ae-reimport-file">Import from File</label>
+                <input type="file" id="ae-reimport-file" class="ae-file-input" accept=".json">
+            </div>
+            <div id="ae-reimport-result" aria-live="polite"></div>`;
+        this._sheet('ae-reimport-sheet', 'Re-import guide', html);
+    },
+    // Two guards, then today's importer unchanged (pages.settings.importContractGuide), then the editor reloads
+    runReimport: async function(text, fileEvent) {
+        let guide = null;
+        try { guide = JSON.parse(text); } catch (e) { guide = null; }
+        if (this.changeCount() > 0) {
+            const n = this.changeCount();
+            const save = confirm(`You have ${n} change${n === 1 ? '' : 's'} not saved yet. Save them before re-importing?\n\nOK saves them first. Cancel asks whether to discard them.`);
+            if (save) { await this.save(); if (this.changeCount() > 0) return; }
+            else if (confirm('Discard your changes and re-import?\n\nOK discards them. Cancel imports nothing.')) { this._draft = this._clone(this._orig); this._updateBar(); }
+            else return;
+        }
+        const mine = String(this._ctx.activity.contractCode || '');
+        if (guide && typeof guide.contractCode === 'string' && guide.contractCode.trim().toLowerCase() !== mine.trim().toLowerCase()) {
+            const other = guide.contractCode.trim();
+            if (!confirm(`This guide is for ${other}, not this assignment. It will update or create ${other}.\n\nOK imports it. Cancel imports nothing.`)) return;
+        }
+        const before = await db.activities.get(this._id);
+        if (fileEvent) await pages.settings.importContractGuide('file', fileEvent);
+        else {
+            const box = document.getElementById('import-contract-json');
+            const keep = box ? box.value : null;
+            if (box) box.value = text;
+            await pages.settings.importContractGuide('paste');
+            if (box && box.value === text) box.value = keep;   // a refused or cancelled import leaves Settings' box as it was
+        }
+        const result = document.getElementById('ae-reimport-result');
+        const warn = document.getElementById('import-contract-warnings');
+        if (result) result.textContent = warn ? warn.textContent.replace(/\s+/g, ' ').trim() : '';
+        const after = await db.activities.get(this._id);
+        if (JSON.stringify(before) !== JSON.stringify(after)) {
+            const ta = document.getElementById('ae-reimport-json');
+            if (ta) ta.value = '';
+        }
+        await this.mount(this._id, this._section);
+    },
 };
 
 // ── Wiring (no inline handlers, i475) ──
@@ -1125,6 +1279,18 @@ document.addEventListener('click', function(e) {
     if (opener) {
         const id = opener.dataset.aeOpen === 'selected' ? state.selectedActivity : Number(opener.dataset.aeOpen);
         if (id) pages.assignmentEditor.open(id, opener.dataset.aeOpenSection || 'basics');
+        return;
+    }
+    // B20: the editor's sheets (preview, re-import)
+    const sb = t.closest('.ae-sheet [data-ae-sheet]');
+    if (sb) {
+        const ae = pages.assignmentEditor;
+        if (sb.dataset.aeSheet === 'close') ae.closeSheet();
+        else if (sb.dataset.aeSheet === 'paste') {
+            const text = (document.getElementById('ae-reimport-json') || {}).value || '';
+            if (!text.trim()) { ui.showToast('Paste contract guide JSON into the text area first.', 'error'); return; }
+            ae.runReimport(text.trim(), null);
+        }
         return;
     }
     if (!t.closest('#ae-root')) return;
@@ -1142,5 +1308,10 @@ document.addEventListener('input', function(e) {
 });
 document.addEventListener('change', function(e) {
     const el = e.target;
+    if (el && el.id === 'ae-reimport-file' && el.files && el.files[0]) {
+        // B20: the file is read once here for the guards; today's importer reads it again (and clears the input)
+        el.files[0].text().then(text => pages.assignmentEditor.runReimport(text, { target: el }));
+        return;
+    }
     if (el && el.closest && el.closest('#ae-root') && (el.type === 'checkbox' || el.tagName === 'SELECT')) pages.assignmentEditor.onInput(el);
 });

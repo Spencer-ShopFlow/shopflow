@@ -1948,3 +1948,22 @@
 .ae-g-actions { display: flex; gap: var(--space-2); padding-bottom: var(--space-3); }
 .ae-teacher-only { display: inline-block; margin-left: var(--space-2); padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); }
 .ae-page textarea.form-input { max-width: 100%; }
+.ae-reimport { border: 1px dashed var(--line-strong); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); margin: 0 0 var(--space-4); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.ae-reimport__text { margin: 0; color: var(--ink); flex: 1 1 320px; }
+.ae-reimport__tag { margin: 0; color: var(--ink-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); }
+.ae-reimport__unsynced { color: var(--caution); }
+.ae-sheet__panel { width: min(760px, 100%); max-height: 90vh; overflow-y: auto; }
+.ae-sheet__panel .btn { width: auto; }
+.ae-sheet__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.ae-sheet__body { overflow-wrap: anywhere; }
+.ae-sheet__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.ae-sheet .btn, .ae-sheet .form-input { min-height: var(--touch-min); }
+.ae-file-btn { display: inline-flex; align-items: center; cursor: pointer; }
+.ae-file-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.ae-file-input:focus-visible + * { outline: 2px solid var(--accent); }
+.ae-pv-list { margin: 0 0 var(--space-3); padding-left: 1.2em; color: var(--ink); }
+.ae-pv-line { margin: 0 0 var(--space-1); color: var(--ink); }
+.ae-pv-k { color: var(--ink-2); font-weight: 700; }
+.ae-pv-step { border-top: 1px solid var(--line); padding: var(--space-2) 0; }
+.ae-pv-step__head { margin: 0 0 var(--space-1); color: var(--ink); }
+.ae-pv-step--banner .ae-pv-step__head strong { color: var(--accent-text); }

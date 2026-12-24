@@ -216,6 +216,122 @@ export function b20Tests({ real, p20Helpers }) {
             }
         },
         {
+            name: 'beta B20 (i624) 4 Preview as a student: the sheet shows what the Hub payload builder gives students for the same values (saved plus not saved), never a teacher-only field; it makes no request, no would-send record and no stored change; "Includes n changes not saved yet" counts right',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const ids = await seedFakeData(page);
+                await page.evaluate(async ({ id, f }) => {
+                    await db.activities.update(id, f);
+                    const cp = (await db.checkpoints.where('activityId').equals(id).toArray())[0];
+                    await db.checkpoints.update(cp.id, { lookFor: 'Fake LOOKFOR secret', sinceLastCheckpoint: ['Fake SINCE secret'], beforeNextCheckpoint: ['Fake BEFORE secret'], certificationDemos: ['Fake DEMO secret'] });
+                }, { id: ids.activityId, f: B20_GUIDE });
+                await b20Open(page, ids.activityId);
+                // With nothing changed, the preview's fields equal the payload builder's for the saved row, less the teacher-only list
+                const same = await page.evaluate(async id => {
+                    const a = await db.activities.get(id);
+                    const built = (await hubSync.buildPayload(a, '', {})).activities[0];
+                    const mine = await pages.assignmentEditor.previewPayload();
+                    const left = Object.keys(built).filter(k => !(k in mine));
+                    const diff = Object.keys(mine).filter(k => k !== 'assessmentQuestions' && JSON.stringify(mine[k]) !== JSON.stringify(built[k]));
+                    return { left: left.sort(), diff };
+                }, ids.activityId);
+                assert(JSON.stringify(same.left) === JSON.stringify(['certificationsAvailable', 'getReadyRoleTasks', 'scaffoldingLevel', 'scoringType', 'students']), 'left out: ' + JSON.stringify(same.left));
+                assert(same.diff.length === 0, 'differs from the payload: ' + same.diff.join(', '));
+                // One change not saved yet, then open the preview, watching the network, the would-send log and the store
+                await b20Part(page, 'brief');
+                await page.fill('#ae-g-briefClient', 'Fake Preview Client');
+                const rowBefore = await page.evaluate(id => db.activities.get(id).then(a => JSON.stringify(a)), ids.activityId);
+                const logBefore = await page.evaluate(() => (typeof betaSend !== 'undefined' && betaSend.readLog ? betaSend.readLog() : []).length);
+                const reqs = [];
+                page.on('request', r => { if (!/^(data|blob):/.test(r.url()) && !/\/(js|css|fonts|icons|vendor)\/|\.(png|svg|json|webmanifest)$|index\.html|\/$/.test(r.url())) reqs.push(r.url()); });
+                await page.click('#ae-root button[data-ae="preview"]');
+                await page.waitForSelector('#ae-preview-sheet');
+                await page.waitForTimeout(300);
+                const text = await page.evaluate(() => document.getElementById('ae-preview-sheet').textContent);
+                assert(/Close to what students see\. The Student Hub draws the real page\./.test(text), 'the label line');
+                assert(/Includes 1 change not saved yet/.test(text), 'unsaved line: ' + text.slice(0, 300));
+                for (const v of ['Fake Preview Client', 'Fake problem 20', 'Fake constraint 3', 'Fake goal 2', 'Fake tool 2', 'Fake link 2', 'Fake Band Saw', 'Fake ready 2', 'Fake body 3', 'CHECKPOINT', 'END OF DAY', 'Fake conclusion 2?', 'Fake aq 1', 'Fake prompt text', 'Fake appendix content', 'Fake check 1', 'Fake overview 20'])
+                    assert(text.includes(v), 'the preview lacks ' + v);
+                for (const v of ['Fake Client 20', 'Moderate', 'Fake Laser', 'Fake role tasks 20', 'Fake Skill Tag', 'Fake ahead', 'FAKE.1', 'v7', 'LOOKFOR', 'SINCE secret', 'BEFORE secret', 'DEMO secret', 'Test Student', '@example'])
+                    assert(!text.includes(v), 'the preview shows ' + v);
+                assert(await page.evaluate(() => document.querySelectorAll('#ae-preview-sheet .btn--primary').length) === 0, 'a primary in the preview');
+                assert(await page.evaluate(() => document.querySelectorAll('#ae-preview-sheet .step-packet__ticks').length) >= 1, 'the checkpoint step\'s list is not drawn as tick boxes');
+                await page.click('#ae-preview-sheet [data-ae-sheet="close"]');
+                assert(await page.evaluate(() => !document.getElementById('ae-preview-sheet')), 'Close did not close');
+                assert(reqs.length === 0, 'requests: ' + reqs.join(' | '));
+                assert(await page.evaluate(() => (typeof betaSend !== 'undefined' && betaSend.readLog ? betaSend.readLog() : []).length) === logBefore, 'a would-send record');
+                assert(await page.evaluate(id => db.activities.get(id).then(a => JSON.stringify(a)), ids.activityId) === rowBefore, 'the preview changed the store');
+                assert(await page.evaluate(() => pages.assignmentEditor.changeCount()) === 1, 'the preview changed the draft');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            name: 'beta B20 (i624) 6 re-import from the note: one changed field updates and status, dates, class, name, Form URL and responses sheet stay; a guide that changes checkpoints asks first and Cancel imports nothing; a guide for another code asks first and Cancel imports nothing; unsaved changes ask first; the note shows the import date and the version tag',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const ids = await seedFakeData(page);
+                const G = { contractCode: 'FAKE-B20R', guideVersion: 'v7', unit: 'Fake Unit R1', contractBrief: { clientName: 'Fake R client', problemStatement: 'Fake R problem', constraints: [], deliverables: [] }, checkpoints: [{ number: 1, title: 'Fake R CP1' }, { number: 2, title: 'Fake R CP2' }] };
+                const id = await page.evaluate(async ({ g, cls }) => {
+                    router.navigate('settings');
+                    document.getElementById('import-contract-json').value = JSON.stringify(g);
+                    await pages.settings.importContractGuide('paste');
+                    const a = (await db.activities.toArray()).find(x => x.contractCode === g.contractCode);
+                    await db.activities.update(a.id, { name: 'Fake Renamed R', classId: cls, startDate: '2026-12-01', endDate: '2026-12-20', status: 'active', formUrl: 'https://docs.google.com/forms/d/e/FAKE-R/viewform', formSpreadsheetId: 'FAKE-SHEET-R' });
+                    return a.id;
+                }, { g: G, cls: ids.classId });
+                await b20Open(page, id, 'basics');
+                const note = await page.evaluate(() => document.getElementById('ae-reimport-note')?.textContent.replace(/\s+/g, ' ').trim());
+                const day = await page.evaluate(id => db.activities.get(id).then(a => new Date(a.importedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })), id);
+                assert(note && note.includes(`Imported from the contract guide on ${day}. Re-importing keeps your status and dates.`) && note.includes(`v7 · imported ${day} · not synced to students yet`), 'note: ' + note);
+                const keep = await page.evaluate(id => db.activities.get(id).then(a => ({ status: a.status, startDate: a.startDate, endDate: a.endDate, classId: a.classId, name: a.name, formUrl: a.formUrl, formSpreadsheetId: a.formSpreadsheetId })), id);
+                const paste = async g => {
+                    await page.click('#ae-root button[data-ae="reimport"]');
+                    await page.waitForSelector('#ae-reimport-sheet');
+                    await page.fill('#ae-reimport-json', JSON.stringify(g));
+                    const t0 = await page.evaluate(() => pages.assignmentEditor._token);
+                    await page.click('#ae-reimport-sheet [data-ae-sheet="paste"]');
+                    await page.waitForTimeout(1200);
+                    return t0;
+                };
+                // One changed field
+                await paste({ ...G, unit: 'Fake Unit R2' });
+                const a1 = await page.evaluate(id => db.activities.get(id), id);
+                assert(a1.unit === 'Fake Unit R2', 'unit not updated: ' + a1.unit);
+                for (const [k, v] of Object.entries(keep)) assert(JSON.stringify(a1[k]) === JSON.stringify(v), `re-import changed ${k}: ${JSON.stringify(a1[k])}`);
+                assert(await page.evaluate(() => pages.assignmentEditor._draft.g.unit) === 'Fake Unit R2', 'the editor did not reload from the store');
+                await page.click('#ae-reimport-sheet [data-ae-sheet="close"]');
+                // A guide that changes the checkpoints asks first (today's importer); Cancel imports nothing
+                await page.evaluate(() => { window.__asked = []; window.confirm = m => { window.__asked.push(String(m)); return false; }; });
+                const rowA = await page.evaluate(id => db.activities.get(id).then(a => JSON.stringify(a)), id);
+                await paste({ ...G, unit: 'Fake Unit R3', checkpoints: [{ number: 1, title: 'Fake R CP1' }] });
+                assert((await page.evaluate(() => window.__asked)).length >= 1, 'removing a checkpoint did not ask');
+                assert(await page.evaluate(id => db.activities.get(id).then(a => JSON.stringify(a)), id) === rowA, 'Cancel imported something');
+                await page.click('#ae-reimport-sheet [data-ae-sheet="close"]');
+                // A guide for another code asks first; Cancel imports nothing
+                await page.evaluate(() => { window.__asked = []; });
+                await paste({ ...G, contractCode: 'FAKE-OTHER' });
+                assert(/This guide is for FAKE-OTHER, not this assignment\. It will update or create FAKE-OTHER\./.test((await page.evaluate(() => window.__asked))[0] || ''), 'other code: ' + JSON.stringify(await page.evaluate(() => window.__asked)));
+                assert(await page.evaluate(() => db.activities.toArray().then(l => !l.some(a => a.contractCode === 'FAKE-OTHER'))), 'Cancel created the other code');
+                await page.click('#ae-reimport-sheet [data-ae-sheet="close"]');
+                // Unsaved changes ask first; Cancel twice imports nothing and keeps the change
+                await page.fill('#ae-f-name', 'Fake Unsaved R');
+                await page.evaluate(() => { window.__asked = []; });
+                await paste({ ...G, unit: 'Fake Unit R4' });
+                const asked = await page.evaluate(() => window.__asked);
+                assert(/1 change not saved yet\. Save them before re-importing\?/.test(asked[0] || '') && /Discard your changes and re-import\?/.test(asked[1] || ''), 'unsaved: ' + JSON.stringify(asked));
+                assert((await page.evaluate(id => db.activities.get(id), id)).unit === 'Fake Unit R2', 'imported with unsaved changes');
+                assert(await page.evaluate(() => pages.assignmentEditor._draft.name) === 'Fake Unsaved R', 'the unsaved change was lost');
+                await page.click('#ae-reimport-sheet [data-ae-sheet="close"]');
+                // No note without a contract code
+                await page.click('#ae-undo');
+                await b20Open(page, ids.activityId, 'basics');
+                assert(await page.evaluate(() => !document.getElementById('ae-reimport-note')), 'a note without a contract code');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
             name: 'beta B20 (i624) 11 "Teacher only" labels: scaffolding level, certifications available, role tasks and each assessment question\'s skill tag show a visible "Teacher only" label in their accessible name; no student-facing field carries one',
             fn: async ({ browser, base }) => {
                 const { page, errors, context } = await openApp(browser, base);

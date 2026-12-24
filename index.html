@@ -1441,101 +1441,123 @@
             <!-- PAGE: CHECKPOINT MARKING             -->
             <!-- ==================================== -->
             <section id="page-checkpoint" class="page checkpoint-page hidden">
-                <header class="page-header">
-                    <h2 class="page-title">Mark Checkpoints</h2>
+                <!-- Beta B13 (i603): board E2, Checkpoints. Where you are (the period and its class, with the
+                     course's shade); tap it to choose another period of today; "Back to now" returns. -->
+                <header class="page-header cp-e2-head">
+                    <h2 class="page-title cp-e2-head__title">Checkpoints</h2>
+                    <div class="cp-e2-head__where">
+                        <button type="button" class="btn btn--secondary cp-where" id="checkpoint-where" aria-haspopup="dialog" aria-label="Choose another period of today">
+                            <span class="cp-where__shade" id="checkpoint-where-shade" aria-hidden="true"></span>
+                            <span id="checkpoint-where-text">Choose a period</span>
+                        </button>
+                        <button type="button" class="btn btn--secondary" id="checkpoint-back-now">Back to now</button>
+                    </div>
                 </header>
-                
-                <!-- Step 1: Select Class -->
+
+                <!-- Row 176: today's class buttons. Shown when no period is open (outside a class period, as today) -->
                 <div id="checkpoint-step-year" class="checkpoint-step">
                     <h3>Select Class</h3>
-                    <div id="checkpoint-class-buttons" style="display: flex; gap: var(--space-sm); margin-top: var(--space-base); flex-wrap: wrap;">
+                    <div id="checkpoint-class-buttons" class="cp-class-buttons">
                         <!-- Populated dynamically -->
                     </div>
                 </div>
-                
-                <!-- Step 2: Select Assignment -->
-                <div id="checkpoint-step-activity" class="checkpoint-step hidden">
-                    <h3>Select Assignment</h3>
-                    
-                    <!-- Activity Filter Tabs -->
-                    <div class="filter-switch" style="margin-top: var(--space-base); margin-bottom: var(--space-base);">
-                        <button class="btn btn--secondary checkpoint-activity-filter active" data-filter="active" onclick="pages.checkpoint.filterActivities('active')">Active</button>
-                        <button class="btn btn--secondary checkpoint-activity-filter" data-filter="upcoming" onclick="pages.checkpoint.filterActivities('upcoming')">Upcoming</button>
-                        <button class="btn btn--secondary checkpoint-activity-filter" data-filter="past" onclick="pages.checkpoint.filterActivities('past')">Past</button>
-                        <button class="btn btn--secondary checkpoint-activity-filter" data-filter="all" onclick="pages.checkpoint.filterActivities('all')">All</button>
-                    </div>
-                    
-                    <div id="checkpoint-activities-list"></div>
+
+                <!-- Row 193: the page's empty states (one plain line and a button to the page that fixes it) -->
+                <div id="checkpoint-empty" class="cp-empty" role="status" hidden>
+                    <p class="cp-empty__line" id="checkpoint-empty-line"></p>
+                    <button type="button" class="btn btn--secondary" id="checkpoint-empty-btn"></button>
                 </div>
-                
-                <!-- Step 3: Select Team -->
-                <div id="checkpoint-step-team" class="checkpoint-step hidden">
-                    <h3>Select Team</h3>
-                    <!-- R3-1 (i390): the period chips, then one tile per team; one tap opens the team -->
-                    <div id="checkpoint-period-chips" class="cp-periods" role="group" aria-label="Period"></div>
-                    <div id="checkpoint-teams-list" class="cp-tiles"></div>
-                </div>
-                
-                <!-- Step 4: Select Checkpoint -->
-                <div id="checkpoint-step-checkpoint" class="checkpoint-step hidden">
-                    <h3>Select Checkpoint</h3>
-                    <div id="checkpoint-checkpoints-list" style="margin-top: var(--space-base);"></div>
-                </div>
-                
-                <!-- Step 5: Mark Students. R3 (s940, §3.6): header, checkpoint ruler, two cards, footer -->
-                <div id="checkpoint-step-students" class="checkpoint-step hidden">
-                    <div class="cp-head">
-                        <div class="cp-head__titles">
-                            <p class="cp-head__crumb" id="checkpoint-breadcrumb"></p>
-                            <h1 class="cp-head__team" id="checkpoint-team-title"></h1>
+
+                <div class="cp-e2" id="checkpoint-e2">
+                    <!-- Left: the team cards (i466, rows 179, 189, 102). One per team of this period on this assignment -->
+                    <aside id="checkpoint-step-team" class="checkpoint-step cp-e2__teams hidden" aria-labelledby="checkpoint-teams-label">
+                        <h3 class="cp-e2__teams-label" id="checkpoint-teams-label">Teams</h3>
+                        <!-- R3-1 (i390): the period chips, where the team list spans more than one period -->
+                        <div id="checkpoint-period-chips" class="cp-periods" role="group" aria-label="Period"></div>
+                        <div id="checkpoint-teams-list" class="cp-tiles" role="list" aria-label="Teams"></div>
+                        <p class="cp-e2__hint" id="checkpoint-teams-hint">Opened on this period's assignment. Each team opens at its own checkpoint.</p>
+                    </aside>
+
+                    <div class="cp-e2__main">
+                        <!-- Rows 177, 178: the assignment switcher (its sheet holds today's filters and assignment buttons) -->
+                        <div class="cp-e2__switch" id="checkpoint-switch-row" hidden>
+                            <button type="button" class="btn btn--secondary cp-switch" id="checkpoint-switch-btn" aria-haspopup="dialog" aria-label="Change assignment">
+                                <span id="checkpoint-switch-text"></span>
+                            </button>
                         </div>
-                        <!-- Pacing: a segmented control; what Save writes is unchanged (pacing on each member's completion row) -->
-                        <div class="checkpoint__pacing" id="checkpoint-pacing">
-                            <span class="checkpoint__pacing-label" id="checkpoint-pacing-label">Team pacing (your call):</span>
-                            <div class="cp-seg" role="group" aria-labelledby="checkpoint-pacing-label">
-                                <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ahead" data-pacing="ahead" aria-pressed="false" onclick="pages.checkpoint.setPacing('ahead')">Ahead</button>
-                                <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ontime" data-pacing="on-time" aria-pressed="false" onclick="pages.checkpoint.setPacing('on-time')">On time</button>
-                                <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--behind" data-pacing="behind" aria-pressed="false" onclick="pages.checkpoint.setPacing('behind')">Behind</button>
+                        <p class="cp-e2__pick" id="checkpoint-pick-team" hidden>Tap a team to open it at its own checkpoint.</p>
+
+                        <!-- Row 180: the checkpoint row (CP1 ... CPn). Built inside the open team's view below -->
+                        <div id="checkpoint-step-checkpoint" class="checkpoint-step hidden">
+                            <div id="checkpoint-checkpoints-list" hidden></div>
+                        </div>
+
+                        <!-- One team. R3 (s940, §3.6) kept: header, context, the checkpoint row, two cards, the save bar -->
+                        <div id="checkpoint-step-students" class="checkpoint-step hidden">
+                            <div class="cp-head">
+                                <div class="cp-head__titles">
+                                    <p class="cp-head__crumb" id="checkpoint-breadcrumb"></p>
+                                    <div class="cp-head__teamrow">
+                                        <h1 class="cp-head__team" id="checkpoint-team-title"></h1>
+                                        <!-- Rows 102, 104, 105: today's team page stays reachable (Decisions v2 answer 7) -->
+                                        <button type="button" class="btn btn--secondary" id="checkpoint-open-team-page">Open team page</button>
+                                    </div>
+                                    <p class="cp-head__cp" id="checkpoint-head-cp"></p>
+                                </div>
+                                <!-- Pacing (row 181): a filter switch; what Save writes is unchanged (pacing on each member's completion row) -->
+                                <div class="checkpoint__pacing" id="checkpoint-pacing">
+                                    <span class="checkpoint__pacing-label" id="checkpoint-pacing-label">Team pacing (your call):</span>
+                                    <div class="cp-seg" role="group" aria-labelledby="checkpoint-pacing-label">
+                                        <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ahead" data-pacing="ahead" aria-pressed="false">Ahead</button>
+                                        <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ontime" data-pacing="on-time" aria-pressed="false">On time</button>
+                                        <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--behind" data-pacing="behind" aria-pressed="false">Behind</button>
+                                    </div>
+                                    <!-- i369: the computed result, worked out from the target date when she ticks; never her buttons' value -->
+                                    <span id="checkpoint-bydate" class="checkpoint__bydate"></span>
+                                </div>
                             </div>
-                            <!-- i369: the computed result, worked out from the target date when she ticks; never her buttons' value -->
-                            <span id="checkpoint-bydate" class="checkpoint__bydate"></span>
+
+                            <!-- Row 180: CP1 ... CPn (done in accent-chip, the shown one filled, later ones outlined) -->
+                            <div class="cp-cprow">
+                                <div class="ruler cp-ruler filter-switch" id="checkpoint-ruler" role="group" aria-label="Checkpoints in this assignment"></div>
+                                <p class="cp-cprow__hint" id="checkpoint-cprow-hint">Tap an earlier one for a catch-up</p>
+                            </div>
+
+                            <!-- R3-5 (i390): the next checkpoint needs a certification someone lacks (teacher view only) -->
+                            <div id="checkpoint-cert-banner" class="cp-banner" role="status" hidden></div>
+                            <!-- R3-2 (i390): the team's last note and who is back after an absence (teacher view only) -->
+                            <section id="checkpoint-context" class="cp-context" aria-label="About this team"></section>
+
+                            <div class="cp-grid">
+                                <section class="cp-card cp-card--info" aria-labelledby="checkpoint-title">
+                                    <p class="cp-card__label" id="checkpoint-label"></p>
+                                    <h2 class="cp-card__title" id="checkpoint-title"></h2>
+                                    <!-- Milestone (hidden if the checkpoint has none) -->
+                                    <div id="checkpoint-milestone" class="checkpoint__milestone" style="display: none;"></div>
+                                    <!-- LookFor (hidden if the checkpoint has none) -->
+                                    <details id="checkpoint-lookfor" class="checkpoint__lookfor" style="display: none;">
+                                        <summary>What to look for</summary>
+                                        <div class="checkpoint__lookfor-body" id="checkpoint-lookfor-body"></div>
+                                    </details>
+                                    <div id="checkpoint-skills-here" class="cp-card__skills"></div>
+                                    <div id="checkpoint-questions" class="cp-questions"></div>
+                                </section>
+                                <section class="cp-card cp-card--members" aria-labelledby="checkpoint-members-heading">
+                                    <h2 class="cp-card__heading" id="checkpoint-members-heading">Members</h2>
+                                    <div id="checkpoint-students-list"></div>
+                                </section>
+                            </div>
+
+                            <!-- The save bar (README "Save bar"; rows 190, 191, 192) -->
+                            <div class="cp-footer">
+                                <button type="button" class="btn btn--secondary" id="checkpoint-mark-all-btn">Mark whole team complete</button>
+                                <span id="checkpoint-save-state" class="cp-save-state" role="status" aria-live="polite"></span>
+                                <span class="cp-footer__end">
+                                    <button type="button" class="btn btn--secondary" id="checkpoint-start-over" hidden>Start over</button>
+                                    <button type="button" class="btn btn--primary" id="checkpoint-save-btn">Save &amp; next team</button>
+                                </span>
+                            </div>
                         </div>
-                    </div>
-
-                    <!-- R3-5 (i390): the next checkpoint needs a certification someone lacks (teacher view only) -->
-                    <div id="checkpoint-cert-banner" class="cp-banner" role="status" hidden></div>
-                    <!-- R3-2 (i390): the team's last note and who is back after an absence (teacher view only) -->
-                    <section id="checkpoint-context" class="cp-card cp-context" aria-label="About this team"></section>
-
-                    <div class="ruler cp-ruler" id="checkpoint-ruler" aria-label="Checkpoints in this assignment"></div>
-
-                    <div class="cp-grid">
-                        <section class="cp-card cp-card--info" aria-labelledby="checkpoint-title">
-                            <p class="cp-card__label" id="checkpoint-label"></p>
-                            <h2 class="cp-card__title" id="checkpoint-title"></h2>
-                            <!-- Milestone (hidden if the checkpoint has none) -->
-                            <div id="checkpoint-milestone" class="checkpoint__milestone" style="display: none;"></div>
-                            <!-- LookFor (hidden if the checkpoint has none) -->
-                            <details id="checkpoint-lookfor" class="checkpoint__lookfor" style="display: none;">
-                                <summary>What to look for</summary>
-                                <div class="checkpoint__lookfor-body" id="checkpoint-lookfor-body"></div>
-                            </details>
-                            <div id="checkpoint-skills-here" class="cp-card__skills"></div>
-                            <div id="checkpoint-questions" class="cp-questions"></div>
-                        </section>
-                        <section class="cp-card cp-card--members" aria-labelledby="checkpoint-members-heading">
-                            <h2 class="cp-card__heading" id="checkpoint-members-heading">Team members</h2>
-                            <div id="checkpoint-students-list"></div>
-                        </section>
-                    </div>
-
-                    <div class="cp-footer">
-                        <button type="button" class="btn btn--secondary" id="checkpoint-mark-all-btn" onclick="pages.checkpoint.markAllComplete()">Mark whole team complete</button>
-                        <span id="checkpoint-save-state" class="cp-save-state" role="status" aria-live="polite"></span>
-                        <span class="cp-footer__end">
-                            <button type="button" class="btn btn--ghost" onclick="pages.checkpoint.reset()">Start over</button>
-                            <button type="button" class="btn btn--primary" id="checkpoint-save-btn" onclick="pages.checkpoint.saveAndNext()">Save &amp; next team</button>
-                        </span>
                     </div>
                 </div>
             </section>
@@ -3157,6 +3179,66 @@
                 <!-- Beta B12 (row #96): the drop-ins' no-show email step, moved here from the attendance page's Save -->
                 <button type="button" id="btn-wildcat-noshow-emails" class="btn btn--secondary" hidden>Send no-show emails</button>
                 <button type="button" id="btn-send-roster-emails" class="btn btn--dark" style="display: none;">Notify teachers</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Beta B13 (i603): Checkpoints' sheets (board E2). The period sheet (another period of today, row 176),
+         the assignment switcher (today's filters and assignment buttons, rows 177, 178) and a skill's rubric (row 186). -->
+    <div id="modal-cp-period" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cp-period-title">
+        <div class="modal" style="max-width: 480px;">
+            <div class="modal__header">
+                <h3 id="cp-period-title">Choose a period</h3>
+                <button type="button" class="modal__close" id="cp-period-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p class="cp-sheet__label">Today's periods</p>
+                <div id="cp-period-list" class="cp-sheet__list" role="list"></div>
+                <p class="cp-sheet__label">Every class</p>
+                <div id="cp-period-classes" class="cp-sheet__list" role="list"></div>
+            </div>
+            <div class="modal__footer">
+                <button type="button" class="btn btn--secondary" id="cp-period-done">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-cp-switcher" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cp-switcher-title">
+        <div class="modal" style="max-width: 560px;">
+            <div class="modal__header">
+                <h3 id="cp-switcher-title">Change assignment</h3>
+                <button type="button" class="modal__close" id="cp-switcher-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p class="cp-sheet__label" id="cp-switcher-class"></p>
+                <!-- Rows 177, 178: today's assignment filters and buttons, moved here from the page -->
+                <div id="checkpoint-step-activity" class="checkpoint-step">
+                    <div class="filter-switch cp-switcher__filters" role="group" aria-label="Which assignments">
+                        <button type="button" class="btn btn--secondary checkpoint-activity-filter active" data-filter="active" aria-pressed="true">Active</button>
+                        <button type="button" class="btn btn--secondary checkpoint-activity-filter" data-filter="upcoming" aria-pressed="false">Upcoming</button>
+                        <button type="button" class="btn btn--secondary checkpoint-activity-filter" data-filter="past" aria-pressed="false">Past</button>
+                        <button type="button" class="btn btn--secondary checkpoint-activity-filter" data-filter="all" aria-pressed="false">All</button>
+                    </div>
+                    <div id="checkpoint-activities-list" class="cp-sheet__list" role="list"></div>
+                </div>
+            </div>
+            <div class="modal__footer">
+                <button type="button" class="btn btn--secondary" id="cp-switcher-done">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-cp-rubric" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cp-rubric-title">
+        <div class="modal" style="max-width: 560px;">
+            <div class="modal__header">
+                <h3 id="cp-rubric-title">Rubric</h3>
+                <button type="button" class="modal__close" id="cp-rubric-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <div id="cp-rubric-body" class="checkpoint__rubric open"></div>
+            </div>
+            <div class="modal__footer">
+                <button type="button" class="btn btn--secondary" id="cp-rubric-done">Close</button>
             </div>
         </div>
     </div>

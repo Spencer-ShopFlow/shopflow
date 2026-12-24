@@ -81,7 +81,7 @@ export function b19Tests({ real, p20Helpers, s620Helpers }) {
                 await page.evaluate(id => { state.selectedActivity = id; router.navigate('activity-detail'); }, activityId);
                 await page.waitForTimeout(400);
                 await page.click('#ad-open-editor');
-                await page.waitForFunction(id => pages.assignmentEditor._id === id && pages.assignmentEditor._ctx, activityId, { timeout: 8000 });
+                await page.waitForFunction(id => pages.assignmentEditor._id === id && pages.assignmentEditor._ctx && pages.assignmentEditor._ready === pages.assignmentEditor._token, activityId, { timeout: 8000 });
                 const nav = await page.evaluate(() => [...document.querySelectorAll('#ae-root nav[aria-label="Edit sections"] .ae-nav__item')].map(b => [b.textContent, b.getAttribute('aria-current')]));
                 assert(JSON.stringify(nav.map(n => n[0])) === JSON.stringify(['Basics and dates', 'Checkpoints', 'Student guide', 'Skills and standards', 'Grading setup', 'Google Classroom', 'Student Hub']), 'sections: ' + JSON.stringify(nav));
                 assert(nav.filter(n => n[1] === 'true').length === 1 && nav[0][1] === 'true', 'open section: ' + JSON.stringify(nav));
@@ -91,7 +91,7 @@ export function b19Tests({ real, p20Helpers, s620Helpers }) {
                 await page.evaluate(() => router.navigate('activities'));
                 await page.waitForSelector(`button[data-ae-open="${activityId}"]`, { timeout: 8000 });
                 await page.click(`button[data-ae-open="${activityId}"]`);
-                await page.waitForFunction(() => !document.getElementById('page-assignment-editor').classList.contains('hidden') && pages.assignmentEditor._ctx, null, { timeout: 8000 });
+                await page.waitForFunction(() => !document.getElementById('page-assignment-editor').classList.contains('hidden') && pages.assignmentEditor._ctx && pages.assignmentEditor._ready === pages.assignmentEditor._token, null, { timeout: 8000 });
                 // Back to the assignment
                 await page.click('#ae-root button[data-ae="back"]');
                 await page.waitForTimeout(300);

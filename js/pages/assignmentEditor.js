@@ -118,12 +118,14 @@ pages.assignmentEditor = {
         const visibleIds = new Set(skills.map(s => String(s.id)));
         const ticked = new Set(skillLinks.map(l => String(l.skillId)).filter(id => visibleIds.has(id)));
         let repair = false;
+        const repairIds = [];
         for (const e of (Array.isArray(activity.skillsAssessed) ? activity.skillsAssessed : [])) {
             if (!e || e.skillId == null || ticked.has(String(e.skillId)) || !visibleIds.has(String(e.skillId))) continue;
             ticked.add(String(e.skillId));
+            repairIds.push(String(e.skillId));
             repair = true;
         }
-        this._ctx = { activity, classes, skills, standards, checkpoints, counts, subs, repair };
+        this._ctx = { activity, classes, skills, standards, checkpoints, counts, subs, repair, repairIds };
         // Google Classroom: today's controls (Full Edit's Classroom part, rows #166-#171, with #70's i302 fixes) are
         // shown in this section, loaded for this assignment by today's Full Edit render; Save writes what they hold
         this.returnClassroom();
@@ -133,6 +135,9 @@ pages.assignmentEditor = {
         this._openedAt = activity.updatedAt || null;
         this._orig = this._valuesFrom(activity, checkpoints, stdLinks, [...ticked]);
         this._draft = this._clone(this._orig);
+        // s1010 (i071, Full Edit's rule): a skill skillsAssessed lists without a link opens ticked, and Save links it;
+        // so the stored side has only its live links, and the tick counts as one change until saved
+        if (repairIds.length) this._orig.skills = this._orig.skills.filter(id => !repairIds.includes(id));
         this._draw();
         guards.markClean(this.SCOPE);
         this._ready = token;   // drawn for this open
@@ -394,10 +399,19 @@ pages.assignmentEditor = {
         const wx = this._draft.webxamCoverage.map((code, i) => `<div class="ae-row"><input type="text" class="form-input" aria-label="WebXam code ${i + 1}" value="${escapeHtml(code)}" data-ae-list="webxamCoverage" data-ae-index="${i}"><button type="button" class="btn btn--secondary" aria-label="Remove WebXam code ${i + 1}" data-ae="list-remove" data-ae-list-name="webxamCoverage" data-ae-index="${i}">Remove</button></div>`).join('');
         return `
             <div class="ae-card"><h4 class="ae-sub">Standards (${std.size} linked)</h4><div class="ae-ticks">${stdHtml}</div></div>
-            <div class="ae-card"><h4 class="ae-sub">Skills (${sk.size} linked)</h4><div class="ae-ticks">${skHtml}</div>
+            <div class="ae-card"><h4 class="ae-sub">Skills (${sk.size} linked)</h4><div class="ae-ticks">${skHtml}</div>${this._unlinkedNote(sk)}
                 <p class="form-helper">The skills this assignment assesses. Once its due date passes, each ticked skill counts in skills grading. The contract guide's level lines for each skill are kept.</p></div>
             <div class="ae-card"><h4 class="ae-sub">WebXam competency codes (teacher only)</h4>${wx || '<p class="ae-empty">No codes yet.</p>'}
                 <button type="button" class="btn btn--secondary" data-ae="list-add" data-ae-list-name="webxamCoverage">+ Add code</button></div>`;
+    },
+
+    // Full Edit's note (activities.js _showUnlinkedSkillsNote), word for word, for the skills still ticked that Save will link
+    _unlinkedNote: function(ticked) {
+        const ids = (this._ctx.repairIds || []).filter(id => ticked.has(id));
+        if (!ids.length) return '';
+        const names = ids.map(id => (this._ctx.skills.find(s => String(s.id) === id) || {}).name).filter(Boolean).join(', ');
+        const one = ids.length === 1;
+        return `<p class="form-helper" id="ae-skills-unlinked-note">${escapeHtml(`Ticked because the contract guide lists ${one ? 'it' : 'them'}, though ${one ? 'it wasn\'t' : 'they weren\'t'} linked: ${names}. Grading already counts ${one ? 'it' : 'them'}. Save links ${one ? 'it' : 'them'}; untick to remove.`)}</p>`;
     },
 
     _section_grading: function() {

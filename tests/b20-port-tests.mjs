@@ -686,5 +686,65 @@ export function b20PortTests({ real, i422Setup, i422Guide }) {
                 await context.close();
             }
         },
+        {
+            // Twin of "full edit: one home for an activity's skills: a skill skillsAssessed lists without a link opens ticked and Save links it; a skill ticked in Full Edit survives a re-import of the guide (s1010, i071)"
+            name: 'beta B20 (i624) port s1010 i071: in the editor a skill skillsAssessed lists without a link opens ticked, with Full Edit\'s note, and Save links it; a skill ticked in the editor survives a re-import of the guide',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const { activityId, classId } = await seedFakeData(page);
+                const ids = await page.evaluate(async aid => {
+                    const now = new Date().toISOString();
+                    const s1 = await db.skills.add({ name: 'Fake Skill One', category: 'Fabrication', createdAt: now });
+                    const s2 = await db.skills.add({ name: 'Fake Skill Two', category: 'Design', createdAt: now });
+                    await db.activitySkills.add({ activityId: aid, skillId: s1 });
+                    const sa = [
+                        { skillName: 'Fake Skill One', skillId: s1, checkpoints: [1], levels: { Proficient: 'Fake P text' } },
+                        { skillName: 'Fake Skill Two', skillId: s2, checkpoints: [], levels: { Developing: 'Fake D text' } }
+                    ];
+                    await db.activities.update(aid, { skillsAssessed: sa });
+                    return { s1, s2, sa };
+                }, activityId);
+                await pOpen(page, activityId, 'skills');
+                const opened = await page.evaluate(({ s1, s2 }) => ({
+                    one: document.querySelector(`#ae-root input[data-ae-tick="skills"][value="${s1}"]`).checked,
+                    two: document.querySelector(`#ae-root input[data-ae-tick="skills"][value="${s2}"]`).checked,
+                    note: (document.getElementById('ae-skills-unlinked-note') || {}).textContent || '',
+                    n: pages.assignmentEditor.changeCount(),
+                }), ids);
+                assert(opened.one && opened.two, 'the boxes don\'t show what grading counts: ' + JSON.stringify(opened));
+                assert(/Fake Skill Two/.test(opened.note) && /Save links it/.test(opened.note), 'no note naming the unlinked skill: ' + JSON.stringify(opened.note));
+                assert(opened.n === 1, 'the link Save will make is not counted as a change: ' + opened.n);
+                await pSave(page);
+                const a1 = await page.evaluate(async id => {
+                    const a = await db.activities.get(id);
+                    const links = (await db.activitySkills.where('activityId').equals(id).toArray()).filter(l => !l.deletedAt).map(l => l.skillId).sort((x, y) => x - y);
+                    return { sa: a.skillsAssessed, links, note: !!document.getElementById('ae-skills-unlinked-note') };
+                }, activityId);
+                assert(JSON.stringify(a1.links) === JSON.stringify([ids.s1, ids.s2].sort((x, y) => x - y)), 'Save did not link Fake Skill Two: ' + JSON.stringify(a1.links));
+                assert(JSON.stringify(a1.sa) === JSON.stringify(ids.sa), 'the descriptors changed: ' + JSON.stringify(a1.sa));
+                assert(!a1.note, 'the note is still shown after Save linked it');
+                // Part B: a contract assignment; Fake Cutting is ticked in the editor, then the guide is re-imported
+                const cut = await page.evaluate(async () => { const now = new Date().toISOString(); await db.skills.add({ name: 'Fake Welding', category: 'Fabrication', createdAt: now }); return db.skills.add({ name: 'Fake Cutting', category: 'Fabrication', createdAt: now }); });
+                const guide = { contractCode: 'E9-FAKE-1010', contractBrief: { clientName: 'Fake Client', problemStatement: 'Fake problem' },
+                    skillsAssessed: [{ skillName: 'Fake Welding', checkpoints: [1], levelDescriptors: { proficient: 'Welds' } }], checkpoints: [{ number: 1, title: 'Fake CP 1' }] };
+                const act = await importGuide(page, guide);
+                await page.evaluate(({ id, classId }) => db.activities.update(id, { classId, startDate: getTodayString(), endDate: getTodayString() }), { id: act.id, classId });
+                await pOpen(page, act.id, 'skills');
+                await page.setChecked(`#ae-root input[data-ae-tick="skills"][value="${cut}"]`, true);
+                await pSave(page);
+                await importGuide(page, guide);
+                const r = await page.evaluate(async id => {
+                    const a = await db.activities.get(id);
+                    const links = (await db.activitySkills.where('activityId').equals(id).toArray()).filter(l => !l.deletedAt).map(l => l.skillId);
+                    const shown = [...document.querySelectorAll('#import-contract-warnings li')].map(li => li.textContent);
+                    return { names: (a.skillsAssessed || []).map(e => e.skillName), links, shown, welding: (a.skillsAssessed || []).find(e => e.skillName === 'Fake Welding') };
+                }, act.id);
+                assert(r.links.includes(cut) && r.names.includes('Fake Cutting'), 'the re-import dropped the skill ticked in the editor: ' + JSON.stringify(r));
+                assert(r.names.includes('Fake Welding') && r.welding.levels && r.welding.levels.Proficient === 'Welds', 'the guide\'s own skill changed: ' + JSON.stringify(r.welding));
+                assert(r.shown.some(t => /Kept the skill "Fake Cutting"/.test(t)), 'the import summary does not say it kept it: ' + JSON.stringify(r.shown));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
     ];
 }

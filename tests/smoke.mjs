@@ -318,8 +318,10 @@ const tests = [
             await seedFakeData(page);
             for (const p of PAGES) {
                 await page.evaluate(pg => router.navigate(pg), p);
-                await page.waitForTimeout(250);
-                assert(await page.isVisible(`#page-${p}`), `page ${p} not visible`);
+                // B15 (i619) fix 1: today's Teams, Assignments and Progress routes open the course page
+                const home = { teams: 'course', activities: 'course', progress: 'course' }[p] || p;
+                await page.waitForTimeout(home === p ? 250 : 600);
+                assert(await page.isVisible(`#page-${home}`), `page ${p} not visible`);
             }
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
@@ -13357,13 +13359,15 @@ const tests = [
                         if (p === 'activity-detail') return pages.activityDetail.open(ids.activityId);
                         router.navigate(p, p === 'student-detail' ? ids.studentIds[0] : p === 'team-detail' ? ids.teamId : undefined);
                     }, { p, ids });
-                    await page.waitForTimeout(200);
-                    const r = await page.evaluate(p => {
+                    // B15 (i619) fix 1: today's Teams, Assignments and Progress routes open the course page
+                    const home = { teams: 'course', activities: 'course', progress: 'course' }[p] || p;
+                    await page.waitForTimeout(home === p ? 200 : 600);
+                    const r = await page.evaluate(({ p, home }) => {
                         const pill = document.getElementById('beta-pill');
-                        const sec = document.getElementById('page-' + p);
+                        const sec = document.getElementById('page-' + home);
                         const vis = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
                         return { page: p, shown: vis(sec), pill: vis(pill) ? pill.textContent : null, inHeader: !!(pill && pill.closest('header.header')) };
-                    }, p);
+                    }, { p, home });
                     seen.push(r);
                 }
                 const bad = seen.filter(r => !r.shown || r.pill !== 'Beta \u00b7 sending off' || !r.inHeader);
@@ -13997,7 +14001,8 @@ const tests = [
                 await b06Go(page, 'students', ids);
                 await check('Students (#65-#67)', '.student-filter-btn', '.student-filter-btn[data-filter="all"]', 'All');
                 assert(await page.evaluate(() => pages.students.currentFilter) === 'all', 'Students: the filter did not change');
-                await b06Go(page, 'activities', ids);
+                // B15 (i619) fix 1: no route lands on today's Assignments page now; draw it directly (setup only)
+                await page.evaluate(() => { document.querySelectorAll('.page').forEach(p => p.classList.add('hidden')); document.getElementById('page-activities').classList.remove('hidden'); router.renderPage('activities'); }); await page.waitForTimeout(350);
                 await check('Assignments (#107)', '.activity-filter-btn', '.activity-filter-btn[data-filter="past"]', 'Past');
                 assert(await page.evaluate(() => pages.activities.currentFilter) === 'past', 'Assignments: the filter did not change');
                 await b06Go(page, 'checkpoint', ids);

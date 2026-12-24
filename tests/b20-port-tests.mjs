@@ -3,7 +3,7 @@
 // Full Edit's Activity Guide (or Quick Edit), each keeping the old test's assertion (lesson 3). The old tests
 // stay in smoke.mjs until the retirement (task file 4.5 step 5) removes the forms; each twin's name says which
 // old test it twins. Invented data only (seedFakeData's "Test ..." rows, "Fake ..." values).
-// Spread into smoke.mjs's list: ...b20PortTests({ real })
+// Spread into smoke.mjs's list: ...b20PortTests({ real, i422Setup, i422Guide })
 // ============================================
 import { openApp, seedFakeData, assert } from './harness.mjs';
 import { openBeta, copyIn } from './b03-tests.mjs';
@@ -42,7 +42,7 @@ const importGuide = (page, g) => page.evaluate(async g => {
     return (await db.activities.toArray()).find(a => a.contractCode === g.contractCode) || null;
 }, g);
 
-export function b20PortTests({ real }) {
+export function b20PortTests({ real, i422Setup, i422Guide }) {
     return [
         {
             // Twin of "contract import: a fake v6-shaped guide shows 3 warnings, and Full Edit opens it cleanly (1-12)"
@@ -623,6 +623,65 @@ export function b20PortTests({ real }) {
                 const after = await page.evaluate(id => db.activities.get(id), activityId);
                 assert(after.updatedAt === before.updatedAt && after.description === before.description && after.defaultPoints === 25, 'a Max Points of 0 was saved: ' + JSON.stringify({ d: after.description, p: after.defaultPoints }));
                 assert((await page.evaluate(() => window.__toasts)).some(t => /Max Points must be a number above 0/.test(t)), 'no message for the bad value: ' + JSON.stringify(await page.evaluate(() => window.__toasts)));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            // Twin of "checkpoint level lines (i422, test 7): Full Edit shows the stored lines (...); one edited box changes only that line; four empty boxes remove the entry; an unchanged save leaves ..."
+            name: 'beta B20 (i624) port i422 7: the editor\'s Checkpoints section shows the stored level lines (closed by default, contract line as placeholder, unrated skill marked); one edited box changes only that line; four empty boxes remove the entry; a save that leaves them alone keeps them',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const ids = await i422Setup(page);
+                const g = i422Guide();
+                g.checkpoints[1].skillLevelDescriptors.push({ skillName: 'Fake Sketching', levelDescriptors: { proficient: 'CP2 sketch P' } });
+                const aid = await page.evaluate(async ({ g, classId }) => {
+                    await i422imp(g);
+                    const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-422');
+                    await db.activities.update(act.id, { classId, startDate: act.startDate || '2026-12-01', endDate: act.endDate || '2026-12-18' });
+                    return act.id;
+                }, { g, classId: ids.classId });
+                const stored = () => page.evaluate(async id => (await db.checkpoints.where('activityId').equals(id).toArray()).sort((a, b) => a.number - b.number).map(c => c.skillLevels), aid);
+                const rows = () => page.evaluate(() => [...document.querySelectorAll('#ae-root [data-ae-cp-row]')].map(r => r.dataset.aeCpRow));
+                const box = (key, skillIdx, level) => page.evaluate(({ key, skillIdx, level }) => { const s = document.querySelectorAll(`#ae-root [data-ae-cp-row="${key}"] .ae-levels`)[skillIdx - 1]; return s.querySelector(`textarea[data-ae-level="${level}"]`).id || (s.querySelector(`textarea[data-ae-level="${level}"]`).id = 'p422-' + key + '-' + skillIdx + '-' + level); }, { key, skillIdx, level });
+                const type = async (key, skillIdx, level, text) => { await page.evaluate(({ key, skillIdx, level, text }) => { const s = document.querySelectorAll(`#ae-root [data-ae-cp-row="${key}"] .ae-levels`)[skillIdx - 1]; const el = s.querySelector(`textarea[data-ae-level="${level}"]`); el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); }, { key, skillIdx, level, text }); };
+                const start = await stored();
+                await pOpen(page, aid, 'checkpoints');
+                const keys = await rows();
+                const seen = await page.evaluate(keys => keys.map(k => {
+                    const row = document.querySelector(`#ae-root [data-ae-cp-row="${k}"]`);
+                    const d = row.querySelector('details[data-ae-levels]');
+                    return { open: d ? d.open : null, summary: d ? d.querySelector('summary').textContent.trim() : null,
+                        skills: [...row.querySelectorAll('.ae-levels')].map(s => ({ name: s.querySelector('.ae-levels__name').textContent.trim(),
+                            boxes: [...s.querySelectorAll('textarea[data-ae-level]')].map(t => [t.dataset.aeLevel, t.value, t.placeholder]) })) };
+                }), keys);
+                const cp1 = seen[0], cp2 = seen[1];
+                assert(cp1.open === false && cp1.summary.startsWith('Level lines by skill (teacher only)'), 'section: ' + JSON.stringify(cp1));
+                assert(JSON.stringify(cp1.skills.map(s => s.name)) === JSON.stringify(['Fake Welding', 'Fake Sketching', 'Fake Painting']), 'checkpoint 1 skills: ' + JSON.stringify(cp1.skills.map(s => s.name)));
+                assert(JSON.stringify(cp1.skills[0].boxes) === JSON.stringify([['Beginning', 'CP1 weld B', 'Uses the contract line: GEN weld B'], ['Developing', '', 'No line'], ['Proficient', '', 'Uses the contract line: GEN weld P'], ['Advanced', 'CP1 weld A', 'No line']]), 'checkpoint 1 welding boxes: ' + JSON.stringify(cp1.skills[0].boxes));
+                assert(JSON.stringify(cp2.skills.map(s => s.name)) === JSON.stringify(['Fake Welding', 'Fake Sketching (not rated at this checkpoint)']), 'checkpoint 2 skills: ' + JSON.stringify(cp2.skills.map(s => s.name)));
+                assert(cp2.skills[1].boxes[2][1] === 'CP2 sketch P', 'checkpoint 2, unrated Fake Sketching: ' + JSON.stringify(cp2.skills[1].boxes));
+                // A save that leaves the lines alone (one other field changed) keeps them
+                await pSection(page, 'basics');
+                await page.fill('#ae-f-description', 'Fake description 422');
+                await pSave(page);
+                assert(JSON.stringify(await stored()) === JSON.stringify(start), 'a save that left the lines alone changed skillLevels: ' + JSON.stringify(await stored()));
+                // One box edited
+                await pSection(page, 'checkpoints');
+                let k = await rows();
+                await type(k[0], 1, 'Beginning', 'CP1 weld B, edited');
+                await pSave(page);
+                const want2 = JSON.parse(JSON.stringify(start));
+                want2[0][0].levels.Beginning = 'CP1 weld B, edited';
+                assert(JSON.stringify(await stored()) === JSON.stringify(want2), 'after one edit: ' + JSON.stringify(await stored()) + '\nexpected ' + JSON.stringify(want2));
+                // Four boxes emptied, and a first line typed for a skill with none
+                await pSection(page, 'checkpoints');
+                k = await rows();
+                for (const level of ['Beginning', 'Developing', 'Proficient', 'Advanced']) await type(k[0], 1, level, '');
+                await type(k[0], 2, 'Developing', '  CP1 sketch D  ');
+                await pSave(page);
+                const want3 = [[{ skillId: ids.sketch, skillName: 'Fake Sketching', levels: { Developing: 'CP1 sketch D' } }], want2[1]];
+                assert(JSON.stringify(await stored()) === JSON.stringify(want3), 'after emptying: ' + JSON.stringify(await stored()) + '\nexpected ' + JSON.stringify(want3));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
                 await context.close();
             }

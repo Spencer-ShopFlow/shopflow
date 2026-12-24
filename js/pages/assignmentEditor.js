@@ -659,6 +659,9 @@ pages.assignmentEditor = {
         if (a && this._ctx) {
             this._ctx.activity = a;
             this._openedAt = a.updatedAt || this._openedAt;
+            // i388: the re-import note's tag drops "not synced to students yet" once synced (Full Edit's header tag did)
+            const note = document.getElementById('ae-reimport-note');
+            if (note) note.outerHTML = this._reimportNote(a);
             if (this._section === 'hub') this._drawSection();
         }
     },
@@ -973,6 +976,11 @@ pages.assignmentEditor = {
         assessmentQuestions: ['assessment question', 'Assessment questions'], documentationChecklist: ['checklist item', 'Submission checklist'],
         portfolioPrompts: ['portfolio prompt', 'Portfolio prompts'], appendixItems: ['appendix item', 'Appendix items'],
     },
+    // Full Edit's helper texts (i185), kept word for word
+    GUIDE_HELP: {
+        slidesUrl: 'Link to the Google Slides workbook. The widget embeds it only when there are no instruction steps; with steps, it shows as an "Example Notebook →" link.',
+    },
+    STEPS_HELP: 'Shown as a step-by-step carousel whenever there is at least one step (a Slides URL then becomes an "Example Notebook →" link). Leave a role blank to hide it on that step.',
     GUIDE_TEACHER_ONLY: ['scaffoldingLevel', 'certificationsAvailable', 'getReadyRoleTasks', 'assessmentQuestions.skill'],
 
     _gPath: function(obj, path) {
@@ -983,8 +991,10 @@ pages.assignmentEditor = {
     // The guide's editable values, read from the stored row (lists copied; a single-string brief list shows as one item, as Full Edit)
     _guideValuesFrom: function(activity) {
         const g = {};
+        this._structured = new Set();
         for (const [key, path] of this.GUIDE_PLAIN) {
             const v = this._gPath(activity, path);
+            if (v != null && typeof v === 'object') this._structured.add(key);
             g[key] = v == null ? '' : (typeof v === 'object' ? pages.activityEdit._readable(v) : String(v));
         }
         for (const [key, path] of this.GUIDE_LISTS) {
@@ -1005,13 +1015,17 @@ pages.assignmentEditor = {
         const v = this._draft.g[key] != null ? String(this._draft.g[key]) : '';
         const id = 'ae-g-' + key;
         const lab = `<label class="form-label" for="${id}">${escapeHtml(label)}${teacherOnly ? this._teacherOnly() : ''}</label>`;
-        if (kind === 'textarea') return `<div class="form-group">${lab}<textarea id="${id}" class="form-input" rows="3" data-ae-g="${key}">${escapeHtml(v)}</textarea></div>`;
+        // Structured data from a contract import (Full Edit's _trackLoaded rule): readable, and read-only here
+        const ro = this._structured && this._structured.has(key) ? ' readonly title="Set by a contract import. Re-import the guide to change it."' : '';
+        const help = this.GUIDE_HELP[key] ? `<p class="form-helper">${escapeHtml(this.GUIDE_HELP[key])}</p>` : '';
+        if (kind === 'textarea') return `<div class="form-group">${lab}<textarea id="${id}" class="form-input" rows="3" data-ae-g="${key}"${ro}>${escapeHtml(v)}</textarea>${help}</div>`;
         if (this.GUIDE_OPTIONS[kind]) {
             const opts = [''].concat(this.GUIDE_OPTIONS[kind]);
-            if (v && !opts.includes(v)) opts.push(v);   // a stored value not in the list is shown, so Save never changes it
-            return `<div class="form-group">${lab}<select id="${id}" class="form-select" data-ae-g="${key}">${opts.map(o => `<option value="${escapeHtml(o)}"${o === v ? ' selected' : ''}>${escapeHtml(o || 'Select...')}</option>`).join('')}</select></div>`;
+            const unlisted = v && !opts.includes(v);
+            if (unlisted) opts.push(v);   // a stored value not in the list is shown, so Save never changes it (Full Edit's words)
+            return `<div class="form-group">${lab}<select id="${id}" class="form-select" data-ae-g="${key}">${opts.map(o => `<option value="${escapeHtml(o)}"${o === v ? ' selected' : ''}${unlisted && o === v ? ' data-unlisted="1"' : ''}>${escapeHtml(o ? (unlisted && o === v ? o + ' (not in the list)' : o) : 'Select...')}</option>`).join('')}</select>${help}</div>`;
         }
-        return `<div class="form-group">${lab}<input type="${kind === 'url' ? 'url' : 'text'}" id="${id}" class="form-input" value="${escapeHtml(v)}" data-ae-g="${key}"></div>`;
+        return `<div class="form-group">${lab}<input type="${kind === 'url' ? 'url' : 'text'}" id="${id}" class="form-input" value="${escapeHtml(v)}" data-ae-g="${key}"${ro}>${help}</div>`;
     },
     _plain: function(key) {
         const p = this.GUIDE_PLAIN.find(x => x[0] === key);
@@ -1112,7 +1126,7 @@ pages.assignmentEditor = {
             case 'links': return this._list('resourceLinks') + this._plain('slidesUrl');
             case 'certs': return this._list('certificationsRequired') + this._list('certificationsAvailable', { teacherOnly: true });
             case 'getready': return '<p class="form-helper">Get ready time is used only when steps are drafted from the checkpoints.</p>' + this._plain('getReadyTime') + this._list('getReadyTasks') + this._plain('getReadyRoleTasks');
-            case 'steps': return '<p class="form-helper">Banner steps (end of day, checkpoint, upcoming goals, before moving on) keep their banner. A step added here is a standard step.</p>' + this._list('instructionSteps');
+            case 'steps': return `<p class="form-helper" id="ae-steps-help">${escapeHtml(this.STEPS_HELP)}</p>` + '<p class="form-helper">Banner steps (end of day, checkpoint, upcoming goals, before moving on) keep their banner. A step added here is a standard step.</p>' + this._list('instructionSteps');
             case 'questions': return this._list('conclusionQuestions') + this._plain('conclusionSubmissionMethod') + this._list('assessmentQuestions')
                 + '<datalist id="ae-aq-skill-names">' + this._ctx.skills.filter(s => typeof s.name === 'string' && s.name.trim()).map(s => s.name).sort((a, b) => a.localeCompare(b)).map(n => `<option value="${escapeHtml(n)}"></option>`).join('') + '</datalist>'
                 + `<h5 class="ae-g-list__title">Google Form</h5>${this._field('formUrl', 'Google Form link')}${this._field('formSpreadsheetId', 'Responses sheet ID')}`;

@@ -786,5 +786,48 @@ export function b20PortTests({ real, i422Setup, i422Guide }) {
                 await context.close();
             }
         },
+        {
+            // Twin of the Full Edit part (step 3) of "transactions: a save or delete that fails part-way changes nothing (... Full Edit ...) (3-16, DL8)"
+            name: 'beta B20 (i624) port 3-16: an editor save whose checkpoint write fails part-way changes nothing (the assignment keeps its old name); the save reached the checkpoint write',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const ids = await seedFakeData(page);
+                await page.evaluate(() => {
+                    window.__snap = async () => { const o = {}; for (const t of db.tables) if (t.name !== 'activityLog') o[t.name] = await t.toArray(); return JSON.stringify(o); };
+                    window.__failHits = {};
+                    window.__failOn = (table, hook) => {
+                        const key = table + '.' + hook;
+                        const fn = function () { window.__failHits[key] = (window.__failHits[key] || 0) + 1; throw new Error('Fake failure (3-16 test)'); };
+                        db.table(table).hook(hook, fn);
+                        return () => db.table(table).hook(hook).unsubscribe(fn);
+                    };
+                });
+                await pOpen(page, ids.activityId, 'basics');
+                await page.fill('#ae-f-name', 'Fake Renamed');
+                await pSection(page, 'checkpoints');
+                const sel = await page.evaluate(() => { const el = document.querySelector('#ae-root [data-ae-cp-field="title"]'); el.id = el.id || 'p316-cp-title'; return '#' + el.id; });
+                await page.fill(sel, 'Fake CP renamed');
+                const r = await page.evaluate(async () => {
+                    const before = await __snap();
+                    const toasts = [];
+                    const orig = ui.showToast;
+                    ui.showToast = function (m, ...rest) { toasts.push(String(m)); return orig.call(this, m, ...rest); };
+                    window.__failHits = {};
+                    const off = __failOn('checkpoints', 'updating');
+                    const off2 = __failOn('checkpoints', 'creating');
+                    await pages.assignmentEditor.save();
+                    off(); off2();
+                    ui.showToast = orig;
+                    const hits = (__failHits['checkpoints.updating'] || 0) + (__failHits['checkpoints.creating'] || 0);
+                    return { same: before === await __snap(), name: (await db.activities.toArray())[0].name, hits, toasts, n: pages.assignmentEditor.changeCount() };
+                });
+                assert(r.hits >= 1, 'the save never reached the checkpoint write: ' + JSON.stringify(r));
+                assert(r.same && r.name === 'Test Activity 1', 'a failed save changed something: ' + JSON.stringify(r));
+                assert(r.toasts.some(t => /^Error saving: .*Nothing was saved\./.test(t)) && r.n === 2, 'no error, or her changes were lost: ' + JSON.stringify(r));
+                await page.evaluate(() => guards.markClean('page-assignment-editor'));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
     ];
 }

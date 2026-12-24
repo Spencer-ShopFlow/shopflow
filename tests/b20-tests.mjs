@@ -392,6 +392,83 @@ export function b20Tests({ real, p20Helpers }) {
             }
         },
         {
+            name: 'beta B20 (i624) 9 the Hub payload is unchanged, without the i611 bug: an edit in a guide part gives the payload today\'s Full Edit gives for the same edit (full fixture); on the i611 fixture a guide-part edit changes only the edited field (no scoringType, no empty brief)',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const ids = await seedFakeData(page);
+                const twin = await page.evaluate(async ({ id, f }) => {
+                    await db.activities.update(id, f);
+                    const a = await db.activities.get(id);
+                    const now = new Date().toISOString();
+                    const t = { ...a, name: 'Test Activity Twin' };
+                    delete t.id;
+                    const tid = await db.activities.add({ ...t, createdAt: now, updatedAt: now });
+                    for (const cp of await db.checkpoints.where('activityId').equals(id).toArray()) { const c = { ...cp, activityId: tid }; delete c.id; delete c.uid; await db.checkpoints.add(c); }
+                    return tid;
+                }, { id: ids.activityId, f: B20_GUIDE });
+                const payload = id => page.evaluate(async id => { const p = (await hubSync.buildPayload(await db.activities.get(id), '', {})).activities[0]; delete p.name; delete p.title; delete p.students; return JSON.stringify(p); }, id);
+                // (a) the editor on one twin, today's Full Edit on the other: the second learning goal
+                await b20Open(page, ids.activityId);
+                await b20Part(page, 'goals');
+                await page.fill('#ae-g-learningGoals-1', 'Fake goal edited');
+                await b20Save(page);
+                await page.evaluate(id => modals.openFullEdit(id), twin);
+                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, twin, { timeout: 8000 });
+                await page.evaluate(() => { pages.activityEdit._learningGoals[1] = 'Fake goal edited'; });
+                await page.evaluate(() => pages.activityEdit.save());
+                await page.waitForTimeout(800);
+                const [pa, pb] = [await payload(ids.activityId), await payload(twin)];
+                { const A = JSON.parse(pa), B = JSON.parse(pb); const d = Object.keys({ ...A, ...B }).filter(k => JSON.stringify(A[k]) !== JSON.stringify(B[k])); assert(d.length === 0, 'payloads differ in ' + d.map(k => k + ': ' + JSON.stringify(A[k]).slice(0, 200) + ' vs ' + JSON.stringify(B[k]).slice(0, 200)).join('; ')); }
+                // (b) the i611 fixture: no scoringType, no brief; an edit to the unit in Guide details
+                const i611 = await page.evaluate(async cls => {
+                    const now = new Date().toISOString();
+                    return db.activities.add({ name: 'Test i611', classId: cls, startDate: '2026-12-01', endDate: '2026-12-18', status: 'active', scoringType: '', createdAt: now, updatedAt: now });
+                }, ids.classId);
+                const before = JSON.parse(await payload(i611));
+                await b20Open(page, i611);
+                await b20Part(page, 'details');
+                await page.fill('#ae-g-unit', 'Fake i611 unit');
+                await b20Save(page);
+                const after = JSON.parse(await payload(i611));
+                const diff = Object.keys({ ...before, ...after }).filter(k => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+                assert(JSON.stringify(diff) === '["unit"]' && after.unit === 'Fake i611 unit', 'i611 payload differs in ' + JSON.stringify(diff));
+                const row = await page.evaluate(id => db.activities.get(id), i611);
+                assert(row.scoringType === '' && !('contractBrief' in row), 'the i611 row gained ' + JSON.stringify({ scoringType: row.scoringType, brief: row.contractBrief }));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            name: 'beta B20 (i624) 10 Privacy mode: no student name in the Student guide parts, the preview, the re-import sheet or create mode',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base, { localStorageInit: { 'dashboard-privacy-mode': 'on' } });
+                const ids = await seedFakeData(page);
+                const names = await page.evaluate(async ({ sids, id, f }) => {
+                    await db.activities.update(id, f);
+                    return (await db.students.bulkGet(sids)).flatMap(s => [s.firstName, s.lastName].filter(Boolean));
+                }, { sids: ids.studentIds, id: ids.activityId, f: B20_GUIDE });
+                const seen = [];
+                const look = async label => { const t = await page.evaluate(() => document.body.innerText); for (const n of names) if (t.includes(n)) seen.push(label + ': ' + n); };
+                await b20Open(page, ids.activityId);
+                for (const [part] of await page.evaluate(() => pages.assignmentEditor.GUIDE_PARTS)) { await b20Part(page, part); await look(part); }
+                await page.click('#ae-root button[data-ae="preview"]');
+                await page.waitForSelector('#ae-preview-sheet');
+                await look('preview');
+                await page.click('#ae-preview-sheet [data-ae-sheet="close"]');
+                await page.click('#ae-root button[data-ae="reimport"]');
+                await page.waitForSelector('#ae-reimport-sheet');
+                await look('re-import');
+                await page.click('#ae-reimport-sheet [data-ae-sheet="close"]');
+                await page.evaluate(() => pages.assignmentEditor.openCreate());
+                await page.waitForFunction(() => pages.assignmentEditor._create && pages.assignmentEditor._ready === pages.assignmentEditor._token, null, { timeout: 8000 });
+                for (const sec of ['basics', 'guide']) { await page.click(`#ae-root .ae-nav__item[data-ae-section="${sec}"]`); await look('create ' + sec); }
+                assert(seen.length === 0, 'names shown: ' + seen.join(' | '));
+                assert(await page.evaluate(() => !document.querySelector('#ae-root iframe, .ae-sheet iframe')), 'a frame');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
             name: 'beta B20 (i624) 11 "Teacher only" labels: scaffolding level, certifications available, role tasks and each assessment question\'s skill tag show a visible "Teacher only" label in their accessible name; no student-facing field carries one',
             fn: async ({ browser, base }) => {
                 const { page, errors, context } = await openApp(browser, base);

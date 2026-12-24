@@ -829,5 +829,32 @@ export function b20PortTests({ real, i422Setup, i422Guide }) {
                 await context.close();
             }
         },
+        {
+            // Twin of "full edit: the Grade Category list shows the course's Classroom categories, and "+ Create in Classroom" sends the chosen one (s1010)"
+            name: 'beta B20 (i624) port s1010 category: in the editor\'s Classroom section the Grade Category list shows the course\'s categories, and "+ Create in Classroom" then the editor\'s Save sends the chosen one',
+            fn: async ({ browser, base }) => {
+                const { WebhookStub } = await import('./harness.mjs');
+                const stub = new WebhookStub();
+                const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
+                stub.reply('list_classroom_courses', { status: 'success', courses: [{ id: 'FAKE-COURSE-1', name: 'Fake Course', gradeCategories: [{ id: 'FAKE-CAT-S', name: 'Fake Skills', weight: 700000 }, { id: 'FAKE-CAT-P', name: 'Fake Practice', weight: 300000 }] }] });
+                stub.reply('list_classroom_coursework', { status: 'success', coursework: [] });
+                stub.reply('list_classroom_topics', { status: 'success', topics: [] });
+                stub.reply('create_classroom_coursework', { status: 'success', courseworkId: 'FAKE-CW-NEW', title: 'Test Activity 1', maxPoints: 100 });
+                const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+                const { activityId } = await seedFakeData(page);
+                await pOpen(page, activityId, 'classroom');
+                await page.evaluate(() => pages.activityEdit.loadCourses());
+                await page.evaluate(async () => { document.getElementById('fe-classroom-course').value = 'FAKE-COURSE-1'; await pages.activityEdit.loadCoursework(); });
+                const options = await page.evaluate(() => [...document.getElementById('fe-grade-category').options].map(o => o.textContent));
+                assert(JSON.stringify(options) === JSON.stringify(['No category', 'Fake Skills', 'Fake Practice']), 'Grade Category options: ' + JSON.stringify(options));
+                await page.evaluate(() => { document.getElementById('fe-grade-category').value = 'FAKE-CAT-P'; pages.activityEdit.createCoursework(); });
+                await pSave(page);
+                const sent = stub.callsFor('create_classroom_coursework').map(c => c.body.gradeCategory);
+                assert(JSON.stringify(sent) === JSON.stringify([{ id: 'FAKE-CAT-P', name: 'Fake Practice' }]), 'grade category sent: ' + JSON.stringify(sent));
+                assert(await page.evaluate(id => db.activities.get(id).then(a => a.classroomLinks && a.classroomLinks['FAKE-COURSE-1']), activityId) === 'FAKE-CW-NEW', 'the new link was not saved');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
     ];
 }

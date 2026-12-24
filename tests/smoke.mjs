@@ -22736,7 +22736,7 @@ const tests = [
         }
     },
     {
-        name: 'B18 (i622) 6: Progress: squares equal the completion records (Done, Late, not yet), Pace equals today\'s Schedule now; a square opens Mark Checkpoints at that team and checkpoint; the Students view shows today\'s statuses and who needs a look',
+        name: 'B18 (i622) 6: Progress: squares equal the completion records (Done, Late, not yet), Pace equals her pacing marks (row #181: each team\'s mark on its latest marked checkpoint, else Not marked); a square opens Mark Checkpoints at that team and checkpoint; the Students view shows today\'s statuses and who needs a look',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base, { localStorageInit: B18_LS, clockTime: '2026-12-16T15:00:00Z' });
             const ids = await seedFakeData(page);
@@ -22744,7 +22744,24 @@ const tests = [
             await page.evaluate(id => { state.activityDetailInitialTab = 'teams'; pages.activityDetail.open(id); }, ids.activityId);
             await page.waitForSelector('#ad-teams-table tr[data-team]', { state: 'visible', timeout: 8000 });
             const t = await page.evaluate(() => [...document.querySelectorAll('#ad-teams-table tr[data-team]')].map(r => [r.querySelector('th').textContent.trim(), ...[...r.querySelectorAll('td')].map(c => c.textContent.trim())]));
-            assert(JSON.stringify(t) === JSON.stringify([['Test Team A', 'P1', 'Done', '', '', 'On time'], ['Test Team B', 'P1', 'Late', '', '', 'Behind']]), 'teams: ' + JSON.stringify(t));
+            // Seeded marks (r3Seed): Team A's CP1 rows carry 'on-time', its CP2 row none; Team B has no mark
+            assert(JSON.stringify(t) === JSON.stringify([['Test Team A', 'P1', 'Done', '', '', 'On time'], ['Test Team B', 'P1', 'Late', '', '', 'Not marked']]), 'teams: ' + JSON.stringify(t));
+            // Pace against the stored marks, worked out here from the rows (the latest checkpoint with a mark wins)
+            const b18PaceFromMarks = () => page.evaluate(async ({ aid, teams }) => {
+                const cps = (await db.checkpoints.where('activityId').equals(aid).toArray()).sort((p, q) => q.number - p.number);
+                const rows = await db.checkpointCompletions.toArray();
+                const words = { 'ahead': 'Ahead', 'on-time': 'On time', 'behind': 'Behind' };
+                const out = {};
+                for (const tid of teams) {
+                    const members = (await db.teamMembers.where('teamId').equals(tid).toArray()).map(m => m.studentId);
+                    const cp = cps.find(c => rows.some(r => r.checkpointId === c.id && members.includes(r.studentId) && words[r.pacing]));
+                    out[tid] = cp ? words[rows.find(r => r.checkpointId === cp.id && members.includes(r.studentId) && words[r.pacing]).pacing] : 'Not marked';
+                }
+                return out;
+            }, { aid: ids.activityId, teams: [x.teamA, x.teamB] });
+            const b18PaceShown = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#ad-teams-table tr[data-team]')].map(r => [r.dataset.team, r.querySelector('.ad-pace').textContent.trim()])));
+            let marks = await b18PaceFromMarks(), shown = await b18PaceShown();
+            assert(shown[x.teamA] === marks[x.teamA] && shown[x.teamB] === marks[x.teamB], 'Pace vs marks: ' + JSON.stringify({ shown, marks }));
             const labels = await page.evaluate(() => [...document.querySelectorAll('#ad-teams-table .ad-sq')].map(b => b.getAttribute('aria-label')));
             assert(labels[0] === 'Test Team A, CP1: done' && labels[3] === 'Test Team B, CP1: late' && labels[1] === 'Test Team A, CP2: not yet', 'square labels: ' + JSON.stringify(labels));
             const hint = await page.evaluate(() => document.getElementById('ad-progress-hint').textContent.trim());
@@ -22770,6 +22787,21 @@ const tests = [
             await page.click(`#ad-needs-look button[data-look-student="${ids.studentIds[3]}"]`);
             await page.waitForTimeout(600);
             assert(await page.evaluate(sid => pages.activityDetail._oneSid === sid && !document.getElementById('ad-step-rate').classList.contains('hidden'), ids.studentIds[3]), 'a needs-a-look line did not open that student on Grading');
+            // Her marks that differ from the schedule: Team B marked Ahead on CP1 (not done, target passed), Team A
+            // marked Behind on CP2 (a later checkpoint than its on-time CP1 mark), as Mark Checkpoints saves them
+            await page.evaluate(async ({ cps, s }) => {
+                const at = '2026-12-16T14:00:00.000Z';
+                for (const sid of s.slice(2, 4)) await db.checkpointCompletions.add({ checkpointId: cps[0], studentId: sid, completed: false, completedAt: null, pacing: 'ahead', createdAt: at, updatedAt: at });
+                await db.checkpointCompletions.add({ checkpointId: cps[1], studentId: s[1], completed: false, completedAt: null, pacing: 'behind', createdAt: at, updatedAt: at });
+                const a = await db.checkpointCompletions.where('[checkpointId+studentId]').equals([cps[1], s[0]]).first();
+                await db.checkpointCompletions.update(a.id, { pacing: 'behind', updatedAt: at });
+            }, { cps: x.cps, s: ids.studentIds });
+            await page.evaluate(id => { router.navigate('dashboard'); state.activityDetailInitialTab = 'teams'; pages.activityDetail.open(id); }, ids.activityId);
+            await page.waitForFunction(tb => { const r = document.querySelector(`#ad-teams-table tr[data-team="${tb}"] .ad-pace`); return r && r.textContent.trim() !== 'Not marked'; }, x.teamB, { timeout: 8000 });
+            marks = await b18PaceFromMarks(); shown = await b18PaceShown();
+            assert(marks[x.teamA] === 'Behind' && marks[x.teamB] === 'Ahead' && shown[x.teamA] === 'Behind' && shown[x.teamB] === 'Ahead', 'Pace after her marks: ' + JSON.stringify({ shown, marks }));
+            const t2 = await page.evaluate(() => [...document.querySelectorAll('#ad-teams-table tr[data-team]')].map(r => [...r.querySelectorAll('td')].slice(1, 4).map(c => c.textContent.trim())));
+            assert(JSON.stringify(t2) === JSON.stringify([['Done', '', ''], ['Late', '', '']]), 'a pacing mark changed a square: ' + JSON.stringify(t2));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -22809,12 +22841,22 @@ const tests = [
             await page.click(`${D} .ad-deliv-team[data-d-index="1"]`);
             await page.waitForTimeout(400);
             const card = `#activity-submissions details[data-grade-student="${a}"]`;
+            // META's fix 1 (Dec 23): rubricScores read back after each tap, on both paths. A set holds the tapped
+            // level; a second tap on the same level resets that criterion (today's toggle)
+            const rsOf = sid => page.evaluate(({ aid, sid }) => db.submissions.where('activityId').equals(aid).filter(r => r.studentId === sid).first().then(r => JSON.stringify((r && r.rubricScores) || null)), { aid: ids.activityId, sid });
+            const C1 = 'Fake criterion one', C2 = 'Fake criterion two';
+            const rsWant = [JSON.stringify({ [C1]: 'Not yet' }), JSON.stringify({ [C1]: 'Not yet', [C2]: 'Got it' }), JSON.stringify({ [C1]: 'Not yet' })];
+            const rsA = [];
             await page.click(`${card} button[onclick*="saveRubricScoreAt(${ids.activityId}, ${a}, 0, 1)"]`);
             await page.waitForTimeout(300);
+            rsA.push(await rsOf(a));
             await page.click(`${card} button[onclick*="saveRubricScoreAt(${ids.activityId}, ${a}, 1, 0)"]`);
             await page.waitForTimeout(300);
+            rsA.push(await rsOf(a));
             await page.click(`${card} button[onclick*="saveRubricScoreAt(${ids.activityId}, ${a}, 1, 0)"]`);
             await page.waitForTimeout(300);
+            rsA.push(await rsOf(a));
+            assert(JSON.stringify(rsA) === JSON.stringify(rsWant), 'Step 2 rubric taps: ' + JSON.stringify(rsA));
             await page.click(`#obs-btn-${a}-${sk.skill}-Proficient`);
             await page.selectOption(`#obs-evidence-${a}-${sk.skill}`, 'portfolio');
             await page.fill(`#obs-note-${a}-${sk.skill}`, 'Fake: clean joints');
@@ -22829,14 +22871,21 @@ const tests = [
             const order = await page.evaluate(() => pages.activityDetail._gradeOrder);
             assert(next === (order.indexOf(a) < order.length - 1 ? order[order.indexOf(a) + 1] : a), 'Save and next did not move to the next student: ' + next + ' in ' + JSON.stringify(order));
             // b: the same marks through today's functions, called directly
-            await page.evaluate(async ({ aid, b, b2, skill }) => {
+            await page.evaluate(async ({ aid, b, b2 }) => {
                 const ds = contractReport.deliverablesOf(await db.activities.get(aid));
                 await contractReport.setMark(aid, b, ds[0], { status: 'missing' });
                 await contractReport.setMark(aid, b, ds[0], { comment: 'Fake: only two views' });
                 await contractReport.setMark(aid, b, ds[1], { status: 'complete' });
                 await contractReport.copyToTeam(aid, [b, b2], ds[1], 'complete');
+            }, { aid: ids.activityId, b, b2 });
+            const rsB = [];
+            for (const [ci, li] of [[0, 1], [1, 0], [1, 0]]) {
+                await page.evaluate(({ aid, b, ci, li }) => pages.activityDetail.saveRubricScoreAt(aid, b, ci, li), { aid: ids.activityId, b, ci, li });
+                rsB.push(await rsOf(b));
+            }
+            assert(JSON.stringify(rsB) === JSON.stringify(rsWant), "today's rubric function: " + JSON.stringify(rsB));
+            await page.evaluate(async ({ aid, b, skill }) => {
                 const P = pages.activityDetail;
-                await P.saveRubricScoreAt(aid, b, 0, 1); await P.saveRubricScoreAt(aid, b, 1, 0); await P.saveRubricScoreAt(aid, b, 1, 0);
                 const btn = document.getElementById(`obs-btn-${b}-${skill}-Proficient`);
                 btn.classList.add('selected'); btn.dataset.selectedLevel = 'Proficient';
                 document.getElementById(`obs-evidence-${b}-${skill}`).value = 'portfolio';
@@ -22844,11 +22893,15 @@ const tests = [
                 await P.saveSkillObservation(aid, b, skill);
                 await P.saveProfessionalPractice(aid, b, 'Developing');
                 await P.saveFeedback(aid, b, 'Fake: tidy the title block.');
-            }, { aid: ids.activityId, b, b2, skill: sk.skill });
+            }, { aid: ids.activityId, b, skill: sk.skill });
             await page.waitForTimeout(400);
             const recs = await page.evaluate(async ({ aid, ss }) => {
                 const drop = o => { const c = { ...o }; ['id', 'uid', 'createdAt', 'updatedAt', 'submittedAt', 'gradedAt', 'observedAt', 'studentId', 'entityId', 'statusSetAt', 'device', 'lastModifiedBy'].forEach(k => delete c[k]); return c; };
-                const sort = arr => arr.map(o => JSON.stringify(drop(o), Object.keys(drop(o)).sort())).sort();
+                // Keys sorted at every depth. (v1 passed Object.keys(...) to JSON.stringify as its replacer: that list
+                // is an allow-list at every depth, so nested objects such as rubricScores came out as {}.)
+                const stable = v => Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'
+                    : (v && typeof v === 'object') ? '{' + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}' : JSON.stringify(v);
+                const sort = arr => arr.map(o => stable(drop(o))).sort();
                 const out = {};
                 for (const s of ss) {
                     out[s] = {
@@ -22864,6 +22917,15 @@ const tests = [
                 assert(JSON.stringify(recs[a][k]) === JSON.stringify(recs[b][k]), `${k} differ (Step 2 vs today's functions): ` + JSON.stringify(recs[a][k]) + ' vs ' + JSON.stringify(recs[b][k]));
             }
             assert(recs[a].marks.length === 2 && recs[a].obs.length >= 2, 'too few records to compare: ' + JSON.stringify(recs[a]));
+            assert(recs[a].sub.length === 1 && recs[a].sub[0].includes('"rubricScores":{"Fake criterion one":"Not yet"}'), 'the compared submission row lacks its rubric score: ' + JSON.stringify(recs[a].sub));
+            // A reset of the last scored criterion leaves rubricScores empty, the same on both paths
+            await page.evaluate(({ aid, b }) => pages.activityDetail.saveRubricScoreAt(aid, b, 0, 1), { aid: ids.activityId, b });
+            await page.click(`#ad-grade-list button[data-pick="${a}"]`);
+            await page.waitForTimeout(300);
+            await page.click(`${card} button[onclick*="saveRubricScoreAt(${ids.activityId}, ${a}, 0, 1)"]`);
+            await page.waitForTimeout(400);
+            const rsEnd = [await rsOf(a), await rsOf(b)];
+            assert(rsEnd[0] === '{}' && rsEnd[1] === '{}', 'after the reset: ' + JSON.stringify(rsEnd));
             assert(JSON.stringify(recs[a2].marks) === JSON.stringify(recs[b2].marks) && recs[a2].marks.length === 1, 'team copy differs: ' + JSON.stringify([recs[a2].marks, recs[b2].marks]));
             // Step 1 holds the mapping; Save Mapping writes the activity's one stored mapping (rubric.criteria[].formQuestionFrom/To)
             await page.click('#ad-grade-steps button[data-step="collect"]');
@@ -22875,6 +22937,66 @@ const tests = [
             await page.waitForTimeout(500);
             const crit = await page.evaluate(aid => db.activities.get(aid).then(r => r.rubric.criteria[0]), ids.activityId);
             assert(crit.formQuestionFrom === 1 && crit.formQuestionTo === 2, 'mapping saved: ' + JSON.stringify(crit));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+    {
+        name: 'B18 (i622) 14: Save and next student also saves a picked but unsaved skill level through today\'s saveSkillObservation: the same observation and skill-level records as that skill\'s own Save; with no evidence type it warns and stays; with nothing picked it writes nothing',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B18_LS, clockTime: '2026-12-16T15:00:00Z' });
+            const ids = await seedFakeData(page);
+            await b18Seed(page, ids);
+            const sk = await b18Skills(page, ids);
+            await b18Grading(page, ids.activityId);
+            // In the list's order, so Save and next has a next student: a (Save and next), b (the skill's Save),
+            // a2 (no evidence type), b2 (nothing picked)
+            const [a, b, a2, b2] = await page.evaluate(() => pages.activityDetail._gradeOrder.slice());
+            const pick = async (sid, level, evidence, note) => {
+                await page.click(`#ad-grade-list button[data-pick="${sid}"]`);
+                await page.waitForSelector(`#obs-btn-${sid}-${sk.skill}-${level}`, { state: 'visible', timeout: 8000 });
+                await page.click(`#obs-btn-${sid}-${sk.skill}-${level}`);
+                if (evidence) await page.selectOption(`#obs-evidence-${sid}-${sk.skill}`, evidence);
+                if (note) await page.fill(`#obs-note-${sid}-${sk.skill}`, note);
+            };
+            const recs = sids => page.evaluate(async ({ ss, skill }) => {
+                const drop = o => { const c = { ...o }; ['id', 'uid', 'createdAt', 'updatedAt', 'demonstratedAt', 'studentId', 'device', 'lastModifiedBy'].forEach(k => delete c[k]); return c; };
+                const stable = v => Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'
+                    : (v && typeof v === 'object') ? '{' + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}' : JSON.stringify(v);
+                const out = {};
+                for (const sid of ss) out[sid] = {
+                    obs: (await db.skillObservations.toArray()).filter(o => o.studentId === sid && o.skillId === skill && !o.deletedAt).map(o => stable(drop(o))).sort(),
+                    levels: (await db.skillLevels.toArray()).filter(l => l.studentId === sid && l.skillId === skill && !l.deletedAt).map(l => stable(drop(l))).sort()
+                };
+                return out;
+            }, { ss: sids, skill: sk.skill });
+            // a: picked, evidence and note, then Save and next only (no tap on the skill's Save)
+            await pick(a, 'Proficient', 'portfolio', 'Fake: clean joints');
+            await page.click('#ad-save-next');
+            await page.waitForFunction(sid => String(pages.activityDetail._oneSid) !== String(sid), a, { timeout: 8000 });
+            await page.waitForTimeout(500);
+            // b: the same, through the skill's own Save (today's path)
+            await pick(b, 'Proficient', 'portfolio', 'Fake: clean joints');
+            await page.click(`#activity-submissions details[data-grade-student="${b}"] button[onclick*="saveSkillObservation(${ids.activityId}, ${b}, ${sk.skill})"]`);
+            await page.waitForTimeout(600);
+            const r = await recs([a, b]);
+            assert(r[a].obs.length === 1 && r[a].levels.length === 1, 'Save and next did not save the picked level: ' + JSON.stringify(r[a]));
+            assert(JSON.stringify(r[a]) === JSON.stringify(r[b]), 'Save and next vs the skill\'s Save: ' + JSON.stringify(r));
+            assert(r[a].obs[0].includes('"rating":"Proficient"') && r[a].obs[0].includes('"evidenceType":"portfolio"') && r[a].levels[0].includes('"level":"Proficient"'), 'records: ' + JSON.stringify(r[a]));
+            // a2: a level picked with no evidence type: today's warning, nothing written, and it stays on a2
+            await pick(a2, 'Developing', '', '');
+            await page.click('#ad-save-next');
+            await page.waitForTimeout(700);
+            const toasts = await page.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent));
+            assert(await page.evaluate(sid => String(pages.activityDetail._oneSid) === String(sid), a2), 'Save and next moved on with an unsaved level');
+            assert(toasts.some(t => /Select an evidence type/.test(t)), 'no warning: ' + JSON.stringify(toasts));
+            // b2: nothing picked: Save and next writes no observation
+            await page.click(`#ad-grade-list button[data-pick="${b2}"]`);
+            await page.waitForTimeout(300);
+            await page.click('#ad-save-next');
+            await page.waitForTimeout(600);
+            const r2 = await recs([a2, b2]);
+            assert(r2[a2].obs.length === 0 && r2[a2].levels.length === 0 && r2[b2].obs.length === 0 && r2[b2].levels.length === 0, 'records written without a saved level: ' + JSON.stringify(r2));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }

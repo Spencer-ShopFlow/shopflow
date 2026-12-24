@@ -391,9 +391,13 @@ pages.activityDetail = {
     },
 
     // G2, Teams: one row per team; a square per checkpoint: Done (the team is done: more than half its members,
-    // the tiles' rule), Late (not done and its target date has passed) or not yet; Pace is today's "Schedule now"
-    // (the team cards' rule: its first unfinished checkpoint's target date passed = Behind, more done than that
-    // checkpoint's number = Ahead, else On time)
+    // the tiles' rule), Late (not done and its target date has passed) or not yet. Pace is her own pacing mark
+    // (row #181): the Ahead / On time / Behind buttons on Mark Checkpoints (index.html checkpoint__pacing-btn,
+    // pages.checkpoint.setPacing), saved on each team member's checkpointCompletions row as "pacing"
+    // (checkpoint.js's save). The team's Pace is the mark on its latest checkpoint (highest number) that carries
+    // one, as Mark Checkpoints reads a team's mark back (any member's row with a mark); no mark yet = "Not marked".
+    // Row #162's guidance (activity.pacingMilestones, Full Edit) is what each mark means; it is not a mark.
+    // Today's computed "Schedule now" stays on the cards below the table.
     renderTeamsTable: function(teams, checkpoints, completions, teamMembers) {
         const box = document.getElementById('ad-teams-table');
         if (!box) return;
@@ -408,13 +412,14 @@ pages.activityDetail = {
         }
         const done = (m, cp, all) => { const n = m.filter(sid => completions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed)).length; return all ? n === m.length : n > m.length / 2; };
         let html = `<div class="card__header"><h3>Teams by checkpoint</h3></div><div class="card__body ad-grid-wrap"><table class="ad-sq-table"><thead><tr><th scope="col">Team</th><th scope="col">Period</th>${checkpoints.map(cp => `<th scope="col">CP${E(String(cp.number))}</th>`).join('')}<th scope="col">Pace</th></tr></thead><tbody>`;
+        const paceWords = { 'ahead': 'Ahead', 'on-time': 'On time', 'behind': 'Behind' };
         rows.forEach(({ team, members }) => {
-            let current = null, completed = 0;
-            for (const cp of checkpoints) { if (done(members, cp, true)) completed++; else if (!current) current = cp; }
-            let pace = 'On time';
-            if (current && current.suggestedDate) {
-                if (today > current.suggestedDate) pace = 'Behind';
-                else if (completed > current.number - 1) pace = 'Ahead';
+            let pace = 'Not marked';
+            const byNumber = checkpoints.slice().sort((p, q) => (Number(q.number) || 0) - (Number(p.number) || 0));
+            for (const cp of byNumber) {
+                const marked = completions.filter(c => c.checkpointId === cp.id && members.includes(c.studentId) && paceWords[c.pacing])
+                    .sort((p, q) => String(q.updatedAt || '').localeCompare(String(p.updatedAt || '')));
+                if (marked.length) { pace = paceWords[marked[0].pacing]; break; }
             }
             html += `<tr data-team="${team.id}"><th scope="row">${E(team.name)}</th><td>${team.period ? 'P' + E(String(team.period)) : ''}</td>`;
             checkpoints.forEach(cp => {
@@ -558,18 +563,43 @@ pages.activityDetail = {
     },
 
     // Previous (secondary) and Save and next student (Step 2's one primary). Save writes what today's feedback box
-    // writes when it loses focus (saveFeedback), and only when the text changed; every other mark on the card is
-    // saved by its own tap, as today.
+    // writes when it loses focus (saveFeedback), and only when the text changed; then (META's fix 2, Dec 23) each
+    // skill level picked on the card but not yet saved goes through today's saveSkillObservation, so it writes
+    // the same observation and skill level as that skill's own Save. If one can't save (no evidence type: today's
+    // warning shows), it stays on this student. Every other mark on the card is saved by its own tap, as today.
     goGradeStudent: async function(step, save) {
         const S = x => String(x);
         const order = this._gradeOrder || [];
         const i = order.findIndex(x => S(x) === S(this._oneSid));
         if (save && this._data && this._oneSid != null) {
-            const ta = document.getElementById(`fb-text-${this._oneSid}`);
-            const sub = this._gradeSubs && this._gradeSubs.get(this._oneSid);
-            if (ta && ta.value !== ((sub && sub.feedback) || '')) {
-                await this.saveFeedback(this._data.activity.id, this._oneSid, ta.value);
-                if (sub) sub.feedback = ta.value;
+            const sid = this._oneSid;
+            const aid = this._data.activity.id;
+            const ta = document.getElementById(`fb-text-${sid}`);
+            const sub = this._gradeSubs && this._gradeSubs.get(sid);
+            const text = ta ? ta.value : null;
+            // The picked levels, with their evidence and note, are read before any save: each save redraws the card
+            const prefix = `${sid}-`;
+            const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+            const picked = [...document.querySelectorAll('#activity-submissions .mastery-rating-btn.selected[data-obs-group]')]
+                .filter(b => b.dataset.obsGroup.startsWith(prefix) && b.dataset.selectedLevel)
+                .map(b => { const skillId = Number(b.dataset.obsGroup.slice(prefix.length)); return { skillId, level: b.dataset.selectedLevel,
+                    evidence: val(`obs-evidence-${sid}-${skillId}`), note: val(`obs-note-${sid}-${skillId}`) }; })
+                .filter((p, k, a) => Number.isFinite(p.skillId) && a.findIndex(q => q.skillId === p.skillId) === k);
+            if (ta && text !== ((sub && sub.feedback) || '')) {
+                await this.saveFeedback(aid, sid, text);
+                if (sub) sub.feedback = text;
+            }
+            for (const p of picked) {
+                // A redraw from the save before may have cleared the pick: put it back as the level button's own tap
+                // does, then call today's save, which reads the card at once
+                const btn = document.getElementById(`obs-btn-${sid}-${p.skillId}-${p.level}`);
+                if (btn && !btn.classList.contains('selected')) btn.click();
+                const ev = document.getElementById(`obs-evidence-${sid}-${p.skillId}`);
+                const note = document.getElementById(`obs-note-${sid}-${p.skillId}`);
+                if (ev && ev.value !== p.evidence) ev.value = p.evidence;
+                if (note && note.value !== p.note) note.value = p.note;
+                await this.saveSkillObservation(aid, sid, p.skillId);
+                if (!p.evidence) return;
             }
         }
         const j = i + step;

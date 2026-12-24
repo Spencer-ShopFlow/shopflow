@@ -24,6 +24,9 @@ const WINS_PRIOR_SCORE = 50;
 
 const endClassKeepers = {
     // ---- K1: Suggested groups ----
+    // B14 fix 2 (META): on screen "behind" means behindList.compute only (B31's "Behind on checkpoints").
+    // These groups come from alertsEngine.checkpointBehind's team pace, so they are labelled
+    // "Same checkpoint pace" and no K1 label, hint or line says "behind".
 
     // The bottleneck the dashboard's behind rule names for a student: the first checkpoint, in the
     // assignment's own order, after the highest one ticked (the rule's "At Checkpoint n").
@@ -231,7 +234,7 @@ const endClassKeepers = {
             </label>`).join('');
         root.innerHTML = `
             <h5 class="wildcat-groups__title">Suggested groups</h5>
-            <p class="wildcat-groups__hint">Students stuck on the same checkpoint. Tick a group to add its students to the next <span class="wildcat-groups__flex"></span> pick below; nothing is saved until you save it.</p>
+            <p class="wildcat-groups__hint"><span class="wildcat-groups__kind">Same checkpoint pace</span>: students stuck on the same checkpoint. Tick a group to add its students to the next <span class="wildcat-groups__flex"></span> pick below; nothing is saved until you save it.</p>
             ${groups.length ? `<div class="wildcat-groups__list">${rows}</div>` : '<p class="wildcat-groups__none">No shared sticking point right now.</p>'}`;
         root.querySelector('.wildcat-groups__flex').textContent = this.flexName();
         return root;

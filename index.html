@@ -484,6 +484,10 @@
 
                 <!-- ============ C2: home with no class running (all classes) ============ -->
                 <section id="home-c2" class="home-c2" aria-label="All classes" hidden>
+                    <!-- Beta B12 (B12-1): "Absence emails for Period n were not sent · Review", one line each, dated;
+                         they carry over until she reviews them and never send by themselves. First in C2, then B30's
+                         "Before you go" (B14 fix 10, the order of B30's fix list, fix 3) -->
+                    <div id="home-absence-offers" class="home-offers" hidden></div>
                     <!-- Beta B30 (i600, i454): "Before you go", what is still open today, from 2:55 PM (or the end of
                          the last class on an early-dismissal day); drawn by homeView.renderCloseout, hidden otherwise -->
                     <section id="home-closeout" class="card home-card home-closeout" aria-labelledby="home-closeout-title" hidden>
@@ -494,9 +498,6 @@
                         <div class="home-card__body"></div>
                         <div class="home-card__foot"><button type="button" id="home-closeout-done" class="btn btn--secondary">Done for today</button></div>
                     </section>
-                    <!-- Beta B12 (B12-1): "Absence emails for Period n were not sent · Review", one line each, dated;
-                         they carry over until she reviews them and never send by themselves -->
-                    <div id="home-absence-offers" class="home-offers" hidden></div>
                     <!-- Fix 5: two columns as the board: left Today's classes, Active assignments; right the Morning list
                          (only with items), Follow-ups, Behind, then the tiles. A hidden card takes no space. -->
                     <div class="home-c2-cols">

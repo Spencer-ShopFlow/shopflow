@@ -2063,19 +2063,13 @@ const modals = {
         }
     },
 
-    saveWildcatAttendees: async function() {
-        const checkedBoxes = document.querySelectorAll('.wildcat-student-checkbox:checked');
-        const studentIds = Array.from(checkedBoxes).map(cb => parseInt(cb.value));
-
-        if (studentIds.length === 0) {
-            ui.showToast('No students selected for Wildcat', 'info');
-            return;
-        }
-
+    // The day a Wildcat pick saved now is for: today, or (once today's Wildcat is over, or on a day without one)
+    // the next school day. Beta B14 fix 1: also the week B31's "already scheduled that week" reads (Mon-Sun of it).
+    wildcatTargetDate: async function(at) {
         // Local date helper — avoids UTC offset bug (s730: the one helper, formatDateString)
         const localDateStr = (d) => formatDateString(d);
 
-        const now = new Date();
+        const now = at || new Date();
         const todayStr = localDateStr(now);
         const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
@@ -2116,9 +2110,21 @@ const modals = {
             return localDateStr(candidate);
         };
 
-        const targetDate = wildcatAlreadyHappened
-            ? await findNextWildcatDay(now)
-            : todayStr;
+        return wildcatAlreadyHappened ? findNextWildcatDay(now) : todayStr;
+    },
+
+    saveWildcatAttendees: async function() {
+        const checkedBoxes = document.querySelectorAll('.wildcat-student-checkbox:checked');
+        const studentIds = Array.from(checkedBoxes).map(cb => parseInt(cb.value));
+
+        if (studentIds.length === 0) {
+            ui.showToast('No students selected for Wildcat', 'info');
+            return;
+        }
+
+        const now = new Date();
+        const todayStr = formatDateString(now);
+        const targetDate = await this.wildcatTargetDate(now);
 
         // Save to IndexedDB — skip students already scheduled for this date
         let addedCount = 0;

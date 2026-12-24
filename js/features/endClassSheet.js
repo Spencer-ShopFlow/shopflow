@@ -130,6 +130,18 @@ const endClassSheet = {
         return true;
     },
 
+    // A tap outside (B14 fix 6, META): Escape's rule (guards.requestHideModal), so it asks "Close without
+    // saving?" if anything on the sheet changed (typed text, absence and Hub ticks, the switches, the period),
+    // and also for a changed guide day; Cancel keeps End class open. Closing is today's hideEndClassModal.
+    changed: function() {
+        return (typeof guards !== 'undefined' && guards.isDirty('modal-end-class')) || this.unsaved();
+    },
+    requestOutsideClose: function() {
+        if (this.changed() && !confirm(this.CLOSE_ASK)) return false;
+        modals.hideEndClassModal();
+        return true;
+    },
+
     // ---- step states ----
     shownSteps: function() {
         return [...document.querySelectorAll('#end-class-steps > .end-class-step')].filter(li => li.style.display !== 'none' && !li.hidden);
@@ -236,6 +248,7 @@ const endClassSheet = {
         }
         this.setSwitch('end-class-absence-switch', on);
         this._absenceReviewed = true;
+        if (typeof guards !== 'undefined') guards.markDirty('modal-end-class');   // fix 6: the ticks changed
         this.refresh();
     },
 
@@ -244,6 +257,7 @@ const endClassSheet = {
         const on = !this.switchOn('end-class-hub-switch');
         document.querySelectorAll('#end-class-hub-activities .hub-sync-checkbox').forEach(b => { if (!on) b.checked = false; b.disabled = !on; });
         this.setSwitch('end-class-hub-switch', on);
+        if (typeof guards !== 'undefined') guards.markDirty('modal-end-class');   // fix 6: the ticks changed
         this.refresh();
     },
 
@@ -373,8 +387,8 @@ const endClassSheet = {
             }
         });
 
-        // A tap outside the sheet closes it as Not yet does (asks first only for unsaved "Where we left off")
-        sheet.addEventListener('click', e => { if (e.target === sheet) this.requestClose(); });
+        // A tap outside the sheet follows Escape's rule (B14 fix 6): it asks first if anything on the sheet changed
+        sheet.addEventListener('click', e => { if (e.target === sheet) this.requestOutsideClose(); });
 
         // C2's Wildcat sheet closing brings End class back when it was opened from there
         const wild = this.el('modal-wildcat');

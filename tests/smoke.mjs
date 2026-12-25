@@ -21278,6 +21278,65 @@ const tests = [
         }
     },
     {
+        name: 'beta B24 (i606) Inventory update from a file before Settings: in a fresh session Inventory\'s "Update from a file" opens the preview without Settings ever drawn; then Settings\' own button opens it exactly once',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const file = path.join(os.tmpdir(), `shopflow-test-${process.pid}-b24-inv-update.csv`);
+                fs.writeFileSync(file, 'item,category,shopflow_category,consumable,quantity,unit,location,source,reorder_at,notes\r\nFake Update Saw,,tools,no,2,,B1,,,\r\n');
+                // Count Settings draws and preview calls from here on (the file input's listener calls the method by name)
+                const before = await page.evaluate(() => {
+                    window.__b24 = { renders: 0, previews: 0, renderBeforePreview: null };
+                    const r = pages.settings.render, u = pages.settings.updateEquipmentPreview;
+                    pages.settings.render = function() { window.__b24.renders++; return r.apply(this, arguments); };
+                    pages.settings.updateEquipmentPreview = function() {
+                        window.__b24.previews++;
+                        if (window.__b24.renderBeforePreview === null) window.__b24.renderBeforePreview = window.__b24.renders;
+                        return u.apply(this, arguments);
+                    };
+                    return { shell: pages.settings._shellReady, settingsShown: !document.getElementById('page-settings').classList.contains('hidden') };
+                });
+                assert(before.shell === false && !before.settingsShown, 'Settings was already set up before the test: ' + JSON.stringify(before));
+                await page.evaluate(() => router.navigate('inventory'));
+                await page.waitForSelector('#inventory-import-btn');
+                const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#inventory-import-btn')]);
+                await chooser.setFiles(file);
+                await page.waitForSelector('#modal-equipment-update:not(.hidden)', { timeout: 5000 });
+                const first = await page.evaluate(() => ({ ...window.__b24, open: document.querySelectorAll('.modal-backdrop:not(.hidden)').length,
+                    counts: document.getElementById('equipment-update-counts').textContent.replace(/\s+/g, ' ').trim(),
+                    onInventory: !document.getElementById('page-inventory').classList.contains('hidden') }));
+                assert(first.renderBeforePreview === 0 && first.renders === 0, 'Settings was drawn before the preview: ' + JSON.stringify(first));
+                assert(first.previews === 1 && first.open === 1 && /1 will add/.test(first.counts) && first.onInventory, 'Inventory preview: ' + JSON.stringify(first));
+                await page.evaluate(() => ui.hideModal('modal-equipment-update'));
+                await page.waitForSelector('#modal-equipment-update', { state: 'hidden' });
+                // Now Settings, Imports: its own button opens the same preview once (no doubled listener)
+                await b23Go(page, 'imports');
+                await page.waitForSelector('#update-equipment-btn', { state: 'visible' });
+                const [chooser2] = await Promise.all([page.waitForEvent('filechooser'), page.click('#update-equipment-btn')]);
+                await chooser2.setFiles(file);
+                await page.waitForSelector('#modal-equipment-update:not(.hidden)', { timeout: 5000 });
+                await page.waitForTimeout(500);
+                const second = await page.evaluate(() => ({ ...window.__b24, open: document.querySelectorAll('.modal-backdrop:not(.hidden)').length,
+                    modals: document.querySelectorAll('#modal-equipment-update').length,
+                    counts: document.getElementById('equipment-update-counts').textContent.replace(/\s+/g, ' ').trim() }));
+                assert(second.renders >= 1, 'Settings was not drawn: ' + JSON.stringify(second));
+                assert(second.previews === 2 && second.open === 1 && second.modals === 1 && /1 will add/.test(second.counts), 'Settings preview not exactly once: ' + JSON.stringify(second));
+                // And Inventory's button again, after Settings: still one preview per pick
+                await page.evaluate(() => ui.hideModal('modal-equipment-update'));
+                await page.evaluate(() => router.navigate('inventory'));
+                await page.waitForSelector('#inventory-import-btn', { state: 'visible' });
+                const [chooser3] = await Promise.all([page.waitForEvent('filechooser'), page.click('#inventory-import-btn')]);
+                await chooser3.setFiles(file);
+                await page.waitForSelector('#modal-equipment-update:not(.hidden)', { timeout: 5000 });
+                await page.waitForTimeout(500);
+                const third = await page.evaluate(() => ({ previews: window.__b24.previews, open: document.querySelectorAll('.modal-backdrop:not(.hidden)').length }));
+                assert(third.previews === 3 && third.open === 1, 'Inventory preview after Settings: ' + JSON.stringify(third));
+                fs.rmSync(file, { force: true });
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
         name: 'beta B24 (i606) test 14: no tab-button lookups left: js/ outside settings.js has no data-tab=, .tabs .tab-btn or Settings setTab; Take attendance\'s and Tasks\' links open their Settings sections; Settings > Beta opens from the menu and from betaCopy',
         fn: async ({ browser, base }) => {
             // The sweep, on the files

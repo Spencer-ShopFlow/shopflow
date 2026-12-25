@@ -105,19 +105,10 @@ const menuSheet = {
         });
     },
 
-    // Until the course pages exist (B15, B16): today's Assignments page for that class. The page filters
-    // by the period picker's value (one of the class's periods picks the class), so set it first.
+    // Beta B15 (i619): a course entry opens that course's page, Overview first, through its one entry point
     openCourse: async function(classId) {
         this.close();
-        const cls = await db.classes.get(Number(classId));
-        const p = cls && (cls.periods || []).length ? String(cls.periods[0]) : null;
-        const sel = document.getElementById('period-select');
-        if (sel && p) {
-            if (![...sel.options].some(o => o.value === p)) { const o = document.createElement('option'); o.value = p; o.textContent = `Period ${p}`; sel.appendChild(o); }
-            sel.value = p;
-            state.setPeriod(p);
-        }
-        router.navigate('activities');
+        await pages.course.open(classId, { tab: 'overview' });
     },
 
     renderPrivacy: function() {

@@ -6,6 +6,7 @@ pages.activities = {
     
     render: async function() {
         this.loadAssignmentProgressCards();
+        if (pages.course) pages.course.refreshIfShown();   // Beta B15: a save from the course page redraws it
         const grid = document.getElementById('activities-grid');
         grid.innerHTML = '';
         
@@ -269,69 +270,11 @@ pages.activities = {
                 // Build expand section for active and past (not upcoming)
                 let expandSection = '';
                 if (!isUpcoming) {
-                    const checkpoints = allCheckpoints.filter(cp => cp.activityId === activity.id).sort((a, b) => a.number - b.number);
-                    const totalCps = checkpoints.length;
-
-                    const periodsForClass = Object.entries(classPeriodsMap)
-                        .filter(([period, cId]) => parseInt(cId) === activity.classId)
-                        .map(([period]) => period);
-
-                    const enrolledStudentIds = [...new Set(
-                        allEnrollments
-                            .filter(e => periodsForClass.includes(String(e.period)) && (!e.schoolYear || e.schoolYear === activeYear))
-                            .map(e => e.studentId)
-                    )].filter(sid => studentMap.has(sid));
-
-                    const classTeams = allTeams.filter(t => t.classId === activity.classId);
-                    const teamsData = [];
-                    const studentsOnTeams = new Set();
-
-                    for (const team of classTeams) {
-                        const memberIds = allTeamMembers
-                            .filter(tm => tm.teamId === team.id)
-                            .map(tm => tm.studentId)
-                            .filter(sid => enrolledStudentIds.includes(sid) && studentMap.has(sid));
-
-                        if (memberIds.length === 0) continue;
-                        memberIds.forEach(sid => studentsOnTeams.add(sid));
-
-                        let teamCompletedCps = 0;
-                        const memberProgress = [];
-
-                        for (const sid of memberIds) {
-                            const student = studentMap.get(sid);
-                            let studentCompleted = 0;
-                            for (const cp of checkpoints) {
-                                const done = allCompletions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed);
-                                if (done) studentCompleted++;
-                            }
-                            memberProgress.push({ student, completed: studentCompleted });
-                        }
-
-                        for (const cp of checkpoints) {
-                            const allDone = memberIds.every(sid =>
-                                allCompletions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed)
-                            );
-                            if (allDone) teamCompletedCps++;
-                        }
-
-                        memberProgress.sort((a, b) => sortByStudentName(a.student, b.student));
-                        teamsData.push({ team, memberIds, teamCompletedCps, memberProgress });
-                    }
-
-                    const unaffiliatedIds = enrolledStudentIds.filter(sid => !studentsOnTeams.has(sid));
-                    const unaffiliatedProgress = [];
-                    for (const sid of unaffiliatedIds) {
-                        const student = studentMap.get(sid);
-                        if (!student) continue;
-                        let studentCompleted = 0;
-                        for (const cp of checkpoints) {
-                            const done = allCompletions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed);
-                            if (done) studentCompleted++;
-                        }
-                        unaffiliatedProgress.push({ student, completed: studentCompleted });
-                    }
-                    unaffiliatedProgress.sort((a, b) => sortByStudentName(a.student, b.student));
+                    // Beta B15 (i619): the same helper C4's "Teams done with each checkpoint" reads
+                    const { totalCps, teamsData, unaffiliatedProgress } = courseData.assignmentTeamProgress({
+                        activity, checkpoints: allCheckpoints, classPeriodsMap, enrollments: allEnrollments, activeYear,
+                        teams: allTeams, teamMembers: allTeamMembers, studentMap, completions: allCompletions
+                    });
 
                     expandSection = `
                     <div id="act-assign-expand-${activityId}" style="display: none; margin-top: var(--space-sm); padding-left: 24px;">

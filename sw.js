@@ -37,6 +37,7 @@ const LOCAL_FILES = [
     './css/utilities.css',
     './css/blocks.css',
     './css/home.css',
+    './css/course.css',
     './css/calendar-tasks.css',
     './fonts/dm-sans-latin-500-800.woff2',
     './js/ui/icons.js',
@@ -79,6 +80,8 @@ const LOCAL_FILES = [
     './js/features/dashKeepers.js',
     './js/features/endClassKeepers.js',
     './js/features/attendanceEmails.js',
+    './js/features/teamFlags.js',
+    './js/features/courseData.js',
     './js/pages/dashboard.js',
     './js/pages/home.js',
     './js/pages/students.js',
@@ -92,6 +95,8 @@ const LOCAL_FILES = [
     './js/pages/misc.js',
     './js/pages/calendar.js',
     './js/pages/tasks.js',
+    './js/pages/course.js',
+    './js/pages/courseSkills.js',
     './js/init.js',
 ];
 

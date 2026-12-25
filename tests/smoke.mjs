@@ -14167,8 +14167,8 @@ const tests = [
                     return { id: m.id, save: !!save, bar: !!(f && f.classList.contains('save-bar') && f.querySelector('.save-bar__status')) };
                 }));
                 const missing = sheets.filter(s => s.save && !s.bar).map(s => s.id);
-                // Beta B10: 12 with Quick note (#modal-quick-note), the one new sheet with Save
-                assert(sheets.filter(s => s.save).length === 13 && sheets.some(s => s.id === 'modal-quick-note' && s.bar) && !missing.length, 'sheets with Save but no save bar: ' + missing.join(', ') + ' (with Save: ' + sheets.filter(s => s.save).length + ')');
+                // Beta B10: 12 with Quick note (#modal-quick-note), the one new sheet with Save. Beta B16: 14 with the skills grid's cell sheet (#modal-skill-cell)
+                assert(sheets.filter(s => s.save).length === 14 && sheets.some(s => s.id === 'modal-skill-cell' && s.bar) && sheets.some(s => s.id === 'modal-quick-note' && s.bar) && !missing.length, 'sheets with Save but no save bar: ' + missing.join(', ') + ' (with Save: ' + sheets.filter(s => s.save).length + ')');
                 await b06Go(page, 'students', ids);
                 await page.click('button[onclick="modals.showAddStudent()"]');
                 await page.waitForTimeout(300);
@@ -14764,8 +14764,9 @@ const tests = [
                 assert(m.open && m.expanded === 'true', 'the menu did not open: ' + JSON.stringify(m));
                 assert(m.now === 'P1 · Test Engineering 1', 'Now: ' + m.now);
                 assert(JSON.stringify(m.courses) === JSON.stringify(['Test Engineering 1 P1', 'Test Engineering 2 P3']), 'courses: ' + JSON.stringify(m.courses));
-                for (const p of ['students', 'inventory', 'calendar', 'tasks', 'settings', 'teams', 'activities', 'progress', 'skills']) assert(m.pages.includes(p), 'menu has no ' + p + ': ' + m.pages.join());
-                for (const p of ['students', 'inventory', 'calendar', 'tasks', 'teams', 'activities', 'progress', 'skills', 'settings']) {
+                // Beta B15 (i619): the interim Teams, Assignments and Progress entries are gone (their homes are the course page's tabs)
+                for (const p of ['students', 'inventory', 'calendar', 'tasks', 'settings', 'skills']) assert(m.pages.includes(p), 'menu has no ' + p + ': ' + m.pages.join());
+                for (const p of ['students', 'inventory', 'calendar', 'tasks', 'skills', 'settings']) {
                     await page.evaluate(() => menuSheet.open());
                     await page.waitForTimeout(150);
                     await page.click(`#app-menu [data-page="${p}"]`);
@@ -14773,12 +14774,12 @@ const tests = [
                     const ok = await page.evaluate(p => !document.getElementById('page-' + p).classList.contains('hidden') && document.getElementById('app-menu').hidden && document.querySelector(`#app-menu [data-page="${p}"]`).getAttribute('aria-current') === 'page', p);
                     assert(ok, 'menu entry did not open ' + p);
                 }
-                // A course opens that class's Assignments (the period filter follows)
+                // A course opens that course's page, Overview first (Beta B15, i619; until B15 it opened today's Assignments page)
                 await page.evaluate(() => menuSheet.open());
                 await page.waitForTimeout(150);
                 await page.click('#menu-courses .menu-sheet__course >> nth=1');
-                await page.waitForTimeout(300);
-                assert(await page.evaluate(() => !document.getElementById('page-activities').classList.contains('hidden') && document.getElementById('period-select').value === '3'), 'the course did not open its assignments');
+                await page.waitForTimeout(500);
+                assert(await page.evaluate(() => !document.getElementById('page-course').classList.contains('hidden') && document.getElementById('course-title').textContent === 'Test Engineering 2' && document.getElementById('page-course').dataset.tab === 'overview'), 'the course did not open its course page');
                 // Now goes back home to the bell's period
                 await page.evaluate(() => menuSheet.open());
                 await page.click('#menu-now');
@@ -24133,6 +24134,867 @@ const tests = [
             } finally { await context.close(); }
         }
     }
+    ,
+    {
+        name: 'beta B15 (i619) 1 the course page and the way in: every course has a page, the menu\'s course entry opens its Overview through pages.course.open, the period switch lists that course\'s periods (none for a one-period course), the B15 interim menu entries are gone and B16\'s stays, every repointed caller lands on its new home, and the tab and period are never stored',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b15Seed(page);
+                const before = await page.evaluate(async () => (await db.settings.toArray()).map(r => r.key).sort().join('|'));
+                const interim = await page.evaluate(() => ({ b15: document.querySelectorAll('#app-menu [data-interim="B15"]').length, b16: [...document.querySelectorAll('#app-menu [data-interim="B16"]')].map(b => b.dataset.page).join() }));
+                assert(interim.b15 === 0, 'the B15 interim menu entries are still there: ' + interim.b15);
+                assert(interim.b16 === 'skills', 'the B16 Skills entry is gone: ' + interim.b16);
+                for (const [classId, name, periods] of [[ids.classId, 'Test Engineering 1', 'Both,P1,P3'], [ids.e3, 'Engineering 3', '']]) {
+                    await page.evaluate(() => menuSheet.open()); await page.waitForTimeout(300);
+                    await page.click(`#menu-courses .menu-sheet__course[data-class-id="${classId}"]`); await page.waitForTimeout(700);
+                    const s = await page.evaluate(() => ({
+                        shown: !document.getElementById('page-course').classList.contains('hidden'),
+                        title: document.getElementById('course-title').textContent, tab: document.getElementById('page-course').dataset.tab,
+                        sw: document.getElementById('course-period-switch').hidden ? '' : [...document.querySelectorAll('#course-period-switch button')].map(b => b.textContent).join(),
+                        where: document.getElementById('header-where').textContent
+                    }));
+                    assert(s.shown && s.title === name && s.tab === 'overview', name + ': the menu did not open its Overview: ' + JSON.stringify(s));
+                    assert(s.sw === periods, name + ': the period switch lists ' + s.sw);
+                    assert(s.where === 'Courses', 'the header says ' + s.where);
+                }
+                // The period switch filters (P3 has one student) and is a real pressed button
+                await page.evaluate(id => pages.course.open(id, { tab: 'students' }), ids.classId); await page.waitForTimeout(600);
+                await page.click('#course-period-switch button[data-period="3"]'); await page.waitForTimeout(600);
+                const p3 = await page.evaluate(() => ({ rows: document.querySelectorAll('#course-students-table tbody tr').length, pressed: document.querySelector('#course-period-switch [aria-pressed="true"]').dataset.period, meta: document.getElementById('course-meta').textContent }));
+                assert(p3.rows === 1 && p3.pressed === '3' && /1 student/.test(p3.meta), 'P3: ' + JSON.stringify(p3));
+                // Callers repointed: the team page's Back, Full Edit-free: the Skills tab opens today's Student Skills grid for this course
+                await page.evaluate(id => router.navigate('team-detail', id), ids.teamId); await page.waitForTimeout(600);
+                await page.click('#team-detail-back'); await page.waitForTimeout(600);
+                const back = await page.evaluate(() => ({ shown: !document.getElementById('page-course').classList.contains('hidden'), tab: document.getElementById('page-course').dataset.tab }));
+                assert(back.shown && back.tab === 'teams', 'the team page\'s Back: ' + JSON.stringify(back));
+                // Beta B16 (i620): the Skills tab is F4 now, the class skills grid for this course on the course page itself
+                await page.click('#course-tab-skills'); await page.waitForTimeout(700);
+                const sk = await page.evaluate(() => ({ shown: !document.getElementById('page-course').classList.contains('hidden'), tab: document.getElementById('page-course').dataset.tab, cls: document.getElementById('page-course').dataset.classId, grid: !!document.querySelector('#course-panel #cskills-grid') }));
+                assert(sk.shown && sk.tab === 'skills' && sk.cls === String(ids.classId) && sk.grid, 'the Skills tab: ' + JSON.stringify(sk));
+                // Today's routes stay callable
+                for (const r of ['teams', 'activities', 'progress', 'students']) {
+                    await page.evaluate(r => router.navigate(r), r); await page.waitForTimeout(300);
+                    assert(await page.evaluate(r => !document.getElementById('page-' + r).classList.contains('hidden'), r), r + ' is not callable');
+                }
+                const after = await page.evaluate(async () => (await db.settings.toArray()).map(r => r.key).sort().join('|'));
+                assert(before === after, 'the tab or period was stored: ' + after);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B15 (i619) 2 Overview: "Teams done with each checkpoint" equals today\'s progress section (one helper), the Teams card\'s flags follow the one rule (back from absence, need observation, cert missing, On track; the order), "Skills this unit" equals the stored levels for three skills, Coming up, and the Progress section has today\'s Progress page cells',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b15Seed(page);
+                await page.evaluate(id => pages.course.open(id, { tab: 'overview' }), ids.classId); await page.waitForTimeout(900);
+                const o = await page.evaluate(() => ({
+                    cur: document.querySelector('#course-current .card__title').textContent,
+                    day: document.querySelector('#course-current .card__label').textContent,
+                    cps: [...document.querySelectorAll('#course-current .course-row--cp')].map(r => r.querySelector('.course-row__title').textContent + '=' + r.querySelector('.course-row__meta').textContent),
+                    flags: Object.fromEntries([...document.querySelectorAll('#course-teams-card .course-row')].map(r => [r.querySelector('.course-row__title').textContent, r.querySelector('.course-flag').textContent])),
+                    skills: Object.fromEntries([...document.querySelectorAll('#course-skills-card .course-skill')].map(r => [r.querySelector('.course-row__title').textContent, [...r.querySelectorAll('.course-levels__seg')].map(s => s.dataset.level + s.dataset.count).join(',')])),
+                    up: (document.querySelector('#course-coming-up') || { innerText: '' }).innerText
+                }));
+                assert(o.cur === 'Fake Gear Train' && o.day === 'Day 3 of 5', 'current: ' + o.cur + ' / ' + o.day);
+                assert(o.cps.join('|') === 'CP1 · Take it apart=2 of 3|CP2 · Sketch the parts=0 of 3|CP3 · Assemble in CAD=0 of 3', 'checkpoint counts: ' + o.cps.join('|'));
+                assert(o.flags['Test Team A'] === '1 back from absence' && o.flags['Test Team B'] === '2 need observation' && o.flags['Test Team C'] === '1 cert missing', 'flags: ' + JSON.stringify(o.flags));
+                assert(o.skills['Fake Calipers'] === 'Beginning1,Developing1,Proficient1,Advanced1,none1' && o.skills['Fake Sketching'] === 'Proficient2,none3' && o.skills['Fake Teamwork'] === 'none5', 'skills: ' + JSON.stringify(o.skills));
+                assert(/Fake Robot Arm/.test(o.up) && /Starts Jan 4/.test(o.up), 'coming up: ' + o.up);
+                // The same helper as today's Assignments progress section: its team totals add up to the same counts
+                await page.evaluate(() => { pages.activities.currentFilter = 'active'; router.navigate('activities'); }); await page.waitForTimeout(800);
+                const old = await page.evaluate(() => {
+                    const card = [...document.querySelectorAll('#activities-progress-cards > .card')].find(c => /Fake Gear Train/.test(c.textContent));
+                    return card ? [...card.querySelectorAll('[id^="act-team-chevron-"]')].map(ch => ch.parentElement.innerText.replace(/▸/g, '').replace(/\s+/g, ' ').trim()) : null;
+                });
+                assert(old && old.join('|') === 'Test Team A 1/3|Test Team B 1/3|Test Team C 0/3', 'today\'s progress section: ' + JSON.stringify(old));
+                // The flag rule's order and words (behind comes after need observation and before cert missing)
+                const rule = await page.evaluate(() => [
+                    teamFlags.flagFor({ back: [1], needObs: [1, 2], certMissingList: [1] }, { daysLate: 2 }).text,
+                    teamFlags.flagFor({ back: [], needObs: [1, 2], certMissingList: [1] }, { daysLate: 2 }).text,
+                    teamFlags.flagFor({ back: [], needObs: [], certMissingList: [1] }, { daysLate: 1 }).text,
+                    teamFlags.flagFor({ back: [], needObs: [], certMissingList: [1] }, null).text,
+                    teamFlags.flagFor({ back: [], needObs: [], certMissingList: [] }, null).text,
+                    teamFlags.flagFor(null, null).text].join('|'));
+                assert(rule === '1 back from absence|2 need observation|1 day behind|1 cert missing|On track|On track', 'the rule: ' + rule);
+                // E3's team has nothing open: On track
+                await page.evaluate(id => pages.course.open(id, { tab: 'overview' }), ids.e3); await page.waitForTimeout(800);
+                const e3 = await page.evaluate(() => [...document.querySelectorAll('#course-teams-card .course-flag')].map(f => f.textContent).join());
+                assert(e3 === 'On track', 'E3: ' + e3);
+                // Progress: the same cells as today's Progress page for the class
+                const cells = async sel => page.evaluate(sel => [...document.querySelectorAll(sel + ' tr')].map(r => [...r.children].map(c => c.innerText.replace(/\s+/g, ' ').trim()).join('/')).join('|'), sel);
+                await page.evaluate(id => pages.course.open(id, { tab: 'overview' }), ids.classId); await page.waitForTimeout(900);
+                const mine = await cells('#course-progress-chart');
+                await page.evaluate(async id => { router.navigate('progress'); await new Promise(r => setTimeout(r, 300)); await pages.progress.selectClass(await db.classes.get(id)); }, ids.classId); await page.waitForTimeout(600);
+                const theirs = await cells('#progress-chart');
+                assert(mine.length > 20 && mine === theirs, 'progress cells differ:\n' + mine + '\n' + theirs);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B15 (i619) 3 Students tab (F1): Attendance, Eng. skills, Prof. pr., Missing and Alerts equal the student page\'s and the engine\'s for three students; each column sorts (aria-sort); Find a student filters; a row opens the student page',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b15Seed(page);
+                await page.evaluate(id => pages.course.open(id, { tab: 'students' }), ids.classId); await page.waitForTimeout(900);
+                const table = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#course-students-table tbody tr')].map(r => [r.dataset.studentId, Object.fromEntries([...r.querySelectorAll('[data-col]')].map(c => [c.dataset.col, c.textContent]))])));
+                assert(Object.keys(table).length === 5, 'rows: ' + Object.keys(table).length);
+                for (const sid of ids.studentIds.slice(0, 3)) {
+                    const want = await page.evaluate(async ({ sid, classId }) => {
+                        await pages.studentDetail.render(sid);
+                        await pages.studentDetail.renderAssignmentsTab();
+                        const st = pages.studentDetail._data.attendanceStats;
+                        const box = [...document.querySelectorAll('#student-assignments-content div')].find(d => d.textContent.trim() === 'Missing');
+                        const res = await masteryEngine.recomputeAll(classId);
+                        const g = res.students.find(x => String(x.studentId) === String(sid));
+                        const r2 = x => (x == null ? '—' : String(Math.round(x * 100) / 100));
+                        const alerts = alertOrder.collect(await db.alerts.toArray(), await db.tasks.toArray()).filter(i => i.linkedEntityType === 'student' && String(i.linkedEntityId) === String(sid)).length;
+                        return { attendance: st.total ? st.pct + '%' : '—', missing: box ? box.previousElementSibling.textContent.trim() : null, eng: r2(g && g.technical.grade), prof: r2(g && g.professional.grade), alerts: String(alerts) };
+                    }, { sid, classId: ids.classId });
+                    const got = table[String(sid)];
+                    for (const k of ['attendance', 'missing', 'eng', 'prof', 'alerts']) assert(got[k] === want[k], `student ${sid} ${k}: ${got[k]} vs ${want[k]}`);
+                }
+                const t0 = table[String(ids.studentIds[0])], t1 = table[String(ids.studentIds[1])];
+                assert(t0.attendance === '50%' && t1.missing === '1' && t1.alerts === '1' && t0.eng !== '—', 'seeded values: ' + JSON.stringify([t0, t1]));
+                // Sorting by every column
+                await page.evaluate(id => pages.course.open(id, { tab: 'students' }), ids.classId); await page.waitForTimeout(600);
+                for (const [k] of [['name'], ['period'], ['team'], ['attendance'], ['eng'], ['prof'], ['missing'], ['alerts']]) {
+                    await page.click(`#course-students-table [data-sort="${k}"]`); await page.waitForTimeout(350);
+                    const s = await page.evaluate(k => ({ sort: document.querySelector(`#course-students-table [data-sort="${k}"]`).parentElement.getAttribute('aria-sort'), others: [...document.querySelectorAll('#course-students-table th[aria-sort]:not([aria-sort="none"])')].length }), k);
+                    assert(s.others === 1 && /ascending|descending/.test(s.sort), k + ': ' + JSON.stringify(s));
+                }
+                await page.click('#course-students-table [data-sort="missing"]'); await page.waitForTimeout(350);
+                const order = await page.evaluate(() => [...document.querySelectorAll('#course-students-table th')].find(t => t.querySelector('[data-sort="missing"]')).getAttribute('aria-sort') + ':' + [...document.querySelectorAll('#course-students-table [data-col="missing"]')].map(c => c.textContent).join());
+                assert(/^(ascending:0,0,0,1,1|descending:1,1,0,0,0)$/.test(order) || /^ascending:(\d,)*\d$/.test(order), 'missing order: ' + order);
+                // Find a student
+                await page.fill('#course-student-search', 'maya'); await page.waitForTimeout(600);
+                const found = await page.evaluate(() => [...document.querySelectorAll('#course-students-table tbody tr')].map(r => r.innerText).join('|'));
+                assert(/Maya Sample/.test(found) && !/Ada/.test(found), 'search: ' + found);
+                await page.click('#course-students-table tbody tr .course-student'); await page.waitForTimeout(700);
+                assert(await page.evaluate(() => !document.getElementById('page-student-detail').classList.contains('hidden')), 'the row did not open the student page');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B15 (i619) 4 Import roster (CSV) and Add student from the Students tab: the same file input and preview as today (the preview writes nothing; Import writes as before), and Add student opens today\'s form with this course chosen',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b15Seed(page);
+                await page.evaluate(id => pages.course.open(id, { tab: 'students' }), ids.classId); await page.waitForTimeout(800);
+                const count = () => page.evaluate(async () => (await db.students.count()) + '/' + (await db.enrollments.count()));
+                const before = await count();
+                const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#course-import-roster')]);
+                await chooser.setFiles({ name: 'roster.csv', mimeType: 'text/csv', buffer: Buffer.from('First Name,Last Name,Anonymous ID,Class,Period,Email,Wildcat Teacher\nNew,Person,,Test Engineering 1,3,new.person@example.test,Teacher\n') });
+                await page.waitForTimeout(800);
+                const preview = await page.evaluate(() => { const m = [...document.querySelectorAll('.modal-backdrop:not(.hidden)')]; return m.map(x => x.id + ':' + x.innerText.slice(0, 200)).join(' | '); });
+                assert(/^modal-roster-import:/.test(preview) && /1 will add/.test(preview), 'no preview: ' + preview);
+                assert(await count() === before, 'the preview wrote something');
+                await page.evaluate(() => pages.students.applyRosterImport()); await page.waitForTimeout(900);
+                assert(await page.evaluate(async () => (await db.students.toArray()).some(s => s.firstName === 'New' && s.lastName === 'Person')), 'Import did not add the student');
+                await page.evaluate(id => pages.course.open(id, { tab: 'students' }), ids.classId); await page.waitForTimeout(600);
+                await page.click('#course-add-student'); await page.waitForTimeout(600);
+                const form = await page.evaluate(() => ({ open: !document.getElementById('modal-student').classList.contains('hidden'), cls: document.getElementById('student-class-id').value }));
+                assert(form.open && form.cls === String(ids.classId), 'Add student: ' + JSON.stringify(form));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B15 (i619) 5 the shop-wide Students page: the menu\'s Shop-wide > Students opens it; All / Active / Archived list today\'s filters\' students; Find a student filters; a row opens the student page; "More for <name>" holds today\'s Edit, Archive / Unarchive and Delete (marked for B17) and they do what today\'s card buttons did; Import, Export and Progressbook numbers stay',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b15Seed(page);
+                await page.evaluate(async ids => { await db.students.update(ids.studentIds[3], { status: 'archived' }); await db.students.update(ids.studentIds[2], { status: 'inactive' }); }, ids);
+                await page.evaluate(() => menuSheet.open()); await page.waitForTimeout(300);
+                await page.click('#app-menu [data-page="students"]'); await page.waitForTimeout(700);
+                const rows = () => page.evaluate(() => [...document.querySelectorAll('#students-grid .student-row')].filter(r => !r.hidden).map(r => r.querySelector('h4').textContent.trim()).sort().join());
+                const sw = await page.evaluate(() => [...document.querySelectorAll('#students-filter-switch button')].map(b => b.textContent + ':' + b.getAttribute('aria-pressed')).join());
+                assert(sw === 'All:false,Active:true,Archived:false', 'the switch: ' + sw);
+                const lists = {};
+                for (const f of ['all', 'active', 'archived']) { await page.click(`#students-filter-switch [data-filter="${f}"]`); await page.waitForTimeout(500); lists[f] = await rows(); }
+                assert(lists.all === "Ada Tester,Liam O'Brien,Maya Sample,Zed Example" && lists.active === "Ada Tester,Liam O'Brien,Zed Example" && lists.archived === 'Noah Fixture (Archived)', 'filters: ' + JSON.stringify(lists));
+                await page.click('#students-filter-switch [data-filter="all"]'); await page.waitForTimeout(500);
+                await page.fill('#students-search', 'liam'); await page.waitForTimeout(300);
+                assert(await rows() === "Liam O'Brien", 'search: ' + await rows());
+                await page.fill('#students-search', ''); await page.waitForTimeout(300);
+                const more = await page.evaluate(id => [...document.querySelectorAll(`#student-more-${id} [data-interim="B17"]`)].map(b => b.dataset.action + ':' + b.textContent).join(), ids.studentIds[0]);
+                assert(more === 'edit:Edit,archive:Archive,delete:Delete', 'More: ' + more);
+                const row = id => `#students-grid .student-row[data-student-id="${id}"]`;
+                await page.click(`${row(ids.studentIds[0])} .student-row__more`); await page.click(`#student-more-${ids.studentIds[0]} [data-action="edit"]`); await page.waitForTimeout(600);
+                assert(await page.evaluate(() => !document.getElementById('modal-student').classList.contains('hidden') && document.getElementById('student-modal-title').textContent), 'Edit did not open the student form');
+                await page.evaluate(() => modals.hideStudentModal ? modals.hideStudentModal() : ui.hideModal('modal-student')); await page.waitForTimeout(300);
+                await page.click(`${row(ids.studentIds[1])} .student-row__more`); await page.click(`#student-more-${ids.studentIds[1]} [data-action="archive"]`); await page.waitForTimeout(600);
+                assert(await page.evaluate(async id => (await db.students.get(id)).status, ids.studentIds[1]) === 'archived', 'Archive');
+                await page.click('#students-filter-switch [data-filter="archived"]'); await page.waitForTimeout(500);
+                await page.click(`${row(ids.studentIds[1])} .student-row__more`); await page.click(`#student-more-${ids.studentIds[1]} [data-action="archive"]`); await page.waitForTimeout(600);
+                assert(await page.evaluate(async id => (await db.students.get(id)).status, ids.studentIds[1]) === 'active', 'Unarchive');
+                await page.click('#students-filter-switch [data-filter="all"]'); await page.waitForTimeout(500);
+                await page.click(`${row(ids.zed)} .student-row__more`); await page.click(`#student-more-${ids.zed} [data-action="delete"]`); await page.waitForTimeout(600);
+                const z = await page.evaluate(async id => await db.students.get(id), ids.zed);
+                assert(z.deletedAt && z.status === 'deleted' && z.statusBeforeDelete === 'active', 'Delete: ' + JSON.stringify(z));
+                await page.click(`${row(ids.studentIds[0])} .student-row__open`); await page.waitForTimeout(700);
+                assert(await page.evaluate(() => !document.getElementById('page-student-detail').classList.contains('hidden')), 'the row did not open the student page');
+                // Import, Export and Progressbook numbers are today's buttons, unchanged
+                await page.evaluate(() => router.navigate('students')); await page.waitForTimeout(500);
+                const hdr = await page.evaluate(() => [...document.querySelectorAll('#page-students .page-header button')].map(b => b.textContent.trim() + '=' + (b.getAttribute('onclick') || '')).join(' | '));
+                assert(/Import CSV=document\.getElementById\('csv-file-input'\)\.click\(\)/.test(hdr) && /Export CSV=exportManager\.prompt/.test(hdr) && /Progressbook numbers=pages\.students\.openProgressbookNumbers\(\)/.test(hdr) && /\+ Add Student=modals\.showAddStudent\(\)/.test(hdr), 'header: ' + hdr);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B15 (i619) 6 Teams tab (F2): "Teams in <course>" (teams belong to a class), one card per team with its period chip, CP n of m, the one flag and its members; Change members and Add one team open today\'s team form; Suggest teams opens the builder for the chosen period and leaves out an ended enrollment',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b15Seed(page);
+                await page.evaluate(id => pages.course.open(id, { tab: 'teams' }), ids.classId); await page.waitForTimeout(900);
+                const t = await page.evaluate(() => ({
+                    title: document.querySelector('.course-toolbar__title').textContent,
+                    cards: [...document.querySelectorAll('.course-team')].map(c => c.innerText.replace(/\s+/g, ' ').trim()),
+                    primary: [...document.querySelectorAll('#page-course .btn--primary')].filter(b => b.getClientRects().length).map(b => b.textContent).join()
+                }));
+                assert(t.title === 'Teams in Test Engineering 1', 'title: ' + t.title);
+                assert(t.cards.length === 3 && /^Test Team A P1 CP 2 of 3 1 back from absence Liam O'Brien Ada Tester$/.test(t.cards[0]), 'cards: ' + JSON.stringify(t.cards));
+                assert(t.primary === 'Build new teams', 'primary: ' + t.primary);
+                await page.click('#course-change-members'); await page.waitForTimeout(300);
+                await page.click('#course-change-menu [data-team-id]'); await page.waitForTimeout(600);
+                const edit = await page.evaluate(() => ({ open: !document.getElementById('modal-team').classList.contains('hidden'), name: document.getElementById('team-name').value }));
+                assert(edit.open && edit.name === 'Test Team A', 'Change members: ' + JSON.stringify(edit));
+                await page.evaluate(() => modals.hideTeamModal());
+                await page.click('#course-build-teams'); await page.waitForTimeout(300);
+                assert(await page.evaluate(() => document.getElementById('course-suggest-teams').disabled), 'Suggest teams is on with Both periods');
+                await page.click('#course-add-team'); await page.waitForTimeout(700);
+                const add = await page.evaluate(() => ({ open: !document.getElementById('modal-team').classList.contains('hidden'), title: document.getElementById('team-modal-title').textContent, cls: document.getElementById('team-class-id').value }));
+                assert(add.open && add.title === 'Create Team' && add.cls === String(ids.classId), 'Add one team: ' + JSON.stringify(add));
+                await page.evaluate(() => modals.hideTeamModal());
+                // One period chosen: the builder opens for it; a student whose enrollment ended is not offered
+                await page.evaluate(async ids => { const e = (await db.enrollments.toArray()).find(x => x.studentId === ids.studentIds[3]); await db.enrollments.update(e.id, { endedOn: '2026-12-10' }); }, ids);
+                await page.click('#course-period-switch button[data-period="1"]'); await page.waitForTimeout(700);
+                await page.click('#course-build-teams'); await page.waitForTimeout(300);
+                await page.click('#course-suggest-teams'); await page.waitForTimeout(900);
+                const b = await page.evaluate(() => ({ open: !document.getElementById('modal-team-builder').classList.contains('hidden'), period: teamBuilder.state && teamBuilder.state.period, ids: teamBuilder.state && teamBuilder.state.input.studentIds.map(String) }));
+                assert(b.open && b.period === '1', 'the builder: ' + JSON.stringify(b));
+                assert(b.ids.length === 3 && !b.ids.includes(String(ids.studentIds[3])), 'the ended enrollment is offered: ' + JSON.stringify(b.ids));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B15 (i619) 7 the team page: reached from a Teams card and from C4\'s Teams card through router.navigate(\'team-detail\', id); members, group progress and team notes as today; Back to the course\'s Teams tab; Delete sends it to Deleted items',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b15Seed(page);
+                for (const tab of ['teams', 'overview']) {
+                    await page.evaluate(({ id, tab }) => pages.course.open(id, { tab }), { id: ids.classId, tab }); await page.waitForTimeout(900);
+                    await page.click(`#page-course :is(.course-team, #course-teams-card .course-row)[data-team-id="${ids.teamId}"]`); await page.waitForTimeout(800);
+                    const s = await page.evaluate(() => ({ shown: !document.getElementById('page-team-detail').classList.contains('hidden'), title: document.getElementById('team-detail-title').textContent, meta: document.getElementById('team-detail-meta').textContent, members: document.getElementById('team-detail-members-list').innerText, progress: document.getElementById('team-detail-progress-content').innerText }));
+                    assert(s.shown && s.title === 'Test Team A' && /Period 1/.test(s.meta) && /Ada Tester/.test(s.members) && /Fake Gear Train/.test(s.progress), tab + ': ' + JSON.stringify(s));
+                }
+                await page.fill('#note-input-team', 'Fake team note'); await page.click('#save-note-btn-team'); await page.waitForTimeout(600);
+                assert(await page.evaluate(async id => (await db.notes.toArray()).some(n => n.entityType === 'team' && n.entityId === id && /Fake team note/.test(n.content || n.text || '')), ids.teamId), 'the team note was not saved in the notes store');
+                await page.click('#team-detail-delete'); await page.waitForTimeout(800);
+                const del = await page.evaluate(async id => ({ deletedAt: !!(await db.teams.get(id)).deletedAt, tab: document.getElementById('page-course').dataset.tab, shown: !document.getElementById('page-course').classList.contains('hidden') }), ids.teamId);
+                assert(del.deletedAt && del.shown && del.tab === 'teams', 'Delete: ' + JSON.stringify(del));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B15 (i619) 8 Assignments tab (F3): All / Now / Coming up / Done equal today\'s Active / Upcoming / Past; the chips read today\'s fields; each row opens the assignment; the More menu keeps today\'s card buttons (marked for B18 and B19); Import a contract guide opens Settings\' own card in a sheet and puts it back',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base, { ls: B12_LS });
+            try {
+                const ids = await b15Seed(page);
+                const names = async f => { await page.click(`#course-panel .course-filter [data-filter="${f}"]`); await page.waitForTimeout(500); return page.evaluate(() => [...document.querySelectorAll('#course-assignments .course-assignment')].map(r => r.querySelector('.course-row__title').textContent).sort().join()); };
+                const old = async f => page.evaluate(async f => { const sel = document.getElementById('period-select'); if (sel) { if (![...sel.options].some(o => o.value === '1')) { const o = document.createElement('option'); o.value = '1'; sel.appendChild(o); } sel.value = '1'; } pages.activities.currentFilter = f; router.navigate('activities'); await new Promise(r => setTimeout(r, 500)); const e1 = new Set((await db.activities.toArray()).filter(a => a.classId === (window._b15e1)).map(a => a.name)); return [...document.querySelectorAll('#activities-grid .card__title')].map(t => t.textContent).filter(n => e1.has(n)).sort().join(); }, f);
+                await page.evaluate(id => { window._b15e1 = id; }, ids.classId);   // today's page keeps every class here (its period match is by text, the seed's periods are numbers)
+                const want = { now: await old('active'), coming: await old('upcoming'), done: await old('past') };
+                await page.evaluate(id => pages.course.open(id, { tab: 'assignments' }), ids.classId); await page.waitForTimeout(700);
+                for (const [f, w] of [['now', want.now], ['coming', want.coming], ['done', want.done]]) {
+                    const got = await names(f);
+                    assert(got === w && got.length, f + ': ' + got + ' vs ' + w);
+                }
+                const all = await names('all');
+                assert(all === [want.now, want.coming, want.done].join(',').split(',').filter(Boolean).sort().join(), 'All: ' + all);
+                const chips = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#course-assignments .course-assignment')].map(r => [r.querySelector('.course-row__title').textContent, [...r.querySelectorAll('.badge')].map(b => b.textContent).join('|') + ' :: ' + r.querySelector('.course-row__meta').textContent])));
+                assert(/^Now\|Hub: not synced yet\|Classroom: not linked :: Dec 14 to Dec 22 · Day 3 of 5 · 3 checkpoints$/.test(chips['Fake Gear Train']), 'Gear Train: ' + chips['Fake Gear Train']);
+                assert(/^Done\|Hub: synced Dec 1\d in your live app\|Classroom: linked/.test(chips['Fake Bridge Build']), 'Bridge Build: ' + chips['Fake Bridge Build']);
+                const more = await page.evaluate(id => [...document.querySelectorAll(`#course-more-${id} [data-interim]`)].map(b => (b.dataset.action || b.querySelector('select').dataset.action) + ':' + b.dataset.interim).join(), ids.gear);
+                assert(more === 'checkpoints:B18,full-edit:B19,hub:B18,behind:B19,delete:B19', 'the More menu: ' + more);
+                await page.click(`#course-assignments [data-activity-id="${ids.gear}"] .course-more`); await page.waitForTimeout(300);
+                await page.selectOption(`#course-more-${ids.gear} select`, 'off'); await page.waitForTimeout(600);
+                assert(await page.evaluate(async id => (await db.activities.get(id)).behindListMode, ids.gear) === 'off', 'Behind list mode not saved as today');
+                await page.click(`#course-assignments [data-activity-id="${ids.gear}"] .course-assignment__open`); await page.waitForTimeout(800);
+                assert(await page.evaluate(() => !document.getElementById('page-activity-detail').classList.contains('hidden')), 'the row did not open the assignment');
+                // Import a contract guide: the same card, in a sheet, and back in Settings after
+                await page.evaluate(id => pages.course.open(id, { tab: 'assignments' }), ids.classId); await page.waitForTimeout(600);
+                await page.click('#course-import-guide'); await page.waitForTimeout(400);
+                const inSheet = await page.evaluate(() => !!document.querySelector('#modal-course-guide:not(.hidden) #import-contract-json') && !!document.querySelector('#modal-course-guide button[onclick*="importContractGuide(\'paste\')"]'));
+                assert(inSheet, 'the guide card is not in the sheet');
+                await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+                assert(await page.evaluate(() => !!document.querySelector('#page-settings #import-contract-json')), 'the card did not go back to Settings');
+                await page.click('#course-new-assignment'); await page.waitForTimeout(700);
+                assert(await page.evaluate(() => !document.getElementById('page-activity-edit').classList.contains('hidden') || !document.getElementById('modal-activity')?.classList.contains('hidden')), 'New assignment did not open today\'s create path');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B15 (i619) 9 Save writes the same as today: a team made with Add one team equals one made with today\'s + Create Team field by field; Sync to Hub from an assignment\'s More menu ends in one would-send record and no network request',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context, stub } = await b22Open(browser, base, { ls: B12_LS });
+            try {
+                const ids = await b15Seed(page);
+                const make = async (how, name) => {
+                    if (how === 'course') {
+                        await page.evaluate(id => pages.course.open(id, { tab: 'teams' }), ids.classId); await page.waitForTimeout(700);
+                        await page.click('#course-build-teams'); await page.click('#course-add-team'); await page.waitForTimeout(700);
+                    } else {
+                        await page.evaluate(() => router.navigate('teams')); await page.waitForTimeout(500);
+                        await page.click('#page-teams .page-header .btn--primary'); await page.waitForTimeout(700);
+                        await page.selectOption('#team-class-id', String(ids.classId)); await page.waitForTimeout(300);
+                    }
+                    await page.fill('#team-name', name);
+                    await page.evaluate(() => { const box = document.querySelector('#team-members-list input[type="checkbox"]'); if (box) { box.checked = true; box.dispatchEvent(new Event('change', { bubbles: true })); } });
+                    await page.click('#modal-team .modal__footer .btn--primary'); await page.waitForTimeout(800);
+                    return page.evaluate(async name => {
+                        const t = (await db.teams.toArray()).find(x => x.name === name);
+                        const m = (await db.teamMembers.toArray()).filter(x => x.teamId === t.id).map(x => x.studentId).sort();
+                        const strip = o => Object.keys(o).filter(k => !['id', 'name', 'createdAt', 'updatedAt', 'uid'].includes(k)).sort().map(k => k + '=' + JSON.stringify(o[k])).join(',');
+                        return strip(t) + ' members=' + m.join();
+                    }, name);
+                };
+                const viaOld = await make('old', 'Fake Team Old');
+                const viaCourse = await make('course', 'Fake Team New');
+                assert(viaOld === viaCourse && /classId=/.test(viaOld), 'the team records differ:\n' + viaOld + '\n' + viaCourse);
+                // Sync to Hub: today's function, sending off in the beta
+                const before = await page.evaluate(() => betaSend.readLog().length);
+                await page.evaluate(id => pages.course.open(id, { tab: 'assignments' }), ids.classId); await page.waitForTimeout(700);
+                await page.click(`#course-assignments [data-activity-id="${ids.gear}"] .course-more`); await page.waitForTimeout(200);
+                await page.click(`#course-more-${ids.gear} [data-action="hub"]`); await page.waitForTimeout(1500);
+                const after = await page.evaluate(() => betaSend.readLog().length);
+                assert(after === before + 1, 'would-send records: ' + before + ' -> ' + after);
+                assert(stub.calls.length === 0, 'a request reached the webhook: ' + stub.calls.length);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B15 (i619) 10 Privacy mode: no student names on any course tab, the team page or the progress chart; counts stay',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b15Seed(page);
+                await page.evaluate(() => privacyMode.set(true));
+                const names = ['Ada', 'Tester', 'Liam', "O'Brien", 'Maya', 'Sample', 'Noah', 'Fixture', 'Zed', 'Example'];
+                for (const tab of ['overview', 'students', 'teams', 'assignments', 'skills']) {
+                    await page.evaluate(({ id, tab }) => pages.course.open(id, { tab }), { id: ids.classId, tab }); await page.waitForTimeout(900);
+                    const t = await page.evaluate(() => document.getElementById('page-course').innerText + ' ' + [...document.querySelectorAll('#page-course [aria-label], #page-course [title]')].map(e => (e.getAttribute('aria-label') || '') + ' ' + (e.getAttribute('title') || '')).join(' '));
+                    const hits = names.filter(n => t.includes(n));
+                    assert(!hits.length, tab + ' shows names in Privacy mode: ' + hits.join());
+                    if (tab === 'students') assert(/STU-TEST-1/.test(t) && /Showing 5 of 5/.test(t), 'no ids or counts: ' + t.slice(0, 300));
+                    if (tab === 'overview') assert(/2 of 3/.test(t), 'counts gone');
+                }
+                await page.evaluate(id => router.navigate('team-detail', id), ids.teamId); await page.waitForTimeout(800);
+                const tp = await page.evaluate(() => document.getElementById('page-team-detail').innerText);
+                const th = names.filter(n => tp.includes(n));
+                assert(!th.length && /STU-TEST-1/.test(tp), 'the team page shows names: ' + th.join());
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B15 (i619) 11 empty states and the look: a course with no students, teams or assignments shows one line and a button to fix it; one primary per tab; every visible tap target on the course page is at least 44 px; no inline handlers in what B15 writes',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                await b15Seed(page);
+                const empty = await page.evaluate(async () => db.classes.add({ name: 'Engineering 4', periods: [6], createdAt: new Date().toISOString() }));
+                await page.evaluate(async e => { const m = (await db.settings.get('period-year-map')).value; m[6] = e; await db.settings.put({ key: 'period-year-map', value: m }); }, empty);
+                for (const [tab, line, btn] of [['students', 'No students in this course yet.', 'Import roster (CSV)'], ['teams', 'No teams in this course yet.', 'Build new teams'], ['assignments', 'No assignments in this course yet.', 'New assignment']]) {
+                    await page.evaluate(({ id, tab }) => pages.course.open(id, { tab }), { id: empty, tab }); await page.waitForTimeout(600);
+                    const e = await page.evaluate(() => { const b = document.querySelector('#course-panel .course-empty'); return b ? b.querySelector('p').textContent + '|' + b.querySelector('button').textContent : ''; });
+                    assert(e === line + '|' + btn, tab + ': ' + e);
+                }
+                const ids = await page.evaluate(async () => (await db.classes.toArray()).find(c => c.name === 'Test Engineering 1').id);
+                const want = { overview: '', students: 'Add student', teams: 'Build new teams', assignments: 'New assignment', skills: 'Progressbook export' };   // Beta B16: F4's one primary
+                for (const tab of Object.keys(want)) {
+                    await page.evaluate(({ id, tab }) => pages.course.open(id, { tab }), { id: ids, tab }); await page.waitForTimeout(800);
+                    const r = await page.evaluate(() => {
+                        const vis = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+                        const small = [...document.querySelectorAll('#page-course button, #page-course input, #page-course select, #page-course [role="tab"], #page-course a')].filter(vis)
+                            .map(e => [e, e.getBoundingClientRect()]).filter(([, r]) => r.height < 44 || r.width < 44).map(([e, r]) => (e.id || e.className || e.tagName) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
+                        return { primary: [...document.querySelectorAll('#page-course .btn--primary')].filter(vis).map(b => b.textContent).join(), small, sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+                    });
+                    assert(r.primary === want[tab], tab + ' primary: ' + r.primary);
+                    assert(!r.small.length, tab + ' small targets: ' + r.small.join(' | '));
+                    assert(!r.sideways, tab + ' scrolls sideways');
+                }
+                const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+                const cut = (from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
+                const parts = [cut('<section id="page-course"', '</section>'), cut('<div id="modal-course-guide"', '<!-- Add/Edit Team Modal')];
+                const inline = parts.map((m, i) => (m.length < 200 ? 'part ' + i + ' not found' : (m.match(/\son[a-z]+="[^"]*"/g) || []).join(' '))).filter(Boolean);
+                for (const fl of ['js/pages/course.js', 'js/features/courseData.js', 'js/features/teamFlags.js']) if (/\son[a-z]+=["'`\\]|\.onclick\s*=/.test(fs.readFileSync(path.join(ROOT, fl), 'utf8'))) inline.push(fl);
+                assert(!inline.length, 'inline handlers: ' + inline.join(' | '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 1 frozen both ways: at 1180 x 820, 820 x 1180 and 1920 x 1080, with 32 students x 20 skills scrolled fully right and fully down, the header row and the name column stay where they were, the point just inside the name column\'s right edge and just above the header row\'s bottom edge is the frozen cell, the corner is on top, no sideways page scroll; the grid renders with no long task over 200 ms',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                await b16Big(page, ids);
+                const out = [];
+                for (const [w, h] of [[1180, 820], [820, 1180], [1920, 1080]]) {
+                    await page.setViewportSize({ width: w, height: h });
+                    await page.evaluate(() => { window.__long = []; if (!window.__lo) { window.__lo = new PerformanceObserver(l => l.getEntries().forEach(e => window.__long.push(Math.round(e.duration)))); window.__lo.observe({ type: 'longtask' }); } });
+                    await page.evaluate(id => { courseSkills.columns = 'open'; return pages.course.open(id, { tab: 'skills' }); }, ids.classId); await page.waitForTimeout(900);
+                    const r = await page.evaluate(async () => {
+                        const box = document.getElementById('cskills-box');
+                        const rect = e => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom }; };
+                        const name = () => box.querySelector('tbody tr:nth-child(3) .cskills-name');
+                        const head = () => box.querySelector('thead th:nth-child(4)');
+                        const corner = () => box.querySelector('thead .cskills-corner');
+                        const hit = (x, y) => { const e = document.elementFromPoint(x, y); return e ? (e.closest('.cskills-name') ? 'name' : e.closest('.cskills-corner') ? 'corner' : e.closest('thead th') ? 'head' : e.closest('.cskills-cell') ? 'cell' : e.tagName) : null; };
+                        const wait = () => new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
+                        const cells = box.querySelectorAll('.cskills-cell').length;
+                        const n0 = rect(name()), h0 = rect(head()), c0 = rect(corner()), b0 = rect(box);
+                        box.scrollLeft = box.scrollWidth; await wait();
+                        const n1 = rect(name()), c1 = rect(corner());
+                        const right = { moved: box.scrollLeft > 0, name: hit(n1.r - 2, (n1.y + n1.b) / 2), corner: hit((c1.x + c1.r) / 2, (c1.y + c1.b) / 2), same: Math.abs(n1.x - n0.x) < 1 && Math.abs(n1.y - n0.y) < 1 };
+                        box.scrollLeft = 0; box.scrollTop = box.scrollHeight; await wait();
+                        const h2 = rect(head()), c2 = rect(corner());
+                        const down = { moved: box.scrollTop > 0, head: hit((h2.x + h2.r) / 2, h2.b - 2), corner: hit((c2.x + c2.r) / 2, (c2.y + c2.b) / 2), same: Math.abs(h2.x - h0.x) < 1 && Math.abs(h2.y - h0.y) < 1 };
+                        box.scrollLeft = box.scrollWidth; await wait();
+                        const c3 = rect(corner());
+                        const both = { corner: hit((c3.x + c3.r) / 2, (c3.y + c3.b) / 2), same: Math.abs(c3.x - c0.x) < 1 && Math.abs(c3.y - c0.y) < 1 };
+                        const bg = getComputedStyle(name()).backgroundColor + '|' + getComputedStyle(head()).backgroundColor + '|' + getComputedStyle(corner()).backgroundColor;
+                        return { cells, wide: box.scrollWidth > box.clientWidth, right, down, both, bg, box: b0, sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth, ms: courseSkills.renderMs };
+                    });
+                    const long = await page.evaluate(() => window.__long.slice());
+                    out.push({ size: w + 'x' + h, ...r, ms: Math.round(r.ms * 10) / 10, long });
+                    assert(r.cells === 32 * 20, w + 'x' + h + ': cells ' + r.cells);
+                    assert((r.right.moved || !r.wide) && r.right.same && r.right.name === 'name' && r.right.corner === 'corner', w + 'x' + h + ' scrolled right: ' + JSON.stringify(r.right));
+                    assert(r.down.moved && r.down.same && r.down.head === 'head' && r.down.corner === 'corner', w + 'x' + h + ' scrolled down: ' + JSON.stringify(r.down));
+                    assert(r.both.corner === 'corner' && r.both.same, w + 'x' + h + ' scrolled both ways: ' + JSON.stringify(r.both));
+                    assert(r.bg.split('|').every(c => c === 'rgb(28, 31, 36)'), 'the frozen cells are not opaque surface-1: ' + r.bg);
+                    assert(!r.sideways, w + 'x' + h + ': the page scrolls sideways');
+                    assert(!long.some(x => x > 200), w + 'x' + h + ': a long task over 200 ms: ' + long.join());
+                }
+                console.log('      B16 frozen grid: ' + JSON.stringify(out));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 2 levels from the one engine: for three students x four skills (one never rated) every square equals R5\'s Skills tab for that student and skill and the masteryEngine.recomputeAll result; the grid makes no compute() call of its own',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                const grid = await b16Grid(page, ids.classId);
+                const engine = await page.evaluate(async ({ classId, sids }) => {
+                    const res = await masteryEngine.recomputeAll(classId);
+                    const out = {};
+                    for (const sid of sids) {
+                        const st = res.students.find(s => String(s.studentId) === String(sid));
+                        for (const sk of [...st.technical.skills, ...st.professional.skills]) out[sid + '|' + sk.name] = sk.assessed ? sk.level : '';
+                    }
+                    return out;
+                }, { classId: ids.classId, sids: ids.three });
+                const table = [];
+                for (const sid of ids.three) {
+                    const r5 = await b16R5(page, sid);
+                    for (const skill of ids.fourNames) {
+                        const g = grid[sid + '|' + skill];
+                        const e = engine[sid + '|' + skill] || '';
+                        const t = r5[skill] || '';
+                        table.push(`${sid} ${skill}: grid ${g || '-'}, R5 ${t || '-'}, engine ${e || '-'}`);
+                        assert(g === e && g === t, `student ${sid}, ${skill}: grid "${g}", R5 "${t}", engine "${e}"`);
+                    }
+                }
+                console.log('      B16 one engine:\n        ' + table.join('\n        '));
+                assert(ids.fourNames.some(n => ids.three.every(sid => !grid[sid + '|' + n])), 'no skill is unrated for all three');
+                assert(ids.fourNames.some(n => ids.three.some(sid => grid[sid + '|' + n])), 'nothing is rated');
+                const src = fs.readFileSync(path.join(ROOT, 'js/pages/courseSkills.js'), 'utf8');
+                assert(!/masteryEngine\.compute\(|scoreHistory\(|levelFor\(|Math\.round/.test(src) && /masteryEngine\.recomputeAll\(/.test(src) && /skillsSummary\.rows\(/.test(src), 'courseSkills.js calculates on its own or skips R5\'s reader');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 3 B27 moves everything together: a saved conclusion-question rating moves the grid square, R5\'s Skills tab and the Progressbook export\'s numbers for that student together; a "Don\'t count" moves none of them (with B26 in the tree: a Professional Practice rating dated before Aug 1, 2026 counts in none of them)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                const [ada, liam] = ids.three;
+                const snap = async () => {
+                    const grid = await b16Grid(page, ids.classId);
+                    const out = {};
+                    for (const sid of [ada, liam]) {
+                        const r5 = await b16R5(page, sid);
+                        const ex = await page.evaluate(async ({ classId, sid }) => {
+                            const rows = progressbookExport.rowsFor(await masteryEngine.recomputeAll(classId), new Map((await db.students.toArray()).map(s => [String(s.id), s])));
+                            const r = rows.find(x => x.studentId === String(sid));
+                            return progressbookExport.mark(r.technical) + '/' + progressbookExport.mark(r.professional);
+                        }, { classId: ids.classId, sid });
+                        out[sid] = { grid: grid[sid + '|Fake Teamwork'] || '', r5: r5['Fake Teamwork'] || '', cards: r5.__cards, export: ex };
+                    }
+                    return out;
+                };
+                const before = await snap();
+                await page.evaluate(async ({ aid, ada, liam, classId }) => {
+                    const now = new Date().toISOString();
+                    const q = n => ({ question: 'Fake B16 Q' + n + '?', optionA: 'a', optionB: 'b', optionC: 'c', optionD: 'd', correctAnswer: 'A', skill: 'Fake Teamwork' });
+                    await db.activities.update(aid, { assessmentQuestions: [q(1), q(2)] });
+                    const ans = ok => [1, 2].map(n => ({ question: 'Fake B16 Q' + n + '?', answer: ok ? 'a' : 'b', score: ok ? 1 : 0, maxPoints: 1 }));
+                    for (const sid of [ada, liam]) await db.submissions.add({ activityId: aid, studentId: sid, status: 'submitted', statusSetBy: 'teacher', submittedAt: '2026-12-15T15:00:00.000Z', updatedAt: now, formResponses: { answers: ans(true), importedAt: now } });
+                    state.selectedActivity = aid;
+                    await pages.activityDetail.renderSubmissions(await db.activities.get(aid), excludeDeleted(await db.students.toArray()));
+                    // Liam: "Don't count"
+                    const sel = document.querySelector(`#cq-proposals .cq-student[data-student-id="${liam}"] select.cq-level`);
+                    sel.value = '';
+                    await pages.activityDetail.saveConclusionRatings(aid, ada);
+                    await pages.activityDetail.saveConclusionRatings(aid, liam);
+                    return classId;
+                }, { aid: ids.gear, ada, liam, classId: ids.classId });
+                const recs = await page.evaluate(() => db.skillObservations.toArray().then(a => a.filter(o => o.evidenceType === 'conclusion-questions').map(o => ({ s: o.studentId, live: !o.deletedAt, nc: !!o.notCounted }))));
+                assert(recs.length === 2 && recs.some(r => r.s === ada && r.live) && recs.some(r => r.s === liam && !r.live && r.nc), 'B27 records: ' + JSON.stringify(recs));
+                const after = await snap();
+                console.log('      B16 B27 move: before ' + JSON.stringify(before) + '\n        after ' + JSON.stringify(after));
+                assert(before[ada].grid === '' && after[ada].grid === 'Proficient' && after[ada].r5 === 'Proficient', 'Ada\'s saved rating did not move the grid and R5 together: ' + JSON.stringify([before[ada], after[ada]]));
+                assert(after[ada].export !== before[ada].export && after[ada].cards === after[ada].export.split('/').map(x => x === '' ? '—' : String(Math.round(Number(x)))).join('/'), 'Ada\'s export numbers did not move with R5\'s cards: ' + JSON.stringify([before[ada], after[ada]]));
+                assert(JSON.stringify(after[liam]) === JSON.stringify(before[liam]), 'Liam\'s "Don\'t count" moved something: ' + JSON.stringify([before[liam], after[liam]]));
+                // B26 (Amendment 6) in the tree: fixture 15d, a Professional Practice rating dated before Aug 1, 2026 is ignored
+                const b26 = await page.evaluate(() => typeof masteryEngine.courseOf === 'function');
+                if (b26) {
+                    const pp = await page.evaluate(async ({ classId, gear, ada }) => {
+                        const now = new Date().toISOString();
+                        const sk = await db.skills.add({ name: 'Teamwork & Collaboration', category: 'Professional', createdAt: now });
+                        await db.activitySkills.add({ activityId: gear, skillId: sk });
+                        const cfg = await db.settings.get('mastery-config-' + classId);
+                        await db.settings.put({ key: 'mastery-config-' + classId, value: { ...((cfg && cfg.value) || {}), course: 'E1', gradedListYear: await getActiveSchoolYear() } });
+                        await db.skillObservations.add({ studentId: ada, skillId: sk, activityId: gear, rating: 'Advanced', observedAt: '2026-07-15T15:00:00.000Z', createdAt: '2026-07-15T15:00:00.000Z' });
+                        const res = await masteryEngine.recomputeAll(classId);
+                        const st = res.students.find(s => String(s.studentId) === String(ada));
+                        return { inEngine: [...st.technical.skills, ...st.professional.skills].some(s => s.name === 'Teamwork & Collaboration' && s.assessed), workings: progressbookExport.workingsOf(res, ada).some(l => l.name === 'Teamwork & Collaboration') };
+                    }, { classId: ids.classId, gear: ids.gear, ada });
+                    const g = await b16Grid(page, ids.classId);
+                    const r5 = await b16R5(page, ada);
+                    console.log('      B16 with B26, fixture 15d: ' + JSON.stringify({ grid: g[ada + '|Teamwork & Collaboration'] || '', r5: r5['Teamwork & Collaboration'] || '', ...pp }));
+                    assert(!g[ada + '|Teamwork & Collaboration'] && !r5['Teamwork & Collaboration'] && !pp.inEngine && !pp.workings, 'a PP rating from last school year counts: ' + JSON.stringify(pp));
+                } else console.log('      B16 test 3: B26 is not in this tree; the fixture 15d case runs once B26 is merged (Beta 6 recipe line)');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 4 setting a level from a cell writes the same skillLevels record, field by field, as today\'s Student Skills grid cell for the same choice (new, changed and cleared); Cancel saves nothing; Bulk update opens today\'s form and applies as today',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                const [ada, liam, maya] = ids.three;
+                const sk = ids.skills[1];   // Fake Sketching
+                const rec = sid => page.evaluate(({ sid, sk }) => db.skillLevels.toArray().then(a => a.filter(l => l.studentId === sid && l.skillId === sk && isLevelLive(l)).map(l => { const { id, uid, studentId, createdAt, updatedAt, ...rest } = l; return { ...rest, types: [typeof studentId, typeof l.skillId], created: !!createdAt, updated: !!updatedAt }; })), { sid, sk });
+                const today = async (sid, value) => {
+                    await page.evaluate(id => { pages.skills.matrixClassFilter = id; pages.skills.currentTab = 'matrix'; router.navigate('skills'); }, ids.classId); await page.waitForTimeout(700);
+                    await page.evaluate(({ sid, sk, value }) => { const s = document.querySelector(`#skills-matrix select[onchange*="saveSkillLevel(${sid}, ${sk},"]`); s.value = value; s.dispatchEvent(new Event('change')); }, { sid, sk, value }); await page.waitForTimeout(400);
+                };
+                const mine = async (sid, value, button = '#skill-cell-save') => {
+                    await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(700);
+                    await page.click(`#cskills-grid .cskills-cell[data-student-id="${sid}"][data-skill-id="${sk}"]`); await page.waitForTimeout(400);
+                    await page.click(`#skill-cell-levels input[value="${value}"]`, { force: true });
+                    await page.click(button); await page.waitForTimeout(500);
+                };
+                // New: Maya by today's grid, Liam by F4
+                await today(maya, 'Advanced'); await mine(liam, 'Advanced');
+                const a = await rec(maya), b = await rec(liam);
+                assert(a.length === 1 && JSON.stringify(a) === JSON.stringify(b), 'new level records differ: ' + JSON.stringify([a, b]));
+                // Changed: both now Developing (an update with updatedAt, as today)
+                await today(maya, 'Developing'); await mine(liam, 'Developing');
+                const c = await rec(maya), d2 = await rec(liam);
+                assert(c.length === 1 && c[0].level === 'Developing' && c[0].updated && JSON.stringify(c) === JSON.stringify(d2), 'changed level records differ: ' + JSON.stringify([c, d2]));
+                // Cancel saves nothing
+                await mine(liam, 'Beginning', '#skill-cell-cancel');
+                assert((await rec(liam))[0].level === 'Developing', 'Cancel saved');
+                // Cleared: today's "—" and F4's None both remove it
+                await today(maya, ''); await mine(liam, '');
+                assert((await rec(maya)).length === 0 && (await rec(liam)).length === 0, 'clearing differs');
+                // Bulk update: today's form in its sheet, unchanged
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(700);
+                await page.click('#cskills-bulk'); await page.waitForTimeout(500);
+                const shown = await page.evaluate(() => !document.getElementById('modal-bulk-skill').classList.contains('hidden') && document.getElementById('bulk-skill-select').options.length > 0);
+                assert(shown, 'Bulk update did not open today\'s form');
+                await page.selectOption('#bulk-skill-select', String(sk));
+                await page.selectOption('#bulk-skill-level', 'Proficient');
+                await page.selectOption('#bulk-skill-target', 'class-' + ids.classId);
+                await page.click('#modal-bulk-skill .modal__footer .btn--primary'); await page.waitForTimeout(900);
+                const bulk = await page.evaluate(({ sk, classId }) => Promise.all([db.skillLevels.toArray(), db.students.toArray()]).then(([lv, st]) => {
+                    const cls = st.filter(s => !s.deletedAt && s.status === 'active' && s.classId === classId).map(s => s.id);
+                    return { want: cls.length, got: lv.filter(l => l.skillId === sk && l.level === 'Proficient' && cls.includes(l.studentId)).length };
+                }), { sk, classId: ids.classId });
+                assert(bulk.want > 0 && bulk.got === bulk.want, 'Bulk update: ' + JSON.stringify(bulk));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 5 Show workings: the cell sheet\'s workings and the Progressbook export sheet\'s show workings for the same student give the same skills, scores and category from one function (progressbookExport.workingsOf), and the cell shows the engine\'s ratings in order and its result',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                const ada = ids.three[0], sk = ids.skills[1];   // Fake Sketching: D then P
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(800);
+                await page.click('#cskills-progressbook'); await page.waitForTimeout(800);
+                const exp = await page.evaluate(ada => {
+                    const i = progressbookExport._last.rows.findIndex(r => r.studentId === String(ada));
+                    document.getElementById('progressbook-workings-toggle-' + i).click();
+                    return [...document.querySelectorAll('#progressbook-workings-' + i + ' .progressbook-workings-line')].map(tr => [...tr.cells].map(c => c.textContent.trim()).join('/'));
+                }, ada);
+                await page.click('#modal-progressbook-export .modal__close'); await page.waitForTimeout(300);
+                await page.click(`#cskills-grid .cskills-cell[data-student-id="${ada}"][data-skill-id="${sk}"]`); await page.waitForTimeout(400);
+                await page.click('#skill-cell-show-workings'); await page.waitForTimeout(500);
+                const cell = await page.evaluate(() => ({
+                    cat: document.querySelector('#skill-cell-workings .cskills-workings__cat').textContent,
+                    steps: [...document.querySelectorAll('#skill-cell-workings .cskills-workings__step')].map(tr => [...tr.cells].map(c => c.textContent.trim()).join('/')),
+                    result: document.querySelector('#skill-cell-workings .cskills-workings__result').textContent,
+                    expanded: document.getElementById('skill-cell-show-workings').getAttribute('aria-expanded')
+                }));
+                const eng = await page.evaluate(async ({ ada, sk, classId }) => {
+                    const h = await masteryEngine.recomputeSkillScore(ada, sk, classId);
+                    const same = JSON.stringify(progressbookExport.workingsOf(await masteryEngine.recomputeAll(classId), ada).map(x => [x.name, x.category, x.score]));
+                    progressbookExport._last = { result: await masteryEngine.recomputeAll(classId) };
+                    return { steps: h.steps.map(s => s.rating + '/' + s.score), score: h.score, level: h.level, same, forRows: JSON.stringify(progressbookExport.workingsFor(ada).map(x => [x.name, x.category, x.score])) };
+                }, { ada, sk, classId: ids.classId });
+                const sketchLine = exp.find(x => x.startsWith('Fake Sketching/'));
+                assert(sketchLine === `Fake Sketching/Engineering/${eng.score}`, 'the export\'s workings line: ' + JSON.stringify(exp));
+                assert(cell.cat === 'Category: Engineering' && cell.result === `Result: ${eng.score} (${eng.level})` && cell.expanded === 'true', 'the cell\'s workings: ' + JSON.stringify(cell));
+                assert(JSON.stringify(cell.steps.map(s => s.split('/').slice(2).join('/'))) === JSON.stringify(eng.steps), 'the ratings in order: ' + JSON.stringify([cell.steps, eng.steps]));
+                assert(eng.same === eng.forRows, 'workingsFor and workingsOf disagree: ' + eng.same + ' vs ' + eng.forRows);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 6 exports byte-identical: the Progressbook export\'s two CSVs and the ratings CSV made from F4 equal the ones made from today\'s homes (Settings > Classes Progressbook button, Settings > Export ratings) and the fixture\'s expected text; neither goes through a Full / FERPA-Safe step, as today',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                await page.evaluate(() => {
+                    window.__files = [];
+                    const dl = window.downloadCSV;
+                    window.downloadCSV = (csv, name) => { window.__files.push(name + '\n' + csv); };
+                    window.__dl = dl;
+                    const t = ratingsExport.toCsv.bind(ratingsExport);
+                    ratingsExport.toCsv = rows => { const s = t(rows); window.__files.push('ratings\n' + s); return s; };
+                    window.__prompts = 0;
+                    const p = exportManager.prompt.bind(exportManager);
+                    exportManager.prompt = (...a) => { window.__prompts++; return p(...a); };
+                });
+                const make = async open => {
+                    await page.evaluate(() => { window.__files = []; });
+                    await open();
+                    await page.waitForTimeout(800);
+                    await page.evaluate(() => { progressbookExport.download('technical'); progressbookExport.download('professional'); progressbookExport.close(); });
+                    await page.evaluate(() => ratingsExport.open());
+                    await page.selectOption('#ratings-export-rating', 'letter');
+                    await page.click('#ratings-export-make'); await page.waitForTimeout(500);
+                    await page.evaluate(() => { ratingsExport.download(); ui.hideModal('modal-ratings-export'); });
+                    return page.evaluate(() => window.__files.slice());
+                };
+                const fromF4 = await make(async () => {
+                    await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(800);
+                    await page.click('#cskills-progressbook');
+                });
+                // F4's own Export ratings button opens the same dialog
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(800);
+                await page.click('#cskills-ratings-export'); await page.waitForTimeout(300);
+                const ratingsOpen = await page.evaluate(() => !document.getElementById('modal-ratings-export').classList.contains('hidden'));
+                await page.evaluate(() => ui.hideModal('modal-ratings-export'));
+                const fromToday = await make(async () => {
+                    await page.evaluate(() => router.navigate('settings')); await page.waitForTimeout(500);
+                    await page.evaluate(id => progressbookExport.open(id), ids.classId);
+                });
+                const want = [
+                    'Progressbook_Test_Engineering_1_Engineering_Skills\nStudent Number,First Name,Last Name,Mark\n',
+                    'Progressbook_Test_Engineering_1_Professional_Practice\nStudent Number,First Name,Last Name,Mark\n'
+                ];
+                assert(ratingsOpen, 'F4\'s Export ratings did not open today\'s dialog');
+                assert(fromF4.length === 3 && JSON.stringify(fromF4) === JSON.stringify(fromToday), 'files differ:\n' + JSON.stringify(fromF4) + '\n' + JSON.stringify(fromToday));
+                assert(fromF4[0] === want[0] + "456,Liam,O'Brien,60\n789,Maya,Sample,50\n123,Ada,Tester,71.58\n" && fromF4[1] === want[1] + '789,Maya,Sample,100\n' && fromF4[2].startsWith('ratings\n\ufeffStudent,Skill,Date,Rating\r\nAda Tester,Fake Sketching,2026-12-08,D\r\nMaya Sample,Fake Writing,2026-12-11,A\r\nAda Tester,Fake Sketching,2026-12-12,P\r\n'), 'the fixture\'s files: ' + JSON.stringify(fromF4));
+                console.log('      B16 export files: ' + JSON.stringify(fromF4));
+                assert(await page.evaluate(() => window.__prompts) === 0, 'a Full / FERPA-Safe step was asked');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 7 columns and rows: "This unit" lists the current assignment\'s skills, "All open skills" lists every skill in the shown students\' opportunity sets (the engine\'s), the switch is a pressed button, and the period switch filters the rows',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                const cols = () => page.evaluate(() => ({ cols: [...document.querySelectorAll('#cskills-grid thead .cskills-skill')].map(t => t.getAttribute('aria-label')).join('|'), rows: [...document.querySelectorAll('#cskills-grid tbody tr')].map(t => t.dataset.studentId).join(','), title: document.getElementById('cskills-title').textContent, pressed: document.querySelector('#cskills-columns [aria-pressed="true"]').dataset.columns }));
+                await page.evaluate(id => { courseSkills.columns = 'unit'; return pages.course.open(id, { tab: 'skills' }); }, ids.classId); await page.waitForTimeout(800);
+                const unit = await cols();
+                assert(unit.cols === 'Fake Calipers|Fake Sketching|Fake Teamwork|Fake Writing' && unit.title === 'Skills open this unit' && unit.pressed === 'unit', 'This unit: ' + JSON.stringify(unit));
+                await page.click('#cskills-columns [data-columns="open"]'); await page.waitForTimeout(800);
+                const open = await cols();
+                const want = await page.evaluate(async ({ classId, rows }) => {
+                    const res = await masteryEngine.recomputeAll(classId);
+                    const names = new Set();
+                    res.students.filter(s => rows.includes(String(s.studentId))).forEach(s => [...s.technical.skills, ...s.professional.skills].forEach(k => names.add(k.name)));
+                    return [...names].sort((a, b) => a.localeCompare(b)).join('|');
+                }, { classId: ids.classId, rows: open.rows.split(',') });
+                assert(open.cols === want && open.cols.includes('Fake Bridge Skill') && !open.cols.includes('Fake Teamwork') && open.title === 'All open skills' && open.pressed === 'open', 'All open skills: ' + JSON.stringify(open) + ' want ' + want);
+                assert(open.rows.split(',').length === 5, 'rows: ' + open.rows);
+                await page.click('#course-period-switch button[data-period="3"]'); await page.waitForTimeout(800);
+                const p3 = await cols();
+                assert(p3.rows === String(ids.zed), 'P3 rows: ' + p3.rows);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 8 the Skills entry: B23 is not in this base, so the menu\'s interim Skills entry stays and today\'s Skills page keeps its four tabs (Skill Library, Student Skills, Certifications, Standards), each drawing as today; F4\'s Skill library opens the Skill Library tab',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                const b23 = await page.evaluate(() => !!document.querySelector('[data-settings-tab="program"], #settings-program'));
+                assert(!b23, 'B23 is in this tree: test 8 must take its other case');
+                const entry = await page.evaluate(() => [...document.querySelectorAll('#app-menu [data-interim="B16"]')].map(b => b.dataset.page).join());
+                assert(entry === 'skills', 'the interim Skills entry: ' + entry);
+                await page.evaluate(() => menuSheet.open()); await page.waitForTimeout(300);
+                await page.click('#app-menu [data-interim="B16"][data-page="skills"]'); await page.waitForTimeout(600);
+                const tabs = await page.evaluate(() => [...document.querySelectorAll('#page-skills .tab-btn')].map(b => b.textContent.trim()).join('|'));
+                assert(tabs === 'Skill Library|Student Skills|Certifications|Standards', 'tabs: ' + tabs);
+                const drawn = {};
+                for (const [t, sel] of [['library', '#skills-library-grid'], ['matrix', '#skills-matrix'], ['certs', '#certs-list'], ['standards', '#standards-list']]) {
+                    await page.evaluate(t => pages.skills.setTab(t), t); await page.waitForTimeout(500);
+                    drawn[t] = await page.evaluate(sel => !document.querySelector(sel).closest('[id^="skills-tab-"]').classList.contains('hidden') && document.querySelector(sel).innerHTML.length > 0, sel);
+                }
+                assert(Object.values(drawn).every(Boolean), 'tabs drawn: ' + JSON.stringify(drawn));
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(800);
+                await page.click('#cskills-library'); await page.waitForTimeout(600);
+                const lib = await page.evaluate(() => ({ shown: !document.getElementById('page-skills').classList.contains('hidden'), tab: pages.skills.currentTab, vis: !document.getElementById('skills-tab-library').classList.contains('hidden') }));
+                assert(lib.shown && lib.tab === 'library' && lib.vis, 'Skill library: ' + JSON.stringify(lib));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 9 Privacy mode: the name column, the cells\' labels and the cell sheet show ids, never names; the levels stay',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                await page.evaluate(() => privacyMode.set(true));
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(800);
+                await page.click(`#cskills-grid .cskills-cell[data-student-id="${ids.three[0]}"][data-skill-id="${ids.skills[1]}"]`); await page.waitForTimeout(400);
+                await page.click('#skill-cell-show-workings'); await page.waitForTimeout(400);
+                const t = await page.evaluate(() => ['page-course', 'modal-skill-cell'].map(id => document.getElementById(id).innerText + ' ' + [...document.querySelectorAll('#' + id + ' [aria-label], #' + id + ' [title]')].map(e => (e.getAttribute('aria-label') || '') + ' ' + (e.getAttribute('title') || '')).join(' ')).join(' '));
+                const names = ['Ada', 'Tester', 'Liam', "O'Brien", 'Maya', 'Sample', 'Noah', 'Fixture', 'Zed', 'Example'];
+                const hits = names.filter(n => t.includes(n));
+                assert(!hits.length, 'names in Privacy mode: ' + hits.join());
+                assert(/STU-TEST-1/.test(t) && /STU-TEST-1 · Fake Sketching/.test(t), 'no ids: ' + t.slice(0, 300));
+                const lv = await page.evaluate(() => document.querySelectorAll('#cskills-grid .cskills-cell[data-level="Proficient"]').length);
+                assert(lv > 0, 'the levels went');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 10 empty states: no students in the course shows its line and a button to the Students tab; no skills rated in this unit shows its line and a button to the current assignment; skills grading off says so and keeps the way to today\'s grid',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                const empty = () => page.evaluate(() => { const b = document.querySelector('#course-panel .course-empty'); return b ? b.id + '|' + b.querySelector('p').textContent + '|' + b.querySelector('button').textContent : ''; });
+                await page.evaluate(id => setClassMasteryMode(id, 'weighted-average'), ids.e3);
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.e3); await page.waitForTimeout(800);
+                assert(await empty() === 'cskills-empty-students|No students in this course yet.|Open the Students tab', 'no students: ' + await empty());
+                await page.click('#cskills-empty-students button'); await page.waitForTimeout(600);
+                assert(await page.evaluate(() => document.getElementById('page-course').dataset.tab) === 'students', 'the button did not open the Students tab');
+                await page.evaluate(async e3 => { const now = new Date().toISOString(); const s = await db.students.add({ firstName: 'Fake', lastName: 'Lone', name: 'Fake Lone', classId: e3, status: 'active', anonId: 'STU-TEST-9', createdAt: now }); await db.enrollments.add({ studentId: s, period: '2', schoolYear: await getActiveSchoolYear(), createdAt: now }); }, ids.e3);
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.e3); await page.waitForTimeout(800);
+                assert(await empty() === 'cskills-empty-skills|No skills rated in this unit yet.|Open Fake Mini Factory A', 'no skills: ' + await empty());
+                await page.click('#cskills-empty-skills button'); await page.waitForTimeout(700);
+                assert(await page.evaluate(() => !document.getElementById('page-activity-detail').classList.contains('hidden')), 'the button did not open the assignment');
+                await page.evaluate(id => setClassMasteryMode(id, 'off'), ids.classId);
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(800);
+                assert(/^cskills-off\|Skills grading is off for this course/.test(await empty()), 'grading off: ' + await empty());
+                await page.click('#course-open-skills'); await page.waitForTimeout(700);
+                assert(await page.evaluate(() => pages.skills.currentTab === 'matrix' && !document.getElementById('page-skills').classList.contains('hidden')), 'grading off: today\'s grid did not open');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B16 (i620) 11 keyboard, labels and the look: every cell is labelled "<student>, <skill>: <level>" and reachable from one Tab stop by arrow keys; Enter opens its sheet and Escape closes it; a picked level asks before closing with the x; every tap target on F4 is at least 44 px and the B / D / P / A choices 52 px; one primary on F4 (Progressbook export) and on the sheet (Save); no inline handlers in what B16 writes',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b16Seed(page);
+                await page.evaluate(id => pages.course.open(id, { tab: 'skills' }), ids.classId); await page.waitForTimeout(800);
+                const lab = await page.evaluate(() => { const c = [...document.querySelectorAll('#cskills-grid .cskills-cell')]; return { n: c.length, bad: c.filter(b => !/^.+, .+: (Beginning|Developing|Proficient|Advanced|not rated)$/.test(b.getAttribute('aria-label'))).length, stops: c.filter(b => b.tabIndex === 0).length }; });
+                assert(lab.n === 20 && lab.bad === 0 && lab.stops === 1, 'labels and Tab stops: ' + JSON.stringify(lab));
+                await page.focus('#cskills-grid .cskills-cell[tabindex="0"]');
+                await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowDown');
+                const at = await page.evaluate(() => { const a = document.activeElement; return a.dataset.row + ',' + a.dataset.col + ',' + a.tabIndex; });
+                assert(at === '1,1,0', 'arrow keys: ' + at);
+                await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+                assert(await page.evaluate(() => !document.getElementById('modal-skill-cell').classList.contains('hidden')), 'Enter did not open the sheet');
+                const look = await page.evaluate(() => {
+                    const vis = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+                    const levels = [...document.querySelectorAll('#skill-cell-levels .cskills-level')].map(l => l.getBoundingClientRect()).map(r => Math.round(Math.min(r.width, r.height)));
+                    return { levels, primary: [...document.querySelectorAll('#modal-skill-cell .btn--primary')].filter(vis).map(b => b.textContent).join() };
+                });
+                assert(look.levels.length === 5 && look.levels.every(x => x >= 52) && look.primary === 'Save', 'the sheet: ' + JSON.stringify(look));
+                await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+                assert(await page.evaluate(() => document.getElementById('modal-skill-cell').classList.contains('hidden')), 'Escape did not close the sheet');
+                // A picked level, then the x: "Close without saving?" (row #28)
+                await page.click('#cskills-grid .cskills-cell[data-row="0"][data-col="0"]'); await page.waitForTimeout(300);
+                await page.click('#skill-cell-levels input[value="Advanced"]', { force: true });
+                const asked = [];
+                page.once('dialog', d => { asked.push(d.message()); d.dismiss(); });
+                await page.evaluate(() => { window.confirm = m => { window.__asked = m; return false; }; });
+                await page.click('#skill-cell-close'); await page.waitForTimeout(300);
+                const kept = await page.evaluate(() => ({ asked: window.__asked || '', open: !document.getElementById('modal-skill-cell').classList.contains('hidden') }));
+                assert(/^Close without saving\?/.test(kept.asked) && kept.open, 'the x did not ask: ' + JSON.stringify(kept));
+                await page.click('#skill-cell-cancel'); await page.waitForTimeout(300);
+                const f4 = await page.evaluate(() => {
+                    const vis = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+                    const small = [...document.querySelectorAll('#course-panel button, #course-panel input, #course-panel select, #course-panel a')].filter(vis)
+                        .map(e => [e, e.getBoundingClientRect()]).filter(([, r]) => r.height < 44 || r.width < 44).map(([e, r]) => (e.id || e.className) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
+                    return { small, primary: [...document.querySelectorAll('#page-course .btn--primary')].filter(vis).map(b => b.textContent).join(), pressed: [...document.querySelectorAll('#cskills-columns button')].map(b => b.getAttribute('aria-pressed')).join() };
+                });
+                assert(!f4.small.length && f4.primary === 'Progressbook export' && f4.pressed === 'true,false', 'F4: ' + JSON.stringify(f4));
+                const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+                const i = html.indexOf('<div id="modal-skill-cell"');
+                const sheet = html.slice(i, html.indexOf('<div id="modal-course-guide"', i));
+                const js = fs.readFileSync(path.join(ROOT, 'js/pages/courseSkills.js'), 'utf8');
+                assert(sheet.length > 500 && !/\son[a-z]+="/.test(sheet) && !/\son[a-z]+=["'`\\]|\.onclick\s*=|innerHTML/.test(js), 'inline handlers in B16\'s sheet or courseSkills.js');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    }
 ];
 
 // ---- Beta B12 (i597) helpers: Take attendance with invented data (seedFakeData's four students) ----
@@ -24510,6 +25372,125 @@ function b01Origin(page) {
         dbs: (await indexedDB.databases()).map(d => d.name).sort(),
         caches: (await caches.keys()).sort()
     }));
+}
+
+// ---- Beta B15 (i619) helpers ----
+// b22Seed (Wed Dec 16 2026), plus: Test Engineering 1 in periods 1 and 3 (Engineering 3 in period 2), a fifth
+// student (Zed Example, period 3), Test Team B (Maya, Noah) and Test Team C (Zed); "Fake Gear Train" (E1, Dec 14-22,
+// three checkpoints; CP1 asks for a Fake Drill Press certification) with CP1 done by teams A and B on Dec 14;
+// Ada absent Dec 15 and present today (team A: back from absence); no ratings on CP1 (team B: need observation;
+// team C: cert missing); "Fake Robot Arm" (E1, Jan 4-15, coming up); the Bridge Build due Dec 11 (Ada handed in,
+// the rest missing), on the Hub and Classroom; one alert for Liam; three skills on Gear Train with stored levels;
+// skills grading on for E1 with two ratings. Every name is invented.
+async function b15Seed(page) {
+    const ids = await b22Seed(page);
+    const more = await page.evaluate(async ids => {
+        const now = new Date().toISOString();
+        const year = await getActiveSchoolYear();
+        await db.classes.update(ids.classId, { periods: [1, 3] });
+        await db.settings.put({ key: 'period-year-map', value: { 1: ids.classId, 2: ids.e3, 3: ids.classId } });
+        const zed = await db.students.add({ firstName: 'Zed', lastName: 'Example', name: 'Zed Example', email: 'zed@example.test', classId: ids.classId, status: 'active', anonId: 'STU-TEST-5', createdAt: now, updatedAt: now });
+        await db.enrollments.add({ studentId: zed, period: '3', schoolYear: year, createdAt: now });
+        const [ada, liam, maya, noah] = ids.studentIds;
+        const teamB = await db.teams.add({ name: 'Test Team B', classId: ids.classId, period: '1', createdAt: now });
+        for (const s of [maya, noah]) await db.teamMembers.add({ teamId: teamB, studentId: s });
+        const teamC = await db.teams.add({ name: 'Test Team C', classId: ids.classId, period: '3', createdAt: now });
+        await db.teamMembers.add({ teamId: teamC, studentId: zed });
+        const teamD = await db.teams.add({ name: 'Test Team D', classId: ids.e3, period: '2', createdAt: now });
+        const gear = await db.activities.add({ name: 'Fake Gear Train', classId: ids.classId, startDate: '2026-12-14', endDate: '2026-12-22', dueDate: '2026-12-22', status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
+        const arm = await db.activities.add({ name: 'Fake Robot Arm', classId: ids.classId, startDate: '2027-01-04', endDate: '2027-01-15', dueDate: '2027-01-15', status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
+        await db.activities.update(ids.activityId, { dueDate: '2026-12-11', lastHubSync: '2026-12-11T15:00:00.000Z', classroomLinks: { 'FAKE-COURSE-1': 'FAKE-CW-1' } });
+        await db.submissions.add({ studentId: ada, activityId: ids.activityId, status: 'submitted', createdAt: now });
+        const tool = await db.inventory.add({ name: 'Fake Drill Press', category: 'tool', quantity: 1, createdAt: now });
+        const cps = [];
+        for (const [n, title, extra] of [[1, 'Take it apart', { certificationDemos: [tool] }], [2, 'Sketch the parts', {}], [3, 'Assemble in CAD', {}]]) cps.push(await db.checkpoints.add({ activityId: gear, number: n, title, createdAt: now, ...extra }));
+        for (const s of [ada, liam, maya, noah]) await db.checkpointCompletions.add({ checkpointId: cps[0], studentId: s, completed: true, completedAt: '2026-12-14T15:00:00.000Z' });
+        await db.attendance.add({ studentId: ada, date: '2026-12-15', period: '1', status: 'absent', createdAt: now });
+        await db.attendance.add({ studentId: ada, date: '2026-12-16', period: '1', status: 'present', createdAt: now });
+        await db.attendance.add({ studentId: liam, date: '2026-12-15', period: '1', status: 'present', createdAt: now });
+        await db.alerts.add({ alertKey: 'fake-overdue-liam', type: 'overdue', title: 'Fake missing work', linkedEntityType: 'student', linkedEntityId: liam, since: '2026-12-12', createdAt: now });
+        const skill = name => db.skills.add({ name, category: 'Fake', createdAt: now });
+        const calipers = await skill('Fake Calipers'), sketching = await skill('Fake Sketching'), teamwork = await skill('Fake Teamwork');
+        for (const s of [calipers, sketching, teamwork]) await db.activitySkills.add({ activityId: gear, skillId: s });
+        const lv = (studentId, skillId, level) => db.skillLevels.add({ studentId, skillId, level, createdAt: now });
+        await lv(ada, calipers, 'Beginning'); await lv(liam, calipers, 'Developing'); await lv(maya, calipers, 'Proficient'); await lv(noah, calipers, 'Advanced');
+        await lv(ada, sketching, 'Proficient'); await lv(zed, sketching, 'Proficient');
+        await setClassMasteryMode(ids.classId, 'weighted-average');
+        await db.skillObservations.add({ studentId: ada, skillId: calipers, activityId: ids.activityId, rating: 'Proficient', observedAt: '2026-12-10T15:00:00.000Z', createdAt: now });
+        await db.skillObservations.add({ studentId: liam, skillId: calipers, activityId: ids.activityId, rating: 'Developing', observedAt: '2026-12-10T15:00:00.000Z', createdAt: now });
+        return { zed, teamB, teamC, teamD, gear, arm, cps, tool, skills: [calipers, sketching, teamwork] };
+    }, ids);
+    return { ...ids, ...more };
+}
+
+// ---- Beta B16 (i620) helpers: the class skills grid (F4) on b15Seed, all invented ----
+// b15Seed plus: a fourth skill on Fake Gear Train (Fake Writing, Professional), a skill on the ended Fake Bridge
+// Build (Fake Bridge Skill: open for everyone, rated by nobody), Ada's Sketching D then P, Maya's Writing A,
+// and Progressbook numbers for Ada, Liam and Maya. Fake Teamwork is never rated. three = Ada, Liam, Maya.
+async function b16Seed(page) {
+    const ids = await b15Seed(page);
+    const more = await page.evaluate(async ids => {
+        const now = new Date().toISOString();
+        const [ada, liam, maya] = ids.studentIds;
+        const [calipers, sketching, teamwork] = ids.skills;
+        const writing = await db.skills.add({ name: 'Fake Writing', category: 'Professional', createdAt: now });
+        await db.activitySkills.add({ activityId: ids.gear, skillId: writing });
+        const bridgeSkill = await db.skills.add({ name: 'Fake Bridge Skill', category: 'Fake', createdAt: now });
+        await db.activitySkills.add({ activityId: ids.activityId, skillId: bridgeSkill });
+        const obs = (studentId, skillId, rating, at) => db.skillObservations.add({ studentId, skillId, activityId: ids.gear, rating, evidenceType: 'checkpoint_conversation', observedAt: at, createdAt: at });
+        await obs(ada, sketching, 'Developing', '2026-12-08T15:00:00.000Z');
+        await obs(ada, sketching, 'Proficient', '2026-12-12T15:00:00.000Z');
+        await obs(maya, writing, 'Advanced', '2026-12-11T15:00:00.000Z');
+        await db.students.update(ada, { progressbookId: '00123' });
+        await db.students.update(liam, { progressbookId: '456' });
+        await db.students.update(maya, { progressbookId: '789' });
+        return { writing, bridgeSkill, three: [ada, liam, maya], skills: [calipers, sketching, teamwork, writing], fourNames: ['Fake Calipers', 'Fake Sketching', 'Fake Teamwork', 'Fake Writing'] };
+    }, ids);
+    return { ...ids, ...more };
+}
+
+// 27 more invented students in period 1 and 16 more skills open through Fake Bridge Build: 32 students x 20 open skills
+async function b16Big(page, ids) {
+    await page.evaluate(async ids => {
+        const now = new Date().toISOString();
+        const year = await getActiveSchoolYear();
+        for (let i = 1; i <= 27; i++) {
+            const s = await db.students.add({ firstName: 'Fake' + i, lastName: 'Bulk' + i, name: 'Fake' + i + ' Bulk' + i, classId: ids.classId, status: 'active', anonId: 'STU-BULK-' + i, createdAt: now });
+            await db.enrollments.add({ studentId: s, period: '1', schoolYear: year, createdAt: now });
+            if (i % 3 === 0) await db.skillObservations.add({ studentId: s, skillId: ids.bridgeSkill, activityId: ids.activityId, rating: ['Beginning', 'Developing', 'Proficient', 'Advanced'][i % 4], observedAt: '2026-12-10T15:00:00.000Z', createdAt: now });
+        }
+        for (let i = 1; i <= 16; i++) {
+            const k = await db.skills.add({ name: 'Fake Open Skill With A Long Name ' + i, category: 'Fake', createdAt: now });
+            await db.activitySkills.add({ activityId: ids.activityId, skillId: k });
+        }
+    }, ids);
+}
+
+// The grid's squares: { "<studentId>|<skill name>": level or '' }, This unit columns
+async function b16Grid(page, classId) {
+    await page.evaluate(id => { courseSkills.columns = 'unit'; return pages.course.open(id, { tab: 'skills' }); }, classId);
+    await page.waitForTimeout(700);
+    return page.evaluate(() => {
+        const names = [...document.querySelectorAll('#cskills-grid thead .cskills-skill')].map(t => t.getAttribute('aria-label'));
+        const out = {};
+        document.querySelectorAll('#cskills-grid .cskills-cell').forEach(b => { out[b.dataset.studentId + '|' + names[Number(b.dataset.col)]] = b.dataset.level; });
+        return out;
+    });
+}
+
+// R5's Skills tab (B08) for one student: { "<skill name>": level or '' (Not shown yet), __cards: "E/P" }
+async function b16R5(page, sid) {
+    await page.evaluate(id => { const old = document.getElementById('sk5'); if (old) old.remove(); return viewStudent(id); }, sid);
+    await page.waitForSelector('#student-print-progress');
+    await page.evaluate(() => pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')));
+    await page.waitForSelector('#sk5', { timeout: 8000 });
+    return page.evaluate(() => {
+        const out = {};
+        document.querySelectorAll('#sk5 .sk5-row').forEach(tr => { const lv = tr.cells[1].textContent.trim(); out[tr.cells[0].textContent.trim()] = lv === 'Not shown yet' ? '' : lv; });
+        const n = id => { const e = document.getElementById(id); return e ? e.textContent.trim() : ''; };
+        out.__cards = n('sk5-num-technical') + '/' + n('sk5-num-professional');
+        return out;
+    });
 }
 
 run(tests);

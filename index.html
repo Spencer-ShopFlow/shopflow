@@ -190,82 +190,88 @@
     <link rel="stylesheet" href="css/utilities.css">
     <link rel="stylesheet" href="css/blocks.css">
     <link rel="stylesheet" href="css/home.css">
+    <link rel="stylesheet" href="css/settings.css">
     <link rel="stylesheet" href="css/calendar-tasks.css">
 </head>
 
 <body>
     <!-- ============================================ -->
     <!-- PIN LOCK SCREEN (Initial Screen)             -->
+    <!-- Beta B24 (i606, rows #1-#4): full-screen cards in the style guide; same fields, rules and order.
+         No inline handlers: js/features/pinLock.js wires the buttons (data-pin-act). -->
     <!-- ============================================ -->
-    <div id="pin-lock-screen" style="display: none; position: fixed; inset: 0; background-color: var(--color-background); z-index: 9999; flex-direction: column; align-items: center; justify-content: center;">
+    <div id="pin-lock-screen" class="pin-screen" style="display: none;">
 
         <!-- Panel: Enter PIN -->
-        <div id="pin-panel-unlock" style="text-align: center; max-width: 320px; width: 100%; padding: var(--space-lg);">
-            <i data-icon="lock" class="icon-slot" style="font-size: var(--type-now-title-size); color: var(--color-primary); margin-bottom: var(--space-md);"></i>
-            <h1 style="font-size: var(--font-size-h2); margin-bottom: var(--space-xl);">ShopFlow for Teachers</h1>
+        <div id="pin-panel-unlock" class="pin-card" role="group" aria-labelledby="pin-unlock-title">
+            <i data-icon="lock" class="icon-slot pin-card__icon"></i>
+            <h1 class="pin-card__title" id="pin-unlock-title">ShopFlow for Teachers</h1>
+            <p class="pin-card__lead">Enter your PIN to open the app.</p>
             <div class="form-group">
-                <input type="password" id="pin-input" class="form-input" placeholder="Enter PIN" style="font-size: var(--type-big-number-size); letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
+                <label class="form-label" for="pin-input">PIN</label>
+                <input type="password" id="pin-input" class="form-input pin-card__digits" placeholder="Enter PIN" maxlength="4" pattern="[0-9]*" inputmode="numeric" autocomplete="off">
             </div>
-            <p id="pin-error-msg" style="color: var(--color-error); font-size: var(--font-size-body-small); min-height: 20px; margin-bottom: var(--space-sm);"></p>
-            <p id="pin-wait-note" role="status" aria-live="polite" style="font-size: var(--font-size-body-small); margin-bottom: var(--space-sm);"></p>
-            <button id="pin-unlock-btn" onclick="pinLock.attemptUnlock()" class="btn btn--primary" style="width: 100%; margin-bottom: var(--space-md);">Unlock</button>
-            <button onclick="pinLock.showPanel('forgot')" class="btn btn--secondary" style="width: 100%; border: none; background: transparent;">Forgot PIN?</button>
+            <p id="pin-error-msg" class="pin-card__error" role="alert"></p>
+            <p id="pin-wait-note" class="pin-card__note" role="status" aria-live="polite"></p>
+            <button type="button" id="pin-unlock-btn" data-pin-act="unlock" class="btn btn--primary pin-card__btn">Unlock</button>
+            <button type="button" data-pin-act="forgot" class="btn btn--secondary pin-card__btn">Forgot PIN?</button>
         </div>
 
         <!-- Panel: Setup PIN (first time) -->
-        <div id="pin-panel-setup" style="display: none; text-align: center; max-width: 320px; width: 100%; padding: var(--space-lg);">
-            <i data-icon="unlock" class="icon-slot" style="font-size: var(--type-now-title-size); color: var(--color-primary); margin-bottom: var(--space-md);"></i>
-            <h1 style="font-size: var(--font-size-h2); margin-bottom: var(--space-sm);">Set Up PIN Lock</h1>
-            <p style="color: var(--color-text-secondary); font-size: var(--font-size-body-small); margin-bottom: var(--space-xl);">Protect your classroom data with a 4-digit PIN and a recovery phrase.</p>
+        <div id="pin-panel-setup" class="pin-card" role="group" aria-labelledby="pin-setup-title" style="display: none;">
+            <i data-icon="unlock" class="icon-slot pin-card__icon"></i>
+            <h1 class="pin-card__title" id="pin-setup-title">Set Up PIN Lock</h1>
+            <p class="pin-card__lead">Protect your classroom data with a 4-digit PIN and a recovery phrase.</p>
             <div class="form-group">
-                <label class="form-label">Choose a 4-digit PIN</label>
-                <input type="password" id="pin-setup-pin" class="form-input" placeholder="____" style="font-size: var(--type-big-number-size); letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
+                <label class="form-label" for="pin-setup-pin">Choose a 4-digit PIN</label>
+                <input type="password" id="pin-setup-pin" class="form-input pin-card__digits" placeholder="____" maxlength="4" pattern="[0-9]*" inputmode="numeric" autocomplete="off">
             </div>
             <div class="form-group">
-                <label class="form-label">Confirm PIN</label>
-                <input type="password" id="pin-setup-confirm" class="form-input" placeholder="____" style="font-size: var(--type-big-number-size); letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
+                <label class="form-label" for="pin-setup-confirm">Confirm PIN</label>
+                <input type="password" id="pin-setup-confirm" class="form-input pin-card__digits" placeholder="____" maxlength="4" pattern="[0-9]*" inputmode="numeric" autocomplete="off">
             </div>
             <div class="form-group">
-                <label class="form-label">Recovery Phrase</label>
-                <p style="color: var(--color-text-secondary); font-size: var(--font-size-body-small); margin-bottom: var(--space-xs);">A word or phrase only you know. Used if you forget your PIN.</p>
-                <input type="text" id="pin-setup-recovery" class="form-input" placeholder="e.g. myrecoveryword">
+                <label class="form-label" for="pin-setup-recovery">Recovery Phrase</label>
+                <p class="pin-card__note">A word or phrase only you know. Used if you forget your PIN.</p>
+                <input type="text" id="pin-setup-recovery" class="form-input" placeholder="e.g. myrecoveryword" autocomplete="off">
             </div>
-            <p id="pin-setup-error" style="color: var(--color-error); font-size: var(--font-size-body-small); min-height: 20px; margin-bottom: var(--space-sm);"></p>
-            <button onclick="pinLock.saveNewPin()" class="btn btn--primary" style="width: 100%;">Save PIN & Continue</button>
+            <p id="pin-setup-error" class="pin-card__error" role="alert"></p>
+            <button type="button" data-pin-act="setup" class="btn btn--primary pin-card__btn">Save PIN &amp; Continue</button>
         </div>
 
         <!-- Panel: Forgot PIN -->
-        <div id="pin-panel-forgot" style="display: none; text-align: center; max-width: 320px; width: 100%; padding: var(--space-lg);">
-            <i data-icon="question" class="icon-slot" style="font-size: var(--type-now-title-size); color: var(--color-warning); margin-bottom: var(--space-md);"></i>
-            <h1 style="font-size: var(--font-size-h2); margin-bottom: var(--space-sm);">Forgot PIN?</h1>
-            <p style="color: var(--color-text-secondary); font-size: var(--font-size-body-small); margin-bottom: var(--space-xl);">Enter your recovery phrase to set a new PIN.</p>
+        <div id="pin-panel-forgot" class="pin-card" role="group" aria-labelledby="pin-forgot-title" style="display: none;">
+            <i data-icon="question" class="icon-slot pin-card__icon"></i>
+            <h1 class="pin-card__title" id="pin-forgot-title">Forgot PIN?</h1>
+            <p class="pin-card__lead">Enter your recovery phrase to set a new PIN.</p>
             <div class="form-group">
-                <input type="text" id="pin-recovery-input" class="form-input" placeholder="Enter recovery phrase">
+                <label class="form-label" for="pin-recovery-input">Recovery phrase</label>
+                <input type="text" id="pin-recovery-input" class="form-input" placeholder="Enter recovery phrase" autocomplete="off">
             </div>
-            <p id="pin-recovery-error" style="color: var(--color-error); font-size: var(--font-size-body-small); min-height: 20px; margin-bottom: var(--space-sm);"></p>
-            <p id="pin-recovery-wait-note" role="status" aria-live="polite" style="font-size: var(--font-size-body-small); margin-bottom: var(--space-sm);"></p>
-            <button id="pin-recovery-verify-btn" onclick="pinLock.verifyRecovery()" class="btn btn--primary" style="width: 100%; margin-bottom: var(--space-md);">Verify</button>
-            <button onclick="pinLock.showPanel('unlock')" class="btn btn--secondary" style="width: 100%; border: none; background: transparent;">← Back</button>
+            <p id="pin-recovery-error" class="pin-card__error" role="alert"></p>
+            <p id="pin-recovery-wait-note" class="pin-card__note" role="status" aria-live="polite"></p>
+            <button type="button" id="pin-recovery-verify-btn" data-pin-act="verify" class="btn btn--primary pin-card__btn">Verify</button>
+            <button type="button" data-pin-act="back" class="btn btn--secondary pin-card__btn">Back</button>
         </div>
 
         <!-- Panel: Reset PIN (after recovery phrase verified) -->
-        <div id="pin-panel-reset" style="display: none; text-align: center; max-width: 320px; width: 100%; padding: var(--space-lg);">
-            <i data-icon="unlock" class="icon-slot" style="font-size: var(--type-now-title-size); color: var(--color-success); margin-bottom: var(--space-md);"></i>
-            <h1 style="font-size: var(--font-size-h2); margin-bottom: var(--space-sm);">Set New PIN</h1>
+        <div id="pin-panel-reset" class="pin-card" role="group" aria-labelledby="pin-reset-title" style="display: none;">
+            <i data-icon="unlock" class="icon-slot pin-card__icon"></i>
+            <h1 class="pin-card__title" id="pin-reset-title">Set New PIN</h1>
             <div class="form-group">
-                <label class="form-label">New 4-digit PIN</label>
-                <input type="password" id="pin-reset-new" class="form-input" placeholder="____" style="font-size: var(--type-big-number-size); letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
+                <label class="form-label" for="pin-reset-new">New 4-digit PIN</label>
+                <input type="password" id="pin-reset-new" class="form-input pin-card__digits" placeholder="____" maxlength="4" pattern="[0-9]*" inputmode="numeric" autocomplete="off">
             </div>
             <div class="form-group">
-                <label class="form-label">Confirm New PIN</label>
-                <input type="password" id="pin-reset-confirm" class="form-input" placeholder="____" style="font-size: var(--type-big-number-size); letter-spacing: 8px; text-align: center;" maxlength="4" pattern="[0-9]*" inputmode="numeric">
+                <label class="form-label" for="pin-reset-confirm">Confirm New PIN</label>
+                <input type="password" id="pin-reset-confirm" class="form-input pin-card__digits" placeholder="____" maxlength="4" pattern="[0-9]*" inputmode="numeric" autocomplete="off">
             </div>
             <div class="form-group">
-                <label class="form-label">New Recovery Phrase</label>
-                <input type="text" id="pin-reset-recovery" class="form-input" placeholder="e.g. myrecoveryword">
+                <label class="form-label" for="pin-reset-recovery">New Recovery Phrase</label>
+                <input type="text" id="pin-reset-recovery" class="form-input" placeholder="e.g. myrecoveryword" autocomplete="off">
             </div>
-            <p id="pin-reset-error" style="color: var(--color-error); font-size: var(--font-size-body-small); min-height: 20px; margin-bottom: var(--space-sm);"></p>
-            <button onclick="pinLock.saveResetPin()" class="btn btn--primary" style="width: 100%;">Save New PIN</button>
+            <p id="pin-reset-error" class="pin-card__error" role="alert"></p>
+            <button type="button" data-pin-act="reset" class="btn btn--primary pin-card__btn">Save New PIN</button>
         </div>
 
     </div>
@@ -1737,39 +1743,657 @@
                     <h2 class="page-title">Settings</h2>
                 </header>
 
-                <div class="tabs" style="display: flex; gap: var(--space-xs); margin-bottom: var(--space-lg); border-bottom: 1px solid var(--color-border); padding-bottom: var(--space-xs); flex-wrap: wrap;">
-                    <button class="tab-btn active" onclick="pages.settings.setTab('classes', this)">Classes</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('schedule', this)">Bell Schedule</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('calendar', this)">Calendar</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('periods', this)">Periods</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('email', this)">Automations</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('data', this)">Data</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('pin', this)">PIN Lock</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('deleted', this)">Deleted Items</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('about', this)">About</button>
-                    <button class="tab-btn" onclick="pages.settings.setTab('preferences', this)">Preferences</button>
-                    <!-- Beta B01 (i576): only in the beta (js/core/appIdentity.js shows it and wires the tap) -->
-                    <button type="button" class="tab-btn" id="settings-tab-btn-beta" hidden>Beta</button>
-                </div>
+                <!-- Beta B23 (i605, board J1): one grouped menu in place of the 10 tabs. Each item opens one section:
+                     a heading, one line on what it is for, cards. The sections pull today's controls in by id
+                     (data-parts, js/pages/settings.js settingsShell), so every element, id and handler is the same.
+                     B24 (i606, board J2) built Connections, Safety and data, and You. -->
+                <div class="settings-layout" id="settings-layout" data-view="menu">
+                    <nav class="settings-menu" id="settings-menu" aria-label="Settings sections">
+                        <div class="settings-menu__group" data-group="school">
+                            <h3 class="settings-menu__heading" id="settings-group-school">School</h3>
+                            <ul class="settings-menu__list" aria-labelledby="settings-group-school">
+                                <li><button type="button" class="settings-menu__item" data-section="calendar">School year and calendar</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="bells">Bell schedules</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="courses">Courses and periods</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="teachers">Teachers</button></li>
+                            </ul>
+                        </div>
+                        <div class="settings-menu__group" data-group="program">
+                            <h3 class="settings-menu__heading" id="settings-group-program">Program</h3>
+                            <ul class="settings-menu__list" aria-labelledby="settings-group-program">
+                                <li><button type="button" class="settings-menu__item" data-section="skills">Skill library</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="standards">Standards</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="certs">Certifications</button></li>
+                            </ul>
+                        </div>
+                        <div class="settings-menu__group" data-group="automations">
+                            <h3 class="settings-menu__heading" id="settings-group-automations">Automations</h3>
+                            <ul class="settings-menu__list" aria-labelledby="settings-group-automations">
+                                <li><button type="button" class="settings-menu__item" data-section="endclass">End class steps</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="emails">Emails</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="autotasks">Automatic tasks</button></li>
+                            </ul>
+                        </div>
+                        <div class="settings-menu__group" data-group="connections">
+                            <h3 class="settings-menu__heading" id="settings-group-connections">Connections</h3>
+                            <ul class="settings-menu__list" aria-labelledby="settings-group-connections">
+                                <li><button type="button" class="settings-menu__item" data-section="drive">Google Drive sync</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="hub">Student Hub and widget</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="classroom">Google Classroom</button></li>
+                            </ul>
+                        </div>
+                        <div class="settings-menu__group" data-group="safety">
+                            <h3 class="settings-menu__heading" id="settings-group-safety">Safety and data</h3>
+                            <ul class="settings-menu__list" aria-labelledby="settings-group-safety">
+                                <li><button type="button" class="settings-menu__item" data-section="backups">Backups and data check</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="imports">Imports</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="exports">Exports</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="deleted">Deleted items</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="pin">PIN lock</button></li>
+                            </ul>
+                        </div>
+                        <div class="settings-menu__group" data-group="you">
+                            <h3 class="settings-menu__heading" id="settings-group-you">You</h3>
+                            <ul class="settings-menu__list" aria-labelledby="settings-group-you">
+                                <li><button type="button" class="settings-menu__item" data-section="prefs">Look and preferences</button></li>
+                                <li><button type="button" class="settings-menu__item" data-section="about">About</button></li>
+                            </ul>
+                        </div>
+                        <!-- Beta B01 (i576): only in the beta (js/core/appIdentity.js shows the item and wires the tap) -->
+                        <div class="settings-menu__group" data-group="beta" hidden>
+                            <h3 class="settings-menu__heading" id="settings-group-beta">Beta</h3>
+                            <ul class="settings-menu__list" aria-labelledby="settings-group-beta">
+                                <li><button type="button" class="settings-menu__item" id="settings-tab-btn-beta" data-section="beta" hidden>Beta</button></li>
+                            </ul>
+                        </div>
+                    </nav>
 
-                <div id="settings-tab-classes" class="settings-content">
-                    <div class="card">
-                        <div class="card__header" style="display: flex; justify-content: space-between; align-items: center;">
-                            <div>
-                                <h3>Classes</h3>
-                                <p class="text-secondary text-sm">Define your classes. Students, teams, and assignments are linked to classes.</p>
+                    <div class="settings-pane" id="settings-pane">
+                        <button type="button" class="btn btn--secondary settings-back" id="settings-back">Back to Settings</button>
+
+                        <!-- School -->
+                        <section class="settings-section" id="settings-section-calendar" data-section="calendar" aria-labelledby="settings-h-calendar" hidden>
+                            <h3 class="settings-section__title" id="settings-h-calendar">School year and calendar</h3>
+                            <p class="settings-section__lead">The school year, the days with no school, and your quiet grading days. School-day counts across the app use these.</p>
+                            <div class="settings-section__body" data-parts="#settings-tab-calendar"></div>
+                        </section>
+                        <section class="settings-section" id="settings-section-bells" data-section="bells" aria-labelledby="settings-h-bells" hidden>
+                            <h3 class="settings-section__title" id="settings-h-bells">Bell schedules</h3>
+                            <p class="settings-section__lead">When each period starts and ends on each kind of day. The app uses these times to know which period is on now.</p>
+                            <div class="settings-section__body" data-parts="#settings-tab-schedule"></div>
+                            <div class="card settings-card" id="settings-flex-card">
+                                <div class="card__header"><h4 class="settings-card__title">Flex period name</h4></div>
+                                <div class="card__body">
+                                    <!-- Flex Period Name (Sprint 15; B23: Settings > School > Bell schedules) -->
+                                    <div class="form-group" id="setting-flex-period-group" style="margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--color-border); max-width: 300px;">
+                                        <label class="form-label" for="setting-flex-period-name">Flex Period Name</label>
+                                        <div style="display: flex; gap: var(--space-sm);">
+                                            <input type="text" id="setting-flex-period-name" class="form-input" placeholder="Wildcat" value="Wildcat" style="flex: 1;">
+                                            <button class="btn btn--secondary" onclick="pages.settings.saveFlexPeriodName()">Save</button>
+                                        </div>
+                                        <p class="form-helper">Your school's name for the flex/intervention period (e.g., "Wildcat", "WIN Time", "Advisory", "Flex").</p>
+                                    </div>
+                                </div>
                             </div>
-                            <button class="btn btn--primary" onclick="pages.settings.showAddClassModal()">+ Add Class</button>
-                        </div>
-                        <div class="card__body">
-                            <div id="classes-list">
-                                <p style="color: var(--color-text-tertiary); font-style: italic; padding: var(--space-lg);">No classes added yet.</p>
+                        </section>
+                        <section class="settings-section" id="settings-section-courses" data-section="courses" aria-labelledby="settings-h-courses" hidden>
+                            <h3 class="settings-section__title" id="settings-h-courses">Courses and periods</h3>
+                            <p class="settings-section__lead">Which course meets when, and its color. The home screen and every course page use this.</p>
+                            <div class="card settings-card" id="settings-courses-card">
+                                <div class="card__header settings-card__head">
+                                    <h4 class="settings-card__title">Courses</h4>
+                                    <button type="button" class="btn btn--secondary" id="settings-add-course">Add course</button>
+                                </div>
+                                <div class="card__body">
+                                    <div id="classes-list" class="settings-rows">
+                                        <p class="settings-empty">No courses added yet.</p>
+                                    </div>
+                                </div>
                             </div>
-                        </div>
+                            <div class="card settings-card" id="settings-periods-card" data-settings-save="periods">
+                                <div class="card__header"><h4 class="settings-card__title">Periods · Normal schedule</h4></div>
+                                <div class="card__body">
+                                    <p class="settings-card__note">The course that meets in each period. "None" means no class that period. Your app keeps one list for every kind of day.</p>
+                                    <div id="period-mapping-grid" class="settings-period-grid">
+                                        <!-- Populated dynamically -->
+                                    </div>
+                                    <div class="save-bar">
+                                        <span class="save-bar__status" aria-live="polite"></span>
+                                        <button type="button" class="btn btn--secondary" id="settings-periods-cancel" hidden>Cancel</button>
+                                        <button type="button" class="btn btn--primary" id="settings-periods-save" hidden>Save mappings</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="settings-section" id="settings-section-teachers" data-section="teachers" aria-labelledby="settings-h-teachers" hidden>
+                            <h3 class="settings-section__title" id="settings-h-teachers">Teachers</h3>
+                            <p class="settings-section__lead">The <span data-flex-label>Wildcat</span> teachers your students can have. No-show emails go to the student's teacher here.</p>
+                            <div class="card settings-card">
+                                <div class="card__header"><h4 class="settings-card__title">Add a teacher</h4></div>
+                                <div class="card__body settings-teacher-add">
+                                    <div class="form-group">
+                                        <label class="form-label" for="settings-teacher-name">Last name</label>
+                                        <input type="text" id="settings-teacher-name" class="form-input" autocomplete="off">
+                                    </div>
+                                    <div class="form-group">
+                                        <label class="form-label" for="settings-teacher-email">Email</label>
+                                        <input type="email" id="settings-teacher-email" class="form-input" autocomplete="off">
+                                    </div>
+                                    <button type="button" class="btn btn--secondary" id="settings-teacher-add">Add teacher</button>
+                                </div>
+                            </div>
+                            <div class="card settings-card">
+                                <div class="card__header"><h4 class="settings-card__title">Teachers</h4></div>
+                                <div class="card__body"><div id="settings-teacher-list" class="settings-rows"></div></div>
+                            </div>
+                        </section>
+
+                        <!-- Program: a second way in to the Skills page's own code (the Skills page and its tabs stay until B16) -->
+                        <section class="settings-section" id="settings-section-skills" data-section="skills" aria-labelledby="settings-h-skills" hidden>
+                            <h3 class="settings-section__title" id="settings-h-skills">Skill library</h3>
+                            <p class="settings-section__lead">The skills you rate across your courses, in their categories. Assignments and the skills grid use this list.</p>
+                            <div class="card settings-card">
+                                <div class="card__header settings-card__head">
+                                    <h4 class="settings-card__title">Skills</h4>
+                                    <span class="settings-card__actions">
+                                        <button type="button" class="btn btn--secondary" id="settings-skill-categories">Manage categories</button>
+                                        <button type="button" class="btn btn--secondary" id="settings-skill-add">Add skill</button>
+                                    </span>
+                                </div>
+                                <div class="card__body"><div id="settings-skill-list" class="settings-rows"></div></div>
+                            </div>
+                        </section>
+                        <section class="settings-section" id="settings-section-standards" data-section="standards" aria-labelledby="settings-h-standards" hidden>
+                            <h3 class="settings-section__title" id="settings-h-standards">Standards</h3>
+                            <p class="settings-section__lead">The standards (state, NGSS or your own) you link to assignments.</p>
+                            <div class="card settings-card">
+                                <div class="card__header settings-card__head">
+                                    <h4 class="settings-card__title">Standards</h4>
+                                    <button type="button" class="btn btn--secondary" id="settings-standard-add">Add standard</button>
+                                </div>
+                                <div class="card__body"><div id="settings-standard-list" class="settings-rows"></div></div>
+                            </div>
+                        </section>
+                        <section class="settings-section" id="settings-section-certs" data-section="certs" aria-labelledby="settings-h-certs" hidden>
+                            <h3 class="settings-section__title" id="settings-h-certs">Certifications</h3>
+                            <p class="settings-section__lead">Which tools and machines students are certified on. Check-outs and the shop use this.</p>
+                            <div class="card settings-card">
+                                <div class="card__header settings-card__head">
+                                    <h4 class="settings-card__title">Certifications by tool</h4>
+                                    <button type="button" class="btn btn--secondary" id="settings-certify">Certify students</button>
+                                </div>
+                                <div class="card__body"><div id="settings-cert-list" class="settings-rows"></div></div>
+                            </div>
+                        </section>
+
+                        <!-- Automations -->
+                        <section class="settings-section" id="settings-section-endclass" data-section="endclass" aria-labelledby="settings-h-endclass" hidden>
+                            <h3 class="settings-section__title" id="settings-h-endclass">End class steps</h3>
+                            <p class="settings-section__lead">The steps End class shows you at the end of a period. Turn off the ones you don't use.</p>
+                            <div class="card settings-card"><div class="card__body">
+                                    <!-- End of Class Steps (Sprint 15; B23: Settings > Automations > End class steps) -->
+                                    <div class="form-group" id="setting-end-class-group" style="margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--color-border); max-width: 400px;">
+                                        <label class="form-label">End of Class Checklist Steps</label>
+                                        <p class="form-helper" style="margin-bottom: var(--space-sm);">Toggle which steps appear in the End of Class modal.</p>
+                                        <div id="setting-end-class-steps" style="display: flex; flex-direction: column; gap: var(--space-xs);">
+                                            <!-- Populated dynamically -->
+                                        </div>
+                                    </div>
+                            </div></div>
+                        </section>
+                        <section class="settings-section" id="settings-section-emails" data-section="emails" aria-labelledby="settings-h-emails" hidden>
+                            <h3 class="settings-section__title" id="settings-h-emails">Emails</h3>
+                            <p class="settings-section__lead">Emails the app sends for you through your Google script: absence summaries and <span data-flex-label>Wildcat</span> no-show emails. In the beta they are only recorded under Settings, Beta, and never sent.</p>
+                            <div class="card settings-card"><div class="card__body">
+                                <!-- Master On/Off Toggle (B23: moved to Settings > Automations > Emails) -->
+                                <div id="automations-master" style="display: flex; align-items: center; justify-content: space-between; padding: var(--space-base); background: var(--color-background-secondary); border-radius: var(--radius-md); margin-bottom: var(--space-lg); border: 1px solid var(--color-border);">
+                                    <div>
+                                        <strong>Enable Email Automations</strong>
+                                        <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs);">When enabled, student data will be sent to your configured webhooks.</p>
+                                    </div>
+                                    <label style="display: flex; align-items: center; cursor: pointer; gap: var(--space-sm);">
+                                        <span id="automations-toggle-label" style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Off</span>
+                                        <div style="position: relative; width: 48px; height: 26px;">
+                                            <input type="checkbox" id="automations-enabled-toggle" style="opacity: 0; width: 0; height: 0; position: absolute;"
+                                                onchange="pages.settings.handleAutomationsToggle(this.checked)">
+                                            <div id="automations-toggle-track" style="position: absolute; inset: 0; background: var(--color-border); border-radius: var(--radius-md); transition: background 0.2s;"></div>
+                                            <div id="automations-toggle-thumb" style="position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; background:  var(--surface-1); border-radius: 50%; transition: transform 0.2s; box-shadow: 0 1px 3px color-mix(in srgb, var(--surface-0) 30%, transparent);"></div>
+                                        </div>
+                                    </label>
+                                </div>
+
+                                <!-- FERPA Notice (B23: shown in Settings > Automations > Emails while automations are on) -->
+                                <div id="automations-ferpa-notice" style="background: var(--surface-1); border: 1px solid var(--caution); border-radius: var(--radius-md); padding: var(--space-base); margin-bottom: var(--space-lg);">
+                                    <strong style="color: var(--warn);"><span data-icon="alert"></span>FERPA Notice — Automations Enabled</strong>
+                                    <p style="color: var(--warn); font-size: var(--font-size-body-small); margin-top: var(--space-xs);">
+                                        Email automations are <strong>ON</strong>. When <span data-flex-label>Wildcat</span> attendance is saved, student name and email will be transmitted to your Google Apps Script webhook URL. This data leaves this device and is processed by your Google account. You have agreed to this. To stop data transmission, turn off Email Automations above.
+                                    </p>
+                                </div>
+
+                            </div></div>
+                        </section>
+                        <section class="settings-section" id="settings-section-autotasks" data-section="autotasks" aria-labelledby="settings-h-autotasks" hidden>
+                            <h3 class="settings-section__title" id="settings-h-autotasks">Automatic tasks</h3>
+                            <p class="settings-section__lead">Things the app does for you on its own: the Behind pop-up and the form checks. Absence follow-ups, grading needed, low stock and tools not back are made by the app with no settings; quiet grading days are under School year and calendar.</p>
+                            <div class="settings-section__body">
+                            <!-- Beta B10 (i586, Decisions v2 answer 3): the Behind pop-up (row #44) can be turned off; on by default.
+                                 B23: shown in Settings > Automations > Automatic tasks (same id, same stored key). -->
+                            <div class="card" id="behind-popup-setting" style="margin-bottom: var(--space-lg);">
+                                <div class="card__body">
+                                    <label class="setting-switch" for="behind-popup-toggle">
+                                        <input type="checkbox" id="behind-popup-toggle" checked>
+                                        <span><strong>Behind pop-up at the start of a period</strong>
+                                        <span class="setting-switch__note">Once per class period a day, counts first: who is behind in the class that is starting.</span></span>
+                                    </label>
+                                </div>
+                            </div>
+                            </div>
+                            <div class="card settings-card">
+                                <div class="card__body">
+                                    <p class="settings-card__note" id="auto-check-times-off">Form checks run only while Emails are on (Settings, Automations, Emails).</p>
+                                    <!-- Scheduled Form Submission Checks (B23: Settings > Automations > Automatic tasks) -->
+                                    <div id="auto-check-times-block" style="margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--color-border);">
+                                        <strong>Scheduled Form Submission Checks</strong>
+                                        <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs); margin-bottom: var(--space-base);">
+                                            Automatically check all linked Google Forms for new submissions at these times (app must be open).
+                                        </p>
+                                        <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap; align-items: end;">
+                                            <div class="form-group" style="margin-bottom: 0;">
+                                                <label class="form-label">Check Time 1:</label>
+                                                <input type="time" id="auto-check-time-1" class="form-input" style="width: 140px;">
+                                            </div>
+                                            <div class="form-group" style="margin-bottom: 0;">
+                                                <label class="form-label">Check Time 2:</label>
+                                                <input type="time" id="auto-check-time-2" class="form-input" style="width: 140px;">
+                                            </div>
+                                            <button class="btn btn--primary" onclick="pages.settings.saveAutoCheckTimes()">Save Times</button>
+                                        </div>
+                                    </div>
+
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- Beta B24 (i606, board J2): Connections, Safety and data, You. Written without inline
+                             handlers (js/pages/settings.js initJ2 wires them); every id of today's controls is kept. -->
+                        <!-- Connections -->
+                        <section class="settings-section" id="settings-section-drive" data-section="drive" aria-labelledby="settings-h-drive" hidden>
+                            <h3 class="settings-section__title" id="settings-h-drive">Google Drive sync</h3>
+                            <p class="settings-section__lead">Keeps this device and your other one in step through an encrypted file in your Google Drive.</p>
+                            <div class="card settings-card" id="settings-card-drive-sync">
+                                <div class="card__header"><h4 class="settings-card__title">Google Drive Sync</h4></div>
+                                <div class="card__body settings-rows">
+                                    <div class="settings-row">
+                                        <div class="settings-row__main"><span class="settings-row__name" id="drive-sync-toggle-name">Auto-Sync</span>
+                                            <span class="settings-row__meta">Pushes changes 30 seconds after any save. Pulls when the app opens.</span></div>
+                                        <label class="settings-switch" for="drive-sync-toggle">
+                                            <input type="checkbox" role="switch" id="drive-sync-toggle" aria-labelledby="drive-sync-toggle-name">
+                                            <span id="drive-sync-toggle-label">Off</span>
+                                        </label>
+                                    </div>
+                                    <p id="drive-sync-beta-off" class="settings-card__note" hidden>The beta never uploads. It reads a copy of your data: Settings &gt; Beta. Sync Now opens Refresh my copy there.</p>
+                                    <div id="drive-sync-config" class="settings-row settings-row--stack">
+                                        <div class="form-group settings-field">
+                                            <label class="form-label" for="drive-sync-password-input">Sync password</label>
+                                            <input type="password" id="drive-sync-password-input" class="form-input" placeholder="Enter sync password" autocomplete="off">
+                                            <p class="settings-row__meta">Must match on both devices. Never changes automatically.</p>
+                                        </div>
+                                        <div class="settings-row__actions">
+                                            <button type="button" class="btn btn--secondary" id="drive-sync-save-password">Save password</button>
+                                            <button type="button" class="btn btn--secondary" id="drive-sync-now-btn">Sync Now</button>
+                                            <button type="button" class="btn btn--secondary" id="drive-sync-check-btn">Check for Updates</button>
+                                        </div>
+                                        <p id="drive-sync-auto-off" class="settings-card__note" role="status" style="display: none;"></p>
+                                        <p id="drive-sync-now-result" class="settings-card__note" role="status" aria-live="polite"></p>
+                                        <!-- Skills migration (P16 N6): the "Sync paused" line; i177: clear a left-over one -->
+                                        <p id="drive-sync-paused" class="settings-card__note settings-note--warn" role="status" style="display: none;"></p>
+                                        <button type="button" id="drive-sync-paused-clear" class="btn btn--secondary" style="display: none;">Clear this message</button>
+                                        <p class="settings-row__meta settings-sync-times">
+                                            <span><span>Last Push:</span> <span id="drive-sync-last-push">Never</span></span>
+                                            <span><span>Last Pull:</span> <span id="drive-sync-last-pull">Never</span></span>
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="settings-section" id="settings-section-hub" data-section="hub" aria-labelledby="settings-h-hub" hidden>
+                            <h3 class="settings-section__title" id="settings-h-hub">Student Hub and widget</h3>
+                            <p class="settings-section__lead">The addresses of your Google scripts and their token. The app uses them for emails, the Student Hub and the widget.</p>
+                            <div class="card settings-card">
+                                <div class="card__body">
+                                    <p class="settings-card__note" id="webhook-config-off">These show while Emails are on (Settings, Automations, Emails).</p>
+                                    <div id="webhook-config-section" class="settings-rows" style="display: none;">
+                                        <div class="settings-row settings-row--stack">
+                                            <label class="form-label" for="webhook-wildcat"><span data-flex-label>Wildcat</span> no-show notifications</label>
+                                            <div class="settings-inline">
+                                                <input type="text" id="webhook-wildcat" class="form-input" placeholder="https://script.google.com/..." autocomplete="off">
+                                                <button type="button" class="btn btn--secondary" data-webhook="wildcat">Save</button>
+                                            </div>
+                                        </div>
+                                        <div class="settings-row settings-row--stack">
+                                            <label class="form-label" for="webhook-token">Webhook secret token</label>
+                                            <p class="settings-row__meta">Must match the SECRET_TOKEN in your Google Script. It is never shown back.</p>
+                                            <div class="settings-inline">
+                                                <input type="password" id="webhook-token" class="form-input" placeholder="your-secret-token-here" autocomplete="off">
+                                                <button type="button" class="btn btn--secondary" data-webhook="token">Save</button>
+                                            </div>
+                                        </div>
+                                        <div class="settings-row settings-row--stack">
+                                            <label class="form-label" for="webhook-absent">Daily absence summary</label>
+                                            <div class="settings-inline">
+                                                <input type="text" id="webhook-absent" class="form-input" placeholder="https://script.google.com/..." autocomplete="off">
+                                                <button type="button" class="btn btn--secondary" data-webhook="absent">Save</button>
+                                            </div>
+                                        </div>
+                                        <div class="settings-row settings-row--stack">
+                                            <label class="form-label" for="webhook-widget-base">Student Hub widget address</label>
+                                            <p class="settings-row__meta">The deployment address of your "Engineering Student Hub Widget" Apps Script project.</p>
+                                            <div class="settings-inline">
+                                                <input type="text" id="webhook-widget-base" class="form-input" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+                                                <button type="button" class="btn btn--secondary" data-webhook="widget-base">Save</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="settings-section" id="settings-section-classroom" data-section="classroom" aria-labelledby="settings-h-classroom" hidden>
+                            <h3 class="settings-section__title" id="settings-h-classroom">Google Classroom</h3>
+                            <p class="settings-section__lead">Classroom actions live on each assignment: your app has no Classroom settings, and each assignment links to Classroom from its own page, through your Google script.</p>
+                        </section>
+
+                        <!-- Safety and data -->
+                        <section class="settings-section" id="settings-section-backups" data-section="backups" aria-labelledby="settings-h-backups" hidden>
+                            <h3 class="settings-section__title" id="settings-h-backups">Backups and data check</h3>
+                            <p class="settings-section__lead">Is my data safe? The answer is at the top.</p>
+                            <div class="card settings-card settings-status" id="settings-backup-status" role="status" aria-live="polite">
+                                <p class="settings-status__title" id="settings-backup-status-title">Checking...</p>
+                                <p class="settings-status__line" id="settings-backup-status-line"></p>
+                            </div>
+                            <div class="settings-tiles" id="settings-backup-tiles">
+                                <div class="settings-tile"><span class="settings-tile__num" data-tile="students">0</span><span class="settings-tile__label">Students</span></div>
+                                <div class="settings-tile"><span class="settings-tile__num" data-tile="activities">0</span><span class="settings-tile__label">Assignments</span></div>
+                                <div class="settings-tile"><span class="settings-tile__num" data-tile="skillObservations">0</span><span class="settings-tile__label">Ratings</span></div>
+                                <div class="settings-tile"><span class="settings-tile__num" data-tile="inventory">0</span><span class="settings-tile__label">Inventory items</span></div>
+                            </div>
+                            <div class="card settings-card" id="settings-card-auto-backups">
+                                <div class="card__header"><h4 class="settings-card__title">Backups</h4></div>
+                                <div class="card__body settings-rows">
+                                    <div class="settings-row">
+                                        <div class="settings-row__main"><span class="settings-row__name">Automatic backups</span>
+                                            <span class="settings-row__meta">Snapshots kept in this browser, made at noon and after 4 PM each school day. The newest <span id="auto-backup-keep">14</span> are kept. Always on.</span></div>
+                                    </div>
+                                    <div class="settings-row">
+                                        <div class="settings-row__main"><span class="settings-row__name">Last backup</span>
+                                            <span class="settings-row__meta" id="settings-last-backup">None yet</span></div>
+                                        <button type="button" class="btn btn--secondary" id="backup-now-btn">Back up now</button>
+                                    </div>
+                                    <div class="settings-row">
+                                        <div class="settings-row__main"><span class="settings-row__name">Restore a backup</span>
+                                            <span class="settings-row__meta">Pick a time to go back to. Your other device keeps its newer work.</span></div>
+                                        <button type="button" class="btn btn--secondary" id="backup-choose-btn" aria-expanded="false" aria-controls="auto-backup-list">Choose a backup</button>
+                                        <div id="auto-backup-list" class="settings-backup-list" hidden>
+                                            <p class="settings-empty">Loading backups...</p>
+                                        </div>
+                                    </div>
+                                    <div class="settings-row">
+                                        <div class="settings-row__main"><span class="settings-row__name">Export everything to a file</span>
+                                            <span class="settings-row__meta">For your own records: Export JSON, encrypted with a password you choose.</span></div>
+                                        <button type="button" class="btn btn--secondary" id="backup-export-btn">Export</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <!-- Data check (plan row 1-04): counts only, never names -->
+                            <div class="card settings-card" id="data-check-card">
+                                <div class="card__header"><h4 class="settings-card__title">Data check</h4></div>
+                                <div class="card__body settings-rows">
+                                    <div class="settings-row">
+                                        <div class="settings-row__main"><span class="settings-row__name" id="data-check-match-line">Counts on this device</span>
+                                            <span class="settings-row__meta" id="data-check-checked">Checked just now</span></div>
+                                        <button type="button" class="btn btn--secondary" id="data-check-again">Check again</button>
+                                    </div>
+                                    <div class="settings-row">
+                                        <div class="settings-row__main"><span class="settings-row__name">Copy the counts</span>
+                                            <span class="settings-row__meta">Counts only, no names, for a release checklist.</span></div>
+                                        <button type="button" class="btn btn--secondary" id="data-check-copy">Copy</button>
+                                    </div>
+                                    <div class="settings-row settings-row--stack">
+                                        <p class="settings-row__meta">Open this screen on the PC and on the iPad after a sync: the numbers should match, except the tables marked "this device only".</p>
+                                        <div id="data-check-body" class="settings-table-wrap"><p class="settings-empty">Loading...</p></div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="card settings-card" id="settings-card-activity-log">
+                                <div class="card__header"><h4 class="settings-card__title">Activity log</h4></div>
+                                <div class="card__body">
+                                    <p class="settings-card__note">The last 100 actions taken in the app, on this device.</p>
+                                    <div id="activity-log-list"><p class="settings-empty">Loading...</p></div>
+                                </div>
+                            </div>
+                            <details class="card settings-card settings-recovery" id="settings-recovery-tools">
+                                <summary class="settings-recovery__summary"><span class="settings-card__title">Recovery tools</span>
+                                    <span class="settings-row__meta">Only when a checklist says so</span></summary>
+                                <div class="card__body">
+                                    <p class="settings-card__note">Upload only, replace this device's Drive copy, and the cutover undo live here, out of the way.</p>
+                                    <div class="settings-rows">
+                                        <div class="settings-row settings-row--stack" id="settings-recovery-upload">
+                                            <span class="settings-row__name">Upload only</span>
+                                            <button type="button" id="drive-upload-only-btn" class="btn btn--secondary">Upload only: replace this device's Drive copy</button>
+                                            <p id="drive-upload-only-result" class="settings-row__meta" role="status" aria-live="polite"></p>
+                                            <!-- P20 (identity cutover): a refused upload, and the undo (shown only after a refusal, with sync off) -->
+                                            <p id="drive-sync-format-refused" class="settings-card__note settings-note--warn" role="status" style="display: none;"></p>
+                                            <button type="button" id="drive-upload-undo-btn" class="btn btn--secondary" style="display: none;">Upload only (undo the cutover)</button>
+                                        </div>
+                                        <!-- Skills migration (P16 N5): read-only look at the other device's Drive copy -->
+                                        <div class="settings-row settings-row--stack" id="settings-recovery-look">
+                                            <span class="settings-row__name">The other device's Drive copy</span>
+                                            <button type="button" class="btn btn--secondary" id="drive-look-btn">Look at the other device's Drive copy (changes nothing)</button>
+                                            <div id="drive-look-result" role="status" aria-live="polite"></div>
+                                        </div>
+                                        <!-- Release Check (i304, roadmap q03): table counts before and after an update, this device only -->
+                                        <div class="settings-row settings-row--stack" id="release-check-card">
+                                            <div class="settings-card__head"><span class="settings-row__name">Release Check</span>
+                                                <button type="button" id="release-check-record-btn" class="btn btn--secondary">Record now</button></div>
+                                            <p class="settings-row__meta">Counts only, no names, kept on this device only. When you tap the update bar to reload, the app records every table's count just before the reload and again when it starts. A line you record with Record now stays the Before line. Every line should say Same, apart from the tables the app rebuilds itself.</p>
+                                            <div id="release-check-body" class="settings-table-wrap"><p class="settings-empty">Loading...</p></div>
+                                        </div>
+                                        <div class="settings-row settings-row--stack" id="settings-recovery-skills">
+                                        <!-- Skills migration (Draft 3), plan row 1-06 / i159: Preview and Verify change nothing; Run is PC only -->
+                                        <div class="card" id="skills-migration-card" style="margin-bottom:var(--space-md);">
+                                            <div class="card__header"><h3>Skills migration (Draft 3)</h3></div>
+                                            <div class="card__body">
+                                                <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-bottom: var(--space-sm);">
+                                                    For the November skills migration only, following the run sheet. Preview and Verify change nothing. Run needs sync off and a JSON export from the last 2 hours.
+                                                </p>
+                                                <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap; margin-bottom: var(--space-sm);">
+                                                    <button class="btn btn--secondary btn--sm" onclick="skillsMigration.preview()"><span data-icon="search"></span>Preview (changes nothing)</button>
+                                                    <button id="skills-migration-run-btn" class="btn btn--secondary btn--sm" onclick="skillsMigration.run()"><span data-icon="play"></span>Run migration</button>
+                                                    <button class="btn btn--secondary btn--sm" onclick="skillsMigration.runVerify()"><span data-icon="check"></span>Verify (changes nothing)</button>
+                                                    <button class="btn btn--secondary btn--sm" onclick="skillsMigration.copyReport()"><span data-icon="clipboard"></span>Copy report</button>
+                                                </div>
+                                                <pre id="skills-migration-output" role="status" aria-live="polite" style="white-space: pre-wrap; font-size: var(--font-size-caption); max-height: 420px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm); margin: 0;"></pre>
+                                            </div>
+                                        </div>
+                                        </div>
+                                        <!-- Feature-map row 281: Clear today's attendance lives in E1's "More" menu (B12, Decisions v2) -->
+                                    </div>
+                                </div>
+                            </details>
+                        </section>
+                        <section class="settings-section" id="settings-section-imports" data-section="imports" aria-labelledby="settings-h-imports" hidden>
+                            <h3 class="settings-section__title" id="settings-h-imports">Imports</h3>
+                            <p class="settings-section__lead">Bring in a backup, skills, equipment, standards and contract guides from files.</p>
+                            <div class="card settings-card" id="settings-card-import-json">
+                                <div class="card__header"><h4 class="settings-card__title">A backup file</h4></div>
+                                <div class="card__body settings-rows">
+                                    <div class="settings-row">
+                                        <div class="settings-row__main"><span class="settings-row__name">Import JSON</span>
+                                            <span class="settings-row__meta">Replace All, Sync Setup Only or Merge, from an Export JSON file. You choose after picking the file.</span></div>
+                                        <button type="button" class="btn btn--secondary" id="import-json-btn">Import JSON</button>
+                                        <input type="file" id="import-file-input" accept=".json" hidden aria-label="Backup file to import">
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="card settings-card" id="settings-card-import-reference">
+                                <div class="card__header"><h4 class="settings-card__title">Reference data</h4></div>
+                                <div class="card__body settings-rows">
+                                    <p class="settings-card__note">Skills, equipment and standards from files. Existing records with the same name or code are skipped.</p>
+                                    <div class="settings-row">
+                                        <div class="settings-row__main"><span class="settings-row__name">Skills</span></div>
+                                        <button type="button" class="btn btn--secondary" id="import-skills-btn">Import Skills</button>
+                                        <input type="file" id="import-skills-file" accept=".json" hidden aria-label="Skills file to import">
+                                    </div>
+                                    <div class="settings-row">
+                                        <div class="settings-row__main"><span class="settings-row__name">Equipment</span>
+                                            <span class="settings-row__meta">Stays here until Inventory's "Update from a file" holds it.</span></div>
+                                        <span class="settings-row__actions">
+                                            <button type="button" class="btn btn--secondary" id="import-equipment-btn">Import Equipment</button>
+                                            <button type="button" class="btn btn--secondary" id="update-equipment-btn">Update existing equipment (preview first)</button>
+                                        </span>
+                                        <input type="file" id="import-equipment-file" accept=".json" hidden aria-label="Equipment file to import">
+                                        <input type="file" id="update-equipment-file" accept=".csv,.json" hidden aria-label="Equipment file to update from">
+                                    </div>
+                                    <div class="settings-row">
+                                        <div class="settings-row__main"><span class="settings-row__name">Standards</span></div>
+                                        <button type="button" class="btn btn--secondary" id="import-standards-btn">Import Standards</button>
+                                        <input type="file" id="import-standards-file" accept=".json" hidden multiple aria-label="Standards files to import">
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="card settings-card" id="settings-card-import-contract">
+                                <div class="card__header"><h4 class="settings-card__title">Contract guide</h4></div>
+                                <div class="card__body">
+                                    <p class="settings-card__note">A contract guide JSON creates or updates an assignment with checkpoints, skills, certifications and standards. If an assignment with the same contractCode exists, it is updated.</p>
+                                    <label class="form-label" for="import-contract-json">Contract guide JSON</label>
+                                    <textarea id="import-contract-json" rows="8" class="form-input settings-textarea" placeholder="Paste contract guide JSON here..."></textarea>
+                                    <div class="settings-row__actions settings-actions-row">
+                                        <button type="button" class="btn btn--secondary" id="import-contract-paste-btn">Import from Paste</button>
+                                        <button type="button" class="btn btn--secondary" id="import-contract-file-btn">Import from File</button>
+                                        <input type="file" id="import-contract-file" accept=".json" hidden aria-label="Contract guide file to import">
+                                    </div>
+                                    <div id="import-contract-warnings" role="status" class="settings-row__meta"></div>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="settings-section" id="settings-section-exports" data-section="exports" aria-labelledby="settings-h-exports" hidden>
+                            <h3 class="settings-section__title" id="settings-h-exports">Exports</h3>
+                            <p class="settings-section__lead">Files for your own records and spreadsheets. Each one is saved to this device only.</p>
+                            <div class="card settings-card" id="settings-card-exports">
+                                <div class="card__body settings-rows">
+                                    <div class="settings-row">
+                                        <div class="settings-row__main"><span class="settings-row__name">Daily attendance (CSV)</span>
+                                            <span class="settings-row__meta">The same file as Take attendance's Export Today: the period and date picked there, Full or FERPA-Safe.</span></div>
+                                        <button type="button" class="btn btn--secondary" id="export-attendance-daily-btn">Export daily attendance</button>
+                                    </div>
+                                    <div class="settings-row">
+                                        <div class="settings-row__main"><span class="settings-row__name">Attendance summary (CSV)</span>
+                                            <span class="settings-row__meta">The same file as Take attendance's Export Summary, Full or FERPA-Safe.</span></div>
+                                        <button type="button" class="btn btn--secondary" id="export-attendance-summary-btn">Export attendance summary</button>
+                                    </div>
+                                    <div class="settings-row">
+                                        <div class="settings-row__main"><span class="settings-row__name">Student Analytics (FERPA-Safe)</span>
+                                            <span class="settings-row__meta">One CSV with all student data: attendance, grades, checkpoints and skills, identified only by anonymous ID.</span></div>
+                                        <button type="button" class="btn btn--secondary" id="export-analytics-btn">Export Student Analytics</button>
+                                    </div>
+                                    <div class="settings-row">
+                                        <div class="settings-row__main"><span class="settings-row__name">Ratings (CSV)</span>
+                                            <span class="settings-row__meta">One row per skill rating (Student, Skill, Date, Rating) for your ratings spreadsheet. It holds student names.</span></div>
+                                        <button type="button" id="ratings-export-btn" class="btn btn--secondary">Export ratings (CSV)</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="settings-section" id="settings-section-deleted" data-section="deleted" aria-labelledby="settings-h-deleted" hidden>
+                            <h3 class="settings-section__title" id="settings-h-deleted">Deleted items</h3>
+                            <p class="settings-section__lead">Things you deleted, kept here so you can bring them back.</p>
+                            <div class="card settings-card" id="settings-tab-deleted">
+                                <div class="card__body">
+                                    <p class="settings-card__note">Restore brings an item back. Permanently Delete removes it everywhere, after asking.</p>
+                                    <div id="deleted-items-list"><p class="settings-empty">No deleted items.</p></div>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="settings-section" id="settings-section-pin" data-section="pin" aria-labelledby="settings-h-pin" hidden>
+                            <h3 class="settings-section__title" id="settings-h-pin">PIN lock</h3>
+                            <p class="settings-section__lead">The PIN that locks the app on this device. The app locks itself after 15 minutes without a tap.</p>
+                            <div class="card settings-card" id="settings-tab-pin">
+                                <div class="card__header"><h4 class="settings-card__title">Change PIN</h4></div>
+                                <div class="card__body">
+                                    <p class="settings-card__note">Change your PIN or recovery phrase. You must enter your current PIN to make changes.</p>
+                                    <div class="settings-pin-grid">
+                                        <div class="form-group"><label class="form-label" for="settings-pin-current">Current PIN</label>
+                                            <input type="password" id="settings-pin-current" class="form-input pin-digits" placeholder="____" maxlength="4" inputmode="numeric" autocomplete="off"></div>
+                                        <div class="form-group"><label class="form-label" for="settings-pin-new">New PIN</label>
+                                            <input type="password" id="settings-pin-new" class="form-input pin-digits" placeholder="____" maxlength="4" inputmode="numeric" autocomplete="off"></div>
+                                        <div class="form-group"><label class="form-label" for="settings-pin-confirm">Confirm new PIN</label>
+                                            <input type="password" id="settings-pin-confirm" class="form-input pin-digits" placeholder="____" maxlength="4" inputmode="numeric" autocomplete="off"></div>
+                                        <div class="form-group"><label class="form-label" for="settings-pin-recovery">New recovery phrase</label>
+                                            <input type="text" id="settings-pin-recovery" class="form-input" placeholder="e.g. myrecoveryword" autocomplete="off"></div>
+                                    </div>
+                                    <p id="settings-pin-error" class="settings-note--warn" role="alert"></p>
+                                    <button type="button" id="settings-pin-update" class="btn btn--primary">Update PIN</button>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- You -->
+                        <section class="settings-section" id="settings-section-prefs" data-section="prefs" aria-labelledby="settings-h-prefs" hidden>
+                            <h3 class="settings-section__title" id="settings-h-prefs">Look and preferences</h3>
+                            <p class="settings-section__lead">How the app behaves for you: the default period, backup reminders and the home screen's quick actions.</p>
+                            <div class="card settings-card" id="settings-tab-preferences">
+                                <div class="card__body settings-rows">
+                                    <div class="settings-row settings-row--stack">
+                                        <label class="form-label" for="setting-default-period">Default period for Attendance</label>
+                                        <select id="setting-default-period" class="form-select settings-select">
+                                            <option value="">None (auto-detect)</option>
+                                        </select>
+                                        <p class="settings-row__meta">Pre-selects this period when you open Attendance outside a class period. If blank, the app uses the bell schedule.</p>
+                                    </div>
+                                    <div class="settings-row settings-row--stack">
+                                        <label class="form-label" for="setting-backup-reminder-days">Backup reminder</label>
+                                        <select id="setting-backup-reminder-days" class="form-select settings-select">
+                                            <option value="3">Every 3 days</option>
+                                            <option value="7">Every 7 days</option>
+                                            <option value="14">Every 14 days</option>
+                                            <option value="30">Every 30 days</option>
+                                            <option value="0">Never</option>
+                                        </select>
+                                        <p class="settings-row__meta">How often to remind you to export a backup. "Never" turns the reminder off.</p>
+                                    </div>
+                                    <div class="settings-row settings-row--stack">
+                                        <span class="form-label" id="setting-quick-actions-label">Quick actions</span>
+                                        <p class="settings-row__meta">The home screen's quick actions: turn each on or off and use the arrows to reorder.</p>
+                                        <div id="setting-quick-actions-list" class="settings-quick-list" role="group" aria-labelledby="setting-quick-actions-label">
+                                            <!-- Populated dynamically -->
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="settings-section" id="settings-section-about" data-section="about" aria-labelledby="settings-h-about" hidden>
+                            <h3 class="settings-section__title" id="settings-h-about">About</h3>
+                            <p class="settings-section__lead">This app's name, version and build.</p>
+                            <div class="card settings-card" id="settings-tab-about">
+                                <div class="card__body settings-rows">
+                                    <div class="settings-row"><div class="settings-row__main"><span class="settings-row__name" id="about-app-name">ShopFlow for Teachers</span>
+                                        <span class="settings-row__meta">Version 1.0 · <span id="about-app-version">app version unknown</span></span></div></div>
+                                    <div class="settings-row" id="about-build-row" hidden><div class="settings-row__main"><span class="settings-row__name">Build</span>
+                                        <span class="settings-row__meta" id="about-build-number" hidden></span></div></div>
+                                    <div class="settings-row"><div class="settings-row__main"><span class="settings-row__name">PIN lock</span>
+                                        <span class="settings-row__meta" id="about-pin-status">Active</span></div></div>
+                                    <div class="settings-row"><div class="settings-row__main"><span class="settings-row__meta">All data is stored locally in your browser.</span></div></div>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="settings-section" id="settings-section-beta" data-section="beta" aria-labelledby="settings-h-beta" hidden>
+                            <h3 class="settings-section__title" id="settings-h-beta">Beta</h3>
+                            <p class="settings-section__lead">Your copy of the data in the beta, what would have been sent, and the build number.</p>
+                            <div class="settings-section__body" data-parts="#settings-tab-beta"></div>
+                        </section>
                     </div>
                 </div>
 
-                <div id="settings-tab-schedule" class="settings-content hidden">
+                <div id="settings-tab-schedule" class="settings-content hidden" data-settings-save="bells">
                     <div class="card">
                         <div class="card__header">
                             <h3>Bell Schedules</h3>
@@ -1805,11 +2429,17 @@
                             </div>
 
                             <div id="bell-schedule-inputs"></div>
+                            <!-- Beta B24 (B23's review): the section's save bar, shown while an edit is not saved yet -->
+                            <div class="save-bar">
+                                <span class="save-bar__status" aria-live="polite"></span>
+                                <button type="button" class="btn btn--secondary" id="settings-bells-cancel" hidden>Cancel</button>
+                                <button type="button" class="btn btn--primary" id="settings-bells-save" hidden>Save this schedule</button>
+                            </div>
                         </div>
                     </div>
                 </div>
 
-                <div id="settings-tab-calendar" class="settings-content hidden">
+                <div id="settings-tab-calendar" class="settings-content hidden" data-settings-save="calendar">
                     <div class="card">
                         <div class="card__header">
                             <h3><span data-icon="calendar"></span>School Calendar</h3>
@@ -1818,11 +2448,11 @@
                         <div class="card__body">
                             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-base); margin-bottom: var(--space-lg);">
                                 <div class="form-group">
-                                    <label class="form-label">School Year Start:</label>
+                                    <label class="form-label" for="school-year-start">School Year Start:</label>
                                     <input type="date" id="school-year-start" class="form-input">
                                 </div>
                                 <div class="form-group">
-                                    <label class="form-label">School Year End:</label>
+                                    <label class="form-label" for="school-year-end">School Year End:</label>
                                     <input type="date" id="school-year-end" class="form-input">
                                 </div>
                             </div>
@@ -1863,130 +2493,20 @@
                             </div>
 
                             <button class="btn btn--primary" onclick="pages.settings.saveSchoolCalendar()">Save School Calendar</button>
+                            <!-- Beta B24 (B23's review): the school year's unsaved dates; Save School Calendar saves them -->
+                            <div class="save-bar">
+                                <span class="save-bar__status" aria-live="polite"></span>
+                                <button type="button" class="btn btn--secondary" id="settings-calendar-cancel" hidden>Cancel</button>
+                            </div>
                             <div style="margin-top: var(--space-xl); padding-top: var(--space-lg); border-top: 1px solid var(--color-border);">
                                 <h4 style="margin-bottom: var(--space-sm);">Year-End Archiving</h4>
                                 <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-bottom: var(--space-base);">Archive a completed school year. Students with no enrollments in the current active year will be marked as archived. Their data is preserved — you can restore them from the Students page (Archived filter).</p>
                                 <div style="display: flex; gap: var(--space-sm); align-items: center;">
                                     <select id="archive-year-select" class="form-select" style="max-width: 200px;"></select>
-                                    <button class="btn btn--danger" onclick="pages.settings.archiveSchoolYear()">Archive Year</button>
+                                    <button class="btn btn--secondary" onclick="pages.settings.archiveSchoolYear()">Archive Year</button>
                                 </div>
                             </div>
                           </div>
-                    </div>
-                </div>
-
-                <div id="settings-tab-periods" class="settings-content hidden">
-                    <div class="card">
-                        <div class="card__header">
-                            <h3>Period to Class Mapping</h3>
-                            <p class="text-secondary text-sm">Maps each period to a class. Used for auto-filtering throughout the app.</p>
-                        </div>
-                        <div class="card__body">
-                            <div id="period-mapping-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-base);">
-                                <!-- Populated dynamically -->
-                            </div>
-                            <button class="btn btn--primary" style="margin-top: var(--space-md);" onclick="pages.settings.savePeriodMappings()">Save Mappings</button>
-                        </div>
-                    </div>
-                </div>
-
-                <div id="settings-tab-email" class="settings-content hidden">
-                    <!-- Beta B10 (i586, Decisions v2 answer 3): the Behind pop-up (row #44) can be turned off; on by default.
-                         B23 moves this switch to the new Settings > Automations. -->
-                    <div class="card" id="behind-popup-setting" style="margin-bottom: var(--space-lg);">
-                        <div class="card__body">
-                            <label class="setting-switch" for="behind-popup-toggle">
-                                <input type="checkbox" id="behind-popup-toggle" checked>
-                                <span><strong>Behind pop-up at the start of a period</strong>
-                                <span class="setting-switch__note">Once per class period a day, counts first: who is behind in the class that is starting.</span></span>
-                            </label>
-                        </div>
-                    </div>
-                    <div class="card">
-                        <div class="card__header">
-                            <h3>Email Automations</h3>
-                            <p class="text-secondary text-sm">Send automated emails via Google Apps Script.</p>
-                        </div>
-                        <div class="card__body">
-
-                            <!-- Master On/Off Toggle -->
-                            <div style="display: flex; align-items: center; justify-content: space-between; padding: var(--space-base); background: var(--color-background-secondary); border-radius: var(--radius-md); margin-bottom: var(--space-lg); border: 1px solid var(--color-border);">
-                                <div>
-                                    <strong>Enable Email Automations</strong>
-                                    <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs);">When enabled, student data will be sent to your configured webhooks.</p>
-                                </div>
-                                <label style="display: flex; align-items: center; cursor: pointer; gap: var(--space-sm);">
-                                    <span id="automations-toggle-label" style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Off</span>
-                                    <div style="position: relative; width: 48px; height: 26px;">
-                                        <input type="checkbox" id="automations-enabled-toggle" style="opacity: 0; width: 0; height: 0; position: absolute;"
-                                            onchange="pages.settings.handleAutomationsToggle(this.checked)">
-                                        <div id="automations-toggle-track" style="position: absolute; inset: 0; background: var(--color-border); border-radius: var(--radius-md); transition: background 0.2s;"></div>
-                                        <div id="automations-toggle-thumb" style="position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; background:  var(--surface-1); border-radius: 50%; transition: transform 0.2s; box-shadow: 0 1px 3px color-mix(in srgb, var(--surface-0) 30%, transparent);"></div>
-                                    </div>
-                                </label>
-                            </div>
-
-                            <!-- Webhook config — hidden until enabled -->
-                            <div id="webhook-config-section" style="display: none;">
-
-                                <!-- FERPA Notice -->
-                                <div style="background: var(--surface-1); border: 1px solid var(--caution); border-radius: var(--radius-md); padding: var(--space-base); margin-bottom: var(--space-lg);">
-                                    <strong style="color: var(--warn);"><span data-icon="alert"></span>FERPA Notice — Automations Enabled</strong>
-                                    <p style="color: var(--warn); font-size: var(--font-size-body-small); margin-top: var(--space-xs);">
-                                        Email automations are <strong>ON</strong>. When <span data-flex-label>Wildcat</span> attendance is saved, student name and email will be transmitted to your Google Apps Script webhook URL. This data leaves this device and is processed by your Google account. You have agreed to this. To stop data transmission, turn off Email Automations above.
-                                    </p>
-                                </div>
-
-                                <div class="form-group">
-                                    <label class="form-label"><span data-flex-label>Wildcat</span> No-Show Notifications:</label>
-                                    <div style="display: flex; gap: var(--space-sm);">
-                                        <input type="text" id="webhook-wildcat" class="form-input" placeholder="https://script.google.com/..." style="flex: 1;">
-                                        <button class="btn btn--primary" onclick="pages.settings.saveWebhook('wildcat')">Save</button>
-                                    </div>
-                                </div>
-                                <div class="form-group">
-                                    <label class="form-label">Webhook Secret Token:</label>
-                                    <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-bottom: var(--space-xs);">Must match the SECRET_TOKEN in your Google Script.</p>
-                                    <div style="display: flex; gap: var(--space-sm);">
-                                        <input type="password" id="webhook-token" class="form-input" placeholder="your-secret-token-here" style="flex: 1;">
-                                        <button class="btn btn--primary" onclick="pages.settings.saveWebhook('token')">Save</button>
-                                    </div>
-                                </div>                                
-                                <div class="form-group" style="margin-top: var(--space-base);">
-                                    <label class="form-label">Daily Absence Summary:</label>
-                                    <div style="display: flex; gap: var(--space-sm);">
-                                        <input type="text" id="webhook-absent" class="form-input" placeholder="https://script.google.com/..." style="flex: 1;">
-                                        <button class="btn btn--primary" onclick="pages.settings.saveWebhook('absent')">Save</button>
-                                    </div>
-                                </div>
-                                <div class="form-group">
-                                    <label class="form-label">Student Hub Widget Base URL:</label>
-                                    <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-bottom: var(--space-xs);">The deployment URL of your "Engineering Student Hub Widget" Apps Script project.</p>
-                                    <div style="display: flex; gap: var(--space-sm);">
-                                        <input type="text" id="webhook-widget-base" class="form-input" placeholder="https://script.google.com/macros/s/.../exec" style="flex: 1;">
-                                        <button class="btn btn--primary" onclick="pages.settings.saveWebhook('widget-base')">Save</button>
-                                    </div>
-                                </div>
-                                <!-- Scheduled Form Submission Checks -->
-                                <div style="margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--color-border);">
-                                    <strong>Scheduled Form Submission Checks</strong>
-                                    <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-top: var(--space-xs); margin-bottom: var(--space-base);">
-                                        Automatically check all linked Google Forms for new submissions at these times (app must be open).
-                                    </p>
-                                    <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap; align-items: end;">
-                                        <div class="form-group" style="margin-bottom: 0;">
-                                            <label class="form-label">Check Time 1:</label>
-                                            <input type="time" id="auto-check-time-1" class="form-input" style="width: 140px;">
-                                        </div>
-                                        <div class="form-group" style="margin-bottom: 0;">
-                                            <label class="form-label">Check Time 2:</label>
-                                            <input type="time" id="auto-check-time-2" class="form-input" style="width: 140px;">
-                                        </div>
-                                        <button class="btn btn--primary" onclick="pages.settings.saveAutoCheckTimes()">Save Times</button>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
                     </div>
                 </div>
 
@@ -2027,354 +2547,6 @@
                         <div class="modal__footer" style="display: flex; gap: var(--space-sm); justify-content: flex-end;">
                             <button class="btn btn--secondary" onclick="pages.settings.declineFerpa()">Cancel</button>
                             <button class="btn btn--primary" onclick="pages.settings.acceptFerpa()">I Agree &amp; Enable</button>
-                        </div>
-                    </div>
-                </div>
-
-                <div id="settings-tab-data" class="settings-content hidden">
-                    <!-- Google Drive Auto-Sync (Sprint 8) -->
-                    <div class="card mb-md" style="margin-bottom:var(--space-md);">
-                        <div class="card__header">
-                            <h3><span data-icon="refresh"></span>Google Drive Sync</h3>
-                            <p class="text-secondary text-sm">Automatically sync data between PC and iPad via Google Drive. Data is encrypted before upload.</p>
-                        </div>
-                        <div class="card__body">
-                            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:var(--space-sm);">
-                                <div>
-                                    <strong>Auto-Sync</strong>
-                                    <p class="text-secondary text-sm" style="margin:0;">Pushes changes 30 seconds after any save. Pulls on app load.</p>
-                                </div>
-                                <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                                    <input type="checkbox" id="drive-sync-toggle" style="width:18px;height:18px;">
-                                    <span id="drive-sync-toggle-label">Off</span>
-                                </label>
-                            </div>
-
-                            <div id="drive-sync-config" style="border-top:1px solid var(--color-border); padding-top:var(--space-sm); margin-top:var(--space-sm);">
-                                <div style="display:flex; gap:var(--space-sm); margin-bottom:var(--space-sm);">
-                                    <div style="flex:1;">
-                                        <label class="text-sm" style="display:block; margin-bottom:4px; font-weight:600;">Sync Password</label>
-                                        <input type="password" id="drive-sync-password-input" placeholder="Enter sync password"
-                                            style="width:100%; padding:8px; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-bg-input); color:var(--color-text);">
-                                        <p class="text-secondary text-sm" style="margin:4px 0 0;">Must match on both devices. Never changes automatically.</p>
-                                    </div>
-                                </div>
-
-                                <div style="display:flex; gap:var(--space-sm); margin-bottom:var(--space-sm);">
-                                    <button class="btn btn--secondary btn--sm" onclick="driveSyncNow()">
-                                        <span data-icon="refresh"></span>Sync Now
-                                    </button>
-                                    <button class="btn btn--secondary btn--sm" onclick="driveSyncPull.checkOnLoad({ manual: true });">
-                                        <span data-icon="search"></span>Check for Updates
-                                    </button>
-                                    <button class="btn btn--secondary btn--sm" onclick="
-                                        const newPass = document.getElementById('drive-sync-password-input').value.trim();
-                                        if (!newPass) { ui.showToast('Enter a password first', 'error'); return; }
-                                        appStorage.local.setItem('drive-sync-password', newPass);
-                                        ui.showToast('Sync password saved!', 'success');
-                                    ">
-                                        <span data-icon="save"></span>Save Password
-                                    </button>
-                                </div>
-                                <p id="drive-sync-beta-off" class="text-sm" style="margin: 0 0 var(--space-sm); font-weight: 600;" hidden>Auto-Sync stays off in the beta: it never uploads. Sync Now opens Refresh (Settings &gt; Beta).</p>
-                                <p id="drive-sync-auto-off" class="text-sm" role="status" style="display: none; margin: 0 0 var(--space-sm); font-weight: 600; color: var(--color-warning);"></p>
-                                <p id="drive-sync-now-result" class="text-sm" role="status" aria-live="polite" style="margin: 0 0 var(--space-sm); font-weight: 600;"></p>
-                                <!-- Skills migration (P16 N6, N4): "Sync paused" line, and Upload only while sync is off -->
-                                <p id="drive-sync-paused" class="text-sm" role="status" style="display: none; margin: 0 0 var(--space-sm); font-weight: 600; color: var(--color-error);"></p>
-                                <!-- i177: clear a left-over "Sync paused" line (the next pull shows it again if it still applies) -->
-                                <button id="drive-sync-paused-clear" class="btn btn--secondary btn--sm" style="display: none; margin: 0 0 var(--space-sm);" onclick="driveSync.clearSyncPaused()">✕ Clear this message</button>
-                                <div style="margin-bottom: var(--space-sm);">
-                                    <button id="drive-upload-only-btn" class="btn btn--secondary btn--sm" onclick="driveSyncUploadOnly()"><span data-icon="upload"></span>Upload only: replace this device's Drive copy</button>
-                                    <p id="drive-upload-only-result" class="text-sm" role="status" aria-live="polite" style="margin: 4px 0 0; font-weight: 600;"></p>
-                                    <!-- P20 (identity cutover): a refused upload, and the undo (shown only after a refusal, with sync off) -->
-                                    <p id="drive-sync-format-refused" class="text-sm" role="status" style="display: none; margin: 4px 0 0; font-weight: 600; color: var(--color-error);"></p>
-                                    <button id="drive-upload-undo-btn" class="btn btn--secondary btn--sm" style="display: none; margin-top: 4px;" onclick="driveSyncUploadOnly({ formatReset: true })"><span data-icon="undo"></span>Upload only (undo the cutover)</button>
-                                </div>
-
-                                <div style="display:flex; gap:var(--space-lg);">
-                                    <div>
-                                        <span class="text-secondary text-sm">Last Push:</span>
-                                        <span id="drive-sync-last-push" class="text-sm" style="margin-left:4px;">Never</span>
-                                    </div>
-                                    <div>
-                                        <span class="text-secondary text-sm">Last Pull:</span>
-                                        <span id="drive-sync-last-pull" class="text-sm" style="margin-left:4px;">Never</span>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    <!-- Data check (plan row 1-04): counts only, never names -->
-                    <div class="card" id="data-check-card" style="margin-bottom:var(--space-md);">
-                        <div class="card__header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-sm);">
-                            <h3>Data check</h3>
-                            <div style="display: flex; gap: var(--space-sm);">
-                                <button class="btn btn--secondary btn--sm" onclick="pages.settings.renderDataCheck()">Refresh</button>
-                                <button class="btn btn--secondary btn--sm" onclick="pages.settings.copyDataCheck()">Copy counts</button>
-                            </div>
-                        </div>
-                        <div class="card__body">
-                            <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-bottom: var(--space-base);">
-                                Counts only, no names. Open this screen on the PC and on the iPad after a sync: the numbers should match, except the tables marked "this device only".
-                            </p>
-                            <div id="data-check-body"><p style="color: var(--color-text-tertiary);">Loading…</p></div>
-                            <!-- Skills migration (P16 N5): read-only look at the other device's Drive copy -->
-                            <div style="margin-top: var(--space-base); border-top: 1px solid var(--color-border); padding-top: var(--space-sm);">
-                                <button class="btn btn--secondary btn--sm" onclick="driveSyncLook.run()"><span data-icon="search"></span>Look at the other device's Drive copy (changes nothing)</button>
-                                <div id="drive-look-result" role="status" aria-live="polite" style="margin-top: var(--space-sm);"></div>
-                            </div>
-                        </div>
-                    </div>
-                    <!-- Release Check (i304, roadmap q03): table counts before and after an update, this device only -->
-                    <div class="card" id="release-check-card" style="margin-bottom:var(--space-md);">
-                        <div class="card__header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-sm);">
-                            <h3>Release Check</h3>
-                            <button id="release-check-record-btn" class="btn btn--secondary btn--sm" onclick="releaseCheck.recordNow()">Record now</button>
-                        </div>
-                        <div class="card__body">
-                            <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-bottom: var(--space-base);">
-                                Counts only, no names, kept on this device only. When you tap the update bar to reload, the app records every table's count just before the reload and again when it starts. Every line should say Same, apart from the tables the app rebuilds itself.
-                            </p>
-                            <div id="release-check-body"><p style="color: var(--color-text-tertiary);">Loading…</p></div>
-                        </div>
-                    </div>
-                    <!-- Skills migration (Draft 3), plan row 1-06 / i159: Preview and Verify change nothing; Run is PC only -->
-                    <div class="card" id="skills-migration-card" style="margin-bottom:var(--space-md);">
-                        <div class="card__header"><h3>Skills migration (Draft 3)</h3></div>
-                        <div class="card__body">
-                            <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-bottom: var(--space-sm);">
-                                For the November skills migration only, following the run sheet. Preview and Verify change nothing. Run needs sync off and a JSON export from the last 2 hours.
-                            </p>
-                            <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap; margin-bottom: var(--space-sm);">
-                                <button class="btn btn--secondary btn--sm" onclick="skillsMigration.preview()"><span data-icon="search"></span>Preview (changes nothing)</button>
-                                <button id="skills-migration-run-btn" class="btn btn--secondary btn--sm" onclick="skillsMigration.run()"><span data-icon="play"></span>Run migration</button>
-                                <button class="btn btn--secondary btn--sm" onclick="skillsMigration.runVerify()"><span data-icon="check"></span>Verify (changes nothing)</button>
-                                <button class="btn btn--secondary btn--sm" onclick="skillsMigration.copyReport()"><span data-icon="clipboard"></span>Copy report</button>
-                            </div>
-                            <pre id="skills-migration-output" role="status" aria-live="polite" style="white-space: pre-wrap; font-size: var(--font-size-caption); max-height: 420px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm); margin: 0;"></pre>
-                        </div>
-                    </div>
-                    <!-- P20: the identity cutover (plan row 3-24). Hidden until identity-tool-enabled is set on this device; Run is PC only -->
-                    <div class="card" id="identity-migration-card" style="display: none; margin-bottom:var(--space-md);">
-                        <div class="card__header"><h3>Identity cutover</h3></div>
-                        <div class="card__body">
-                            <p style="font-size: var(--font-size-body-small); color: var(--color-text-secondary); margin-bottom: var(--space-sm);">
-                                For the identity cutover only, following the run sheet. Preview and Verify change nothing. Run needs sync off and a JSON export from the last 2 hours.
-                            </p>
-                            <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap; margin-bottom: var(--space-sm);">
-                                <button class="btn btn--secondary btn--sm" onclick="identityMigration.preview()"><span data-icon="search"></span>Preview (changes nothing)</button>
-                                <button id="identity-migration-run-btn" class="btn btn--secondary btn--sm" onclick="identityMigration.run()"><span data-icon="play"></span>Run cutover</button>
-                                <button class="btn btn--secondary btn--sm" onclick="identityMigration.runVerify()"><span data-icon="check"></span>Verify (changes nothing)</button>
-                                <button class="btn btn--secondary btn--sm" onclick="identityMigration.copyReport()"><span data-icon="clipboard"></span>Copy report</button>
-                            </div>
-                            <pre id="identity-migration-output" role="status" aria-live="polite" style="white-space: pre-wrap; font-size: var(--font-size-caption); max-height: 420px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm); margin: 0;"></pre>
-                        </div>
-                    </div>
-                    <div class="card mb-md" style="margin-bottom:var(--space-md);">
-                        <div class="card__header"><h3>Backup & Export</h3></div>
-                        <div class="card__body">
-                            <div style="display: flex; gap: var(--space-base); flex-wrap: wrap;">
-                                <button class="btn btn--primary" onclick="pages.settings.exportData()"><span data-icon="download"></span>Export JSON</button>
-                                <button class="btn btn--secondary" onclick="document.getElementById('import-file-input').click()"><span data-icon="upload"></span>Import JSON</button>
-                                <input type="file" id="import-file-input" accept=".json" style="display: none;" onchange="pages.settings.importData(event)">
-                            </div>
-                            <div style="margin-top: var(--space-base); padding-top: var(--space-base); border-top: 1px solid var(--color-border);">
-                                <button class="btn btn--secondary" onclick="pages.settings.exportStudentAnalytics()" style="display: flex; align-items: center; gap: var(--space-sm);">
-                                    <span data-icon="chart"></span>Export Student Analytics (FERPA-Safe)
-                                </button>
-                                <p style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-top: var(--space-xs);">
-                                    One CSV with all student data — attendance, grades, checkpoints and skills, identified only by anonymous ID.
-                                </p>
-                            </div>
-                            <!-- i263 / i299: the ratings export page, as a button -->
-                            <div style="margin-top: var(--space-base); padding-top: var(--space-base); border-top: 1px solid var(--color-border);">
-                                <button id="ratings-export-btn" class="btn btn--secondary" onclick="ratingsExport.open()" style="display: flex; align-items: center; gap: var(--space-sm);">
-                                    <span data-icon="chart"></span>Export ratings (CSV)
-                                </button>
-                                <p style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-top: var(--space-xs);">
-                                    One row per skill rating (Student, Skill, Date, Rating) for your ratings spreadsheet. Saved to this device only; it holds student names.
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-                    <!-- Import Reference Data -->
-                    <div class="card mb-md" style="margin-bottom:var(--space-md);">
-                        <div class="card__header">
-                            <h3>Import Reference Data</h3>
-                            <p class="text-secondary text-sm">Import skills, equipment, and standards from JSON files. Existing records with the same name/code are skipped.</p>
-                        </div>
-                        <div class="card__body">
-                            <div style="display: flex; gap: var(--space-base); flex-wrap: wrap;">
-                                <button class="btn btn--secondary" onclick="document.getElementById('import-skills-file').click()"><span data-icon="book"></span>Import Skills</button>
-                                <input type="file" id="import-skills-file" accept=".json" style="display: none;" onchange="pages.settings.importSkillsLibrary(event)">
-                                <button class="btn btn--secondary" onclick="document.getElementById('import-equipment-file').click()"><span data-icon="wrench"></span>Import Equipment</button>
-                                <input type="file" id="import-equipment-file" accept=".json" style="display: none;" onchange="pages.settings.importEquipment(event)">
-                                <button class="btn btn--secondary" id="update-equipment-btn" onclick="document.getElementById('update-equipment-file').click()"><span data-icon="refresh"></span>Update existing equipment (preview first)</button>
-                                <input type="file" id="update-equipment-file" accept=".csv,.json" style="display: none;" onchange="pages.settings.updateEquipmentPreview(event)">
-                                <button class="btn btn--secondary" onclick="document.getElementById('import-standards-file').click()"><span data-icon="clipboard"></span>Import Standards</button>
-                                <input type="file" id="import-standards-file" accept=".json" style="display: none;" multiple onchange="pages.settings.importStandards(event)">
-                            </div>
-                        </div>
-                    </div>
-                    <!-- Import Contract Guide -->
-                    <div class="card mb-md" style="margin-bottom:var(--space-md);">
-                        <div class="card__header">
-                            <h3>Import Contract Guide</h3>
-                            <p class="text-secondary text-sm">Import a contract guide JSON to create or update an activity with checkpoints, skills, certifications, and standards. If a matching activity exists (by contractCode), it will be updated.</p>
-                        </div>
-                        <div class="card__body">
-                            <textarea id="import-contract-json" rows="8" class="form-input" style="width: 100%; font-family: var(--font-family); font-size: var(--type-label-size);" placeholder="Paste contract guide JSON here..."></textarea>
-                            <div style="display: flex; gap: var(--space-base); flex-wrap: wrap; margin-top: var(--space-base);">
-                                <button class="btn btn--secondary" onclick="pages.settings.importContractGuide('paste')"><span data-icon="clipboard"></span>Import from Paste</button>
-                                <button class="btn btn--secondary" onclick="document.getElementById('import-contract-file').click()"><span data-icon="folder"></span>Import from File</button>
-                                <input type="file" id="import-contract-file" accept=".json" style="display: none;" onchange="pages.settings.importContractGuide('file', event)">
-                            </div>
-                            <div id="import-contract-warnings" role="status" style="margin-top: var(--space-base); font-size: var(--font-size-body-small);"></div>
-                        </div>
-                    </div>
-                    <div class="card mb-md" style="margin-bottom:var(--space-md);">
-                        <div class="card__header">
-                            <h3>Auto-Backups</h3>
-                            <p class="text-secondary text-sm">Snapshots saved automatically at noon and 4pm each school day. Last 14 kept (one week).</p>
-                        </div>
-                        <div class="card__body">
-                            <div id="auto-backup-list">
-                                <p style="color: var(--color-text-tertiary); font-style: italic;">Loading backups...</p>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="card mb-md" style="margin-bottom:var(--space-md);">
-                        <div class="card__header">
-                            <h3>Activity Log</h3>
-                            <p class="text-secondary text-sm">Last 100 actions taken in the app.</p>
-                        </div>
-                        <div class="card__body">
-                            <div id="activity-log-list">
-                                <p style="color: var(--color-text-tertiary); font-style: italic;">Loading...</p>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="card border-error">
-                        <div class="card__header"><h3 style="color:var(--color-error)">Danger Zone</h3></div>
-                        <div class="card__body">
-                            <button class="btn btn--danger" onclick="pages.settings.clearTodayAttendance()">Clear Today's Attendance</button>
-                        </div>
-                    </div>
-
-                    <div class="card hidden" style="margin-top: var(--space-md);">
-                        <div class="card__header"><h3>Debug Info</h3></div>
-                        <div class="card__body">
-                            <button class="btn btn--secondary" onclick="
-                                document.getElementById('debug-output').textContent = 
-                                'isSecureContext: ' + window.isSecureContext + '\n' +
-                                'crypto.subtle: ' + typeof crypto.subtle + '\n' +
-                                'location: ' + window.location.href;
-                            ">Run Debug Check</button>
-                            <pre id="debug-output" style="margin-top: var(--space-sm); background: var(--color-background-secondary); padding: var(--space-base); border-radius: var(--radius-md); font-size: var(--type-label-size);"></pre>
-                        </div>
-                    </div>
-
-                </div>
-
-                <div id="settings-tab-pin" class="settings-content hidden">
-                    <div class="card">
-                        <div class="card__header">
-                            <h3>PIN Lock</h3>
-                            <p class="text-secondary text-sm">Change your PIN or recovery phrase. You must enter your current PIN to make changes.</p>
-                        </div>
-                        <div class="card__body">
-                            <div class="form-group">
-                                <label class="form-label">Current PIN</label>
-                                <input type="password" id="settings-pin-current" class="form-input" placeholder="____" style="font-size: var(--type-section-size); letter-spacing: 6px; max-width: 160px;" maxlength="4" inputmode="numeric">
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">New PIN</label>
-                                <input type="password" id="settings-pin-new" class="form-input" placeholder="____" style="font-size: var(--type-section-size); letter-spacing: 6px; max-width: 160px;" maxlength="4" inputmode="numeric">
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Confirm New PIN</label>
-                                <input type="password" id="settings-pin-confirm" class="form-input" placeholder="____" style="font-size: var(--type-section-size); letter-spacing: 6px; max-width: 160px;" maxlength="4" inputmode="numeric">
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">New Recovery Phrase</label>
-                                <input type="text" id="settings-pin-recovery" class="form-input" placeholder="e.g. myrecoveryword" style="max-width: 320px;">
-                            </div>
-                            <p id="settings-pin-error" style="color: var(--color-error); font-size: var(--font-size-body-small); min-height: 20px;"></p>
-                            <button onclick="pinLock.changePin()" class="btn btn--primary">Update PIN</button>
-                        </div>
-                    </div>
-                </div>
-
-                <div id="settings-tab-preferences" class="settings-content hidden">
-                    <div class="card">
-                        <div class="card__header">
-                            <h3>Preferences</h3>
-                            <p class="text-secondary text-sm">Customize app behavior.</p>
-                        </div>
-                        <div class="card__body">
-                            <!-- Default Period (Sprint 13.2) -->
-                            <div class="form-group" style="max-width: 300px;">
-                                <label class="form-label">Default Period for Attendance</label>
-                                <select id="setting-default-period" class="form-select" onchange="pages.settings.saveDefaultPeriod()">
-                                    <option value="">None (auto-detect)</option>
-                                </select>
-                                <p class="form-helper">Pre-selects this period when opening Attendance. If blank, the app uses bell schedule auto-detection.</p>
-                            </div>
-
-                            <!-- Backup Reminder Frequency (Sprint 13.4) -->
-                            <div class="form-group" style="margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--color-border); max-width: 300px;">
-                                <label class="form-label">Backup Reminder Frequency</label>
-                                <select id="setting-backup-reminder-days" class="form-select" onchange="pages.settings.saveBackupReminderDays()">
-                                    <option value="3">Every 3 days</option>
-                                    <option value="7">Every 7 days</option>
-                                    <option value="14">Every 14 days</option>
-                                    <option value="30">Every 30 days</option>
-                                    <option value="0">Never</option>
-                                </select>
-                                <p class="form-helper">How often to remind you to export a backup. "Never" disables the reminder.</p>
-                            </div>
-
-                            <!-- Flex Period Name (Sprint 15) -->
-                            <div class="form-group" style="margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--color-border); max-width: 300px;">
-                                <label class="form-label" for="setting-flex-period-name">Flex Period Name</label>
-                                <div style="display: flex; gap: var(--space-sm);">
-                                    <input type="text" id="setting-flex-period-name" class="form-input" placeholder="Wildcat" value="Wildcat" style="flex: 1;">
-                                    <button class="btn btn--primary" onclick="pages.settings.saveFlexPeriodName()">Save</button>
-                                </div>
-                                <p class="form-helper">Your school's name for the flex/intervention period (e.g., "Wildcat", "WIN Time", "Advisory", "Flex").</p>
-                            </div>
-
-                            <!-- End of Class Steps (Sprint 15) -->
-                            <div class="form-group" style="margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--color-border); max-width: 400px;">
-                                <label class="form-label">End of Class Checklist Steps</label>
-                                <p class="form-helper" style="margin-bottom: var(--space-sm);">Toggle which steps appear in the End of Class modal.</p>
-                                <div id="setting-end-class-steps" style="display: flex; flex-direction: column; gap: var(--space-xs);">
-                                    <!-- Populated dynamically -->
-                                </div>
-                            </div>
-
-                            <!-- Quick Action Customization (Sprint 13.3) -->
-                            <div class="form-group" style="margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--color-border);">
-                                <label class="form-label">Dashboard Quick Actions</label>
-                                <p class="form-helper" style="margin-bottom: var(--space-sm);">Toggle actions on/off and use arrows to reorder.</p>
-                                <div id="setting-quick-actions-list" style="display: flex; flex-direction: column; gap: var(--space-xs); max-width: 400px;">
-                                    <!-- Populated dynamically -->
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div id="settings-tab-about" class="settings-content hidden">
-                    <div class="card">
-                        <div class="card__body" style="text-align: center; padding: var(--space-xl);">
-                            <div style="font-size: 3rem; margin-bottom: var(--space-md);"><span data-icon="gear"></span></div>
-                            <h3 id="about-app-name">ShopFlow for Teachers</h3>
-                            <p class="text-secondary">Version 1.0</p>
-                            <p class="text-secondary" id="about-build-number" hidden></p>
-                            <hr class="divider" style="margin: var(--space-lg) 0;">
-                            <p class="text-sm">All data is stored locally in your browser.</p>
-                            <div class="badge badge--success mt-md" style="margin-top:var(--space-md);">PIN Lock: Active</div>
                         </div>
                     </div>
                 </div>
@@ -2456,19 +2628,6 @@
                     </div>
                 </div>
 
-                <div id="settings-tab-deleted" class="settings-content hidden">
-                    <div class="card">
-                        <div class="card__header">
-                            <h3>Deleted Items</h3>
-                            <p class="text-secondary text-sm">Items you've deleted are kept here. You can restore them or permanently remove them.</p>
-                        </div>
-                        <div class="card__body">
-                            <div id="deleted-items-list">
-                                <p style="color: var(--color-text-tertiary); font-style: italic;">No deleted items.</p>
-                            </div>
-                        </div>
-                    </div>
-                </div>
                 
             </section>
             
@@ -3295,7 +3454,7 @@
     </div>
 
     <!-- E1's "More" (Decisions v2): the two exports (rows 90 and 91, through the Full / FERPA-Safe choice,
-         row 25) and Clear today's attendance (row 281; Settings > Data keeps its own until B24) -->
+         row 25) and Clear today's attendance (row 281; its only home since B24) -->
     <div id="modal-attendance-more" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="attendance-more-title">
         <div class="modal" style="max-width: 420px;">
             <div class="modal__header">
@@ -3812,12 +3971,12 @@
     <div id="modal-class" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="modal">
             <div class="modal__header">
-                <h3 id="class-modal-title">Add Class</h3>
+                <h3 id="class-modal-title">Add course</h3>
                 <button class="modal__close" onclick="pages.settings.hideClassModal()">×</button>
             </div>
             <div class="modal__body">
                 <div class="form-group">
-                    <label class="form-label" for="class-name">Class Name *</label>
+                    <label class="form-label" for="class-name">Course name *</label>
                     <input type="text" id="class-name" class="form-input" placeholder="e.g. Engineering 1">
                 </div>
                 <div class="form-group">
@@ -3833,6 +3992,8 @@
             <div class="modal__footer save-bar">
                 <span class="save-bar__status" aria-live="polite"></span>
                 <button class="btn btn--danger" id="delete-class-btn" style="display: none;" onclick="pages.settings.deleteClass()">Delete</button>
+                <!-- Beta B23 (row 245): Archive or Restore, behind today's confirm -->
+                <button type="button" class="btn btn--secondary" id="archive-class-btn" hidden>Archive</button>
                 <button class="btn btn--secondary" onclick="pages.settings.hideClassModal()">Cancel</button>
                 <button class="btn btn--primary" onclick="pages.settings.saveClass()">Save</button>
             </div>
@@ -3851,8 +4012,8 @@
             </div>
             <div class="modal__footer" style="flex-wrap: wrap; gap: var(--space-sm);">
                 <button class="btn btn--secondary" onclick="ui.hideModal('modal-import-preview')">Cancel</button>
-                <button class="btn btn--danger" id="import-replace-btn" onclick="pages.settings.executeImport('replace')">Replace All</button>
-                <button class="btn btn--warning" id="import-setup-btn" onclick="pages.settings.executeImport('setup')" title="Imports assignments, students, teams, skills, standards, and other setup data. Never touches attendance, submissions, or checkpoint completions.">Sync Setup Only</button>
+                <button class="btn btn--secondary" id="import-replace-btn" onclick="pages.settings.executeImport('replace')">Replace All</button>
+                <button class="btn btn--secondary" id="import-setup-btn" onclick="pages.settings.executeImport('setup')" title="Imports assignments, students, teams, skills, standards, and other setup data. Never touches attendance, submissions, or checkpoint completions.">Sync Setup Only</button>
                 <button class="btn btn--primary" id="import-merge-btn" onclick="pages.settings.executeImport('merge')">Merge (Newer Wins)</button>
             </div>
         </div>
@@ -3876,7 +4037,8 @@
                     <button class="btn btn--primary" onclick="exportManager.execute(true)" style="padding: var(--space-lg) var(--space-base); display: flex; flex-direction: column; align-items: center; gap: var(--space-sm); height: auto; white-space: normal;">
                         <span style="font-size: 1.5em;"><span data-icon="lock"></span></span>
                         <strong>FERPA-Safe</strong>
-                        <span style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary);">Anonymous IDs only — no names or emails</span>
+                        <!-- Beta B24: the button's own text colour (grey on the primary's fill was 1.32:1) -->
+                        <span style="font-size: var(--font-size-body-small);">Anonymous IDs only — no names or emails</span>
                     </button>
                 </div>
             </div>

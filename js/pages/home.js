@@ -838,11 +838,12 @@ const homeView = {
         ui.showToast('Note saved.', 'success');
     },
 
-    // Row #6: the date line opens Settings > Calendar, as the school-year chip did
+    // Row #6: the date line opens Settings > School year and calendar, as the school-year chip did (B23's menu)
     openCalendarSettings: function() {
+        pages.settings._keepSection = true;
+        pages.settings.currentSection = 'calendar';
         router.navigate('settings');
-        const tab = [...document.querySelectorAll('#page-settings .tabs .tab-btn')].find(b => b.textContent.trim() === 'Calendar');
-        if (tab) pages.settings.setTab('calendar', tab);
+        pages.settings.openSection('calendar', { force: true });
     },
 
     // Decisions v2 answer 3: the Behind pop-up's on/off switch (db.settings 'behind-popup-enabled'; on unless false)

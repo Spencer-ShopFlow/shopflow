@@ -1649,7 +1649,7 @@ pages.checkpoint = {
         const btn = document.getElementById('checkpoint-empty-btn');
         const where = this._period ? `Period ${this._period}` : ((this.selectedClass && this.selectedClass.name) || 'this class');
         const cases = {
-            'no-classes': ['No classes found yet.', 'Go to Settings, Classes', () => { router.navigate('settings'); setTimeout(() => { const tab = document.querySelector("[data-tab='classes']"); if (tab) tab.click(); }, 100); }],
+            'no-classes': ['No classes found yet.', 'Go to Settings, Classes', () => pages.settings.go('courses')],   // B24: opens Courses and periods (B23's menu)
             'no-assignment': [`No active assignment for ${where} today.`, 'Open Assignments', () => router.navigate('activities')],
             'no-teams': [`No teams for ${(this.selectedClass && this.selectedClass.name) || 'this class'} yet.`, 'Open Teams', () => router.navigate('teams')]
         };

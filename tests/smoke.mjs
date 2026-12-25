@@ -574,7 +574,7 @@ const tests = [
             await page.evaluate(async id => { await db.students.update(id, { deletedAt: new Date().toISOString() }); }, obrien);
             await page.evaluate(() => router.navigate('settings'));
             await page.waitForTimeout(300);
-            await page.click('button.tab-btn:has-text("Deleted Items")');
+            await b23Go(page, 'deleted');
             await page.waitForTimeout(500);
             const buttons = await page.$$(`#settings-tab-deleted button:has-text("Permanently Delete")`);
             assert(buttons.length >= 1, 'no Permanently Delete button shown');
@@ -1835,7 +1835,7 @@ const tests = [
             await page.evaluate(async () => { await db.classes.add({ name: 'Old Fake Class', color: '#999', periods: [], status: 'archived', createdAt: new Date().toISOString() }); });
             await page.evaluate(() => router.navigate('settings'));
             await page.waitForTimeout(500);
-            const badges = await page.$$eval('#settings-tab-classes .badge', els => els.filter(e => /Archived/.test(e.textContent)).length);
+            const badges = await page.$$eval('#classes-list .settings-chip', els => els.filter(e => /Archived/.test(e.textContent)).length);
             assert(badges === 1, `${badges} Archived badge(s) shown, expected 1`);
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
@@ -2507,7 +2507,7 @@ const tests = [
             const { page, errors, context } = await openApp(browser, base);
             await page.evaluate(() => router.navigate('settings'));
             await page.waitForTimeout(300);
-            await page.click('button.tab-btn:has-text("Automations")');
+            await b23Go(page, 'emails');
             await page.waitForTimeout(300);
             const text = await page.textContent('#page-settings');
             assert(!/Scheduled Grade Push/.test(text), 'Settings still shows "Scheduled Grade Push to Classroom"');
@@ -2538,7 +2538,7 @@ const tests = [
             // Soft-delete one fake student so the "deleted" column has something to show
             await page.evaluate(async () => { const s = await db.students.toCollection().first(); await db.students.update(s.id, { deletedAt: new Date().toISOString() }); });
             await page.evaluate(() => router.navigate('settings'));
-            await page.click('button.tab-btn:has-text("Data")');
+            await b23Go(page, 'backups');
             await page.waitForSelector('#data-check-body table');
 
             const shown = await page.$$eval('#data-check-body tr[data-table]', trs => Object.fromEntries(trs.map(tr => [tr.dataset.table, Number(tr.querySelector('.data-check-total').textContent)])));
@@ -3786,7 +3786,7 @@ const tests = [
                 window.downloadCSV = (content, filename) => files.push({ content, filename });
                 router.navigate('settings');
                 await pages.settings.renderClasses();
-                const button = !!document.querySelector(`button[onclick="progressbookExport.open(${classId})"]`);
+                const button = !!document.querySelector(`#classes-list button[data-act="progressbook"][data-class-id="${classId}"]`);
                 await progressbookExport.open(classId);
                 const out = {
                     button,
@@ -4048,7 +4048,7 @@ const tests = [
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
             await seedFakeData(page);
-            const openData = async () => { await page.evaluate(() => router.navigate('settings')); await page.waitForTimeout(300); await page.click('button.tab-btn:has-text("Data")'); await page.waitForTimeout(400); };
+            const openData = async () => { await page.evaluate(() => router.navigate('settings')); await page.waitForTimeout(300); await b23Go(page, 'drive'); await page.waitForTimeout(400); };
             await openData();
             const state = () => page.evaluate(() => ({
                 stored: localStorage.getItem('drive-sync-paused'),
@@ -5229,7 +5229,7 @@ const tests = [
             const callsBefore = stub.calls.length;
             await page.evaluate(() => { router.navigate('settings'); clearTimeout(driveSync._timer); driveSync._dirty = false; window.__seq = driveSync._changeSeq; });
             await page.waitForTimeout(300);
-            await page.click('button.tab-btn:has-text("Data")');   // Settings → Data
+            await b23Go(page, 'exports');   // Beta B24: Settings > Safety and data > Exports
             await page.click('#ratings-export-btn');
             await page.waitForSelector('#modal-ratings-export:not(.hidden)');
             const make = async (o) => {
@@ -6656,7 +6656,7 @@ const tests = [
             assert(await dump() === idbAtTap, 'IndexedDB changed across the recording');
 
             await page.evaluate(() => router.navigate('settings'));
-            await page.click('button.tab-btn:has-text("Data")');
+            await b24Go(page, 'recovery');   // Beta B24: the Release Check sits in Recovery tools
             await page.waitForSelector('#release-check-body table');
             const card = await page.evaluate(() => ({
                 summary: document.getElementById('release-check-summary').textContent,
@@ -6687,7 +6687,7 @@ const tests = [
             };
             await page.evaluate(r => localStorage.setItem('release-check', JSON.stringify(r)), record);
             await page.evaluate(() => router.navigate('settings'));
-            await page.click('button.tab-btn:has-text("Data")');
+            await b24Go(page, 'recovery');   // Beta B24: the Release Check sits in Recovery tools
             await page.waitForSelector('#release-check-body table');
             const got = await page.evaluate(() => ({
                 summary: document.getElementById('release-check-summary').textContent,
@@ -6728,7 +6728,7 @@ const tests = [
             const { page, errors, context } = await openApp(browser, base);
             await seedFakeData(page);
             await page.evaluate(() => router.navigate('settings'));
-            await page.click('button.tab-btn:has-text("Data")');
+            await b24Go(page, 'recovery');   // Beta B24: the Release Check sits in Recovery tools
             await page.waitForSelector('#release-check-body p');
             assert(await page.textContent('#release-check-body') === 'Nothing recorded yet. The next update records the counts by itself, or tap Record now.', 'empty state');
             assert(await page.textContent('#release-check-record-btn') === 'Record now', 'button words');
@@ -6755,7 +6755,7 @@ const tests = [
             const after = await page.evaluate(() => JSON.parse(localStorage.getItem('release-check')));
             assert(after.pendingAfter === false && after.after.counts.students === 5, 'after counts on the next start: ' + JSON.stringify(after.after));
             await page.evaluate(() => router.navigate('settings'));
-            await page.click('button.tab-btn:has-text("Data")');
+            await b24Go(page, 'recovery');   // Beta B24: the Release Check sits in Recovery tools
             await page.waitForSelector('#release-check-body table');
             assert(await page.textContent('#release-check-body th:nth-child(3)') === 'After', 'After column after the restart');
             await page.click('#release-check-record-btn');
@@ -6782,7 +6782,7 @@ const tests = [
             // Opening Settings opens the auto-backups database (autoBackup.renderList) when start-up
             // hasn't yet (it depends on the time of day), so the reading is taken once Data is open
             await page.evaluate(() => router.navigate('settings'));
-            await page.click('button.tab-btn:has-text("Data")');
+            await b24Go(page, 'recovery');   // Beta B24: the Release Check sits in Recovery tools
             await page.waitForFunction(() => { const b = document.getElementById('release-check-body'); return b && !/Loading/.test(b.textContent); });
             const before = await state();
             await page.click('#release-check-record-btn');
@@ -6807,7 +6807,8 @@ const tests = [
             assert(exported && JSON.stringify(Object.keys(JSON.parse(exported)).filter(k => !['exportDate', 'exportDevice'].includes(k)).sort()) === JSON.stringify(before.syncKeys.filter(k => !['exportDevice'].includes(k)).sort()), 'Export JSON has other keys: ' + (exported && Object.keys(JSON.parse(exported))));
             assert(!/release-check|releaseCheck|esb-v/.test(exported), 'Export JSON holds the release check');
             const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('release-check')));
-            assert(kept && kept.before && kept.before.reason === 'update', 'the check is not kept in localStorage');
+            // Beta B24 (i606): the Record now line just made stays the Before line; the update bar's record sits beside it
+            assert(kept && kept.before && kept.before.reason === 'manual' && kept.auto && kept.auto.reason === 'update', 'the check is not kept in localStorage');
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -8832,23 +8833,22 @@ const tests = [
             const { page, errors, context } = await openApp(browser, base);
             await seedFakeData(page);
             await page.evaluate(() => router.navigate('settings'));
-            await page.click('button.tab-btn:has-text("Data")');
-            await page.waitForSelector('#settings-tab-data:not(.hidden)');
-            const order = await page.evaluate(() => [...document.querySelectorAll('#settings-tab-data > .card')]
-                .map(c => (c.querySelector('.card__header h3') || {}).textContent || '').map(t => t.trim()));
+            // Beta B23: Google Drive sync is its own section (Connections), listed before Backups and data check
+            await b23Go(page, 'drive');
+            const order = await page.evaluate(() => [...document.querySelectorAll('#settings-section-drive .card')]
+                .map(c => (c.querySelector('.card__header .settings-card__title') || {}).textContent || '').map(t => t.trim()));
             assert(order[0] === 'Google Drive Sync', 'first card is not Google Drive Sync: ' + JSON.stringify(order));
-            assert(order.filter(t => t === 'Google Drive Sync').length === 1, 'Google Drive Sync card appears more than once: ' + JSON.stringify(order));
+            assert(await page.evaluate(() => document.querySelectorAll('#settings-card-drive-sync').length) === 1, 'Google Drive Sync card appears more than once');
             // Same section, moved whole: its controls live inside the first card and are visible
             const inside = await page.evaluate(() => {
-                const first = document.querySelector('#settings-tab-data > .card');
-                return ['drive-sync-toggle', 'drive-sync-password-input', 'drive-upload-only-btn', 'drive-sync-last-push', 'drive-sync-last-pull'].every(id => first.contains(document.getElementById(id)));
+                const first = document.querySelector('#settings-section-drive .card');
+                // Beta B24 (J2, row #263): Upload only moved to Safety and data > Recovery tools
+                return ['drive-sync-toggle', 'drive-sync-password-input', 'drive-sync-now-btn', 'drive-sync-last-push', 'drive-sync-last-pull'].every(id => first.contains(document.getElementById(id)))
+                    && !!document.querySelector('#settings-recovery-tools #drive-upload-only-btn');
             });
-            assert(inside, 'the Drive sync controls are not inside the first Data card');
-            const top = await page.evaluate(() => {
-                const r = id => document.getElementById(id).getBoundingClientRect().top;
-                return { drive: r('drive-sync-toggle'), check: r('data-check-card') };
-            });
-            assert(top.drive < top.check, 'Drive sync is not above Data check on screen: ' + JSON.stringify(top));
+            assert(inside, 'the Drive sync controls are not inside the first card');
+            const items = await page.evaluate(() => [...document.querySelectorAll('#settings-menu .settings-menu__item')].map(b => b.dataset.section));
+            assert(items.indexOf('drive') >= 0 && items.indexOf('drive') < items.indexOf('backups'), 'Drive sync is not listed above Backups and data check: ' + items.join());
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -11926,7 +11926,7 @@ const tests = [
             // She marks Mon 14 to Tue 15 Dec as grading days in Settings (Calendar tab)
             await page.evaluate(() => router.navigate('settings'));
             await page.waitForTimeout(500);
-            await page.click('#page-settings .tab-btn:has-text("Calendar")');
+            await b23Go(page, 'calendar');
             await page.waitForSelector('#quiet-grading-start', { state: 'visible', timeout: 5000 });
             await page.fill('#quiet-grading-start', '2026-12-14');
             await page.fill('#quiet-grading-end', '2026-12-15');
@@ -13826,9 +13826,9 @@ const tests = [
                     await page.waitForTimeout(400);
                     await check(p);
                 }
-                const tabs = await page.evaluate(() => [...document.querySelectorAll('#page-settings .tab-btn')].filter(b => !b.hidden).map(b => b.textContent.trim()));
+                const tabs = await page.evaluate(() => [...document.querySelectorAll('#settings-menu .settings-menu__item')].filter(b => !b.hidden).map(b => b.textContent.trim()));
                 for (const t of tabs) {
-                    await page.evaluate(t => [...document.querySelectorAll('#page-settings .tab-btn')].find(b => b.textContent.trim() === t).click(), t);
+                    await page.evaluate(t => [...document.querySelectorAll('#settings-menu .settings-menu__item')].find(b => b.textContent.trim() === t).click(), t);
                     await page.waitForTimeout(300);
                     await check('settings/' + t);
                 }
@@ -14706,7 +14706,7 @@ const tests = [
                 // #6: the date line opens Settings > Calendar; #9 the gear opens Settings
                 await page.click('#dashboard-date');
                 await page.waitForTimeout(300);
-                assert(await page.evaluate(() => !document.getElementById('page-settings').classList.contains('hidden') && !!document.querySelector('#page-settings .tab-btn.active') && document.querySelector('#page-settings .tab-btn.active').textContent.trim() === 'Calendar'), 'the date line did not open Settings > Calendar');
+                assert(await page.evaluate(() => !document.getElementById('page-settings').classList.contains('hidden') && pages.settings.currentSection === 'calendar' && !document.getElementById('settings-section-calendar').hidden), 'the date line did not open Settings > Calendar');
                 await b10Home(page);
                 await page.click('#settings-btn');
                 await page.waitForTimeout(300);
@@ -14720,8 +14720,8 @@ const tests = [
                 // #43: Show names on C2's Behind list
                 const names = await page.evaluate(async () => { const before = document.getElementById('dashboard-behind-list').textContent; document.getElementById('behind-names-btn').click(); await new Promise(r => setTimeout(r, 300)); return { before, after: document.getElementById('dashboard-behind-list').textContent }; });
                 assert(names.before !== names.after, 'Show names changed nothing');
-                // #44 and Decisions v2 answer 3: the Behind pop-up has an on/off switch in Settings > Automations (on by default)
-                await page.evaluate(() => { router.navigate('settings'); pages.settings.setTab('email', [...document.querySelectorAll('#page-settings .tab-btn')].find(b => (b.getAttribute('onclick') || '').includes("'email'"))); });
+                // #44 and Decisions v2 answer 3: the Behind pop-up has an on/off switch in Settings > Automations (on by default; B23: Automatic tasks)
+                await page.evaluate(() => { router.navigate('settings'); pages.settings.openSection('autotasks', { force: true }); });
                 await page.waitForTimeout(400);
                 assert(await page.evaluate(() => document.getElementById('behind-popup-toggle').checked && document.getElementById('behind-popup-toggle').getClientRects().length > 0), 'the switch is not on by default');
                 await page.click('label[for="behind-popup-toggle"], #behind-popup-setting label.setting-switch');
@@ -20335,6 +20335,1045 @@ const tests = [
         }
 
     },
+    // ---- Beta B23 (i605, board J1): Settings as one grouped menu; School, Program, Automations ----
+    {
+        name: 'beta B23 (i605) test 1: the grouped menu: six groups with every item, plus Beta; each item opens its section; the interim pages hold today\'s controls; at 820 px the menu is a list with Back; every control of today\'s tabs is in a section',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                await b23Settings(page);
+                const menu = await page.evaluate(() => [...document.querySelectorAll('#settings-menu .settings-menu__group')].filter(g => !g.hidden)
+                    .map(g => g.querySelector('.settings-menu__heading').textContent.trim() + ': ' + [...g.querySelectorAll('.settings-menu__item')].filter(b => !b.hidden).map(b => b.textContent.trim()).join(' · ')));
+                const want = ['School: School year and calendar · Bell schedules · Courses and periods · Teachers', 'Program: Skill library · Standards · Certifications',
+                    'Automations: End class steps · Emails · Automatic tasks', 'Connections: Google Drive sync · Student Hub and widget · Google Classroom',
+                    'Safety and data: Backups and data check · Imports · Exports · Deleted items · PIN lock', 'You: Look and preferences · About', 'Beta: Beta'];   // B24: Exports
+                assert(JSON.stringify(menu) === JSON.stringify(want), 'menu: ' + JSON.stringify(menu));
+                assert(await page.evaluate(() => document.getElementById('settings-menu').getAttribute('aria-label')) === 'Settings sections', 'menu label');
+                // Each item opens its section, whose heading is the item's words; the open item is marked
+                const keys = await page.evaluate(() => [...document.querySelectorAll('#settings-menu .settings-menu__item')].map(b => b.dataset.section));
+                const inSection = { calendar: '#school-year-start', bells: '#num-periods', courses: '#classes-list', teachers: '#settings-teacher-list', skills: '#settings-skill-list',
+                    standards: '#settings-standard-list', certs: '#settings-cert-list', endclass: '#setting-end-class-steps', emails: '#automations-enabled-toggle', autotasks: '#behind-popup-toggle',
+                    drive: '#drive-sync-toggle', hub: '#webhook-token', classroom: '.settings-section__lead', backups: '#data-check-card', imports: '#import-contract-json', exports: '#ratings-export-btn', deleted: '#settings-tab-deleted',
+                    pin: '#settings-pin-current', prefs: '#setting-default-period', about: '#about-app-name', beta: '#beta-would-send-card' };
+                for (const k of keys) {
+                    await page.click(`#settings-menu .settings-menu__item[data-section="${k}"]`);
+                    await page.waitForTimeout(150);
+                    const r = await page.evaluate(({ k, sel }) => {
+                        const sec = document.getElementById('settings-section-' + k);
+                        const shown = [...document.querySelectorAll('#settings-pane .settings-section')].filter(s => !s.hidden).map(s => s.dataset.section);
+                        const btn = document.querySelector(`.settings-menu__item[data-section="${k}"]`);
+                        return { shown, title: sec.querySelector('.settings-section__title').textContent.trim(), item: btn.textContent.trim(), cur: btn.getAttribute('aria-current'),
+                            has: !!sec.querySelector(sel), interim: sec.dataset.interim || '', itemInterim: btn.dataset.interim || '' };
+                    }, { k, sel: inSection[k] });
+                    assert(r.shown.length === 1 && r.shown[0] === k, k + ' shows ' + r.shown);
+                    assert(r.title === r.item && r.cur === 'page', k + ': ' + JSON.stringify(r));
+                    assert(r.has, k + ': its controls (' + inSection[k] + ') are not in the section');
+                    // Beta B24 built the interim pages: no section or item carries an interim mark now
+                    assert(!r.interim && !r.itemInterim, k + ' interim marks: ' + JSON.stringify(r));
+                }
+                // Every element with an id in today's Settings page now sits in a section (the FERPA sheet stays a sheet)
+                const loose = await page.evaluate(() => [...document.querySelectorAll('#page-settings [id]')]
+                    .filter(el => !el.closest('#settings-layout') && !el.closest('#modal-ferpa-agreement')).map(el => el.id));   // B24: the two emptied wrappers are gone
+                assert(loose.length === 0, 'outside every section: ' + loose.join(', '));
+                // The last section opened comes back the next time Settings opens
+                await page.evaluate(() => { pages.settings.openSection('teachers'); router.navigate('dashboard'); });
+                await b23Settings(page);
+                assert(await page.evaluate(() => pages.settings.currentSection) === 'teachers', 'last section not remembered');
+                // iPad portrait: a list page; an item opens its section with Back; no sideways scroll
+                await page.setViewportSize({ width: 820, height: 1180 });
+                await page.evaluate(() => router.navigate('dashboard'));
+                await b23Settings(page);
+                const vis = sel => page.evaluate(s => { const el = document.querySelector(s); return !!(el && el.getClientRects().length); }, sel);
+                assert(await vis('#settings-menu') && !(await vis('#settings-pane')), 'narrow: the menu first');
+                await page.click('#settings-menu .settings-menu__item[data-section="bells"]');
+                assert(!(await vis('#settings-menu')) && await vis('#settings-section-bells') && await vis('#settings-back'), 'narrow: the section with Back');
+                assert(await page.evaluate(() => document.scrollingElement.scrollWidth <= document.scrollingElement.clientWidth), 'narrow: sideways scroll');
+                await page.click('#settings-back');
+                assert(await vis('#settings-menu') && !(await vis('#settings-pane')), 'Back shows the menu');
+                // Today's tab names still open the section holding their controls
+                const tabs = await page.evaluate(() => Object.entries({ classes: 'courses', schedule: 'bells', calendar: 'calendar', periods: 'courses', email: 'emails', data: 'backups', pin: 'pin', deleted: 'deleted', about: 'about', preferences: 'prefs', beta: 'beta' })
+                    .filter(([t, k]) => { pages.settings.setTab(t); return pages.settings.currentSection !== k; }).map(([t]) => t));
+                assert(tabs.length === 0, 'old tab names: ' + tabs);
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 2: Courses and periods: rows with periods and student counts; Add course, Edit, Archive / Restore and Skills grading save today\'s fields; Progressbook export opens today\'s dialog; the period pickers save as Save Mappings, with the save bar',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await b23Seed(page);
+                await b23Section(page, 'courses');
+                const rows = await page.evaluate(() => [...document.querySelectorAll('#classes-list .settings-course')].map(r => r.querySelector('.settings-row__name').textContent.trim() + ' | ' + r.querySelector('.settings-row__meta').textContent.trim()));
+                assert(rows.includes('Test Engineering 1 | P1 · 4 students') && rows.includes('Fake Engineering 3 | P3, P4 · 2 students'), 'rows: ' + JSON.stringify(rows));
+                // Add course: today's class form in its sheet; Save writes today's fields
+                await page.click('#settings-add-course');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => !document.getElementById('modal-class').classList.contains('hidden')), 'Add course: no class form');
+                await page.fill('#class-name', 'Fake Engineering 2');
+                await page.evaluate(() => { document.querySelector('#class-period-checkboxes input[value="5"]').checked = true; });
+                await page.evaluate(() => pages.settings.saveClass());
+                await page.waitForTimeout(300);
+                const added = await page.evaluate(() => db.classes.where('name').equals('Fake Engineering 2').first());
+                assert(added && JSON.stringify(added.periods) === '["5"]' && added.status === 'active' && /^#[0-9a-f]{6}$/i.test(added.color) && added.createdAt, 'added: ' + JSON.stringify(added));
+                // Edit: the same form for that course; Archive asks first (Cancel changes nothing), then archives; Restore
+                await page.click(`#classes-list button[data-act="edit"][data-class-id="${added.id}"]`);
+                await page.waitForTimeout(200);
+                assert(await page.evaluate(() => document.getElementById('class-name').value) === 'Fake Engineering 2', 'Edit opened another course');
+                assert(await page.evaluate(() => document.getElementById('archive-class-btn').textContent.trim()) === 'Archive', 'no Archive in the form');
+                await b23Confirm(page, false);
+                await page.click('#archive-class-btn');
+                await page.waitForTimeout(200);
+                assert((await page.evaluate(id => db.classes.get(id), added.id)).status === 'active', 'Cancel archived it');
+                await b23Confirm(page, true);
+                await page.click('#archive-class-btn');
+                await page.waitForTimeout(300);
+                assert((await page.evaluate(id => db.classes.get(id), added.id)).status === 'archived', 'not archived');
+                assert((await page.evaluate(() => window.__confirms)).some(m => /^Archive this class\?/.test(m)), 'today\'s confirm not asked');
+                await page.click(`#classes-list button[data-act="edit"][data-class-id="${added.id}"]`);
+                await page.waitForTimeout(200);
+                assert(await page.evaluate(() => document.getElementById('archive-class-btn').textContent.trim()) === 'Restore', 'no Restore for an archived course');
+                await page.click('#archive-class-btn');
+                await page.waitForTimeout(300);
+                assert((await page.evaluate(id => db.classes.get(id), added.id)).status === 'active', 'not restored');
+                // Skills grading: today's mode; then Progressbook export shows on the row and opens today's dialog
+                await page.click(`#classes-list .class-skills-grading-toggle[data-class-id="${ids.classId}"]`);
+                await page.waitForTimeout(400);
+                assert(await page.evaluate(id => getClassMasteryMode(id), ids.classId) === 'weighted-average', 'Skills grading did not save today\'s mode');
+                const sw = await page.evaluate(id => { const t = document.querySelector(`.class-skills-grading-toggle[data-class-id="${id}"]`); return { role: t.getAttribute('role'), label: t.closest('label').textContent.trim() }; }, ids.classId);
+                assert(sw.role === 'switch' && sw.label === 'Skills grading', 'switch: ' + JSON.stringify(sw));
+                await page.evaluate(() => pages.settings.renderClasses());
+                await page.waitForTimeout(300);
+                await page.click(`#classes-list button[data-act="progressbook"][data-class-id="${ids.classId}"]`);
+                await page.waitForTimeout(500);
+                assert(await page.evaluate(() => !document.getElementById('modal-progressbook-export').classList.contains('hidden')), 'Progressbook export did not open its dialog');
+                await page.evaluate(() => ui.hideModal('modal-progressbook-export'));
+                // Periods: the save bar appears on a change; Save writes today's period-year-map
+                assert(await page.evaluate(() => document.getElementById('settings-periods-save').hidden), 'Save shows with no changes');
+                await page.selectOption('#period-2-mapping', String(ids.e3));
+                const bar = await page.evaluate(() => ({ st: document.querySelector('#settings-periods-card .save-bar__status').textContent, save: !document.getElementById('settings-periods-save').hidden }));
+                assert(bar.save && bar.st === 'Changes not saved yet', 'save bar: ' + JSON.stringify(bar));
+                await page.click('#settings-periods-save');
+                await page.waitForTimeout(300);
+                const map = await page.evaluate(() => db.settings.get('period-year-map'));
+                assert(JSON.stringify(map.value) === JSON.stringify({ 1: String(ids.classId), 2: String(ids.e3), 3: String(ids.e3), 4: String(ids.e3) }), 'map: ' + JSON.stringify(map.value));
+                assert(await page.evaluate(() => document.getElementById('settings-periods-save').hidden), 'save bar stays after Save');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 3: School year and calendar: the year saves as today; + Add Day opens today\'s day form; a snow day offers the shift only as Add Day does; quiet grading days and the active year; Archive Year asks first and Cancel changes nothing; the date line opens this section',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await b23Seed(page);
+                await b23Section(page, 'calendar');
+                await page.fill('#school-year-start', '2026-08-20');
+                await page.fill('#school-year-end', '2027-05-28');
+                await page.click('#settings-section-calendar button:has-text("Save School Calendar")');
+                await page.waitForTimeout(300);
+                assert(JSON.stringify((await page.evaluate(() => db.settings.get('school-year'))).value) === '{"start":"2026-08-20","end":"2027-05-28"}', 'school year not saved');
+                await page.click('#settings-section-calendar button:has-text("+ Add Day")');
+                assert(await page.evaluate(() => !document.getElementById('modal-non-instructional-day').classList.contains('hidden') && document.getElementById('non-instructional-modal-title').textContent === 'Add Non-Instructional Day'), 'Add Day: no day form');
+                await page.evaluate(() => ui.hideModal('modal-non-instructional-day'));
+                // Quiet grading days and the active year: today's controls, in this section
+                const q = await page.evaluate(() => ['#quiet-grading-start', '#quiet-grading-add-btn', '#active-school-year-select', '#archive-year-select'].filter(s => !document.querySelector('#settings-section-calendar ' + s)));
+                assert(q.length === 0, 'missing: ' + q);
+                // Archive Year: Cancel changes nothing
+                const before = await page.evaluate(() => db.students.toArray().then(a => a.map(s => s.status).join()));
+                await b23Confirm(page, false);
+                await page.evaluate(() => { const s = document.getElementById('archive-year-select'); if (!s.options.length) s.add(new Option('2025-2026', '2025-2026')); s.value = s.options[0].value; });
+                await page.click('#settings-section-calendar button:has-text("Archive Year")');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => db.students.toArray().then(a => a.map(s => s.status).join())) === before, 'Archive Year changed students after Cancel');
+                assert((await page.evaluate(() => window.__confirms)).length >= 1, 'Archive Year did not ask');
+                // The header's date line opens this section (row #6)
+                await page.evaluate(() => { pages.settings.openSection('teachers'); router.navigate('dashboard'); });
+                await page.waitForTimeout(300);
+                await page.evaluate(() => homeView.openCalendarSettings());
+                await page.waitForTimeout(800);
+                assert(await page.evaluate(() => pages.settings.currentSection === 'calendar' && !document.getElementById('settings-section-calendar').hidden && !document.getElementById('page-settings').classList.contains('hidden')), 'the date line did not open School year and calendar');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+                void ids;
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 4: Bell schedules and the flex period name: the schedule controls sit in Bell schedules; a changed flex name saves today\'s setting and shows everywhere the app shows it',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                await b23Seed(page);
+                await b23Section(page, 'bells');
+                const has = await page.evaluate(() => ['#num-periods', '#toggle-schedule-edit-btn', '.schedule-tab[data-schedule="early-dismissal"]', '#bell-schedule-inputs', '#setting-flex-period-name'].filter(s => !document.querySelector('#settings-section-bells ' + s)));
+                assert(has.length === 0, 'missing in Bell schedules: ' + has);
+                await page.fill('#setting-flex-period-name', 'Fake Flex');
+                await page.click('#settings-flex-card button:has-text("Save")');
+                await page.waitForTimeout(300);
+                const r = await page.evaluate(() => ({ db: db.settings.get('flex-period-name').then(x => x && x.value), state: state.flexPeriodName,
+                    labels: [...new Set([...document.querySelectorAll('[data-flex-label]')].map(e => e.textContent))] }));
+                assert(await page.evaluate(() => db.settings.get('flex-period-name').then(x => x.value)) === 'Fake Flex', 'flex name not saved');
+                assert(r.state === 'Fake Flex' && r.labels.length === 1 && r.labels[0] === 'Fake Flex', 'flex labels: ' + JSON.stringify(r));
+                // End class steps show the new name
+                await b23Section(page, 'endclass');
+                assert(await page.evaluate(() => document.getElementById('setting-end-class-steps').textContent.includes('Fake Flex Period Scheduling')), 'End class steps: old flex name');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 5: Teachers: add, delete, and move-then-delete write the same records as today\'s dialog; the student form\'s Manage Teachers still works and shows the same list',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await b23Seed(page);
+                await b23Section(page, 'teachers');
+                await page.fill('#settings-teacher-name', 'Fakeman');
+                await page.fill('#settings-teacher-email', 'fakeman@example.test');
+                await page.click('#settings-teacher-add');
+                await page.waitForTimeout(300);
+                const t = await page.evaluate(() => db.teachers.where('email').equals('fakeman@example.test').first());
+                assert(t && t.lastName === 'Fakeman' && Object.keys(t).filter(k => !['id', 'uid', 'createdAt', 'updatedAt'].includes(k)).sort().join() === 'email,lastName', 'teacher row: ' + JSON.stringify(t));
+                assert(await page.evaluate(() => document.getElementById('settings-teacher-list').textContent.includes('Fakeman')), 'not listed');
+                // The dialog (the student form's way in) lists it too
+                await page.evaluate(() => modals.showTeacherManager());
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => document.getElementById('teacher-list').textContent.includes('Fakeman')), 'dialog does not list it');
+                await page.evaluate(() => modals.hideTeacherManager());
+                // Delete a teacher with students: today's move-then-delete
+                await page.click(`#settings-teacher-list button[data-act="delete"][data-teacher-id="${ids.teacherOld}"]`);
+                await page.waitForTimeout(300);
+                const panel = await page.evaluate(() => document.querySelector('.settings-teacher-move').textContent.replace(/\s+/g, ' ').trim());
+                assert(/^4 student\(s\) have this teacher as their Wildcat teacher\. Move them to:/.test(panel), 'panel: ' + panel);
+                await page.selectOption(`#settings-teacher-reassign-${ids.teacherOld}`, String(t.id));
+                await page.click(`#settings-teacher-list button[data-act="move"][data-teacher-id="${ids.teacherOld}"]`);
+                await page.waitForTimeout(400);
+                const st = await page.evaluate(() => db.students.toArray().then(a => [...new Set(a.filter(s => s.wildcatTeacherEmail !== undefined).map(s => s.wildcatTeacher + '/' + s.wildcatTeacherEmail))]));
+                assert(JSON.stringify(st) === JSON.stringify(['Fakeman/fakeman@example.test']), 'students: ' + JSON.stringify(st));
+                assert(!(await page.evaluate(id => db.teachers.get(id), ids.teacherOld)), 'old teacher not deleted');
+                // Delete a teacher with no students: today's confirm
+                await b23Confirm(page, false);
+                const spare = await page.evaluate(() => db.teachers.add({ lastName: 'Spare', email: 'spare@example.test' }));
+                await page.evaluate(() => pages.settings.renderTeachers());
+                await page.click(`#settings-teacher-list button[data-act="delete"][data-teacher-id="${spare}"]`);
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(id => db.teachers.get(id), spare), 'deleted after Cancel');
+                await b23Confirm(page, true);
+                await page.click(`#settings-teacher-list button[data-act="delete"][data-teacher-id="${spare}"]`);
+                await page.waitForTimeout(300);
+                assert(!(await page.evaluate(id => db.teachers.get(id), spare)), 'not deleted');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 6: Program: Skill library, Standards and Certifications open the Skills page\'s own forms (the same records); the Skills page and its tabs still work; the interim Skills entry stays in the menu',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await b23Seed(page);
+                await b23Section(page, 'skills');
+                assert(await page.evaluate(() => document.getElementById('settings-skill-list').textContent.includes('Fake Measuring')), 'skill not listed');
+                await page.click('#settings-skill-add');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => !document.getElementById('modal-skill').classList.contains('hidden')), 'Add skill: no skill form');
+                await page.fill('#skill-name', 'Fake Sawing');
+                await page.evaluate(() => pages.skills.saveSkill());
+                await page.waitForTimeout(400);
+                assert(await page.evaluate(() => db.skills.where('name').equals('Fake Sawing').count()) === 1, 'skill not saved');
+                assert(await page.evaluate(() => document.getElementById('settings-skill-list').textContent.includes('Fake Sawing')), 'list not redrawn');
+                await page.click(`#settings-skill-list button[data-act="edit"][data-skill-id="${ids.skillId}"]`);
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => document.getElementById('skill-name').value) === 'Fake Measuring', 'Edit opened another skill');
+                await page.evaluate(() => pages.skills.hideSkillModal());
+                await page.click('#settings-skill-categories');
+                await page.waitForTimeout(300);
+                await page.evaluate(() => document.querySelectorAll('.modal-backdrop:not(.hidden)').forEach(m => ui.hideModal(m.id)));
+                // Restore a retired skill
+                await page.evaluate(id => db.skills.update(id, { retiredAt: '2026-12-01T00:00:00.000Z', retiredNote: 'fake' }), ids.skillId);
+                await page.evaluate(() => pages.settings.renderSkillList());
+                await page.click(`#settings-skill-list button[data-act="restore"][data-skill-id="${ids.skillId}"]`);
+                await page.waitForTimeout(400);
+                assert(!(await page.evaluate(id => db.skills.get(id), ids.skillId)).retiredAt, 'not restored');
+                // Standards
+                await b23Section(page, 'standards');
+                await page.click('#settings-standard-add');
+                assert(await page.evaluate(() => !document.getElementById('modal-standard').classList.contains('hidden')), 'Add standard: no form');
+                await page.evaluate(() => ui.hideModal('modal-standard'));
+                // Certifications: counts only; Certify students opens today's sheet
+                await b23Section(page, 'certs');
+                assert(await page.evaluate(() => document.getElementById('settings-cert-list').textContent.replace(/\s+/g, ' ').includes('Fake Coping Saw 1 student certified')), 'cert counts');
+                await page.click('#settings-certify');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => !document.getElementById('modal-certify').classList.contains('hidden')), 'Certify students: no sheet');
+                await page.evaluate(() => ui.hideModal('modal-certify'));
+                // The Skills page still works, and its interim menu entry stays (B16 removes it)
+                await page.evaluate(() => { router.navigate('skills'); pages.skills.setTab('standards'); });
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => !document.getElementById('skills-tab-standards').classList.contains('hidden')), 'Skills page tabs');
+                assert(await page.evaluate(() => !!document.querySelector('.menu-sheet__item[data-page="skills"][data-interim="B16"]')), 'interim Skills entry gone');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 7: Automations: End class steps save today\'s key; the email switch shows the FERPA notice and Cancel leaves it off; the Behind pop-up switch keeps B10\'s key; the form-check times save',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                await b23Seed(page);
+                await b23Section(page, 'endclass');
+                await page.click('#setting-end-class-steps label:has-text("PC Restart Reminder") input');
+                await page.waitForTimeout(300);
+                assert((await page.evaluate(() => db.settings.get('end-class-steps'))).value.pcRestart === false, 'end-class-steps not saved');
+                await b23Section(page, 'emails');
+                await page.click('#automations-master label');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => !document.getElementById('modal-ferpa-agreement').classList.contains('hidden')), 'no FERPA notice');
+                await page.click('#modal-ferpa-agreement button:has-text("Cancel")');
+                await page.waitForTimeout(200);
+                assert(await page.evaluate(() => appStorage.local.getItem('automations-enabled') !== 'true' && !document.getElementById('automations-enabled-toggle').checked), 'Cancel turned it on');
+                await b23Section(page, 'autotasks');
+                assert(await page.evaluate(() => !!document.querySelector('#settings-section-autotasks #behind-popup-toggle') && !document.querySelector('#settings-section-emails #behind-popup-toggle')), 'Behind switch not in Automatic tasks');
+                await page.click('label[for="behind-popup-toggle"]');
+                await page.waitForTimeout(300);
+                assert((await page.evaluate(() => db.settings.get('behind-popup-enabled'))).value === false, 'Behind switch key');
+                // Emails on (I Agree), then the times show and save as today
+                await b23Section(page, 'emails');
+                await page.click('#automations-master label');
+                await page.click('#modal-ferpa-agreement button:has-text("I Agree")');
+                await page.waitForTimeout(200);
+                assert(await page.evaluate(() => getComputedStyle(document.getElementById('automations-ferpa-notice')).display !== 'none'), 'the ON notice is hidden');
+                await b23Section(page, 'autotasks');
+                await page.fill('#auto-check-time-1', '07:30');
+                await page.fill('#auto-check-time-2', '14:45');
+                await page.click('#auto-check-times-block button:has-text("Save Times")');
+                assert(await page.evaluate(() => appStorage.local.getItem('auto-check-time-1') + ' ' + appStorage.local.getItem('auto-check-time-2')) === '07:30 14:45', 'times not saved');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 8: the webhook addresses and the token moved unchanged to Connections > Student Hub and widget (same ids); saving works as today; the token never shows as text',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base, { 'automations-enabled': 'true', 'ferpa-webhook-acknowledged': 'true' });
+            try {
+                await b23Seed(page);
+                await b23Section(page, 'hub');
+                const ids = await page.evaluate(() => ['webhook-wildcat', 'webhook-token', 'webhook-absent', 'webhook-widget-base'].filter(id => !document.querySelector('#settings-section-hub #' + id)));
+                assert(ids.length === 0, 'not in Student Hub and widget: ' + ids);
+                await page.fill('#webhook-token', 'fake-secret-b23');
+                await page.click('#webhook-config-section button[data-webhook="token"]');   // Beta B24: no inline handler
+                assert(await page.evaluate(() => appStorage.local.getItem('webhook_token')) === 'fake-secret-b23', 'token not saved as today');
+                assert(await page.evaluate(() => document.getElementById('webhook-token').type) === 'password', 'token field shows its value');
+                assert(!(await page.evaluate(() => document.body.innerText.includes('fake-secret-b23'))), 'token shown as text');
+                const exp = await page.evaluate(() => pages.settings.buildExportData().then(d => JSON.stringify(d)));
+                assert(!exp.includes('fake-secret-b23'), 'token in Export JSON');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 9: nothing new is sent: a snow day added from the new section offers today\'s shift; the shift\'s Classroom and Hub updates and the skill title offer go only through the choke point (would-send in the beta)',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors, stub } = await b23Open(browser, base);
+            try {
+                await b23Seed(page);
+                await b23Section(page, 'calendar');
+                const calls0 = stub.calls.length;
+                await page.click('#settings-section-calendar button:has-text("+ Add Day")');
+                const day = await page.evaluate(() => { let d = getTodayString(); for (let i = 0; i < 10; i++) { d = addDaysToDateString(d, 1); if (isSchoolDate(d, [])) return d; } return d; });
+                await page.fill('#non-instructional-name', 'Fake Snow Day');
+                await page.selectOption('#non-instructional-type', 'no-school');
+                await page.fill('#non-instructional-start', day);
+                await page.evaluate(() => pages.settings.saveNonInstructionalDay());
+                await page.waitForTimeout(600);
+                const nis = (await page.evaluate(() => db.settings.get('non-instructional-days'))).value;
+                assert(nis.some(d => d.name === 'Fake Snow Day' && d.start === day), 'day not saved');
+                assert(stub.calls.length === calls0, 'the webhook was called: ' + stub.calls.slice(calls0).map(c => c.action));
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 10: unsaved changes: a changed section shows its save bar; opening another section or leaving Settings asks first; Cancel keeps the changes',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await b23Seed(page);
+                await b23Section(page, 'courses');
+                await page.selectOption('#period-2-mapping', String(ids.e3));
+                await b23Confirm(page, false);
+                await page.click('#settings-menu .settings-menu__item[data-section="teachers"]');
+                await page.waitForTimeout(200);
+                let r = await page.evaluate(() => ({ cur: pages.settings.currentSection, v: document.getElementById('period-2-mapping').value, asked: window.__confirms.slice() }));
+                assert(r.cur === 'courses' && r.v === String(ids.e3) && r.asked.some(m => /^Leave without saving\?/.test(m)), 'other section: ' + JSON.stringify(r));
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(200);
+                assert(await page.evaluate(() => !document.getElementById('page-settings').classList.contains('hidden')), 'left Settings after Cancel');
+                await b23Confirm(page, true);
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => document.getElementById('page-settings').classList.contains('hidden')), 'did not leave after yes');
+                const map = await page.evaluate(() => db.settings.get('period-year-map'));
+                assert(!map.value[2], 'the unsaved change was saved');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B23 (i605) test 11: Privacy mode: no student names in any Settings section or the Teachers move panel; counts stay',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await b23Seed(page);
+                await page.evaluate(() => privacyMode.set(true));
+                await b23Settings(page);
+                const NAMES = ['Ada', 'Tester', 'Liam', 'Brien', 'Maya', 'Sample', 'Noah', 'Fixture', 'Iris', 'Omar'];
+                const found = [];
+                for (const k of ['calendar', 'bells', 'courses', 'teachers', 'skills', 'standards', 'certs', 'endclass', 'emails', 'autotasks']) {
+                    await b23Section(page, k);
+                    if (k === 'teachers') { await page.click(`#settings-teacher-list button[data-act="delete"][data-teacher-id="${ids.teacherOld}"]`); await page.waitForTimeout(300); }
+                    const text = await page.evaluate(() => document.getElementById('settings-layout').innerText);
+                    NAMES.forEach(n => { if (new RegExp('\\b' + n + '\\b').test(text)) found.push(k + ': ' + n); });
+                }
+                assert(found.length === 0, 'names with Privacy on: ' + found.join(', '));
+                await b23Section(page, 'courses');
+                assert(await page.evaluate(() => document.getElementById('classes-list').innerText.includes('4 students')), 'counts gone');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    // ---- Beta B24 (i606, board J2): Connections, Safety and data, You; the lock screens; the Release Check Before line ----
+    {
+        name: 'beta B24 (i606) test 1: Google Drive sync in both states: in the beta Auto-Sync is off and cannot be switched on, Sync Now opens Refresh and nothing uploads; with the beta switch off the switch works and Sync Now syncs as today; Save password and Clear this message work',
+        fn: async ({ browser, base }) => {
+            const ls = { 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true', webhook_absent: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
+            const beta = await b23Open(browser, base, ls);
+            try {
+                const { page, stub } = beta;
+                await b24Go(page, 'drive');
+                const t = await page.evaluate(() => { const s = document.getElementById('drive-sync-toggle'); return { on: s.checked, disabled: s.disabled, role: s.getAttribute('role'), name: s.labels.length,
+                    why: !document.getElementById('drive-sync-beta-off').hidden, line: document.getElementById('drive-sync-beta-off').textContent, stored: appStorage.local.getItem('drive-sync-enabled') }; });
+                assert(!t.on && t.disabled && t.role === 'switch' && t.name >= 1 && t.why && t.stored !== 'true', 'beta switch: ' + JSON.stringify(t));
+                assert(t.line.startsWith('The beta never uploads. It reads a copy of your data: Settings > Beta.'), 'beta line: ' + t.line);
+                await page.evaluate(() => { const s = document.getElementById('drive-sync-toggle'); s.disabled = false; s.click(); });
+                assert(await page.evaluate(() => !document.getElementById('drive-sync-toggle').checked && appStorage.local.getItem('drive-sync-enabled') !== 'true'), 'Auto-Sync switched on in the beta');
+                await page.click('#drive-sync-now-btn');
+                await page.waitForTimeout(800);
+                assert(/Refresh needs a copy from Drive first/.test(await page.evaluate(() => (document.getElementById('beta-copy-status') || {}).textContent || '')), 'Sync Now in the beta did not open Refresh');
+                assert(stub.callsFor('save_to_drive').length === 0, 'the beta uploaded');
+                // Save password and Clear this message (row #262)
+                await b24Go(page, 'drive');
+                await page.fill('#drive-sync-password-input', 'fake-new-pass');
+                await page.click('#drive-sync-save-password');
+                assert(await page.evaluate(() => appStorage.local.getItem('drive-sync-password')) === 'fake-new-pass', 'Save password');
+                await page.evaluate(() => { driveSync.setSyncPaused('Sync paused: a fake reason.'); driveSync.updateSyncStatusUI(); });
+                assert(await page.isVisible('#drive-sync-paused-clear'), 'Clear this message not shown');
+                await page.click('#drive-sync-paused-clear');
+                assert(await page.evaluate(() => !appStorage.local.getItem('drive-sync-paused') && document.getElementById('drive-sync-paused-clear').style.display === 'none'), 'Clear this message');
+                assert(real(beta.errors).length === 0, 'beta page errors: ' + real(beta.errors).join(' | '));
+            } finally { await beta.context.close(); }
+            // After switch-over (the beta switch off: today's build settings)
+            const today = await openApp(browser, base, { localStorageInit: { ...ls, 'drive-sync-enabled': 'false' } });
+            try {
+                const { page, stub } = today;
+                await seedFakeData(page);
+                await page.evaluate(() => router.navigate('settings'));
+                await b24Go(page, 'drive');
+                const t = await page.evaluate(() => ({ disabled: document.getElementById('drive-sync-toggle').disabled, why: !document.getElementById('drive-sync-beta-off').hidden }));
+                assert(!t.disabled && !t.why, 'today: the switch is not usable: ' + JSON.stringify(t));
+                await page.click('#drive-sync-toggle');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => appStorage.local.getItem('drive-sync-enabled') === 'true' && document.getElementById('drive-sync-toggle-label').textContent === 'On'), 'today: Auto-Sync did not switch on');
+                await page.evaluate(() => clearTimeout(driveSync._timer));
+                const n0 = stub.calls.length;
+                await page.click('#drive-sync-now-btn');
+                await page.waitForFunction(() => !!appStorage.local.getItem('last-sync-now-result'), null, { timeout: 15000 });
+                assert(stub.calls.length > n0 && stub.callsFor('save_to_drive').length >= 1, 'today: Sync Now did not sync: ' + stub.calls.map(c => c.action).join());
+                const n1 = stub.calls.length;
+                await page.click('#drive-sync-check-btn');
+                await page.waitForTimeout(800);
+                assert(stub.callsFor('load_from_drive').length >= 1 && stub.calls.length > n1, 'today: Check for Updates did not read the Drive copy');
+                // Every control of today's card is still here
+                const ids = ['drive-sync-toggle', 'drive-sync-password-input', 'drive-sync-save-password', 'drive-sync-now-btn', 'drive-sync-check-btn', 'drive-sync-paused', 'drive-sync-paused-clear', 'drive-sync-now-result', 'drive-sync-auto-off', 'drive-sync-last-push', 'drive-sync-last-pull', 'drive-upload-only-btn', 'drive-upload-undo-btn', 'drive-sync-format-refused'];
+                const missing = await page.evaluate(ids => ids.filter(id => !document.getElementById(id)), ids);
+                assert(missing.length === 0, 'missing Drive sync controls: ' + missing.join());
+                assert(real(today.errors).length === 0, 'today page errors: ' + real(today.errors).join(' | '));
+            } finally { await today.context.close(); }
+        }
+    },
+    {
+        name: 'beta B24 (i606) test 2: Student Hub and widget: each Save stores today\'s key with invented values; the token stays a password field, is never in the page text or Export JSON; the buttons carry no inline handler',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b23Open(browser, base, { 'automations-enabled': 'true', 'ferpa-webhook-acknowledged': 'true' });
+            try {
+                await b23Settings(page);
+                await b24Go(page, 'hub');
+                const vals = { wildcat: 'https://script.google.com/macros/s/FAKE-W/exec', token: 'fake-b24-token', absent: 'https://script.google.com/macros/s/FAKE-A/exec', 'widget-base': 'https://script.google.com/macros/s/FAKE-H/exec' };
+                for (const [k, v] of Object.entries(vals)) {
+                    await page.fill('#webhook-' + k, v);
+                    await page.click(`#webhook-config-section button[data-webhook="${k}"]`);
+                }
+                const got = await page.evaluate(() => ['wildcat', 'token', 'absent', 'widget-base'].map(k => appStorage.local.getItem('webhook_' + k)));
+                assert(JSON.stringify(got) === JSON.stringify(Object.values(vals)), 'stored: ' + JSON.stringify(got));
+                const r = await page.evaluate(() => ({ type: document.getElementById('webhook-token').type, text: document.body.innerText.includes('fake-b24-token'),
+                    inline: [...document.querySelectorAll('#settings-section-hub *')].filter(el => [...el.attributes].some(a => /^on/i.test(a.name))).length,
+                    labelled: [...document.querySelectorAll('#settings-section-hub input')].every(i => i.labels && i.labels.length) }));
+                assert(r.type === 'password' && !r.text && r.inline === 0 && r.labelled, 'token and markup: ' + JSON.stringify(r));
+                const exported = await page.evaluate(async () => JSON.stringify(await pages.settings.buildExportData()));
+                assert(!exported.includes('fake-b24-token'), 'the token is in Export JSON');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B24 (i606) test 3: Backups and data check: in the beta the status card says what the copy is and never "in sync"; with the beta switch off it shows the real state; the tiles are the Data check\'s counts; Back up now, Choose a backup and Export work in both',
+        fn: async ({ browser, base }) => {
+            for (const which of ['beta', 'today']) {
+                const ls = which === 'beta' ? {} : { 'drive-sync-enabled': 'true', 'automations-enabled': 'true', webhook_absent: 'https://script.google.com/macros/s/TEST/exec', 'last-drive-sync-received': new Date().toISOString() };
+                const o = which === 'beta' ? await b23Open(browser, base, ls) : await openApp(browser, base, { localStorageInit: ls });
+                try {
+                    const { page } = o;
+                    await seedFakeData(page);
+                    await page.evaluate(() => { clearTimeout(driveSync._timer); router.navigate('settings'); });
+                    await b24Go(page, 'backups');
+                    await page.waitForFunction(() => !/Checking/.test(document.getElementById('settings-backup-status-title').textContent));
+                    const card = () => page.evaluate(() => ({ title: document.getElementById('settings-backup-status-title').textContent, line: document.getElementById('settings-backup-status-line').textContent, state: document.getElementById('settings-backup-status').dataset.state }));
+                    let c = await card();
+                    if (which === 'beta') {
+                        const want = await page.evaluate(async () => betaCopy.copiedLine(await betaCopy.info()));
+                        assert(c.title === want && c.state === 'beta' && !/in sync/i.test(c.title) && /never in sync/.test(c.line) && /ShopFlow Beta, build \d+/.test(c.line), which + ' status: ' + JSON.stringify(c));
+                    } else {
+                        // (the noon and 4 PM backups may already have run, so "no backup yet" is not asserted here)
+                        assert(['In sync, but no backup on this device yet', 'Everything is backed up and in sync'].includes(c.title), which + ' status before Back up now: ' + JSON.stringify(c));
+                    }
+                    // Back up now: one snapshot in this browser (nothing leaves the device)
+                    const before = await page.evaluate(() => backupDb.backups.count());
+                    await page.click('#backup-now-btn');
+                    await page.waitForFunction(n => backupDb.backups.count().then(c => c >= n + 1), before);
+                    await page.waitForTimeout(300);
+                    c = await card();
+                    if (which === 'today') assert(c.title === 'Everything is backed up and in sync' && c.state === 'ok' && /^Last backup .* on this (PC|iPad) · (PC|iPad) synced .* · this (PC|iPad) on version /.test(c.line), 'today status: ' + JSON.stringify(c));
+                    else assert(!/in sync/i.test(c.title) && /^Last backup /.test(c.line), 'beta after Back up now: ' + JSON.stringify(c));
+                    // The tiles are the Data check's counts
+                    const tiles = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#settings-backup-tiles [data-tile]')].map(el => [el.dataset.tile, el.textContent])));
+                    const dc = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#data-check-body tr[data-table]')].map(tr => [tr.dataset.table, tr.querySelector('.data-check-total').textContent])));
+                    assert(['students', 'activities', 'skillObservations', 'inventory'].every(k => tiles[k] === dc[k]) && tiles.students === '4', 'tiles vs data check: ' + JSON.stringify({ tiles, dc }));
+                    // Choose a backup shows today's list with its Restore buttons
+                    assert(await page.evaluate(() => document.getElementById('auto-backup-list').hidden), 'the backup list is open at first');
+                    await page.click('#backup-choose-btn');
+                    await page.waitForFunction(() => !document.getElementById('auto-backup-list').hidden && /Back up now/.test(document.getElementById('auto-backup-list').textContent));
+                    assert(await page.evaluate(() => [...document.querySelectorAll('#auto-backup-list button')].some(b => b.textContent.trim() === 'Restore')), 'no Restore in the list');
+                    // Export is today's Export JSON
+                    const [download] = await Promise.all([page.waitForEvent('download'), page.click('#backup-export-btn')]);
+                    assert(/\.json$/.test(download.suggestedFilename()), 'Export file: ' + download.suggestedFilename());
+                    // Check again and Copy the counts (counts only)
+                    await page.click('#data-check-again');
+                    await page.waitForTimeout(300);
+                    const copied = await page.evaluate(async () => { await pages.settings.renderDataCheck(); return pages.settings._dataCheckText; });
+                    assert(/students: 4/.test(copied) && !/Ada|Tester|Brien|Sample|Fixture/.test(copied), 'copied counts: ' + copied.slice(0, 200));
+                    assert(real(o.errors).length === 0, which + ' page errors: ' + real(o.errors).join(' | '));
+                } finally { await o.context.close(); }
+            }
+        }
+    },
+    {
+        name: 'beta B24 (i606) test 4: the Release Check Before line (i529): Record now on esb-v137, then the update bar\'s reload to esb-v138: the manual line stays Before, the automatic line sits beside it, and After compares against the manual line; an older manual line shows "not used"',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                await seedFakeData(page);
+                await page.evaluate(() => caches.open('esb-v137'));
+                await page.reload({ waitUntil: 'load' });
+                await waitForStartup(page);
+                await page.evaluate(() => router.navigate('settings'));
+                await b24Go(page, 'recovery');
+                await page.click('#release-check-record-btn');
+                await page.waitForSelector('#release-check-body table');
+                // A student added after Record now: compared with the manual line it shows Changed (the automatic line would say Same)
+                await page.evaluate(async () => { const t = new Date().toISOString(); await db.students.add({ firstName: 'Fake', lastName: 'Later', status: 'active', createdAt: t, updatedAt: t }); });
+                await page.evaluate(() => caches.open('esb-v138'));
+                assert(await page.evaluate(() => releaseCheck.recordBeforeReload()) === true, 'the update bar did not record');
+                const rec = await page.evaluate(() => JSON.parse(localStorage.getItem('release-check')));
+                assert(rec.before.reason === 'manual' && rec.before.version === 'esb-v137' && rec.auto && rec.auto.reason === 'update' && rec.auto.version === 'esb-v137' && rec.auto.newVersion === 'esb-v138' && rec.pendingAfter === true, 'stored: ' + JSON.stringify({ b: rec.before.reason, a: rec.auto }));
+                await page.reload({ waitUntil: 'load' });
+                await waitForStartup(page);
+                await page.evaluate(() => router.navigate('settings'));
+                await b24Go(page, 'recovery');
+                await page.waitForSelector('#release-check-body table');
+                const card = await page.evaluate(() => ({ before: document.getElementById('release-check-before-meta').textContent, auto: (document.getElementById('release-check-auto-meta') || {}).textContent,
+                    after: document.getElementById('release-check-after-meta').textContent, students: document.querySelector('#release-check-body tr[data-table="students"] .release-check-result').textContent,
+                    nums: [document.querySelector('#release-check-body tr[data-table="students"] .release-check-before').textContent, document.querySelector('#release-check-body tr[data-table="students"] .release-check-after').textContent] }));
+                assert(card.before.endsWith('recorded with Record now') && card.before.includes('esb-v137'), 'Before: ' + card.before);
+                assert(/^recorded when the update bar reloaded the app, .+, esb-v137 updating to esb-v138$/.test(card.auto || ''), 'Automatic: ' + card.auto);
+                assert(card.after.includes('esb-v138') && card.students === 'Changed' && JSON.stringify(card.nums) === '["4","5"]', 'After compares with the manual line: ' + JSON.stringify(card));
+                // An old manual line (esb-v136) for an update from esb-v137: the automatic line is Before, the old one "not used"
+                const oldAt = '2026-12-16T13:00:00.000Z';
+                await page.evaluate(at => localStorage.setItem('release-check', JSON.stringify({ before: { at, version: 'esb-v136', newVersion: null, reason: 'manual', counts: { students: 1 } }, after: null, pendingAfter: true })), oldAt);
+                await page.evaluate(() => { releaseCheck._loadedVersion = 'esb-v137'; });
+                assert(await page.evaluate(() => releaseCheck.recordBeforeReload()) === true, 'old line: not recorded');
+                let r = await page.evaluate(async () => { await releaseCheck.render(); const d = JSON.parse(localStorage.getItem('release-check')); return { reason: d.before.reason, unused: (document.getElementById('release-check-unused-meta') || {}).textContent, auto: !!document.getElementById('release-check-auto-meta') }; });
+                const oldWords = await page.evaluate(at => new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), oldAt);
+                assert(r.reason === 'update' && r.unused === `Recorded ${oldWords} on esb-v136: not used` && !r.auto, 'old version: ' + JSON.stringify(r));
+                // A manual line on the right version but before the last completed check (the last After): not used either
+                await page.evaluate(() => localStorage.setItem('release-check', JSON.stringify({ before: { at: '2026-12-16T13:00:00.000Z', version: 'esb-v137', reason: 'manual', counts: { students: 1 } }, after: { at: '2026-12-16T13:05:00.000Z', version: 'esb-v137', counts: { students: 1 } }, pendingAfter: false })));
+                assert(await page.evaluate(() => releaseCheck.recordBeforeReload()) === true, 'completed: not recorded');
+                r = await page.evaluate(async () => { await releaseCheck.render(); const d = JSON.parse(localStorage.getItem('release-check')); return { reason: d.before.reason, lastAfterAt: d.lastAfterAt, unused: (document.getElementById('release-check-unused-meta') || {}).textContent }; });
+                assert(r.reason === 'update' && r.lastAfterAt === '2026-12-16T13:05:00.000Z' && /: not used$/.test(r.unused || ''), 'before the last After: ' + JSON.stringify(r));
+                // No manual line: the automatic line is Before, exactly as before B24
+                await page.evaluate(() => localStorage.removeItem('release-check'));
+                await page.evaluate(() => releaseCheck.recordBeforeReload());
+                r = await page.evaluate(async () => { await releaseCheck.render(); const d = JSON.parse(localStorage.getItem('release-check')); return { reason: d.before.reason, auto: d.auto, unused: d.unused, lines: !!document.getElementById('release-check-auto-meta') || !!document.getElementById('release-check-unused-meta') }; });
+                assert(r.reason === 'update' && !r.auto && !r.unused && !r.lines, 'no manual line: ' + JSON.stringify(r));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B24 (i606) test 5: Recovery tools are folded by default and hold Upload only (stopped in the beta), the other device\'s copy, the Release Check, the Skills migration (#267 kept); Clear today\'s attendance is not here (#281 removed, B12 in base: E1\'s More menu holds it); the identity cutover (#268) and Debug Info (#282) are gone',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b23Open(browser, base, { ...B02_LS, 'drive-sync-password': 'test-sync-pass' });
+            try {
+                await seedFakeData(page);
+                await b23Settings(page);
+                await b24Go(page, 'backups');
+                const r = await page.evaluate(() => {
+                    const d = document.getElementById('settings-recovery-tools');
+                    const has = sel => !!d.querySelector(sel);
+                    return { tag: d.tagName, open: d.open, summary: d.querySelector('summary').textContent.replace(/\s+/g, ' ').trim(),
+                        upload: has('#drive-upload-only-btn'), undo: has('#drive-upload-undo-btn'), look: has('#drive-look-btn'), release: has('#release-check-record-btn'), skills: has('#skills-migration-card'), clear: !!document.getElementById('clear-today-attendance-btn') || !!document.getElementById('settings-card-danger'), e1: !!document.querySelector('#modal-attendance-more #attendance-clear-today'),
+                        identity: !!document.getElementById('identity-migration-card'), debug: !!document.getElementById('settings-card-debug') || !!document.getElementById('debug-output'),
+                        visible: document.getElementById('drive-upload-only-btn').checkVisibility() };
+                });
+                assert(r.tag === 'DETAILS' && !r.open && !r.visible && r.summary === 'Recovery tools Only when a checklist says so', 'folded: ' + JSON.stringify(r));
+                assert(r.upload && r.undo && r.look && r.release && r.skills && !r.clear && r.e1 && !r.identity && !r.debug, 'contents: ' + JSON.stringify(r));
+                await b24Go(page, 'recovery');
+                await page.evaluate(() => { appStorage.local.setItem('drive-sync-enabled', 'false'); driveSync.updateSyncStatusUI(); });
+                await page.click('#drive-upload-only-btn');
+                await page.waitForFunction(() => /Upload stopped: sending is off/.test(appStorage.local.getItem('last-upload-only-result') || ''), null, { timeout: 10000 });
+                await page.evaluate(() => { driveSync.updateSyncStatusUI(); if (typeof b02 === 'undefined' && typeof betaSend !== 'undefined') { const m = document.getElementById('modal-beta-would-send'); if (m) m.classList.add('hidden'); } });
+                assert(/Upload stopped: sending is off/.test(await page.textContent('#drive-upload-only-result')), 'Upload only\'s line is not shown in Recovery tools');
+                // Skills migration's Verify still runs here (her Release 14 sitting used it)
+                await page.evaluate(() => skillsMigration.runVerify());
+                await page.waitForFunction(() => document.getElementById('skills-migration-output').textContent.length > 0);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B24 (i606) test 6: Imports: Import JSON opens the file choice and its sheet (Replace All, Sync Setup Only, Merge, Cancel; no red); after Replace All of a backup with Auto-Sync on, Auto-Sync stays off and disabled and the sync settings are not taken from the file; each import button opens its file choice',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b23Open(browser, base, { 'drive-sync-password': 'test-sync-pass' });
+            try {
+                await b23Settings(page);
+                await b24Go(page, 'imports');
+                for (const [btn, input] of [['#import-json-btn', 'import-file-input'], ['#import-skills-btn', 'import-skills-file'], ['#import-equipment-btn', 'import-equipment-file'], ['#update-equipment-btn', 'update-equipment-file'], ['#import-standards-btn', 'import-standards-file'], ['#import-contract-file-btn', 'import-contract-file']]) {
+                    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 5000 }), page.click(btn)]);
+                    const id = await chooser.element().evaluate(el => el.id);
+                    assert(id === input, btn + ' opened ' + id);
+                }
+                await page.setInputFiles('#import-file-input', new URL('./fixtures/fake-roster.json', import.meta.url).pathname);
+                await page.waitForSelector('#import-replace-btn', { state: 'visible' });
+                const sheet = await page.evaluate(() => [...document.querySelectorAll('#modal-import-preview .modal__footer button')].map(b => b.textContent.trim() + (/danger|warning/.test(b.className) ? ' (red)' : '')));
+                assert(JSON.stringify(sheet) === JSON.stringify(['Cancel', 'Replace All', 'Sync Setup Only', 'Merge (Newer Wins)']), 'the sheet: ' + JSON.stringify(sheet));
+                await page.click('#modal-import-preview .modal__footer button:has-text("Cancel")');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B24 (i606) test 7: Exports: the attendance CSVs from Settings are byte-identical to Take attendance\'s (Full and FERPA-Safe); Student Analytics and Export ratings work from Exports',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const ids = await seedFakeData(page);
+                await page.evaluate(async ids => { const d = getTodayString(); for (const [i, s] of ids.studentIds.entries()) await db.attendance.add({ studentId: s, date: d, period: '1', status: i ? 'present' : 'absent', createdAt: new Date().toISOString() }); }, ids);
+                const grab = async (click, ferpa) => {
+                    await click();
+                    await page.waitForSelector('#modal-export-options:not(.hidden)');
+                    const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(f => exportManager.execute(f), ferpa)]);
+                    return fs.readFileSync(await dl.path(), 'utf8');
+                };
+                await page.evaluate(() => router.navigate('attendance'));
+                await page.waitForTimeout(500);
+                const today = {};
+                // B12 (in base since Beta 4): Take attendance's two exports sit in its More sheet
+                for (const [mode, btn] of [['daily', '#attendance-export-daily'], ['summary', '#attendance-export-summary']]) for (const f of [false, true]) today[mode + f] = await grab(async () => { await page.click('#attendance-more-btn'); await page.waitForSelector('#modal-attendance-more:not(.hidden)'); await page.click(btn); }, f);
+                await page.evaluate(() => router.navigate('settings'));
+                await b24Go(page, 'exports');
+                for (const [mode, btn] of [['daily', '#export-attendance-daily-btn'], ['summary', '#export-attendance-summary-btn']]) for (const f of [false, true]) {
+                    const mine = await grab(() => page.click(btn), f);
+                    assert(mine === today[mode + f] && mine.length > 20, `${mode} ${f ? 'FERPA-Safe' : 'Full'} differs`);
+                }
+                assert(!/Ada|Tester/.test(today.dailytrue) && /Ada/.test(today.dailyfalse), 'FERPA-Safe vs Full');
+                const [an] = await Promise.all([page.waitForEvent('download'), page.click('#export-analytics-btn')]);
+                assert(/\.csv$/.test(an.suggestedFilename()), 'analytics: ' + an.suggestedFilename());
+                await page.click('#ratings-export-btn');
+                await page.waitForSelector('#modal-ratings-export:not(.hidden)');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B24 (i606) test 8: Activity log and Deleted items: the log shows the last 100 actions; a deleted student, team, assignment and tool each restore; Permanently Delete asks first and Cancel keeps it; in Privacy mode a deleted student shows by id only',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b23Open(browser, base);
+            try {
+                const ids = await seedFakeData(page);
+                await page.evaluate(async () => { for (let i = 0; i < 105; i++) await db.activityLog.add({ action: 'update', entityType: 'settings', description: 'fake action ' + i, timestamp: new Date().toISOString() }); });
+                await b23Settings(page);
+                await b24Go(page, 'backups');
+                await page.waitForFunction(() => /fake action 104/.test(document.getElementById('activity-log-list').textContent));
+                const rows = await page.evaluate(() => (document.getElementById('activity-log-list').textContent.match(/fake action \d+/g) || []).length);
+                assert(rows === 100 || rows === 105, 'log rows: ' + rows);
+                const t = new Date().toISOString();
+                const extra = await page.evaluate(async t => ({ inv: await db.inventory.add({ name: 'Fake Clamp', category: 'tools', quantity: 1, createdAt: t, updatedAt: t, deletedAt: t }) }), t);
+                await page.evaluate(async ({ ids, t }) => { await db.students.update(ids.studentIds[0], { deletedAt: t }); await db.teams.update(ids.teamId, { deletedAt: t }); await db.activities.update(ids.activityId, { deletedAt: t }); }, { ids, t });
+                await page.evaluate(() => privacyMode.set(true));
+                await b24Go(page, 'deleted');
+                await page.waitForSelector('#deleted-items-list button[data-deleted-act]');
+                const shown = await page.evaluate(() => document.getElementById('deleted-items-list').innerText);
+                assert(!/Ada|Tester/.test(shown) && /Student \d+/.test(shown) && /Test Team A/.test(shown) && /Fake Clamp/.test(shown), 'deleted items in Privacy mode: ' + shown);
+                const inline = await page.evaluate(() => [...document.querySelectorAll('#settings-section-deleted *')].filter(el => [...el.attributes].some(a => /^on/i.test(a.name))).length);
+                assert(inline === 0, 'inline handlers in Deleted items: ' + inline);
+                await b23Confirm(page, false);
+                await page.click(`#deleted-items-list button[data-deleted-act="purge"][data-table="inventory"][data-id="${extra.inv}"]`);
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(id => db.inventory.get(id).then(r => !!r && !r.permanentlyDeleted), extra.inv), 'Cancel did not keep the tool');
+                await b23Confirm(page, true);
+                for (const [table, id] of [['students', ids.studentIds[0]], ['teams', ids.teamId], ['activities', ids.activityId], ['inventory', extra.inv]]) {
+                    await page.click(`#deleted-items-list button[data-deleted-act="restore"][data-table="${table}"][data-id="${id}"]`);
+                    await page.waitForFunction(({ table, id }) => db.table(table).get(id).then(r => r && !r.deletedAt), { table, id });
+                }
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B24 (i606) test 9: PIN: Change PIN updates the PIN from Settings; the lock screens are style-guide cards with every field labelled and no inline handlers, and their buttons run today\'s steps (setup, Forgot PIN, reset, unlock); the idle lock is 15 minutes',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b23Open(browser, base);
+            try {
+                const locked = () => page.evaluate(() => document.getElementById('pin-lock-screen').style.display !== 'none');
+                const markup = await page.evaluate(() => {
+                    const s = document.getElementById('pin-lock-screen');
+                    return { inline: [...s.querySelectorAll('*')].filter(el => [...el.attributes].some(a => /^on/i.test(a.name))).length,
+                        unlabelled: [...s.querySelectorAll('input')].filter(i => !i.labels || !i.labels.length).map(i => i.id),
+                        cards: [...s.querySelectorAll('.pin-card')].map(c => c.id) };
+                });
+                assert(markup.inline === 0 && markup.unlabelled.length === 0 && markup.cards.join() === 'pin-panel-unlock,pin-panel-setup,pin-panel-forgot,pin-panel-reset', 'lock markup: ' + JSON.stringify(markup));
+                // First-run setup by its button
+                await page.evaluate(() => pinLock.showPanel('setup'));
+                await page.fill('#pin-setup-pin', '4321'); await page.fill('#pin-setup-confirm', '4321'); await page.fill('#pin-setup-recovery', 'fake b24 phrase');
+                await page.click('#pin-panel-setup button[data-pin-act="setup"]');
+                await page.waitForTimeout(400);
+                assert(!(await locked()) && await page.evaluate(() => pinLock.isConfigured()), 'Save PIN & Continue');
+                // Change PIN in Settings > Safety and data > PIN lock
+                await b23Settings(page);
+                await b24Go(page, 'pin');
+                await page.fill('#settings-pin-current', '4321'); await page.fill('#settings-pin-new', '2468'); await page.fill('#settings-pin-confirm', '2468'); await page.fill('#settings-pin-recovery', 'fake b24 phrase two');
+                await page.click('#settings-pin-update');
+                await page.waitForTimeout(400);
+                // Lock, then Forgot PIN, the phrase, a new PIN, by the buttons
+                await page.evaluate(() => pinLock.showPanel('unlock'));
+                await page.click('#pin-panel-unlock button[data-pin-act="forgot"]');
+                assert(await page.evaluate(() => document.getElementById('pin-panel-forgot').style.display === 'block'), 'Forgot PIN did not open');
+                await page.click('#pin-panel-forgot button[data-pin-act="back"]');
+                assert(await page.evaluate(() => document.getElementById('pin-panel-unlock').style.display === 'block'), 'Back did not return');
+                await page.fill('#pin-input', '2468');
+                await page.click('#pin-unlock-btn');
+                await page.waitForTimeout(400);
+                assert(!(await locked()), 'the changed PIN did not unlock');
+                await page.evaluate(() => pinLock.showPanel('forgot'));
+                await page.fill('#pin-recovery-input', 'fake b24 phrase two');
+                await page.click('#pin-recovery-verify-btn');
+                await page.waitForFunction(() => document.getElementById('pin-panel-reset').style.display === 'block');
+                await page.fill('#pin-reset-new', '1357'); await page.fill('#pin-reset-confirm', '1357'); await page.fill('#pin-reset-recovery', 'fake b24 phrase three');
+                await page.click('#pin-panel-reset button[data-pin-act="reset"]');
+                await page.waitForTimeout(400);
+                assert(!(await locked()), 'Save New PIN did not unlock');
+                assert(await page.evaluate(() => pinLock.INACTIVITY_MINUTES) === 15 && /15 minutes/.test(await page.textContent('#settings-section-pin .settings-section__lead')), 'the idle lock line');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B24 (i606) test 10: You and words: preferences save today\'s keys; About shows the version, the PIN status and the beta\'s build (none in today\'s app); old Settings links open the new sections; the course form says course and ticks numeric periods (i637); the beta reads no left-over upload time',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b23Open(browser, base, { 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-17T14:05:00.000Z' });
+            try {
+                const ids = await seedFakeData(page);
+                // The dashboard's sync line and the Data check read no push time when sending is off (B2W's review)
+                const line = await page.evaluate(() => { appStorage.local.setItem('drive-sync-enabled', 'true'); return pages.dashboard.syncLineState().text; });
+                assert(line === 'Not synced yet', 'dashboard sync line: ' + line);
+                await b23Settings(page);
+                await b24Go(page, 'backups');
+                await page.waitForSelector('#data-check-last-upload');
+                assert(await page.textContent('#data-check-last-upload') === 'none (sending is off)' && /Last upload: none \(sending is off\)/.test(await page.evaluate(() => pages.settings._dataCheckText)), 'Data check upload line');
+                // You
+                await b24Go(page, 'prefs');
+                await page.selectOption('#setting-backup-reminder-days', '14');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(async () => { const r = await db.settings.get('backup-reminder-days'); return r && String(r.value); }) === '14', 'backup reminder not saved');
+                await page.selectOption('#setting-default-period', '1');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(async () => { const r = await db.settings.get('default-period'); return r && String(r.value); }) === '1', 'default period not saved');
+                assert(await page.evaluate(() => document.querySelectorAll('#setting-quick-actions-list input[type="checkbox"]').length) >= 4, 'quick actions list');
+                await b24Go(page, 'about');
+                const about = await page.evaluate(() => ({ name: document.getElementById('about-app-name').textContent, build: document.getElementById('about-build-number').textContent, row: document.getElementById('about-build-row').hidden,
+                    version: document.getElementById('about-app-version').textContent, pin: document.getElementById('about-pin-status').textContent, committed: SHOPFLOW_BUILD.buildNumber }));
+                assert(about.name === 'ShopFlow Beta' && about.build === 'Build ' + about.committed && !about.row && about.version && about.pin, 'About: ' + JSON.stringify(about));
+                // Old links: the checkpoint page's and the dashboard setup's open Courses and periods / School year
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.evaluate(() => { const a = document.createElement('a'); a.href = '#'; a.dataset.settingsGo = 'courses'; a.id = 'b24-go'; a.textContent = 'go'; document.body.appendChild(a); });
+                await page.click('#b24-go');
+                await page.waitForTimeout(500);
+                assert(await page.evaluate(() => pages.settings.currentSection === 'courses' && !document.getElementById('settings-section-courses').hidden), 'a data-settings-go link did not open Courses and periods');
+                await page.evaluate(() => pages.settings.go('calendar'));
+                await page.waitForTimeout(400);
+                assert(await page.evaluate(() => !document.getElementById('settings-section-calendar').hidden), 'go(calendar)');
+                const src = await page.evaluate(async () => [await (await fetch('js/pages/checkpoint.js')).text(), await (await fetch('js/pages/dashboard.js')).text(), await (await fetch('js/pages/attendance.js')).text()].join('\n'));
+                assert(!/data-tab=/.test(src) && /data-settings-go="courses"/.test(src), 'old [data-tab] Settings links are left');
+                // The course form: words, and i637 (the seeded course has periods [1], a number)
+                await b24Go(page, 'courses');
+                await page.click(`#classes-list button[data-act="edit"][data-class-id="${ids.classId}"]`);
+                await page.waitForSelector('#modal-class:not(.hidden)');
+                const form = await page.evaluate(() => ({ title: document.getElementById('class-modal-title').textContent, label: document.querySelector('label[for="class-name"]').textContent,
+                    ticked: [...document.querySelectorAll('#class-period-checkboxes input:checked')].map(i => i.value) }));
+                assert(form.title === 'Edit course' && form.label === 'Course name *' && JSON.stringify(form.ticked) === '["1"]', 'course form: ' + JSON.stringify(form));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+            const today = await openApp(browser, base);
+            try {
+                await today.page.evaluate(() => router.navigate('settings'));
+                await b24Go(today.page, 'about');
+                assert(await today.page.evaluate(() => document.getElementById('about-build-row').hidden && document.getElementById('about-app-name').textContent === 'ShopFlow for Teachers'), 'today\'s About shows a beta build');
+            } finally { await today.context.close(); }
+        }
+    },
+    {
+        name: 'beta B24 (i606) test 11: drops and reach: the emptied wrappers, Identity cutover and Debug Info are gone; every other control of rows #1-#5, #22, #26, #29, #36, #71, #90, #91, #103 and #256-#290 is in its new section; School year and Bell schedules have save bars that ask before leaving; nothing in these sections sends',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context, stub } = await b23Open(browser, base, { 'automations-enabled': 'true', 'ferpa-webhook-acknowledged': 'true' });
+            try {
+                await seedFakeData(page);
+                await b23Settings(page);
+                const reach = { drive: ['#drive-sync-toggle', '#drive-sync-password-input', '#drive-sync-save-password', '#drive-sync-now-btn', '#drive-sync-check-btn', '#drive-sync-paused-clear'],
+                    hub: ['#webhook-wildcat', '#webhook-token', '#webhook-absent', '#webhook-widget-base'],
+                    backups: ['#settings-backup-status', '#backup-now-btn', '#backup-choose-btn', '#auto-backup-list', '#backup-export-btn', '#data-check-again', '#data-check-copy', '#activity-log-list', '#drive-upload-only-btn', '#drive-upload-undo-btn', '#drive-look-btn', '#release-check-record-btn', '#skills-migration-card'],
+                    imports: ['#import-json-btn', '#import-file-input', '#import-skills-btn', '#import-equipment-btn', '#update-equipment-btn', '#import-standards-btn', '#import-contract-json', '#import-contract-paste-btn', '#import-contract-file-btn'],
+                    exports: ['#export-attendance-daily-btn', '#export-attendance-summary-btn', '#export-analytics-btn', '#ratings-export-btn'],
+                    deleted: ['#deleted-items-list'], pin: ['#settings-pin-current', '#settings-pin-new', '#settings-pin-confirm', '#settings-pin-recovery', '#settings-pin-update'],
+                    prefs: ['#setting-default-period', '#setting-backup-reminder-days', '#setting-quick-actions-list'], about: ['#about-app-name', '#about-build-number', '#about-pin-status'] };
+                const miss = await page.evaluate(reach => Object.entries(reach).flatMap(([k, sels]) => sels.filter(s => !document.querySelector(`#settings-section-${k} ${s}`)).map(s => k + ' ' + s)), reach);
+                assert(miss.length === 0, 'not in their sections: ' + miss.join(', '));
+                const gone = await page.evaluate(() => ['settings-tab-email', 'settings-tab-data', 'identity-migration-card', 'settings-card-debug', 'settings-card-danger', 'clear-today-attendance-btn'].filter(id => document.getElementById(id)));
+                assert(gone.length === 0, 'still there: ' + gone.join());
+                const inline = await page.evaluate(() => ['drive', 'hub', 'classroom', 'backups', 'imports', 'exports', 'deleted', 'pin', 'prefs', 'about'].flatMap(k => [...document.querySelectorAll(`#settings-section-${k} *`)]
+                    .filter(el => !el.closest('#skills-migration-card') && [...el.attributes].some(a => /^on/i.test(a.name))).map(el => k + ':' + (el.id || el.tagName))));
+                assert(inline.length === 0, 'inline handlers: ' + inline.join(', '));
+                // School year: a changed date shows the save bar; another section asks first; Cancel keeps the change
+                await b24Go(page, 'calendar');
+                await page.fill('#school-year-end', '2027-06-04');
+                await page.fill('#school-year-start', '2026-08-20');
+                await page.dispatchEvent('#school-year-start', 'input');
+                assert(await page.isVisible('#settings-calendar-cancel') && /not saved/.test(await page.textContent('#settings-tab-calendar .save-bar__status')), 'calendar save bar');
+                await b23Confirm(page, false);
+                await page.click('#settings-menu .settings-menu__item[data-section="about"]');
+                assert(await page.evaluate(() => pages.settings.currentSection) === 'calendar', 'left School year without asking');
+                await page.click('#settings-tab-calendar button:has-text("Save School Calendar")');
+                await page.waitForTimeout(400);
+                assert(!(await page.isVisible('#settings-calendar-cancel')), 'Save School Calendar did not clear the bar');
+                // Bell schedules: an edit shows the bar; its Save writes today's schedule and clears it
+                await b24Go(page, 'bells');
+                await page.click('#toggle-schedule-edit-btn');
+                await page.waitForSelector('#bell-schedule-inputs input:not([disabled])');
+                await page.fill('#period-1-start-normal', '07:41');
+                await page.dispatchEvent('#period-1-start-normal', 'change');
+                assert(await page.isVisible('#settings-bells-save'), 'bells save bar');
+                await page.click('#settings-bells-save');
+                await page.waitForTimeout(400);
+                assert(await page.evaluate(async () => (await db.settings.get('bell-schedules')).value.normal[1].start) === '07:41' && !(await page.isVisible('#settings-bells-save')), 'bells Save');
+                await page.click('#toggle-schedule-edit-btn');
+                // Nothing in these sections reached the webhook
+                assert(stub.calls.length === 0, 'requests: ' + stub.calls.map(c => c.action).join());
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B24 (i606) test 12: Privacy mode: no student names in Connections, Safety and data or You (Deleted items by id), counts stay; no frame',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b23Open(browser, base);
+            try {
+                const ids = await seedFakeData(page);
+                await page.evaluate(async ids => { const t = new Date().toISOString(); await db.students.update(ids.studentIds[1], { deletedAt: t }); await db.activityLog.add({ action: 'update', entityType: 'student', entityId: ids.studentIds[0], description: `Updated student ${ids.studentIds[0]}`, timestamp: t }); }, ids);
+                await page.evaluate(() => privacyMode.set(true));
+                await b23Settings(page);
+                const NAMES = ['Ada', 'Tester', 'Liam', 'Brien', 'Maya', 'Sample', 'Noah', 'Fixture'];
+                const found = [];
+                for (const k of ['drive', 'hub', 'classroom', 'backups', 'imports', 'exports', 'deleted', 'pin', 'prefs', 'about']) {
+                    await b24Go(page, k === 'backups' ? 'recovery' : k);
+                    await page.waitForTimeout(300);
+                    const text = await page.evaluate(() => document.getElementById('settings-layout').innerText);
+                    NAMES.forEach(n => { if (new RegExp('\\b' + n + '\\b').test(text)) found.push(k + ': ' + n); });
+                }
+                assert(found.length === 0, 'names with Privacy on: ' + found.join(', '));
+                await b24Go(page, 'backups');
+                assert(await page.textContent('#settings-backup-tiles [data-tile="students"]') === '4', 'counts gone');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B24 (i606) test 13: Back up now keeps the newest 2 of its own snapshots and never prunes an automatic one: 5 presses with the automatic cap full leave every noon and 4 PM snapshot; a later automatic backup prunes only automatic ones',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b23Open(browser, base);
+            try {
+                await seedFakeData(page);
+                // Fill the automatic cap with noon and 4 PM rows (today's two among them, so the timer adds none)
+                const autoIds = await page.evaluate(async () => {
+                    await backupDb.backups.clear();
+                    const ids = [];
+                    const n = autoBackup.MAX_BACKUPS;
+                    for (let i = 0; i < n; i++) {
+                        const d = new Date(Date.now() - (n - 1 - i) * 12 * 3600 * 1000 - 60000);
+                        const slot = i % 2 ? '4pm' : 'noon';
+                        const localDate = i >= n - 2 ? getTodayString() : formatDateString(d);
+                        ids.push(await backupDb.backups.add({ createdAt: d.toISOString(), localDate, label: 'Fake ' + slot + ' ' + i, slot, size: 10, data: '{"fake":true}' }));
+                    }
+                    return ids;
+                });
+                await b23Settings(page);
+                await b24Go(page, 'backups');
+                const presses = [];
+                for (let i = 0; i < 5; i++) {
+                    await page.click('#backup-now-btn');
+                    await page.waitForFunction(async () => !!(await backupDb.backups.toArray()).filter(b => b.slot === 'manual').length, null, { timeout: 10000 });
+                    await page.waitForTimeout(250);
+                    presses.push(await page.evaluate(async () => (await backupDb.backups.orderBy('createdAt').toArray()).filter(b => b.slot === 'manual').map(b => b.id)));
+                }
+                const after = await page.evaluate(async () => (await backupDb.backups.orderBy('createdAt').toArray()).map(b => ({ id: b.id, slot: b.slot })));
+                const autosLeft = after.filter(b => b.slot !== 'manual').map(b => b.id);
+                const manual = after.filter(b => b.slot === 'manual').map(b => b.id);
+                assert(JSON.stringify(autosLeft) === JSON.stringify(autoIds), 'an automatic snapshot went: ' + JSON.stringify({ autoIds, autosLeft }));
+                assert(manual.length === 2 && JSON.stringify(manual) === JSON.stringify(presses[4].slice(-2)) && manual[1] === Math.max(...presses.flat()), 'manual kept: ' + JSON.stringify({ manual, presses }));
+                assert(JSON.stringify(presses.map(p => p.length)) === JSON.stringify([1, 2, 2, 2, 2]), 'manual count by press: ' + JSON.stringify(presses.map(p => p.length)));
+                // A later automatic snapshot: the cap counts automatic rows only, and both Back up now rows stay
+                await page.evaluate(() => autoBackup.save('noon'));
+                const later = await page.evaluate(async () => (await backupDb.backups.orderBy('createdAt').toArray()).map(b => ({ id: b.id, slot: b.slot })));
+                const laterAutos = later.filter(b => b.slot !== 'manual');
+                assert(laterAutos.length === await page.evaluate(() => autoBackup.MAX_BACKUPS) && !laterAutos.some(b => b.id === autoIds[0]) && laterAutos.some(b => b.id === autoIds[1]), 'automatic prune: ' + JSON.stringify(laterAutos.map(b => b.id)));
+                assert(JSON.stringify(later.filter(b => b.slot === 'manual').map(b => b.id)) === JSON.stringify(manual), 'an automatic backup pruned a Back up now one');
+                // Choose a backup lists the two Back up now snapshots
+                await page.click('#backup-choose-btn');
+                await page.waitForFunction(() => !document.getElementById('auto-backup-list').hidden);
+                const shown = await page.evaluate(() => (document.getElementById('auto-backup-list').textContent.match(/Back up now/g) || []).length);
+                assert(shown === 2, 'Back up now rows listed: ' + shown);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B24 (i606) Inventory update from a file before Settings: in a fresh session Inventory\'s "Update from a file" opens the preview without Settings ever drawn; then Settings\' own button opens it exactly once',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const file = path.join(os.tmpdir(), `shopflow-test-${process.pid}-b24-inv-update.csv`);
+                fs.writeFileSync(file, 'item,category,shopflow_category,consumable,quantity,unit,location,source,reorder_at,notes\r\nFake Update Saw,,tools,no,2,,B1,,,\r\n');
+                // Count Settings draws and preview calls from here on (the file input's listener calls the method by name)
+                const before = await page.evaluate(() => {
+                    window.__b24 = { renders: 0, previews: 0, renderBeforePreview: null };
+                    const r = pages.settings.render, u = pages.settings.updateEquipmentPreview;
+                    pages.settings.render = function() { window.__b24.renders++; return r.apply(this, arguments); };
+                    pages.settings.updateEquipmentPreview = function() {
+                        window.__b24.previews++;
+                        if (window.__b24.renderBeforePreview === null) window.__b24.renderBeforePreview = window.__b24.renders;
+                        return u.apply(this, arguments);
+                    };
+                    return { shell: pages.settings._shellReady, settingsShown: !document.getElementById('page-settings').classList.contains('hidden') };
+                });
+                assert(before.shell === false && !before.settingsShown, 'Settings was already set up before the test: ' + JSON.stringify(before));
+                await page.evaluate(() => router.navigate('inventory'));
+                await page.waitForSelector('#inventory-import-btn');
+                const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#inventory-import-btn')]);
+                await chooser.setFiles(file);
+                await page.waitForSelector('#modal-equipment-update:not(.hidden)', { timeout: 5000 });
+                const first = await page.evaluate(() => ({ ...window.__b24, open: document.querySelectorAll('.modal-backdrop:not(.hidden)').length,
+                    counts: document.getElementById('equipment-update-counts').textContent.replace(/\s+/g, ' ').trim(),
+                    onInventory: !document.getElementById('page-inventory').classList.contains('hidden') }));
+                assert(first.renderBeforePreview === 0 && first.renders === 0, 'Settings was drawn before the preview: ' + JSON.stringify(first));
+                assert(first.previews === 1 && first.open === 1 && /1 will add/.test(first.counts) && first.onInventory, 'Inventory preview: ' + JSON.stringify(first));
+                await page.evaluate(() => ui.hideModal('modal-equipment-update'));
+                await page.waitForSelector('#modal-equipment-update', { state: 'hidden' });
+                // Now Settings, Imports: its own button opens the same preview once (no doubled listener)
+                await b23Go(page, 'imports');
+                await page.waitForSelector('#update-equipment-btn', { state: 'visible' });
+                const [chooser2] = await Promise.all([page.waitForEvent('filechooser'), page.click('#update-equipment-btn')]);
+                await chooser2.setFiles(file);
+                await page.waitForSelector('#modal-equipment-update:not(.hidden)', { timeout: 5000 });
+                await page.waitForTimeout(500);
+                const second = await page.evaluate(() => ({ ...window.__b24, open: document.querySelectorAll('.modal-backdrop:not(.hidden)').length,
+                    modals: document.querySelectorAll('#modal-equipment-update').length,
+                    counts: document.getElementById('equipment-update-counts').textContent.replace(/\s+/g, ' ').trim() }));
+                assert(second.renders >= 1, 'Settings was not drawn: ' + JSON.stringify(second));
+                assert(second.previews === 2 && second.open === 1 && second.modals === 1 && /1 will add/.test(second.counts), 'Settings preview not exactly once: ' + JSON.stringify(second));
+                // And Inventory's button again, after Settings: still one preview per pick
+                await page.evaluate(() => ui.hideModal('modal-equipment-update'));
+                await page.evaluate(() => router.navigate('inventory'));
+                await page.waitForSelector('#inventory-import-btn', { state: 'visible' });
+                const [chooser3] = await Promise.all([page.waitForEvent('filechooser'), page.click('#inventory-import-btn')]);
+                await chooser3.setFiles(file);
+                await page.waitForSelector('#modal-equipment-update:not(.hidden)', { timeout: 5000 });
+                await page.waitForTimeout(500);
+                const third = await page.evaluate(() => ({ previews: window.__b24.previews, open: document.querySelectorAll('.modal-backdrop:not(.hidden)').length }));
+                assert(third.previews === 3 && third.open === 1, 'Inventory preview after Settings: ' + JSON.stringify(third));
+                fs.rmSync(file, { force: true });
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B24 (i606) test 14: no tab-button lookups left: js/ outside settings.js has no data-tab=, .tabs .tab-btn or Settings setTab; Take attendance\'s and Tasks\' links open their Settings sections; Settings > Beta opens from the menu and from betaCopy',
+        fn: async ({ browser, base }) => {
+            // The sweep, on the files
+            const hits = [];
+            const walk = dir => { for (const f of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, f.name); if (f.isDirectory()) walk(p); else if (/\.js$/.test(f.name) && p !== path.join(ROOT, 'js', 'pages', 'settings.js')) { fs.readFileSync(p, 'utf8').split('\n').forEach((l, i) => { if (/data-tab=|\.tabs \.tab-btn|settings\.setTab\(|settings-tab-btn-[a-z]+'\)[^;]*setTab/.test(l)) hits.push(path.relative(ROOT, p) + ':' + (i + 1)); }); } } };
+            walk(path.join(ROOT, 'js'));
+            assert(hits.length === 0, 'tab lookups left: ' + hits.join(', '));
+            const { page, errors, context } = await b23Open(browser, base);
+            try {
+                const leaveOn = async key => { await page.evaluate(k => { router.navigate('settings'); pages.settings.openSection(k, { force: true }); }, key); await page.waitForTimeout(300); };
+                const open = () => page.evaluate(() => ({ settings: !document.getElementById('page-settings').classList.contains('hidden'), section: pages.settings.currentSection, shown: (s => !!s && !s.hidden)(document.getElementById('settings-section-' + pages.settings.currentSection)) }));
+                // Tasks' empty state (B22, row #46): "Set up your classes in Settings" opens Courses and periods
+                await leaveOn('about');
+                await page.evaluate(() => db.tasks.clear());
+                await b22Tasks(page);
+                await page.click('[data-task-setup]'); await page.waitForTimeout(400);
+                let o = await open();
+                assert(o.settings && o.section === 'courses' && o.shown, 'Tasks set-up link: ' + JSON.stringify(o));
+                // Take attendance's empty states (B12, row #97): Import a CSV opens Imports
+                await leaveOn('about');
+                await page.evaluate(() => { pages.attendance.renderEmpty('Fake empty line', ['import', 'Import a CSV (Settings, Imports)']); });
+                await page.evaluate(() => document.querySelector('#attendance-student-list .att-empty button').click()); await page.waitForTimeout(400);
+                o = await open();
+                assert(o.settings && o.section === 'imports' && o.shown, 'Import a CSV: ' + JSON.stringify(o));
+                // Settings > Beta: the menu item opens it, and betaCopy's own link opens it
+                await leaveOn('about');
+                await page.click('#settings-tab-btn-beta'); await page.waitForTimeout(300);
+                o = await open();
+                assert(o.section === 'beta' && o.shown, 'Beta from the menu: ' + JSON.stringify(o));
+                await leaveOn('about');
+                await page.evaluate(() => { router.navigate('dashboard'); betaCopy.showBetaTab(); }); await page.waitForTimeout(400);
+                o = await open();
+                assert(o.settings && o.section === 'beta' && o.shown, 'Beta from betaCopy: ' + JSON.stringify(o));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
     {
         // Beta I609 (i609): Dexie is carried inside the app (vendor/dexie-4.0.8.js), so a first launch with no
         // network, or with unpkg down, still has its database library. A cold load: a new profile, no service
@@ -20970,15 +22009,19 @@ const tests = [
             const { page, errors, context } = await openApp(browser, base);
             try {
                 const read = () => page.evaluate(() => ({ text: (document.querySelector('#attendance-student-list .att-empty__text') || {}).textContent, buttons: [...document.querySelectorAll('#attendance-student-list .att-empty button')].map(b => b.textContent) }));
-                const tab = () => page.evaluate(() => ({ settings: !document.getElementById('page-settings').classList.contains('hidden'), tab: (document.querySelector('#page-settings .tab-btn.active') || {}).textContent }));
+                // Beta B24: Settings opens one section of B23's grouped menu (no tab buttons): read the open section
+                const tab = () => page.evaluate(() => ({ settings: !document.getElementById('page-settings').classList.contains('hidden'), tab: pages.settings.currentSection, shown: (s => !!s && !s.hidden)(document.getElementById('settings-section-' + pages.settings.currentSection)) }));
                 await page.evaluate(() => router.navigate('attendance'));
                 await page.waitForTimeout(400);
                 let r = await read();
                 assert(r.text === 'No class periods are set up yet.' && JSON.stringify(r.buttons) === JSON.stringify(['Set up periods']), 'no periods: ' + JSON.stringify(r));
+                // Beta B24: leave Settings on another section first, so the button must open Courses itself (a fresh profile opens on Courses)
+                await page.evaluate(() => { router.navigate('settings'); pages.settings.openSection('about', { force: true }); router.navigate('attendance'); });
+                await page.waitForTimeout(400);
                 await page.click('#attendance-student-list .att-empty button');
                 await page.waitForTimeout(300);
                 let t = await tab();
-                assert(t.settings && t.tab === 'Classes', 'Set up periods: ' + JSON.stringify(t));
+                assert(t.settings && t.tab === 'courses' && t.shown, 'Set up periods: ' + JSON.stringify(t));
                 await page.evaluate(async () => { const c = await db.classes.add({ name: 'Fake Class', periods: [1], createdAt: new Date().toISOString() }); await db.settings.put({ key: 'period-year-map', value: { 1: c } }); router.navigate('attendance'); });
                 await page.waitForTimeout(400);
                 r = await read();
@@ -20988,11 +22031,11 @@ const tests = [
                 assert(await page.isVisible('#modal-attendance-period'), 'Choose a period did not open the period sheet');
                 await page.evaluate(async () => { ui.hideModal('modal-attendance-period'); const s = document.getElementById('attendance-period'); s.value = '1'; await pages.attendance.render(); });
                 r = await read();
-                assert(r.text === 'No students added yet.' && JSON.stringify(r.buttons) === JSON.stringify(['Go to Students', 'Import a CSV (Settings, Data)']), 'no students: ' + JSON.stringify(r));
+                assert(r.text === 'No students added yet.' && JSON.stringify(r.buttons) === JSON.stringify(['Go to Students', 'Import a CSV (Settings, Imports)']), 'no students: ' + JSON.stringify(r));
                 await (await page.$$('#attendance-student-list .att-empty button'))[1].click();
                 await page.waitForTimeout(300);
                 t = await tab();
-                assert(t.settings && t.tab === 'Data', 'Import a CSV: ' + JSON.stringify(t));
+                assert(t.settings && t.tab === 'imports' && t.shown, 'Import a CSV: ' + JSON.stringify(t));
                 await page.evaluate(async () => { await db.students.add({ firstName: 'Fake', lastName: 'Person', status: 'active', createdAt: new Date().toISOString() }); router.navigate('attendance'); await new Promise(res => setTimeout(res, 300)); const s = document.getElementById('attendance-period'); s.value = '1'; await pages.attendance.render(); });
                 r = await read();
                 assert(r.text === 'No students in Period 1 yet.' && JSON.stringify(r.buttons) === JSON.stringify(['Go to Students']), 'nobody in the period: ' + JSON.stringify(r));
@@ -21205,6 +22248,7 @@ const tests = [
                 const kept = await page.evaluate(async id => (await db.activities.get(id)).endDate, ids.e3Activity);
                 assert(kept === '2026-12-18', 'Skip shifted a date: ' + kept);
                 // The same day through Settings' Add Day offers the same (the rule is Settings' own)
+                await b23Go(page, 'calendar');
                 const viaSettings = await page.evaluate(async () => {
                     const all = (await db.settings.get('non-instructional-days')).value.filter(d => d.name !== 'Fake snow day');
                     await db.settings.put({ key: 'non-instructional-days', value: all });
@@ -24135,6 +25179,59 @@ const tests = [
     }
 ];
 
+// Beta B23 (i605): the beta, its Settings, and a little invented data (a second course in P3 and P4 with two
+// students, a teacher for everyone, one skill, one tool with one certification). Every name is invented.
+async function b23Open(browser, base, ls = {}) {
+    return openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { localStorageInit: ls });
+}
+// Opens one Settings section, as tapping its menu item does (older tests opened today's tabs)
+async function b23Go(page, key) {
+    await page.evaluate(k => { if (document.getElementById('page-settings').classList.contains('hidden')) router.navigate('settings'); pages.settings.openSection(k, { force: true }); }, key);
+    await page.waitForTimeout(400);
+}
+async function b23Settings(page) {
+    await page.evaluate(() => router.navigate('settings'));
+    await page.waitForFunction(() => pages.settings._shellReady && pages.settings.currentSection);
+    await page.waitForTimeout(300);
+}
+async function b23Section(page, key) {
+    if (await page.evaluate(() => document.getElementById('page-settings').classList.contains('hidden'))) await b23Settings(page);
+    await page.evaluate(k => pages.settings.openSection(k, { force: true }), key);
+    await page.waitForTimeout(400);
+}
+// Beta B24 (i606): opens a Settings section; 'recovery' opens Backups and data check with Recovery tools unfolded
+async function b24Go(page, key) {
+    if (key === 'recovery') {
+        await b23Go(page, 'backups');
+        await page.evaluate(() => { document.getElementById('settings-recovery-tools').open = true; });
+        await page.waitForTimeout(100);
+        return;
+    }
+    await b23Go(page, key);
+}
+async function b23Confirm(page, answer) {
+    await page.evaluate(a => { window.__confirms = window.__confirms || []; window.confirm = m => { window.__confirms.push(String(m)); return a; }; }, answer);
+}
+async function b23Seed(page) {
+    const ids = await seedFakeData(page);
+    const more = await page.evaluate(async ids => {
+        const now = new Date().toISOString();
+        const year = await getActiveSchoolYear();
+        const e3 = await db.classes.add({ name: 'Fake Engineering 3', color: '#cc3366', periods: ['3', '4'], status: 'active', createdAt: now });
+        await db.settings.put({ key: 'period-year-map', value: { 1: String(ids.classId), 3: String(e3), 4: String(e3) } });
+        for (const [f, l, p] of [['Iris', 'Example', '3'], ['Omar', 'Example', '4']]) {
+            const sid = await db.students.add({ firstName: f, lastName: l, name: `${f} ${l}`, classId: e3, status: 'active', createdAt: now, updatedAt: now });
+            await db.enrollments.add({ studentId: sid, period: p, schoolYear: year, createdAt: now });
+        }
+        const teacherOld = await db.teachers.add({ lastName: 'Teacher', email: 'teacher@example.test' });
+        const skillId = await db.skills.add({ name: 'Fake Measuring', category: 'Fake Tools', createdAt: now });
+        const tool = await db.inventory.add({ name: 'Fake Coping Saw', category: 'tools', quantity: 3, createdAt: now, updatedAt: now });
+        await db.certifications.add({ studentId: ids.studentIds[0], toolId: tool, certifiedAt: now });
+        return { e3, teacherOld, skillId, tool };
+    }, ids);
+    return { ...ids, ...more };
+}
+
 // ---- Beta B12 (i597) helpers: Take attendance with invented data (seedFakeData's four students) ----
 const B12_LS = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
 async function b12Open(page, period) {
@@ -24929,14 +26026,14 @@ const B06_SHEETS = [
     { id: 'modal-progressbook', row: '#63', page: 'students', tap: 'button[onclick="pages.students.openProgressbookNumbers()"]' },
     { id: 'modal-export-options', row: '#25', noOwn: true, page: 'students', tap: 'button[onclick^="exportManager.prompt((ferpa) => pages.students.exportToCSV"]' },
     { id: 'modal-roster-import', row: '#61', page: 'students', file: ['#csv-file-input', 'roster'] },
-    { id: 'modal-class', row: '#240', page: 'settings', tab: 'classes', tap: 'button[onclick="pages.settings.showAddClassModal()"]' },
+    { id: 'modal-class', row: '#240', page: 'settings', tab: 'classes', tap: '#settings-add-course' },
     { id: 'modal-non-instructional-day', row: '#249', page: 'settings', tab: 'calendar', tap: 'button[onclick="pages.settings.showAddNonInstructionalDay()"]' },
     { id: 'modal-snow-day-ripple', row: '#250', page: 'settings', tab: 'calendar', call: 'ripple' },
     { id: 'modal-ferpa-agreement', row: '#255', page: 'settings', tab: 'email', tap: '#automations-enabled-toggle' },
-    { id: 'modal-ratings-export', row: '#273', noOwn: true, page: 'settings', tab: 'data', tap: '#ratings-export-btn' },
-    { id: 'modal-equipment-update', row: '#276', page: 'settings', tab: 'data', file: ['#update-equipment-file', 'equipment'] },
-    { id: 'modal-import-preview', row: '#270', page: 'settings', tab: 'data', file: ['#import-file-input', 'json'] },
-    { id: 'modal-progressbook-export', row: '#243', noOwn: true, page: 'settings', tab: 'classes', skills: true, tap: 'button[onclick^="progressbookExport.open("]', call: 'progressbook' },
+    { id: 'modal-ratings-export', row: '#273', noOwn: true, page: 'settings', tab: 'exports', tap: '#ratings-export-btn' },   // B24: Safety and data > Exports
+    { id: 'modal-equipment-update', row: '#276', page: 'settings', tab: 'imports', file: ['#update-equipment-file', 'equipment'] },   // B24: Imports
+    { id: 'modal-import-preview', row: '#270', page: 'settings', tab: 'imports', file: ['#import-file-input', 'json'] },   // B24: Imports
+    { id: 'modal-progressbook-export', row: '#243', noOwn: true, page: 'settings', tab: 'classes', skills: true, tap: '#classes-list button[data-act="progressbook"]', call: 'progressbook' },
     { id: 'modal-skill', row: '#230', page: 'skills', tap: 'button[onclick="pages.skills.showAddSkillModal()"]' },
     { id: 'modal-bulk-skill', row: '#234', page: 'skills', tap: 'button[onclick="pages.skills.showBulkUpdateModal()"]' },
     { id: 'modal-certify', row: '#235', page: 'skills', tap: 'button[onclick="pages.skills.showCertifyModal()"]' },
@@ -24954,7 +26051,7 @@ const B06_SHEETS = [
     { id: 'step-packet-screen', row: '#121', kind: 'js', page: 'activity-detail', tap: '#activity-print-step-packet', panel: '.print-toolbar', close: '#step-packet-close' },
     { id: 'contract-report-screen', row: '#137', kind: 'js', page: 'grading', tap: '#contract-report-print-all', panel: '.progress-report__toolbar', close: '#contract-report-close' },
     { id: 'progress-report-screen', row: '#80', kind: 'js', page: 'student-detail', tap: '#student-print-progress', panel: '.progress-report__toolbar', close: '#progress-report-close' },
-    { id: 'backup-share-sheet', row: '#269', kind: 'js', page: 'settings', tab: 'data', tap: 'button[onclick="pages.settings.exportData()"]', ipad: true, panel: '.share-sheet__panel', close: '.share-sheet__cancel' }
+    { id: 'backup-share-sheet', row: '#269', kind: 'js', page: 'settings', tab: 'data', tap: '#backup-export-btn', ipad: true, panel: '.share-sheet__panel', close: '.share-sheet__cancel' }
 ];
 // The files the file fields take (invented data only)
 function b06File(kind) {

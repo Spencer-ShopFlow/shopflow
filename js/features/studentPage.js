@@ -275,9 +275,9 @@ const studentPage = {
             const squares = cps.map(cp => {
                 const comp = d.allCompletions.find(c => c.checkpointId === cp.id && String(c.studentId) === String(s.id));
                 const n = cp.number != null ? cp.number : '';
-                if (comp && comp.completed) return { n, state: comp.timing === 'behind' ? 'late-done' : 'done', word: comp.timing === 'behind' ? 'Done late' : 'Done' };
-                if (cp.suggestedDate && cp.suggestedDate < today) return { n, state: 'late', word: 'Late' };
-                return { n, state: 'not-yet', word: 'Not yet' };
+                if (comp && comp.completed) return { id: cp.id, n, state: comp.timing === 'behind' ? 'late-done' : 'done', word: comp.timing === 'behind' ? 'Done late' : 'Done' };
+                if (cp.suggestedDate && cp.suggestedDate < today) return { id: cp.id, n, state: 'late', word: 'Late' };
+                return { id: cp.id, n, state: 'not-yet', word: 'Not yet' };
             });
             const chips = [];
             squares.filter(q => q.state === 'late').forEach(q => chips.push({ text: `CP${q.n} late`, warn: true }));
@@ -333,11 +333,25 @@ const studentPage = {
                         <span class="sp-acard__when">${E([cls ? cls.name : '', r.when].filter(Boolean).join(' · '))}</span>
                     </button>
                     <div class="sp-chips">${r.chips.map(c => `<span class="sp-chip${c.warn ? ' sp-chip--warn' : ''}">${E(c.text)}</span>`).join('')}</div>
-                    ${r.squares.length ? `<ol class="sp-squares" aria-label="Checkpoints">${r.squares.map(q => `<li class="sp-square sp-square--${q.state}" aria-label="Checkpoint ${E(String(q.n))}: ${q.word}"><span class="sp-square__n">CP${E(String(q.n))}</span><span class="sp-square__w">${q.word}</span></li>`).join('')}</ol>` : ''}
+                    ${r.squares.length ? `<ol class="sp-squares" aria-label="Checkpoints">${r.squares.map(q => `<li class="sp-squares__item"><button type="button" class="sp-square sp-square--${q.state}" data-open-cp="${q.id}" data-open-cp-activity="${r.a.id}" aria-label="Checkpoint ${E(String(q.n))}: ${q.word}. Open it in Checkpoints"><span class="sp-square__n">CP${E(String(q.n))}</span><span class="sp-square__w">${q.word}</span></button></li>`).join('')}</ol>` : ''}
                 </article>`).join('') : `<p class="sp-empty">No ${pick} assignments.</p>`}
             </div>`;
         box.querySelectorAll('[data-assign-filter]').forEach(b => b.addEventListener('click', () => { this._assignFilter = b.dataset.assignFilter; this.renderAssignments(d); }));
         box.querySelectorAll('[data-open-activity]').forEach(b => b.addEventListener('click', () => { state.selectedActivity = Number(b.dataset.openActivity); router.navigate('activity-detail'); }));
+        // Fix round (B13 in the base, task 4.3): a checkpoint square opens E2 on that assignment, this student's
+        // team and that checkpoint, through B13's one entry point (pages.checkpoint.open). No team: the team cards.
+        box.querySelectorAll('[data-open-cp]').forEach(b => b.addEventListener('click', () => {
+            const activityId = Number(b.dataset.openCpActivity);
+            const a = (d.allActivities || this.classActivities(d)).find(x => x.id === activityId);
+            pages.checkpoint.open({ activityId, teamId: this.teamFor(d, a), checkpointId: Number(b.dataset.openCp) });
+        }));
+    },
+    // The student's team on that assignment's class (today's team records); null when not on one there
+    teamFor: function(d, activity) {
+        const classId = activity ? activity.classId : d.student.classId;
+        const mine = (d.allTeamMembers || []).filter(m => !m.deletedAt && String(m.studentId) === String(d.student.id));
+        const t = mine.map(m => (d.allTeams || []).find(x => x.id === m.teamId && !x.deletedAt)).find(x => x && (x.classId == null || x.classId === classId));
+        return t ? t.id : null;
     },
 
     // ---- D4, Attendance ----
@@ -436,6 +450,9 @@ const studentPage = {
         let html = '';
         if (!eng.opt) {
             html += '<section class="sk5" id="sk5"><p class="sk5__none" id="sk5-not-graded">No class of this student is graded by skills, so there are no category numbers.</p></section>';
+            // Fix round (fix 5, the golden walk): with no skills-graded class there is no engine, and today's page
+            // still lists the ratings history (students.js renderSkillsPortfolio before B17): keep those facts
+            html += this.ratingsHistoryHtml(d);
         } else if (!eng.entry || (!eng.entry.technical.count && !eng.entry.professional.count)) {
             html += `<section class="sk5" id="sk5"><p class="sk5__class">${E(eng.opt.name)}</p><p class="sk5__none" id="sk5-empty">No ratings yet: no skills in the opportunity set yet.</p></section>`;
         } else {
@@ -504,6 +521,48 @@ const studentPage = {
         }));
     },
 
+    // Today's "Ratings history" (students.js renderSkillsPortfolio before B17, unchanged rules), drawn as D5 rows:
+    // each skill with a stored level (skillLevels, live, not hidden), grouped by category; its stored level; its
+    // ratings (skillObservations) oldest first as squares; tap for each rating's date, assignment, checkpoint,
+    // rating, source and note. Shown only when no class of the student is skills-graded (no engine to read).
+    ratingsHistoryHtml: function(d) {
+        const E = escapeHtml;
+        const sid = d.student.id;
+        const levelMap = new Map((d.allSkillLevels || []).filter(l => l.studentId === sid).map(l => [l.skillId, l]));
+        const skills = (d.allSkills || []).filter(k => levelMap.has(k.id));
+        if (!skills.length) return '';
+        const obsBy = new Map();
+        (d.allSkillObservations || []).filter(o => o.studentId === sid).forEach(o => { if (!obsBy.has(o.skillId)) obsBy.set(o.skillId, []); obsBy.get(o.skillId).push(o); });
+        const acts = new Map((d.allActivities || []).map(a => [a.id, a]));
+        const cps = new Map((d.allCheckpoints || []).map(c => [c.id, c]));
+        const cats = new Map();
+        skills.forEach(k => { const c = k.category || 'Uncategorized'; if (!cats.has(c)) cats.set(c, []); cats.get(c).push(k); });
+        const rows = [...cats].map(([cat, list]) => `<h4 class="sp-sub">${E(cat)}</h4><ul class="sp-skills" id="sp-hist-cat-${E(cat.replace(/[^A-Za-z0-9]+/g, '-'))}">${list.map(k => {
+            const lvl = levelMap.get(k.id);
+            const obs = (obsBy.get(k.id) || []).slice().sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+            const squares = obs.map(o => `<span class="sp-lsq" style="background: ${LEVEL_FILL[o.rating] || 'var(--level-none)'}; color: ${LEVEL_TEXT[o.rating] || 'var(--ink)'};" title="${E(o.rating || '')}">${E(this.LEVEL_LETTER[o.rating] || '?')}</span>`).join('');
+            const hist = obs.slice().reverse().map(o => {
+                const a = acts.get(o.activityId), cp = o.checkpointId ? cps.get(o.checkpointId) : null;
+                return `<li>${E(this.shortDate(this.localDay(o.createdAt)))} · ${E(o.rating || '')}${a ? ' · ' + E(a.title || a.name || '') : ''}${cp ? ' · CP: ' + E(cp.title || '') : ''}${o.evidenceType ? ' · ' + E(o.evidenceType === 'migrated' ? 'Migrated' : o.evidenceType) : ''}${o.note ? ' · ' + E(o.note) : ''}</li>`;
+            }).join('');
+            const hid = 'sp-rh-' + k.id;
+            return `<li class="sp-skill sp-rh-row" data-skill-id="${E(String(k.id))}">
+                <button type="button" class="sp-skill__btn" aria-expanded="false" aria-controls="${hid}">
+                    <span class="sp-skill__name">${E(k.name || '')}</span>
+                    <span class="sp-skill__squares" aria-label="${obs.length} rating${obs.length === 1 ? '' : 's'}">${squares}</span>
+                    <span class="sp-skill__level">${E(lvl && lvl.level ? lvl.level : '')}</span>
+                    <span class="sp-skill__trend">${obs.length ? `History (${obs.length})` : ''}</span>
+                </button>
+                <ul class="sp-skill__hist" id="${hid}" hidden>${hist || '<li>No ratings recorded.</li>'}</ul>
+            </li>`;
+        }).join('')}</ul>`).join('');
+        return `<section class="card sp-card" id="sp-ratings-history" aria-labelledby="sp-rh-title">
+            <h3 class="card__title" id="sp-rh-title">Ratings history</h3>
+            <p class="card__label">Each rated skill and its stored level. Squares show each rating, oldest first. Tap a skill for its ratings.</p>
+            ${rows}
+        </section>`;
+    },
+
     // Certifications: the student's records, then "Not yet" for each tool the class's checkpoints demo
     // (checkpoint.certificationDemos) that the student has no record for
     certsHtml: function(d) {
@@ -547,15 +606,29 @@ const studentPage = {
         const coming = rows.filter(r => !r.pieces && r.next).sort((a, b) => a.next.suggestedDate.localeCompare(b.next.suggestedDate));
         return { rows, withEv, total: rows.length, coming };
     },
+    // Fix round (fix 6): today's sort links (Standard code, Average) as a working sort. Today's two rules
+    // (students.js sortStandards): code (or name) A to Z; Average high to low, no average as 0. Ties keep code order.
+    STD_SORTS: [['code', 'Standard code'], ['avg', 'Average']],
+    sortStandardRows: function(rows, by) {
+        const code = r => r.standard.code || r.standard.name || '';
+        const out = rows.slice().sort((a, b) => code(a).localeCompare(code(b)));
+        if (by === 'avg') out.sort((a, b) => (b.avgPercent || 0) - (a.avgPercent || 0));
+        return out;
+    },
     renderStandards: function(d, standardData) {
         const E = escapeHtml;
         const box = document.getElementById('student-standards-content');
         if (!box) return;
         const f = this.standardsFacts(d, standardData);
+        const by = this._stdSort === 'avg' ? 'avg' : 'code';
+        f.rows = this.sortStandardRows(f.rows, by);
         box.innerHTML = `
             <section class="card sp-card" id="sp-std-evidence" aria-labelledby="sp-std-title">
                 <h3 class="card__title" id="sp-std-title">Standards with evidence</h3>
                 <p class="card__label">From the assignments and checkpoints that name each standard. A piece is a graded assignment or a checked-off checkpoint.</p>
+                <div class="filter-switch sp-filter" role="group" aria-label="Sort standards by" id="sp-std-sort">
+                    ${this.STD_SORTS.map(([k, w]) => `<button type="button" class="btn btn--secondary${k === by ? ' active' : ''}" data-std-sort="${k}" aria-pressed="${k === by}">${w}</button>`).join('')}
+                </div>
                 <div class="sp-std-head" aria-hidden="true"><span>Standard</span><span>Evidence</span><span>Graded</span><span>Average</span><span>Last activity</span></div>
                 <ul class="sp-std" id="sp-std-rows">${f.rows.map(r => `<li class="sp-std__row" data-standard-id="${r.standard.id}">
                     <span class="sp-std__name"><strong>${E(r.standard.code || '')}</strong> ${E(r.standard.name || '')}</span>
@@ -576,6 +649,12 @@ const studentPage = {
                 <h3 class="card__title" id="sp-std-coming-title">Coming up</h3>
                 ${f.coming.length ? `<ul class="sp-list sp-list--plain">${f.coming.slice(0, 3).map(r => `<li>${E(r.standard.name || r.standard.code || '')} · CP${E(String(r.next.number != null ? r.next.number : ''))}, ${E(this.shortDate(r.next.suggestedDate))}</li>`).join('')}</ul>` : '<p class="sp-empty">No checkpoint coming up for a standard without evidence.</p>'}
             </section>`;
+        box.querySelectorAll('[data-std-sort]').forEach(b => b.addEventListener('click', () => {
+            this._stdSort = b.dataset.stdSort;
+            this.renderStandards(d, standardData);
+            const again = box.querySelector(`[data-std-sort="${this._stdSort}"]`);
+            if (again) again.focus();
+        }));
     },
 
     // ---- D7, Notes ----

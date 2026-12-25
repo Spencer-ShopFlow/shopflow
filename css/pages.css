@@ -2037,6 +2037,9 @@
 .sp-chip--accent { background: var(--accent-soft); color: var(--accent-text); }
 .sp-squares { list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-1); margin: var(--space-2) 0 0; padding: 0; }
 .sp-square { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-width: 56px; min-height: 44px; padding: 2px 6px; border-radius: var(--radius-sm); border: 1.5px solid var(--line-strong); background: var(--surface-1); color: var(--ink); font-size: var(--type-chip-size); }
+.sp-squares__item { display: flex; }
+button.sp-square { font: inherit; font-size: var(--type-chip-size); cursor: pointer; }
+button.sp-square:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sp-square__n { font-weight: 700; }
 .sp-square__w { color: var(--ink-2); }
 .sp-square--done { background: var(--ok-bg); border-color: var(--ok); }

@@ -1294,16 +1294,11 @@ pages.studentDetail = {
         this._standardsData = standardData;
     },
 
+    // Fix round (fix 6): the sort now holds (D6's Standard code / Average switch); same two rules as before
     sortStandards: function(field) {
-        if (!this._standardsData) return;
-        if (field === 'avg') {
-            this._standardsData.sort((a, b) => (b.avgPercent || 0) - (a.avgPercent || 0));
-        } else {
-            this._standardsData.sort((a, b) => (a.standard.code || a.standard.name || '').localeCompare(b.standard.code || b.standard.name || ''));
-        }
-        this._tabsRendered['standards'] = false;
-        this._tabsRendered['standards'] = true;
-        this.renderStandardsTab();
+        if (!this._standardsData || !this._data) return;
+        studentPage._stdSort = field === 'avg' ? 'avg' : 'code';
+        studentPage.renderStandards(this._data, this._standardsData);
     },
     
     // Beta B17 (i621): D5, R5's reader restyled (studentPage.renderSkills); levels only from the engine

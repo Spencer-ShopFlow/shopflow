@@ -2570,22 +2570,29 @@ pages.activityDetail = {
         }
     },
 
-    // s810: the Professional Practice skills a rating on this activity applies to: the professional
-    // skills in the class's opportunity set (the engine's §6, today), plus the professional skills
-    // the activity itself lists. Retired and merged skills, and skills closed for the student, are left out.
-    // THE ONE PLACE that decides which PP skills a rating reaches. As built: res.opportunity (the class's
-    // opportunity set today) plus the activity-named set (its skillsAssessed, its live skill links and its
-    // checkpoints' skillsAssessable). Under Amendment 6 (her answer D-044 B: a contract's holistic PP rating
-    // rates all 11 PP skills), s820 replaces this target with all 11 PP skills of the class's course when a
-    // course is set; with no course set, it stays as built. (Her D-043: a PP skill counts for a student only
-    // from its first rating in the school year, never as an unrated Beginning; that is s820's engine change.)
+    // THE ONE PLACE that decides which Professional Practice skills a holistic rating on this activity reaches.
+    // Amendment 6 rule (d) (s820, her answer D-044 B "All"): when the class has a course set
+    // (masteryEngine.courseOf, the same switch as the engine's rule (a)), the target is all 11 Professional
+    // Practice skills of the course, matched by stored name (capitals ignored) from GRADED_SKILLS, whether or
+    // not the activity names them. With no course set it is s810 as built (PR #129's union): the professional
+    // skills in the class's opportunity set (res.opportunity) plus the ones the activity names (its
+    // skillsAssessed, its live skill links and its checkpoints' skillsAssessable). Either way, retired and
+    // merged skills, and skills closed for the student by a class or per-student override, are left out.
     professionalPracticeSkillsFor: async function(activity, studentId) {
-        const [snap, config, overrides] = await Promise.all([
-            masteryEngine.snapshot(activity.classId), masteryEngine.configFor(activity.classId), masteryEngine.overridesFor(activity.classId)
+        const [snap, config, overrides, schoolYear] = await Promise.all([
+            masteryEngine.snapshot(activity.classId), masteryEngine.configFor(activity.classId), masteryEngine.overridesFor(activity.classId), getActiveSchoolYear()
         ]);
-        snap.studentIds = [studentId];
-        const res = masteryEngine.compute(snap, activity.classId, { today: getTodayString(), config, mode: 'weighted-average', overrides });
         const skillById = new Map(snap.skills.filter(s => !isSkillHidden(s)).map(s => [String(s.id), s]));
+        const so = (overrides.students && overrides.students[String(studentId)]) || {};
+        const closed = new Set([...(overrides.closed || []), ...(so.closed || [])].map(String));
+        const course = masteryEngine.courseOf(config);
+        if (course) {
+            const ids = masteryEngine.gradedListCheck(course, config, schoolYear, skillById).professionalSkills;
+            return [...ids].filter(id => !closed.has(id)).map(id => skillById.get(id).id)
+                .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
+        }
+        snap.studentIds = [studentId];
+        const res = masteryEngine.compute(snap, activity.classId, { today: getTodayString(), config, mode: 'weighted-average', overrides, schoolYear });
         // The activity-named set: its skillsAssessed, its live skill links, and the skillsAssessable of its live checkpoints
         const named = masteryEngine.activitySkillIds(snap, activity);
         for (const c of snap.checkpoints) {
@@ -2594,8 +2601,7 @@ pages.activityDetail = {
         }
         const ids = new Set(res.opportunity);
         for (const id of named) ids.add(id);
-        const so = (overrides.students && overrides.students[String(studentId)]) || {};
-        for (const id of [...(overrides.closed || []), ...(so.closed || [])]) ids.delete(String(id));
+        for (const id of closed) ids.delete(id);
         return [...ids].filter(id => masteryEngine.isProfessional(skillById.get(id), config))
             .map(id => skillById.get(id).id)
             .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
@@ -2606,7 +2612,8 @@ pages.activityDetail = {
     // clearing the rating removes them (deletedAt, never revived: rating again adds new ones).
     // Two live ones on one skill (two devices rated before syncing; R6): the oldest is kept, the rest removed.
     // Call inside a transaction over skillObservations. Returns the number of observations written.
-    writeProfessionalPracticeObservations: async function(activityId, studentId, level, skillIds, now) {
+    // observedAt (optional; Amendment 6's conversion): the time a new observation counts from.
+    writeProfessionalPracticeObservations: async function(activityId, studentId, level, skillIds, now, observedAt) {
         const S = x => String(x);
         const mine = (await db.skillObservations.where('activityId').equals(activityId).toArray())
             .filter(o => o.evidenceType === 'professional-practice' && S(o.studentId) === S(studentId) && !o.deletedAt)
@@ -2630,10 +2637,64 @@ pages.activityDetail = {
                 await db.skillObservations.add({
                     studentId, skillId, activityId, checkpointId: null, rating: level, originalRating: level,
                     evidenceType: 'professional-practice', note: 'From the Professional Practice rating',
+                    ...(observedAt ? { observedAt } : {}),
                     createdAt: now, updatedAt: now
                 });
                 n++;
             }
+        }
+        return n;
+    },
+
+    // Amendment 6 step 10 (her answer D-049 A: "YES, they should count"): this school year's holistic ratings,
+    // saved on the submissions before the class's course was set, become the same observations a save writes
+    // (rule (d): all 11 Professional Practice skills, less closed and hidden ones), each dated to the activity's
+    // due date (observedAt = its endDate, else the submission's updatedAt). Only for a class with a course set.
+    // A student and activity that already has Professional Practice observations is skipped, so it never doubles
+    // (and a partial set saved before the course was set stays as it is). An earlier year's rating is not
+    // converted. Runs right after a course is first set and at app start; running it again writes nothing.
+    // Logs counts only. Returns the number of observations written.
+    convertHolisticRatings: async function(classId) {
+        const S = x => String(x);
+        const config = await masteryEngine.configFor(classId);
+        if (!masteryEngine.courseOf(config)) return 0;
+        const year = await getActiveSchoolYear();
+        const acts = (await db.activities.toArray()).filter(a => !a.deletedAt && S(a.classId) === S(classId));
+        const actById = new Map(acts.map(a => [S(a.id), a]));
+        const subs = (await db.submissions.toArray())
+            .filter(s => !s.deletedAt && s.professionalPractice && masteryEngine.LEVEL_KEYS[s.professionalPractice] && actById.has(S(s.activityId)));
+        const plan = [];
+        for (const sub of subs) {
+            const a = actById.get(S(sub.activityId));
+            const at = a.endDate || sub.updatedAt || '';
+            if (masteryEngine.schoolYearOf(at) !== year) continue;
+            plan.push({ sub, a, at, targets: await this.professionalPracticeSkillsFor(a, sub.studentId) });
+        }
+        if (!plan.length) return 0;
+        let written = 0, ratings = 0;
+        const now = new Date().toISOString();
+        await saveTogether(['skillObservations'], async () => {
+            for (const p of plan) {
+                const has = (await db.skillObservations.where('activityId').equals(p.sub.activityId).toArray())
+                    .some(o => !o.deletedAt && o.evidenceType === 'professional-practice' && S(o.studentId) === S(p.sub.studentId));
+                if (has || !p.targets.length) continue;
+                written += await this.writeProfessionalPracticeObservations(p.sub.activityId, p.sub.studentId, p.sub.professionalPractice, p.targets, now, p.at);
+                ratings++;
+            }
+        });
+        if (written) {
+            driveSync.markDirty();
+            logAction('update', 'skillObservations', classId, `Amendment 6 conversion for class ${classId}: ${ratings} holistic rating(s), ${written} Professional Practice observation(s)`);
+        }
+        return written;
+    },
+
+    // At app start: every class with a course set (idempotent; the skip rule above, no marker)
+    convertHolisticRatingsAll: async function() {
+        let n = 0;
+        for (const c of await db.classes.toArray()) {
+            if (c.deletedAt) continue;
+            try { n += await this.convertHolisticRatings(c.id); } catch (err) { console.error('Amendment 6 conversion failed for a class', err); }
         }
         return n;
     },

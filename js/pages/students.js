@@ -868,8 +868,19 @@ pages.studentDetail = {
     _data: null,
     _tabsRendered: {},
 
+    // Beta B11 (i587): Alerts is the first tab (board D1); it opens when the page is reached from a check-in
+    // list (openAlerts), and Overview stays the default otherwise
+    TABS: ['alerts', 'overview', 'assignments', 'attendance', 'skills', 'standards', 'notes'],
+    _startTab: null,
+
+    openAlerts: function(studentId) {
+        this._startTab = 'alerts';
+        router.navigate('student-detail', Number(studentId));
+    },
+
     setTab: function(tabId, btn) {
-        ['overview', 'assignments', 'attendance', 'skills', 'standards', 'notes'].forEach(t => {
+        if (!btn) btn = document.querySelector(`#page-student-detail .tab-btn[data-tab="${tabId}"]`);
+        this.TABS.forEach(t => {
             const el = document.getElementById(`sd-tab-${t}`);
             if (el) el.classList.toggle('hidden', t !== tabId);
         });
@@ -888,19 +899,22 @@ pages.studentDetail = {
             if (tabId === 'notes') this.renderNotesTab();
             if (tabId === 'standards') this.renderStandardsTab();
         }
+        if (this._data && tabId === 'alerts') studentAlertsTab.render(this._data.student);
     },
 
     render: async function(studentId) {
         this._tabsRendered = { overview: true };
         this._data = null;
+        const startTab = this._startTab || 'overview';
+        this._startTab = null;
 
-        // Reset to Overview tab visually
-        ['overview', 'assignments', 'attendance', 'skills', 'standards', 'notes'].forEach(t => {
+        // Reset to Overview tab visually (Alerts when reached from a check-in list)
+        this.TABS.forEach(t => {
             const el = document.getElementById(`sd-tab-${t}`);
-            if (el) el.classList.toggle('hidden', t !== 'overview');
+            if (el) el.classList.toggle('hidden', t !== startTab);
         });
-        document.querySelectorAll('#page-student-detail .tab-btn').forEach((b, i) => {
-            b.classList.toggle('active', i === 0);
+        document.querySelectorAll('#page-student-detail .tab-btn').forEach(b => {
+            b.classList.toggle('active', b.dataset.tab === startTab);
         });
 
         const student = await db.students.get(studentId);
@@ -1004,7 +1018,7 @@ pages.studentDetail = {
                 <div class="card__body" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-sm);">
                     <div>
                         <h3 style="margin: 0 0 var(--space-xs) 0; font-size: var(--font-size-heading);">
-                            ${escapeHtml(student.firstName || '')} ${escapeHtml(student.lastName || '')}
+                            ${privacyMode.isOn() ? escapeHtml(student.anonId || `Student ${student.id}`) : `${escapeHtml(student.firstName || '')} ${escapeHtml(student.lastName || '')}`}
                         </h3>
                         <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap; align-items: center;">
                             <span style="background: ${statusColors[student.status] || 'var(--color-text-tertiary)'}22; color: ${statusColors[student.status] || 'var(--color-text-tertiary)'}; padding: 2px 8px; border-radius: var(--radius-md); font-size: var(--font-size-body-small); font-weight: 600;">
@@ -1024,6 +1038,10 @@ pages.studentDetail = {
 
         // Render Overview tab immediately
         await this.renderOverviewTab();
+        if (typeof studentAlertsTab !== 'undefined') {
+            studentAlertsTab.renderCount(student.id);
+            if (startTab === 'alerts') await studentAlertsTab.render(student);
+        }
     },
 
     renderOverviewTab: async function() {

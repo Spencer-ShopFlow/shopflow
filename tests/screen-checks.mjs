@@ -135,7 +135,18 @@ for (const [label, width, height] of SIZES) {
         await db.settings.put({ key: 'end-class-left-off-1', value: { note: 'Fake note: stopped at step 4', date: today }, updatedAt: now });
         for (const sid of ids.studentIds.slice(2)) await db.wildcatSchedule.add({ studentId: sid, targetDate: today, status: 'pending', createdAt: now });
     }, ids);
-    const HOME = ['home-c1', 'home-c2', 'menu', 'wildcat-sheet', 'quick-note'];
+    // Beta B11 (i587): alerts for one student (behind on a checkpoint, a tool past its date, a note) and a second
+    // student reminded next week, for the check-in card, the Follow-ups sheet and the Alerts tab (invented data)
+    await page.evaluate(async ids => {
+        const now = new Date().toISOString(), today = getTodayString();
+        const [, , s2, s3] = ids.studentIds;
+        for (const sid of [s2, s3]) await db.alerts.add({ alertKey: `cp-behind-${sid}-${ids.activityId}`, type: 'checkpoint', title: 'Fake: behind', detail: '', linkedEntityType: 'student', linkedEntityId: sid, since: today, createdAt: now });
+        const tool = await db.inventory.add({ name: 'Fake Coping Saw', category: 'tools', quantity: 3, threshold: 0, unit: 'each', createdAt: now, updatedAt: now });
+        await db.checkouts.add({ itemId: tool, studentId: s2, quantity: 1, checkedOutAt: '2026-11-30T14:00:00.000Z', dueDate: '2026-12-01', createdAt: now });
+        await db.notes.add({ entityType: 'student', entityId: s2, content: 'Fake note: ask about the saw', createdAt: now });
+        await studentAlerts.remindNextWeek(await db.students.get(s3), today);
+    }, ids);
+    const HOME = ['home-c1', 'home-c2', 'menu', 'wildcat-sheet', 'quick-note', 'follow-checkins', 'follow-snoozed', 'follow-ratings', 'alerts-tab', 'alerts-tab-none'];
     const B21_VIEWS = ['h1-all', 'h1-section-a', 'h1-low-stock', 'h2-item', 'h2-checkout-sheet', 'item-form', 'h3-shopping-list'];
     const views = B21 ? [false, true].flatMap(priv => B21_VIEWS.map(b21 => ({ p: 'inventory', b21, priv }))) : RICH ? [false, true].flatMap(priv => HOME.map(h => ({ p: 'dashboard', home: h, priv }))) : [...PAGES.map(p => ({ p })), ...['schedule', 'calendar', 'periods', 'email', 'data', 'pin', 'deleted', 'about', 'preferences', 'beta'].map(t => ({ p: 'settings', tab: t })),
         ...[false, true].flatMap(priv => HOME.map(h => ({ p: 'dashboard', home: h, priv })))];
@@ -164,7 +175,7 @@ for (const [label, width, height] of SIZES) {
                 return;
             }
             if (v.home) {
-                ['modal-wildcat', 'modal-quick-note'].forEach(id => ui.hideModal(id));
+                ['modal-wildcat', 'modal-quick-note', 'modal-follow-ups'].forEach(id => ui.hideModal(id));
                 menuSheet.close();
                 if (privacyMode.isOn() !== v.priv) privacyMode.set(v.priv);
                 router.navigate('dashboard');
@@ -176,6 +187,11 @@ for (const [label, width, height] of SIZES) {
                 if (v.home === 'menu') await menuSheet.open();
                 if (v.home === 'wildcat-sheet') homeView.showWildcat();
                 if (v.home === 'quick-note') await homeView.showQuickNote();
+                // Beta B11: the Follow-ups sheet's three views and the student page's Alerts tab (with alerts, with none)
+                if (v.home === 'follow-checkins' || v.home === 'follow-snoozed') { homeView._snoozedOpen = v.home === 'follow-snoozed'; await homeView.showFollowUps('checkins'); }
+                if (v.home === 'follow-ratings') await homeView.showFollowUps('ratings');
+                if (v.home === 'alerts-tab') pages.studentDetail.openAlerts(ids.studentIds[2]);
+                if (v.home === 'alerts-tab-none') pages.studentDetail.openAlerts(ids.studentIds[0]);
                 return;
             }
             if (v.p === 'activity-detail') return pages.activityDetail.open(ids.activityId);

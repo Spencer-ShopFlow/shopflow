@@ -17556,22 +17556,7 @@ const tests = [
                         await page.setViewportSize({ width: w, height: h });
                         const ids = await b10Seed(page);
                         await b10Home(page);
-                        const overlap = (where) => page.evaluate(where => {
-                            ui.showToast('Fake toast: a long message about the noon automatic backup, to cover as much as one can', 'error', 20000);
-                            const t = [...document.querySelectorAll('#toast-container .toast')].pop().getBoundingClientRect();
-                            const sel = 'button, a[href], input, select, textarea, [role=button], [role=tab], summary, .tab-btn';
-                            const hits = [...document.querySelectorAll(sel)].filter(el => el.getClientRects().length && !el.closest('#toast-container') && getComputedStyle(el).visibility !== 'hidden').filter(el => {
-                                const r = el.getBoundingClientRect();
-                                if (r.width === 0 || r.height === 0) return false;
-                                const x = Math.min(r.right, t.right) - Math.max(r.left, t.left), y = Math.min(r.bottom, t.bottom) - Math.max(r.top, t.top);
-                                if (!(x > 0 && y > 0)) return false;
-                                const cx = Math.max(r.left, t.left) + x / 2, cy = Math.max(r.top, t.top) + y / 2;
-                                const top = document.elementFromPoint(cx, cy);
-                                return top && top.closest('#toast-container');   // a tap here would land on the toast
-                            }).map(el => el.id || el.textContent.trim().slice(0, 30));
-                            document.querySelectorAll('#toast-container .toast').forEach(x => x.remove());
-                            return { where, hits, bottom: Math.round(window.innerHeight - t.bottom), top: Math.round(t.top) };
-                        }, where);
+                        const overlap = where => b11ToastOverlap(page, where);
                         out.push([size, at, await overlap(at === '08:20' ? 'C1' : 'C2')]);
                         await page.evaluate(() => menuSheet.open());
                         await page.waitForTimeout(300);
@@ -17588,11 +17573,47 @@ const tests = [
                             await page.evaluate(id => modals.showEditInventoryItem(id), item);
                             await page.waitForTimeout(400);
                             out.push([size, at, await overlap('item sheet')]);
+                            await page.evaluate(() => ui.hideModal('modal-inventory'));
+                            // H3 (B21): the shopping list and its back button
+                            await page.evaluate(() => pages.inventory.showShoppingList());
+                            await page.waitForSelector('#shopping-list-back', { state: 'visible', timeout: 5000 });
+                            const h3 = await overlap('H3 shopping list');
+                            h3.back = await page.evaluate(() => !!document.getElementById('shopping-list-back').getClientRects().length);
+                            out.push([size, at, h3]);
+                            await page.evaluate(() => pages.inventory.hideShoppingList());
                         }
                         assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
                     } finally { await context.close(); }
                 }
+                // Calendar (B22's I1): a snow day offers today's shift; measure the offer, tap Show the shifts, measure the preview
+                {
+                    const { page, errors, context } = await b22Open(browser, base);
+                    try {
+                        await page.setViewportSize({ width: w, height: h });
+                        await b22Seed(page);
+                        await b22Calendar(page, 'month', '2026-12-16');
+                        const overlap = where => b11ToastOverlap(page, where);
+                        const cal = await page.evaluate(() => !document.getElementById('page-calendar').classList.contains('hidden'));
+                        assert(cal, size + ': Calendar did not open');
+                        await page.click('.cal-day[data-date="2026-12-18"]'); await page.waitForTimeout(250);
+                        await page.click('#calendar-change-day'); await page.waitForTimeout(250);
+                        await page.fill('#non-instructional-name', 'Fake snow day');
+                        await page.selectOption('#non-instructional-type', 'no-school');
+                        await page.evaluate(() => pages.settings.saveNonInstructionalDay()); await page.waitForTimeout(600);
+                        const offer = await page.evaluate(() => !document.getElementById('modal-snow-day-ripple').classList.contains('hidden') && !!document.getElementById('ripple-preview-btn'));
+                        assert(offer, size + ': the snow-day shift was not offered');
+                        out.push([size, 'calendar', await overlap('snow-day offer')]);
+                        await page.click('#ripple-preview-btn'); await page.waitForTimeout(400);
+                        const preview = await page.evaluate(() => !document.getElementById('modal-snow-day-ripple').classList.contains('hidden') && !!document.getElementById('ripple-approve-btn'));
+                        assert(preview, size + ': Show the shifts did not open the preview');
+                        out.push([size, 'calendar', await overlap('snow-day preview')]);
+                        assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                    } finally { await context.close(); }
+                }
             }
+            const views = out.map(([size, at, r]) => size + ' ' + at + ' ' + r.where);
+            assert(views.length === 3 * (2 + 2 + 3 + 2), 'views measured: ' + views.length + ' ' + JSON.stringify(views));
+            assert(out.filter(([, , r]) => r.where === 'H3 shopping list').every(([, , r]) => r.back), 'H3 back button not shown');
             const bad = out.filter(([, , r]) => r.hits.length || r.bottom > 60 || r.top < 200);
             assert(!bad.length, 'toast overlaps or is not at the bottom: ' + JSON.stringify(bad));
         }
@@ -25580,6 +25601,24 @@ function b10Time(zone, hm) {
     const off = zone === 'Asia/Tokyo' ? '+09:00' : '-05:00';
     return new Date(`2026-12-16T${hm}:00${off}`);
 }
+// Beta B11 (i587): show a long toast and list the controls under it that a tap would not reach (the toast took it);
+// also how far the toast sits from the bottom and the top of the screen
+const b11ToastOverlap = (page, where) => page.evaluate(where => {
+    ui.showToast('Fake toast: a long message about the noon automatic backup, to cover as much as one can', 'error', 20000);
+    const t = [...document.querySelectorAll('#toast-container .toast')].pop().getBoundingClientRect();
+    const sel = 'button, a[href], input, select, textarea, [role=button], [role=tab], summary, .tab-btn';
+    const hits = [...document.querySelectorAll(sel)].filter(el => el.getClientRects().length && !el.closest('#toast-container') && getComputedStyle(el).visibility !== 'hidden').filter(el => {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return false;
+        const x = Math.min(r.right, t.right) - Math.max(r.left, t.left), y = Math.min(r.bottom, t.bottom) - Math.max(r.top, t.top);
+        if (!(x > 0 && y > 0)) return false;
+        const cx = Math.max(r.left, t.left) + x / 2, cy = Math.max(r.top, t.top) + y / 2;
+        const top = document.elementFromPoint(cx, cy);
+        return top && top.closest('#toast-container');   // a tap here would land on the toast
+    }).map(el => el.id || el.textContent.trim().slice(0, 30));
+    document.querySelectorAll('#toast-container .toast').forEach(x => x.remove());
+    return { where, hits, bottom: Math.round(window.innerHeight - t.bottom), top: Math.round(t.top) };
+    }, where);
 // Opens the beta at that time and zone
 async function b10Open(browser, base, { zone = NEW_YORK, at = '08:20', ls = {}, initScript = null } = {}) {
     const betaBase = base.replace('/shopflow/', '/shopflow-beta/');

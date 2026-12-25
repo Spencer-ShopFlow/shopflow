@@ -23922,11 +23922,22 @@ const tests = [
         }
     },
     {
-        name: 'beta B17 (i621) test 6 Assignments (D3): the filter counts equal the cards; chips from stored facts (Missing, Graded, a late checkpoint, the score, Feedback sent); "Day n of m · current"; checkpoint squares done, late, not yet; a card opens the assignment',
+        name: 'beta B17 (i621) test 6 Assignments (D3): the filter counts equal the cards; chips from stored facts (Missing, Graded, a late checkpoint, the score, Feedback sent); "Day n of m · current"; checkpoint squares done, late, not yet; a card opens the assignment; a checkpoint square (labelled, 44 px) opens E2 on that assignment, the student\'s team and that checkpoint through B13\'s one entry point',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await b10Open(browser, base, { at: '10:00' });
             try {
                 const ids = await b17Seed(page);
+                // the student's team in the assignment's class (made here if the seed has none)
+                const teamId = await page.evaluate(async s => {
+                    const st = await db.students.get(s);
+                    for (const m of (await db.teamMembers.toArray()).filter(m => String(m.studentId) === String(s) && !m.deletedAt)) {
+                        const t = await db.teams.get(m.teamId);
+                        if (t && !t.deletedAt && t.classId === st.classId) return t.id;
+                    }
+                    const id = await db.teams.add({ name: 'Fake Team B17', classId: st.classId, period: st.period != null ? String(st.period) : '1', createdAt: new Date().toISOString() });
+                    await db.teamMembers.add({ teamId: id, studentId: s, createdAt: new Date().toISOString() });
+                    return id;
+                }, ids.studentIds[0]);
                 await page.evaluate(id => viewStudent(id), ids.studentIds[0]); await page.waitForTimeout(500);
                 await page.click('#page-student-detail .tab-btn[data-tab="assignments"]'); await page.waitForTimeout(400);
                 const cards = () => page.evaluate(() => [...document.querySelectorAll('#sp-assign-cards .sp-acard')].map(c => c.innerText.replace(/\s+/g, ' ').trim()));
@@ -23942,6 +23953,27 @@ const tests = [
                     await page.click(`[data-assign-filter="${k}"]`); await page.waitForTimeout(150);
                     assert((await cards()).length === n, `filter ${k}: ` + (await cards()).join(' / '));
                 }
+                // The checkpoint squares (task 4.3 with B13 in the base): real buttons, labelled, at least 44 px
+                const sq = await page.evaluate(() => [...document.querySelectorAll('#sp-assign-cards .sp-square')].map(b => {
+                    const r = b.getBoundingClientRect();
+                    return { tag: b.tagName, label: b.getAttribute('aria-label') || '', w: Math.round(r.width), h: Math.round(r.height), inline: b.hasAttribute('onclick') };
+                }));
+                assert(sq.length >= 3 && sq.every(q => q.tag === 'BUTTON' && /^Checkpoint \d+: (Done|Done late|Late|Not yet)\. Open it in Checkpoints$/.test(q.label) && q.w >= 44 && q.h >= 44 && !q.inline), 'squares: ' + JSON.stringify(sq));
+                const activityId = await page.evaluate(cp => Number(document.querySelector(`#sp-assign-cards [data-open-cp="${cp}"]`).closest('.sp-acard').dataset.activityId), ids.cp2);
+                assert(activityId === ids.activityId, 'the CP2 square sits on the seeded assignment\'s card: ' + activityId);
+                await page.evaluate(() => { window.__b17cpOpen = []; const o = pages.checkpoint.open; pages.checkpoint.open = function(a) { window.__b17cpOpen.push(JSON.stringify(a)); return o.apply(this, arguments); }; });
+                await page.click(`#sp-assign-cards [data-open-cp="${ids.cp2}"]`); await page.waitForTimeout(900);
+                const e2 = await page.evaluate(() => ({
+                    page: !document.getElementById('page-checkpoint').classList.contains('hidden'),
+                    act: pages.checkpoint.selectedActivity ? pages.checkpoint.selectedActivity.id : null,
+                    team: pages.checkpoint.selectedTeam ? pages.checkpoint.selectedTeam.id : null,
+                    cp: pages.checkpoint.selectedCheckpoint ? pages.checkpoint.selectedCheckpoint.id : null,
+                    calls: window.__b17cpOpen
+                }));
+                assert(e2.page && e2.act === activityId && e2.team === teamId && e2.cp === ids.cp2, 'the CP2 square did not open E2 there: ' + JSON.stringify({ e2, activityId, teamId, cp2: ids.cp2 }));
+                assert(e2.calls.length === 1 && JSON.parse(e2.calls[0]).checkpointId === ids.cp2, 'not through the one entry point: ' + JSON.stringify(e2.calls));
+                await page.evaluate(id => viewStudent(id), ids.studentIds[0]); await page.waitForTimeout(500);
+                await page.click('#page-student-detail .tab-btn[data-tab="assignments"]'); await page.waitForTimeout(400);
                 await page.click('#sp-assign-cards [data-open-activity]'); await page.waitForTimeout(500);
                 assert(await page.evaluate(() => !document.getElementById('page-activity-detail').classList.contains('hidden')), 'a card did not open its assignment');
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
@@ -24011,7 +24043,196 @@ const tests = [
         }
     },
     {
-        name: 'beta B17 (i621) test 9 Standards (D6): today\'s Graded, Average and Last Activity values beside the evidence count (a graded assignment or a checked-off checkpoint naming the standard); Coverage and Coming up',
+        name: 'beta B17 (i621) test 8b (B26 in the base, fix 4): with the test class\'s Course set (E1, list year 2026-2027), D5\'s levels and D2\'s "This year so far" numbers equal recomputeAll (Amendment 6, this school year); the PP-only skill still shows its engine level; the student page makes no direct compute() call',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '10:00' });
+            try {
+                const ids = await b17Seed(page);
+                const s = ids.studentIds[0];
+                // the seed's two skills take names from B26's graded lists (E1 and Professional Practice), and the class gets its Course
+                await page.evaluate(async ({ classId, m, t }) => {
+                    const now = new Date().toISOString();
+                    await db.skills.update(m, { name: 'Precision Measurement' });
+                    await db.skills.update(t, { name: 'Teamwork & Collaboration' });
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: { course: 'E1', gradedListYear: '2026-2027' }, createdAt: now, updatedAt: now });
+                }, { classId: ids.classId, m: ids.measuring, t: ids.teamwork });
+                const course = await page.evaluate(async c => masteryEngine.courseOf(await masteryEngine.configFor(c)), ids.classId);
+                assert(course === 'E1', 'the class has no Course: ' + course);
+                await page.evaluate(id => viewStudent(id), s); await page.waitForTimeout(700);
+                const d2 = await page.evaluate(async () => {
+                    const d = pages.studentDetail._data;
+                    const res = await masteryEngine.recomputeAll(d.student.classId);
+                    const entry = skillsSummary.entryFor(res, d.student.id);
+                    const num = id => { const el = document.querySelector('#' + id + ' .stat-tile__number'); return el ? el.textContent.trim() : null; };
+                    const want = k => { const a = skillsSummary.average(entry[k]); return a == null ? '—' : String(a); };
+                    return { tech: num('sp-so-tech'), prof: num('sp-so-prof'), wantTech: want('technical'), wantProf: want('professional') };
+                });
+                assert(d2.tech === d2.wantTech && d2.prof === d2.wantProf && d2.prof !== '—', 'D2 This year so far vs the engine: ' + JSON.stringify(d2));
+                await page.click('#page-student-detail .tab-btn[data-tab="skills"]');
+                await page.waitForSelector('#sk5-num-technical', { timeout: 8000 });
+                const r = await page.evaluate(async () => {
+                    const d = pages.studentDetail._data;
+                    const res = await masteryEngine.recomputeAll(d.student.classId);
+                    const entry = skillsSummary.entryFor(res, d.student.id);
+                    const want = {};
+                    for (const k of ['technical', 'professional']) for (const row of skillsSummary.rows(entry[k])) want[row.name] = row.assessed ? row.level : 'Not shown yet';
+                    const got = {};
+                    document.querySelectorAll('#sk5 .sk5-row').forEach(li => { got[li.querySelector('.sp-skill__name').textContent.trim()] = li.querySelector('.sp-skill__level').textContent.trim(); });
+                    const src = await Promise.all(['js/features/studentPage.js', 'js/pages/students.js'].map(f => fetch(f).then(x => x.text())));
+                    return { want, got, direct: src.map(t => (t.match(/masteryEngine\.compute\(/g) || []).length) };
+                });
+                assert(JSON.stringify(r.got) === JSON.stringify(r.want), 'D5 vs the engine with the Course set: ' + JSON.stringify(r));
+                assert(r.got['Teamwork & Collaboration'] === 'Proficient', 'the PP-only skill does not show its engine level: ' + JSON.stringify(r.got));
+                assert(r.got['Precision Measurement'] === 'Proficient', 'the E1 skill: ' + JSON.stringify(r.got));
+                assert(JSON.stringify(r.direct) === '[0,0]', 'a direct compute() call on the student page: ' + JSON.stringify(r.direct));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B17 (i621) test 14 golden copy-in walk (6.4, fix 5): B03\'s golden backup copies in with its Data check counts; a copied-in student with a Wildcat teacher, attendance, a rating, a certification and a note (its enrollment ended on the page) shows on every tab the facts its records hold, as today\'s page reads them; Edit, End enrollment, Undo end and Save note write as today; the copied-in note (no atNextCheckIn) opens and stays as it was; the counts after are the golden\'s plus the one note and the enrollment deletion record today\'s Edit save writes',
+        fn: async ({ browser, base }) => {
+            const G = b17Golden();
+            const stub = new WebhookStub();
+            stub.driveFiles.PC = { encryptedData: G.sync, deviceId: 'PC', timestamp: '2026-12-14T20:00:00.000Z', schemaVersion: G.counts.schemaVersion };
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { stub, timezoneId: NEW_YORK });
+            try {
+                await page.evaluate(() => router.navigate('settings')); await page.waitForTimeout(200);
+                await page.click('#settings-tab-btn-beta');
+                await page.waitForFunction(() => !document.getElementById('beta-copy-card').hidden);
+                await page.fill('#beta-copy-url', 'https://script.google.com/macros/s/FAKE-B03-WEBHOOK/exec');
+                await page.fill('#beta-copy-token', 'fake-b03-token-7Q');
+                await page.fill('#beta-copy-phrase', 'golden-fake-phrase-0000');
+                await page.selectOption('#beta-copy-file', 'PC');
+                await page.evaluate(() => { document.getElementById('beta-copy-status').textContent = ''; });
+                await page.click('#beta-copy-btn');
+                await page.waitForFunction(() => { const t = document.getElementById('beta-copy-status').textContent; return t && t !== 'Working…'; }, null, { timeout: 30000 });
+                assert(/^Copied from the PC file of Dec 14, 2026/.test(await page.textContent('#beta-copy-status')), 'copy-in: ' + await page.textContent('#beta-copy-status'));
+                const before = await b17DataCheck(page);
+                const keys0 = await page.evaluate(async () => (await db.settings.toArray()).map(x => x.key));
+                const bad0 = Object.keys(G.counts.counts).filter(t => !['activityLog', 'alerts'].includes(t) && before[t] !== G.counts.counts[t]);
+                assert(bad0.length === 0, 'Data check after the copy-in differs from the golden: ' + bad0.map(t => `${t} ${before[t]}/${G.counts.counts[t]}`).join(', '));
+                // The copied-in student: the first with a Wildcat teacher, attendance, a rating, a certification and a note
+                const sid = await page.evaluate(async () => {
+                    const has = async (t, id) => (await db[t].toArray()).some(x => !x.deletedAt && String(x.studentId) === String(id));
+                    for (const s of await db.students.toArray()) {
+                        if (!s.wildcatTeacher || s.deletedAt) continue;
+                        const note = (await db.notes.toArray()).some(n => n.entityType === 'student' && String(n.entityId) === String(s.id));
+                        if (note && await has('attendance', s.id) && await has('skillObservations', s.id) && await has('certifications', s.id)) return s.id;
+                    }
+                    return null;
+                });
+                assert(sid != null, 'no copied-in student with all the facts');
+                const rec = () => page.evaluate(async id => {
+                    const strip = o => { const c = { ...o }; delete c.updatedAt; return JSON.stringify(c); };
+                    return { student: strip(await db.students.get(id)), enrollments: (await db.enrollments.toArray()).filter(e => String(e.studentId) === String(id)).map(strip),
+                        notes: (await db.notes.toArray()).filter(n => String(n.entityId) === String(id)).map(n => JSON.stringify(n)) };
+                }, sid);
+                const rec0 = await rec();
+                assert(rec0.notes.every(n => !/atNextCheckIn/.test(n)), 'the golden note already has atNextCheckIn');
+                // Every tab: the facts its records hold, read as today's page reads them
+                const walk = async label => {
+                    await page.evaluate(id => viewStudent(id), sid); await page.waitForTimeout(700);
+                    const f = {};
+                    f.overview = await page.evaluate(() => {
+                        const d = pages.studentDetail._data;
+                        return { wildcat: (document.getElementById('sp-about').innerText.match(/Wildcat\s+(.+)/) || [])[1].trim() === d.student.wildcatTeacher,
+                            status: /Status\s+Active/.test(document.getElementById('sp-about').innerText), enroll: document.querySelectorAll('#sp-enrollment .sp-enroll').length === d.enrollments.length,
+                            att: document.getElementById('sp-so-attendance').innerText.includes(d.attendanceStats.total ? d.attendanceStats.pct + '%' : '—') };
+                    });
+                    for (const tab of ['alerts', 'assignments', 'attendance', 'skills', 'standards', 'notes']) {
+                        await page.click(`#page-student-detail .tab-btn[data-tab="${tab}"]`);
+                        if (tab === 'skills') await page.waitForFunction(() => document.querySelector('#sk5-num-technical') || document.querySelector('#sp-certs'), null, { timeout: 8000 }); else await page.waitForTimeout(400);
+                        f[tab] = await page.evaluate(async tab => {
+                            const d = pages.studentDetail._data, id = String(d.student.id);
+                            if (tab === 'alerts') return { shown: !document.getElementById('student-tab-alerts') || !document.getElementById('student-tab-alerts').classList.contains('hidden') };
+                            if (tab === 'assignments') return { cards: document.querySelectorAll('#sp-assign-cards .sp-acard').length === studentPage.classActivities(d).length || !!document.getElementById('sp-assign-empty') };
+                            if (tab === 'attendance') { const y = document.getElementById('sp-att-year').innerText.replace(/\s+/g, ' '); const st = d.attendanceStats; return { year: y.includes(`Absent ${st.absent}`) && y.includes(`Late ${st.late}`) && (!st.total || y.includes(`Present ${st.pct}%`)), taken: st.total > 0 }; }
+                            if (tab === 'skills') {
+                                // R5's reader: the progress report's first skills-graded class for this student (today's rule)
+                                const opt = (await progressReport.classOptions(d.student)).find(o => o.graded) || null;
+                                const want = {};
+                                if (opt) {
+                                    const entry = skillsSummary.entryFor(await masteryEngine.recomputeAll(opt.classId), d.student.id);
+                                    for (const k of ['technical', 'professional']) for (const row of skillsSummary.rows(entry[k])) want[row.name] = row.assessed ? row.level : 'Not shown yet';
+                                }
+                                const got = {};
+                                document.querySelectorAll('#sk5 .sk5-row').forEach(li => { got[li.querySelector('.sp-skill__name').textContent.trim()] = li.querySelector('.sp-skill__level').textContent.trim(); });
+                                // no skills-graded class: today's Ratings history (each skill with a stored level, that level, its ratings)
+                                let hist = true;
+                                if (!opt) {
+                                    const lv = (d.allSkillLevels || []).filter(l => l.studentId === d.student.id);
+                                    const obs = (d.allSkillObservations || []).filter(o => o.studentId === d.student.id);
+                                    const wantH = lv.map(l => [String(l.skillId), l.level, obs.filter(o => o.skillId === l.skillId).length]).filter(([k]) => (d.allSkills || []).some(x => String(x.id) === k)).sort().join('|');
+                                    const gotH = [...document.querySelectorAll('#sp-ratings-history .sp-rh-row')].map(li => [li.dataset.skillId, li.querySelector('.sp-skill__level').textContent.trim(), li.querySelectorAll('.sp-lsq').length]).sort().join('|');
+                                    hist = wantH === gotH && wantH.length > 0 || 'history ' + gotH + ' want ' + wantH;
+                                }
+                                window.__b17walkSkills = { graded: !!opt, rows: Object.keys(got).length, history: document.querySelectorAll('#sp-ratings-history .sp-rh-row').length };
+                                const certs = (d.allCertifications || []).filter(c => String(c.studentId) === id && !c.deletedAt).length;
+                                return { engine: JSON.stringify(got) === JSON.stringify(want) && (!opt || Object.keys(got).length > 0) || 'D5: ' + document.getElementById('student-skills-portfolio').innerText.slice(0, 400) + ' WANT ' + JSON.stringify(want), history: hist, certs: document.querySelectorAll('#sp-certs .sp-cert:not(.sp-cert--no)').length === certs && certs > 0 };
+                            }
+                            if (tab === 'standards') return { rows: (pages.studentDetail._standardsData || []).length === document.querySelectorAll('#sp-std-rows .sp-std__row').length || /No standards/.test(document.getElementById('student-standards-content').innerText) };
+                            const notes = await studentPage.notesFor(d.student.id);
+                            const golden = notes.find(n => n.entityType === 'student');
+                            const el = golden ? document.querySelector(`#notes-list-student [data-note-id="${golden.id}"]`) : null;
+                            return { list: document.querySelectorAll('#notes-list-student .sp-note').length === notes.length, golden: !!el && !/At next check-in/.test(el.innerText) && el.innerText.includes(golden.content) };
+                        }, tab);
+                    }
+                    const bad = Object.entries(f).flatMap(([t, o]) => Object.entries(o).filter(([, v]) => v !== true).map(([k]) => `${t}.${k}`));
+                    assert(bad.length === 0, `${label}: tab facts differ from the records: ${bad.join(', ')} ` + JSON.stringify(f));
+                    return f;
+                };
+                await walk('copied in');
+                // Edit: today's student form, Save with no change writes the same record (updatedAt aside)
+                await page.click('#page-student-detail .tab-btn[data-tab="overview"]'); await page.waitForTimeout(300);
+                await page.click('#student-edit'); await page.waitForTimeout(400);
+                assert(await page.evaluate(() => !document.getElementById('modal-student').classList.contains('hidden')), 'Edit did not open the form');
+                await page.click('#modal-student .btn--primary'); await page.waitForTimeout(700);
+                { const a = JSON.parse((await rec()).student), b = JSON.parse(rec0.student); const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => JSON.stringify(a[k]) !== JSON.stringify(b[k]))
+                    // today's form (modals.saveStudent and #modal-student, byte-identical to 794a429) writes an empty Progressbook number as null
+                    .filter(k => !(k === 'progressbookId' && b[k] === undefined && a[k] === null)); assert(keys.length === 0, 'Edit then Save changed the copied-in student record: ' + keys.map(k => `${k}: ${JSON.stringify(b[k])} -> ${JSON.stringify(a[k])}`).join('; ')); }
+                // End enrollment (today's card controls), then walk every tab with the ended enrollment, then Undo end
+                // today's saveStudent also rewrites the enrollment rows for the class and period it saves: the baseline for End and Undo end is after it
+                const recE = await rec();
+                console.log(`      golden walk: Edit then Save: enrollment rows ${rec0.enrollments.length} -> ${recE.enrollments.length}, same rows: ${JSON.stringify(recE.enrollments) === JSON.stringify(rec0.enrollments)}`);
+                await page.evaluate(id => viewStudent(id), sid); await page.waitForTimeout(600);
+                const eid = await page.evaluate(id => pages.studentDetail._data.enrollments.find(e => !e.endedOn && String(e.studentId) === String(id)).id, sid);
+                assert(await page.$(`#end-enrollment-btn-${eid}`), 'no End enrollment button: ' + eid + ' ' + await page.evaluate(() => document.getElementById('sp-enrollment').outerHTML.slice(0, 1500) + ' | ' + JSON.stringify(pages.studentDetail._data.enrollments)));
+                await page.click(`#end-enrollment-btn-${eid}`);
+                await page.fill(`#end-enrollment-date-${eid}`, '2026-12-18');
+                await page.click(`#end-enrollment-confirm-${eid}`); await page.waitForTimeout(700);
+                const ended = await page.evaluate(id => db.enrollments.get(id), eid);
+                assert(ended.endedOn === '2026-12-18', 'End enrollment wrote: ' + JSON.stringify(ended.endedOn));
+                assert(/ended Dec 18/.test(await page.textContent('#sp-enrollment')), 'the Enrollment card does not show the end: ' + await page.textContent('#sp-enrollment') + JSON.stringify(ended) + JSON.stringify(await page.evaluate(() => [pages.studentDetail._data.enrollments, pages.studentDetail._data.activeYear])));
+                await walk('one ended enrollment');
+                await page.click('#page-student-detail .tab-btn[data-tab="overview"]'); await page.waitForTimeout(300);
+                await page.click(`#undo-end-enrollment-${eid}`); await page.waitForTimeout(700);
+                assert(JSON.stringify((await rec()).enrollments) === JSON.stringify(recE.enrollments), 'Undo end did not put the enrollment back as it was');
+                // Save note: today's record (no atNextCheckIn when not ticked); the copied-in note unchanged
+                await page.click('#page-student-detail .tab-btn[data-tab="notes"]'); await page.waitForTimeout(400);
+                await page.fill('#note-input-student', 'Fake walk note');
+                await page.click('#save-note-btn-student'); await page.waitForTimeout(600);
+                const after = await rec();
+                assert(rec0.notes.every(n => after.notes.includes(n)), 'a copied-in note changed');
+                const added = after.notes.filter(n => !rec0.notes.includes(n)).map(n => JSON.parse(n));
+                assert(added.length === 1 && added[0].content === 'Fake walk note' && added[0].entityType === 'student' && String(added[0].entityId) === String(sid) && !('atNextCheckIn' in added[0]), 'Save note wrote: ' + JSON.stringify(added));
+                const f2 = await walk('after the saves');
+                const counts = await b17DataCheck(page);
+                // plus: the one note, and the deletion record today's Edit save leaves when it rewrites the enrollment row (s620's deleted-uid list)
+                const want = { ...G.counts.counts, notes: G.counts.counts.notes + 1, settings: G.counts.counts.settings + 1 };
+                const bad = Object.keys(want).filter(t => !['activityLog', 'alerts'].includes(t) && counts[t] !== want[t]);
+                const keys1 = await page.evaluate(async () => (await db.settings.toArray()).map(x => x.key));
+                const newKeys = keys1.filter(k => !keys0.includes(k));
+                assert(newKeys.length === 1 && /^deleted-uid-enrollments:/.test(newKeys[0]), 'new settings rows: ' + JSON.stringify(newKeys));
+                assert(bad.length === 0, 'Data check after the walk: ' + bad.map(t => `${t} ${counts[t]}/${want[t]}`).join(', ') + ' new settings keys: ' + JSON.stringify(keys1.filter(k => !keys0.includes(k))));
+                const sk = await page.evaluate(() => window.__b17walkSkills);
+                console.log(`      golden walk: student id ${sid}; skills-graded class ${sk.graded}, ${sk.rows} engine rows, ${sk.history} ratings-history rows; Data check total ${before.__grand} before, ${counts.__grand} after (notes ${before.notes} -> ${counts.notes}, settings ${before.settings} -> ${counts.settings}); tabs checked ${Object.keys(f2).length}`);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B17 (i621) test 9 Standards (D6): today\'s Graded, Average and Last Activity values beside the evidence count (a graded assignment or a checked-off checkpoint naming the standard); Coverage and Coming up; the Standard code / Average sort works (real buttons, aria-pressed, no inline handlers, 44 px)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await b10Open(browser, base, { at: '10:00' });
             try {
@@ -24028,6 +24249,25 @@ const tests = [
                 assert(/^ST-1 Fake standard one 1 piece 0 \/ 1 — —$/.test(r.rows[0]) && /^ST-2 Fake standard two 2 pieces 1 \/ 1 100% Dec \d+$/.test(r.rows[1]) && /^ST-3 Fake standard three none yet 0 \/ 1 — —$/.test(r.rows[2]), 'rows: ' + JSON.stringify(r.rows));
                 assert(/With evidence 2 of 3 Not started 1/.test(r.cov), 'Coverage: ' + r.cov);
                 assert(/Fake standard three · CP1, Dec 17/.test(r.coming), 'Coming up: ' + r.coming);
+                // Fix 6: the sort (today's links Standard code and Average, today's two rules) as a working switch
+                const sortState = () => page.evaluate(() => ({
+                    order: [...document.querySelectorAll('#sp-std-rows .sp-std__row strong')].map(x => x.textContent.trim()),
+                    btns: [...document.querySelectorAll('#sp-std-sort [data-std-sort]')].map(b => { const q = b.getBoundingClientRect(); return [b.tagName, b.textContent.trim(), b.getAttribute('aria-pressed'), b.hasAttribute('onclick'), Math.round(q.width) >= 44 && Math.round(q.height) >= 44]; })
+                }));
+                let st = await sortState();
+                assert(JSON.stringify(st.order) === '["ST-1","ST-2","ST-3"]' && JSON.stringify(st.btns) === JSON.stringify([['BUTTON', 'Standard code', 'true', false, true], ['BUTTON', 'Average', 'false', false, true]]), 'sort at start: ' + JSON.stringify(st));
+                await page.click('#sp-std-sort [data-std-sort="avg"]'); await page.waitForTimeout(200);
+                st = await sortState();
+                assert(JSON.stringify(st.order) === '["ST-2","ST-1","ST-3"]' && st.btns[0][2] === 'false' && st.btns[1][2] === 'true', 'sort by Average: ' + JSON.stringify(st));
+                assert(await page.evaluate(() => document.activeElement && document.activeElement.dataset.stdSort === 'avg'), 'focus stays on the pressed sort button');
+                await page.click('#sp-std-sort [data-std-sort="code"]'); await page.waitForTimeout(200);
+                st = await sortState();
+                assert(JSON.stringify(st.order) === '["ST-1","ST-2","ST-3"]' && st.btns[0][2] === 'true', 'sort by code: ' + JSON.stringify(st));
+                // today's function name still sorts the same way
+                await page.evaluate(() => pages.studentDetail.sortStandards('avg')); await page.waitForTimeout(200);
+                st = await sortState();
+                assert(JSON.stringify(st.order) === '["ST-2","ST-1","ST-3"]', 'sortStandards(avg): ' + JSON.stringify(st));
+                await page.evaluate(() => pages.studentDetail.sortStandards('code'));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
@@ -27225,6 +27465,24 @@ function b30Waiting(page) {
 // sent); attendance in period 1 and Wildcat; Dec 9 no school; two ratings in Fake Measuring and one
 // Professional Practice rating in Fake Teamwork (no hand-set level); a certification; three standards; one
 // note of each kind and a contact whose follow-up task is ticked (its note not yet marked done).
+// Beta B17 fix 5: B03's golden files (made-up data, invented phrase) and the Data check as the screen shows it
+function b17Golden() {
+    const FIX = path.join(ROOT, 'tests/fixtures');
+    return { sync: fs.readFileSync(path.join(FIX, 'golden.sync.json'), 'utf8'), counts: JSON.parse(fs.readFileSync(path.join(FIX, 'golden.counts.json'), 'utf8')) };
+}
+async function b17DataCheck(page) {
+    await page.evaluate(async () => {
+        router.navigate('settings');
+        pages.settings.setTab('data', [...document.querySelectorAll('#page-settings .tab-btn')].find(b => b.textContent === 'Data'));
+        await pages.settings.renderDataCheck();
+    });
+    return page.evaluate(() => {
+        const out = {};
+        for (const tr of document.querySelectorAll('#data-check-body tr[data-table]')) out[tr.dataset.table] = Number(tr.querySelector('.data-check-total').textContent);
+        out.__grand = Number(document.getElementById('data-check-grand').textContent);
+        return out;
+    });
+}
 async function b17Seed(page) {
     const ids = await seedFakeData(page);
     const more = await page.evaluate(async ({ classId, activityId, s, cps }) => {

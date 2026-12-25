@@ -24132,6 +24132,35 @@ const tests = [
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
+    },
+    {
+        name: 'beta I641 (i641) Today\'s classes: one reload of home at 11:20 (P1 and P3 classes) draws each row exactly once, in the order one render draws them',
+        fn: async ({ browser, base }) => {
+            // B10's day (Wed 16 Dec 2026, a school day), 11:20 AM New York in any run: every period is over, so home is C2
+            const { page, errors, context } = await b10Open(browser, base, { at: '11:20' });
+            try {
+                await b10Seed(page);
+                await b10Home(page);
+                const rowsNow = () => page.evaluate(() => [...document.querySelectorAll('#home-classes .home-class-row')].map(r => r.innerText.replace(/\s+/g, ' ').trim()));
+                // The rows one render draws (the old code's single render), in its order
+                const ONE_RENDER = [
+                    'P1 Test Engineering 1 · Test Activity 1 · Day 3 of 5 Done · 1 absent',
+                    'P3 Test Engineering 2 Done · 0 absent',
+                    'Wildcat 2 drop-ins signed up'
+                ];
+                const single = await rowsNow();
+                assert(JSON.stringify(single) === JSON.stringify(ONE_RENDER), 'one render: ' + JSON.stringify(single));
+                // One reload of home: start-up draws home more than once, with the renders in flight together
+                await page.reload({ waitUntil: 'load' });
+                await waitForStartup(page);
+                await page.evaluate(() => { if (typeof ui !== 'undefined') ui.hideModal('modal-behind-period'); });
+                await page.waitForTimeout(1500);
+                const after = await rowsNow();
+                assert(JSON.stringify(after) === JSON.stringify(ONE_RENDER), 'after one reload, Today\'s classes shows: ' + JSON.stringify(after));
+                assert(await page.evaluate(() => document.getElementById('page-dashboard').dataset.home) === 'c2', 'not C2 at 11:20');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
     }
 ];
 

@@ -13,7 +13,7 @@ import { launch, startSites, openApp, seedFakeData, ROOT } from './harness.mjs';
 const shots = process.argv[2] ? path.resolve(process.argv[2]) : null;
 if (shots) fs.mkdirSync(shots, { recursive: true });
 const SIZES = [['ipad-landscape', 1180, 820], ['ipad-portrait', 820, 1180], ['pc', 1920, 1080]];
-const VIEWS = ['alerts', 'overview', 'assignments', 'attendance', 'skills', 'standards', 'notes', 'edit-sheet', 'print-view', 'empty-overview', 'empty-notes'];
+const VIEWS = ['alerts', 'overview', 'assignments', 'attendance', 'skills', 'standards', 'notes', 'edit-sheet', 'print-view', 'empty-overview', 'empty-notes', 'skills-history'];
 
 async function seed(page) {
     const ids = await seedFakeData(page);
@@ -84,8 +84,19 @@ for (const [label, width, height] of SIZES) {
     await page.setViewportSize({ width, height });
     const ids = await seed(page);
     const empty = await page.evaluate(async c => db.students.add({ firstName: 'Fake', lastName: 'Empty', classId: c, status: 'active', anonId: 'STU-TEST-9', createdAt: new Date().toISOString() }), ids.classId + 1000);
+    // fix round: a student whose class is not skills-graded, with a stored level and two ratings (today's Ratings history on D5)
+    const hist = await page.evaluate(async () => {
+        const now = new Date().toISOString();
+        const c = await db.classes.add({ name: 'Fake Shop Elective', periods: [6], createdAt: now });
+        const st = await db.students.add({ firstName: 'Fake', lastName: 'History', classId: c, status: 'active', anonId: 'STU-TEST-8', createdAt: now });
+        const k = await db.skills.add({ name: 'Fake Soldering', category: 'Fabrication', createdAt: now });
+        await db.skillLevels.add({ studentId: st, skillId: k, level: 'Developing', createdAt: now });
+        await db.skillObservations.add({ studentId: st, skillId: k, rating: 'Beginning', evidenceType: 'checkpoint_conversation', createdAt: '2026-12-01T15:00:00.000Z' });
+        await db.skillObservations.add({ studentId: st, skillId: k, rating: 'Developing', evidenceType: 'checkpoint_conversation', createdAt: '2026-12-08T15:00:00.000Z' });
+        return st;
+    });
     for (const priv of [false, true]) for (const v of VIEWS) {
-        await page.evaluate(async ({ v, priv, s, empty }) => {
+        await page.evaluate(async ({ v, priv, s, empty, hist }) => {
             ['modal-student'].forEach(id => ui.hideModal(id));
             const pr = document.getElementById('progress-report-screen'); if (pr && typeof progressReport !== 'undefined' && progressReport.close) progressReport.close();
             if (privacyMode.isOn() !== priv) privacyMode.set(priv);
@@ -95,7 +106,8 @@ for (const [label, width, height] of SIZES) {
             if (v === 'print-view') { await open(s, 'overview'); document.getElementById('student-print-progress').click(); }
             if (v === 'empty-overview') await open(empty, 'overview');
             if (v === 'empty-notes') await open(empty, 'notes');
-        }, { v, priv, s: ids.studentIds[0], empty });
+            if (v === 'skills-history') await open(hist, 'skills');
+        }, { v, priv, s: ids.studentIds[0], empty, hist });
         await page.waitForTimeout(700);
         const r = await page.evaluate(() => {
             const vis = el => { const rs = el.getClientRects(); if (!rs.length) return false; const cs = getComputedStyle(el); return cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity) > 0; };

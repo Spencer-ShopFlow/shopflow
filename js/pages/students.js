@@ -19,6 +19,7 @@ pages.students = {
                 btn.classList.remove('btn--primary');
                 btn.classList.add('btn--secondary');
             }
+            btn.setAttribute('aria-pressed', btn.dataset.filter === filterType ? 'true' : 'false');   // Beta B15
         });
 
         // Redraw the grid with the new filter
@@ -27,6 +28,9 @@ pages.students = {
 
     render: async function() {
         const grid = document.getElementById('students-grid');
+        if (pages.course) pages.course.refreshIfShown();   // Beta B15: a save from the course page redraws it
+        this.wireTools();
+        const token = this._renderToken = (this._renderToken || 0) + 1;
         grid.innerHTML = '';
         
         try {
@@ -78,6 +82,7 @@ pages.students = {
             
             // Show message if no students
             if (students.length === 0) {
+                if (token !== this._renderToken) return;
                 grid.innerHTML = '<p style="grid-column: 1/-1; text-align: center; color: var(--color-text-tertiary); padding: var(--space-2xl);">No students found for current filters.</p>';
                 return;
             }
@@ -87,6 +92,8 @@ pages.students = {
 
             // Load all classes for grouping
             const allClasses = await db.classes.toArray();
+            if (token !== this._renderToken) return;   // Beta B15: a newer render is drawing (two renders no longer draw the list twice)
+            grid.innerHTML = '';
             const classMap = {};
             allClasses.forEach(cls => classMap[cls.id] = cls);
 
@@ -149,67 +156,88 @@ pages.students = {
                     grid.appendChild(card);
                 });
             }
+            this.applySearch();
         } catch (error) {
             console.error('Error loading students:', error);
             grid.innerHTML = '<p style="color: var(--color-error);">Failed to load students. Check console for details.</p>';
         }
     },
         
+    // Beta B15 (i619): the shop-wide page's row: the name, course and period; tap the row for the student page
+    // (row #68, the same viewStudent); "More for <name>" holds today's card's Edit, Archive / Unarchive and Delete
+    // (rows #69-#71), marked data-interim="B17" until D2's Edit holds them. Names become ids in Privacy mode.
     createStudentCard: function(student) {
         const card = document.createElement('div');
-        card.className = 'card student-card';
-
+        card.className = 'card student-card student-row';
+        card.dataset.studentId = student.id;
         const isArchived = student.status === 'archived';
-        if (isArchived) {
-            card.style.opacity = '0.7';
-        }
-
-        // Default color while class loads
-        const defaultColor = isArchived ? 'var(--ink-3)' : 'var(--ink-3)';
-
-        // Get first non-wildcat period number for display
+        if (isArchived) card.classList.add('student-row--archived');
+        const shown = typeof pages.course !== 'undefined' ? pages.course.nameOf(student) : displayName(student);
         const displayPeriod = student.periods.find(p => p !== 'wildcat') || student.periods[0] || '?';
-
-        // Display all periods as text
-        const periodsDisplay = student.periods.length > 0
-            ? student.periods.map(p => p === 'wildcat' ? 'Wildcat' : `Period ${p}`).join('<br>')
-            : 'No periods assigned';
-
-        const archiveBtnText = isArchived ? 'Unarchive' : 'Archive';
-
-        card.innerHTML = `
-            <div class="card__header student-card__header">
-                <div class="student-card__avatar" id="avatar-${student.id}" style="background-color: ${defaultColor}20; color: ${defaultColor};">
-                    ${escapeHtml(displayPeriod)}
-                </div>
-                <div class="student-card__info">
-                    <h4>${escapeHtml(displayName(student))} ${isArchived ? '<span style="font-size: var(--type-label-size); color: var(--warn);">(Archived)</span>' : ''}</h4>
-                    <p>${periodsDisplay}</p>
-                </div>
-            </div>
-            <div class="card__footer">
-                <button class="btn btn--secondary" onclick="window.viewStudent(${student.id})">View</button>
-                ${typeof quickLook !== 'undefined' ? quickLook.buttonHtml(student) : ''}
-                <button class="btn btn--secondary" onclick="modals.showEditStudent(${student.id})">Edit</button>
-                <button class="btn btn--secondary" onclick="pages.students.toggleArchiveStatus(${student.id}, '${escapeHtml(student.status) || 'active'}')">${escapeHtml(archiveBtnText)}</button>
-                <button class="btn btn--danger" onclick="pages.students.deleteStudent(${student.id})">Delete</button>
-            </div>
-        `;
-
+        const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+        const head = el('div', 'card__header student-card__header');
+        const open = el('button', 'student-row__open');
+        open.type = 'button';
+        open.setAttribute('aria-label', `Open ${shown}`);
+        const avatar = el('span', 'student-card__avatar', String(displayPeriod));
+        avatar.id = `avatar-${student.id}`;
+        avatar.setAttribute('aria-hidden', 'true');
+        const info = el('span', 'student-card__info');
+        const h4 = el('h4', '', shown);
+        if (isArchived) h4.appendChild(el('span', 'student-row__archived', ' (Archived)'));
+        const per = el('p');
+        (student.periods.length ? student.periods.map(p => (p === 'wildcat' ? 'Wildcat' : `Period ${p}`)) : ['No periods assigned']).forEach((t, i) => { if (i) per.appendChild(document.createElement('br')); per.appendChild(document.createTextNode(t)); });
+        info.append(h4, per);
+        open.append(avatar, info);
+        open.addEventListener('click', () => window.viewStudent(student.id));
+        head.appendChild(open);
+        card.appendChild(head);
+        const foot = el('div', 'card__footer student-row__foot');
+        const menuId = `student-more-${student.id}`;
+        const more = el('button', 'btn btn--secondary student-row__more', 'More');
+        more.type = 'button';
+        more.setAttribute('aria-label', `More for ${shown}`);
+        more.setAttribute('aria-haspopup', 'true');
+        more.setAttribute('aria-expanded', 'false');
+        more.setAttribute('aria-controls', menuId);
+        const menu = el('div', 'course-menu student-row__menu');
+        menu.id = menuId;
+        menu.hidden = true;
+        menu.setAttribute('role', 'group');
+        menu.setAttribute('aria-label', `More for ${shown}`);
+        const item = (text, cls, action, fn) => { const x = el('button', cls, text); x.type = 'button'; x.dataset.interim = 'B17'; x.dataset.action = action; x.addEventListener('click', () => { menu.hidden = true; more.setAttribute('aria-expanded', 'false'); fn(); }); menu.appendChild(x); };
+        item('Edit', 'btn btn--secondary', 'edit', () => modals.showEditStudent(student.id));
+        item(isArchived ? 'Unarchive' : 'Archive', 'btn btn--secondary', 'archive', () => this.toggleArchiveStatus(student.id, student.status || 'active'));
+        item('Delete', 'btn btn--danger', 'delete', () => this.deleteStudent(student.id));
+        more.addEventListener('click', () => { const o = menu.hidden; menu.hidden = !o; more.setAttribute('aria-expanded', o ? 'true' : 'false'); });
+        // Beta B33 (i467) meeting B15: the quick-look opener stays a separate 44 px button on the row; the row's own tap still opens the student page
+        if (typeof quickLook !== 'undefined') foot.insertAdjacentHTML('beforeend', quickLook.buttonHtml(student));
+        foot.appendChild(more);
+        card.append(foot, menu);
         if (typeof quickLook !== 'undefined') quickLook.wire(card);   // Beta B33 (i467)
-
-        // Load class color asynchronously
         if (student.classId && !isArchived) {
             db.classes.get(student.classId).then(cls => {
-                const avatar = document.getElementById(`avatar-${student.id}`);
-                if (avatar && cls) {
-                    avatar.style.backgroundColor = 'var(--surface-2)';
-                    avatar.style.color = courseShade(cls);
-                }
+                if (cls) { avatar.style.backgroundColor = 'var(--surface-2)'; avatar.style.color = courseShade(cls); }
             });
         }
-
         return card;
+    },
+
+    // Beta B15: Find a student filters the drawn rows only (the global search, row #8, is the menu's)
+    applySearch: function() {
+        const f = document.getElementById('students-search');
+        const q = f ? f.value.trim().toLowerCase() : '';
+        document.querySelectorAll('#students-grid .student-row').forEach(r => { r.hidden = !!q && !r.querySelector('h4').textContent.toLowerCase().includes(q); });
+    },
+
+    wireTools: function() {
+        const sw = document.getElementById('students-filter-switch');
+        if (sw && !sw.dataset.wired) {
+            sw.dataset.wired = 'true';
+            sw.addEventListener('click', e => { const b = e.target.closest('.student-filter-btn'); if (b) this.setFilter(b.dataset.filter); });
+        }
+        const f = document.getElementById('students-search');
+        if (f && !f.dataset.wired) { f.dataset.wired = 'true'; f.addEventListener('input', () => this.applySearch()); }
     },
 
     toggleArchiveStatus: async function(id, currentStatus) {

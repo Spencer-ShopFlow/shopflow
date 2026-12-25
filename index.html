@@ -162,6 +162,8 @@
     <script src="js/features/endClassKeepers.js"></script>
     <script src="js/features/attendanceEmails.js"></script>
     <script src="js/features/people.js"></script>
+    <script src="js/features/teamFlags.js"></script>
+    <script src="js/features/courseData.js"></script>
 
     <!-- Pages -->
     <script src="js/pages/dashboard.js"></script>
@@ -177,6 +179,7 @@
     <script src="js/pages/misc.js"></script>
     <script src="js/pages/calendar.js"></script>
     <script src="js/pages/tasks.js"></script>
+    <script src="js/pages/course.js"></script>
     <script src="js/ui/guards.js"></script>
 
     <!-- Router + Init -->
@@ -192,6 +195,7 @@
     <link rel="stylesheet" href="css/utilities.css">
     <link rel="stylesheet" href="css/blocks.css">
     <link rel="stylesheet" href="css/home.css">
+    <link rel="stylesheet" href="css/course.css">
     <link rel="stylesheet" href="css/calendar-tasks.css">
 </head>
 
@@ -363,13 +367,10 @@
                         <button type="button" class="menu-sheet__item" data-page="tasks"><i data-icon="check-square" class="icon-slot"></i><span class="menu-sheet__item-text">Tasks</span></button>
                         <button type="button" class="menu-sheet__item" data-page="settings"><i data-icon="gear" class="icon-slot"></i><span class="menu-sheet__item-text">Settings</span></button>
                     </div>
-                    <!-- Interim entries (her condition: nothing unreachable): B15 removes Teams, Assignments and Progress (C4),
-                         B16/B23 remove Skills, each when its new home exists -->
+                    <!-- Interim entries (her condition: nothing unreachable): B15 removed Teams, Assignments and Progress
+                         (their homes are the course page's tabs); B16/B23 remove Skills when its new home exists -->
                     <p class="menu-sheet__label">More</p>
                     <div class="menu-sheet__group menu-sheet__group--quiet" id="menu-more">
-                        <button type="button" class="menu-sheet__item" data-page="teams" data-interim="B15"><i data-icon="team" class="icon-slot"></i><span class="menu-sheet__item-text">Teams</span></button>
-                        <button type="button" class="menu-sheet__item" data-page="activities" data-interim="B15"><i data-icon="clipboard" class="icon-slot"></i><span class="menu-sheet__item-text">Assignments</span></button>
-                        <button type="button" class="menu-sheet__item" data-page="progress" data-interim="B15"><i data-icon="chart-up" class="icon-slot"></i><span class="menu-sheet__item-text">Progress</span></button>
                         <button type="button" class="menu-sheet__item" data-page="skills" data-interim="B16"><i data-icon="certificate" class="icon-slot"></i><span class="menu-sheet__item-text">Skills</span></button>
                     </div>
                     <p class="menu-sheet__label"><label for="schedule-selector">Schedule today</label></p>
@@ -595,10 +596,17 @@
                     </div>
                 </header>
                 
-                <div class="activities-filters filter-switch" style="margin-bottom: var(--space-lg);">
-                    <button class="btn btn--primary student-filter-btn" data-filter="active" onclick="pages.students.setFilter('active')">Active this Period</button>
-                    <button class="btn btn--secondary student-filter-btn" data-filter="all" onclick="pages.students.setFilter('all')">All</button>
-                    <button class="btn btn--secondary student-filter-btn" data-filter="archived" onclick="pages.students.setFilter('archived')">Archived</button>    
+                <!-- Beta B15 (i619): the shop-wide Students page (Decisions v2 answer 1): search, All / Active / Archived
+                     (today's three filters and rules, rows #66, #67; Active keeps the header period's filter), and one row per
+                     student with a "More for <name>" menu. Wired in js/pages/students.js (no inline handlers). -->
+                <div class="students-tools">
+                    <label class="course-search" for="students-search"><span class="card__label">Find a student</span>
+                        <input type="search" id="students-search" class="form-input" autocomplete="off"></label>
+                    <div class="activities-filters filter-switch" id="students-filter-switch" role="group" aria-label="Which students">
+                        <button type="button" class="btn btn--secondary student-filter-btn" data-filter="all" aria-pressed="false">All</button>
+                        <button type="button" class="btn btn--primary student-filter-btn" data-filter="active" aria-pressed="true">Active</button>
+                        <button type="button" class="btn btn--secondary student-filter-btn" data-filter="archived" aria-pressed="false">Archived</button>
+                    </div>
                 </div>
                 
                 <div class="students-grid" id="students-grid">
@@ -758,13 +766,15 @@
             <section id="page-team-detail" class="page team-detail hidden">
                 <header class="page-header">
                     <div class="page-header__title-group">
-                        <button class="btn btn--secondary" onclick="router.navigate('teams')">← Back</button>
+                        <button type="button" class="btn btn--secondary" id="team-detail-back">← Back to Teams</button>
                         <h2 class="page-title" id="team-detail-title">Team Name</h2>
+                        <p class="card__label" id="team-detail-meta"></p>
                     </div>
-                    <div class="team-detail__actions">
+                    <div class="page-header__actions team-detail__actions">
                         <!-- Beta B33 (i608, i464): one message to every member's school address, held 30 s with Undo -->
                         <button type="button" class="btn btn--secondary" id="team-email-btn">Email the team</button>
-                        <button class="btn btn--secondary" id="edit-team-btn">Edit</button>
+                        <button type="button" class="btn btn--secondary" id="edit-team-btn">Edit</button>
+                        <button type="button" class="btn btn--danger" id="team-detail-delete">Delete</button>
                     </div>
                 </header>
                 
@@ -842,7 +852,7 @@
             <section id="page-activity-detail" class="page activity-detail-page hidden">
                 <header class="page-header">
                     <div class="page-header__title-group">
-                        <button class="btn btn--secondary" onclick="router.navigate('activities')">← Back to Assignments</button>
+                        <button class="btn btn--secondary" id="activity-detail-back" type="button">← Back to Assignments</button>
                         <h2 class="page-title" id="activity-detail-title"></h2>
                     </div>
                     <div class="page-header__actions">
@@ -2699,6 +2709,30 @@
             <!-- ==================================== -->
             <!-- PAGE: PROGRESS                       -->
             <!-- ==================================== -->
+            <!-- ==================================== -->
+            <!-- PAGE: COURSE (Beta B15, i619: boards C4, F1, F2, F3) -->
+            <!-- ==================================== -->
+            <section id="page-course" class="page course-page hidden" aria-labelledby="course-title">
+                <header class="page-header course-head">
+                    <div class="course-head__title">
+                        <span class="course-chip" id="course-chip" aria-hidden="true"></span>
+                        <div>
+                            <h2 class="page-title" id="course-title">Course</h2>
+                            <p class="card__label" id="course-meta"></p>
+                        </div>
+                    </div>
+                    <div class="filter-switch course-switch" id="course-period-switch" role="group" aria-label="Which period" hidden></div>
+                </header>
+                <div class="tabs course-tabs" id="course-tabs" role="tablist" aria-label="Course sections">
+                    <button type="button" role="tab" class="tab-btn" id="course-tab-overview" data-tab="overview" aria-controls="course-panel" aria-selected="true">Overview</button>
+                    <button type="button" role="tab" class="tab-btn" id="course-tab-students" data-tab="students" aria-controls="course-panel" aria-selected="false">Students</button>
+                    <button type="button" role="tab" class="tab-btn" id="course-tab-teams" data-tab="teams" aria-controls="course-panel" aria-selected="false">Teams</button>
+                    <button type="button" role="tab" class="tab-btn" id="course-tab-assignments" data-tab="assignments" aria-controls="course-panel" aria-selected="false">Assignments</button>
+                    <button type="button" role="tab" class="tab-btn" id="course-tab-skills" data-tab="skills" aria-controls="course-panel" aria-selected="false">Skills</button>
+                </div>
+                <div id="course-panel" class="course-panel" role="tabpanel" aria-label="Course section"></div>
+            </section>
+
             <section id="page-progress" class="page progress-page hidden">
                 <header class="page-header">
                     <h2 class="page-title">Student Progress</h2>
@@ -2827,6 +2861,20 @@
         </div>
     </div>
     
+    <!-- Beta B15 (i619): Import a contract guide from the course page. Settings' own card moves in here while open. -->
+    <div id="modal-course-guide" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="course-guide-title">
+        <div class="modal">
+            <div class="modal__header">
+                <h3 id="course-guide-title">Import a contract guide</h3>
+                <button type="button" class="modal__close" id="course-guide-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body" id="course-guide-slot"></div>
+            <div class="modal__footer">
+                <button type="button" class="btn btn--secondary" id="course-guide-done">Done</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Add/Edit Team Modal -->
     <div id="modal-team" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="modal">

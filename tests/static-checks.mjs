@@ -480,7 +480,20 @@ for (const [file, src] of Object.entries(sources)) {
     }
 }
 
+// ---- B30 (i600): the held sends and the close-out's "Done for today" stay on the device ----
+// heldSend's record (Local Storage key held-sends) and the close-out date (closeout-done-date) are device-only:
+// no sync, backup, Hub, webhook, Classroom or export code may name them.
+{
+    const NAMES = [/held-sends/, /\bheldSend\s*\.\s*(readStore|writeStore|waiting|STORE_KEY)/, /closeout-done-date/, /CLOSEOUT_DONE_KEY/];
+    const WHOLE = ['js/features/driveSync.js', 'js/features/hubSync.js', 'js/core/webhook.js', 'js/core/betaSend.js',
+        'js/features/exportManager.js', 'js/features/progressbookExport.js', 'js/features/ratingsExport.js', 'js/features/formImport.js', 'js/features/betaCopy.js'];
+    for (const f of WHOLE) if (sources[f] !== undefined) for (const re of NAMES) if (re.test(sources[f])) problems.push(`${f} names a device-only B30 record (${re}); held sends and "Done for today" stay on the device (B30, i600)`);
+    const settingsSrc = sources['js/pages/settings.js'] || '';
+    for (const re of NAMES) if (re.test(settingsSrc)) problems.push(`js/pages/settings.js names a device-only B30 record (${re}) (B30, i600)`);
+}
+
 const unique = [...new Set(problems)];
 if (unique.length) { console.log(unique.map(p => 'FAIL  ' + p).join('\n')); console.log(`\n${unique.length} problem(s)`); process.exit(1); }
 console.log('PASS  static checks: no undefined method calls; service-worker cache list complete; fonts self-hosted and cached; webhook calls use webhookFetch; identity registry complete; storage only through js/core/storage.js; nothing sends except through the webhook choke point; colours only from css/tokens.css; no emoji; one font family (DM Sans); token contrast; no stylesheet, font, icon font or script from outside; the cleanup board has one caller');
 console.log('PASS  B28 accommodation flags: not named by sync, backup, Hub, webhook, Classroom or export code');
+console.log('PASS  B30 held sends and "Done for today": not named by sync, backup, copy-in, Hub, webhook, Classroom, settings or export code');

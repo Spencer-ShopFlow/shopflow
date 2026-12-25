@@ -128,6 +128,7 @@
     <script src="js/core/db.js"></script>
     <script src="js/core/webhook.js"></script>
     <script src="js/core/betaSend.js"></script>
+    <script src="js/core/heldSend.js"></script>
 
     <!-- UI -->
     <script src="js/ui/toasts.js"></script>
@@ -484,6 +485,16 @@
                     <!-- Beta B12 (B12-1): "Absence emails for Period n were not sent · Review", one line each, dated;
                          they carry over until she reviews them and never send by themselves -->
                     <div id="home-absence-offers" class="home-offers" hidden></div>
+                    <!-- Beta B30 (i600, i454): "Before you go", what is still open today, from 2:55 PM (or the end of
+                         the last class on an early-dismissal day); drawn by homeView.renderCloseout, hidden otherwise -->
+                    <section id="home-closeout" class="card home-card home-closeout" aria-labelledby="home-closeout-title" hidden>
+                        <div class="home-closeout__head">
+                            <h3 class="card__title" id="home-closeout-title">Before you go</h3>
+                            <span class="home-closeout__count" id="home-closeout-count"></span>
+                        </div>
+                        <div class="home-card__body"></div>
+                        <div class="home-card__foot"><button type="button" id="home-closeout-done" class="btn btn--secondary">Done for today</button></div>
+                    </section>
                     <!-- Fix 5: two columns as the board: left Today's classes, Active assignments; right the Morning list
                          (only with items), Follow-ups, Behind, then the tiles. A hidden card takes no space. -->
                     <div class="home-c2-cols">
@@ -3892,6 +3903,24 @@
 
     <!-- Beta B02 (i577): what a stopped send would have sent (js/core/betaSend.js). Last in the page, so it
          sits above any sheet that is open when a send is stopped (End of Class). -->
+    <!-- Beta B30 (i600, i449): held sends the app closed on (js/core/heldSend.js); asked once on the next open -->
+    <div id="modal-held-sends" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="held-sends-title">
+        <div class="modal" style="max-width: 560px;">
+            <div class="modal__header">
+                <h3 class="modal__title" id="held-sends-title">Emails were waiting when ShopFlow closed</h3>
+                <button type="button" class="modal__close" id="held-sends-close" aria-label="Close (they keep waiting)">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p class="text-secondary text-sm">Nothing goes until you tap Send.</p>
+                <div id="held-sends-list" class="held-sends"></div>
+            </div>
+            <div class="modal__footer">
+                <button type="button" class="btn btn--ghost" id="held-sends-discard-all">Discard all</button>
+                <button type="button" class="btn btn--primary" id="held-sends-send-all">Send all</button>
+            </div>
+        </div>
+    </div>
+
     <div id="modal-beta-would-send" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="beta-would-send-title">
         <div class="modal" style="max-width: 560px;">
             <div class="modal__header">

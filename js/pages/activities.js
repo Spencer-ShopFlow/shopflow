@@ -144,7 +144,7 @@ pages.activities = {
             </div>
             <div class="card__footer">
                 <button class="btn btn--secondary" onclick="pages.activityDetail.open(${activity.id})">View Detail</button>
-                <button class="btn btn--secondary" onclick="state.updateCurrentPage('checkpoint')">Mark Checkpoints</button>
+                <button class="btn btn--secondary" onclick="pages.checkpoint.open({ activityId: ${activity.id} })">Mark Checkpoints</button>
                 <button class="btn btn--secondary" onclick="modals.openFullEdit(${activity.id})">Full Edit</button>
                 <button class="btn btn--secondary" id="behind-mode-btn-${activity.id}" onclick="pages.activities.toggleBehindMode(${activity.id})">Behind list</button>
                 ${hubOn ? `<button class="btn btn--secondary" id="hub-sync-btn-${activity.id}" onclick="hubSync.syncFromCard(${activity.id}, this)">${icon('upload')}Sync to Hub</button>` : ''}
@@ -480,6 +480,7 @@ pages.activities = {
             if (!activity || activity.deletedAt) return;
             await db.activities.update(id, { behindListMode: mode });
             await logAction('update', 'activity', id, `Behind list: ${behindList.MODE_LABELS[mode]}`);
+            behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
             ui.showToast(`Behind list for "${activity.name}": ${behindList.MODE_LABELS[mode]}`, 'success');
             this.render();
         } catch (error) {
@@ -497,11 +498,13 @@ pages.activities = {
 
             await db.activities.update(id, { deletedAt: new Date().toISOString() });
             driveSync.markDirty(); await logAction('delete', 'activity', id, `Deleted assignment ${id}`);
+            behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
             this.render();
 
             ui.showUndoToast(`Assignment "${activity.name}" deleted`, async () => {
                 await db.activities.update(id, { deletedAt: null });
                 driveSync.markDirty(); await logAction('undo', 'activity', id, `Undid delete of assignment ${id}`);
+                behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
                 this.render();
             });
         } catch (error) {
@@ -1437,6 +1440,7 @@ pages.activityEdit = {
             }
 
             if (typeof driveSync !== 'undefined') driveSync.markDirty();
+            behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
             // i302: a save still waiting on Classroom when another assignment was opened leaves that
             // other form alone (its links, its "create on Save" choice, and the screen she's on).
             // The same assignment opened again loaded the record from before this save, so it is closed as before.
@@ -2430,7 +2434,10 @@ pages.activityEdit = {
             });
             const result = await resp.json();
 
-            if (result.status === 'success') {
+            if (result.status === 'success' && typeof betaSend !== 'undefined' && betaSend.stopped(result)) {
+                // Beta B13 (B2W's wording rule, i615): a stopped send made no topic, so none is offered or chosen
+                sendWords.toast('', 'success', 'topic not created in Classroom');
+            } else if (result.status === 'success') {
                 ui.showToast('Topic created: ' + result.name, 'success');
                 const select = document.getElementById('fe-classroom-topic');
                 const option = document.createElement('option');

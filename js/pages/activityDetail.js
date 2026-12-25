@@ -355,6 +355,13 @@ pages.activityDetail = {
                         </div>
                     </td>
                 </tr>`;
+                // i434 (B09): the checkpoint's recap lists, folded, on her view only (escaped: text, never HTML)
+                const recap = [['sinceLastCheckpoint', 'Since the last checkpoint'], ['beforeNextCheckpoint', 'Before the next checkpoint']]
+                    .filter(([field]) => Array.isArray(cp[field]) && cp[field].length);
+                if (recap.length) {
+                    cpHtml += `<tr><td></td><td colspan="3" style="padding: 0 var(--space-xs) var(--space-xs);"><div class="cp-recap cp-recap--detail" data-cp-number="${escapeHtml(String(cp.number))}">${recap.map(([field, heading]) =>
+                        `<details class="cp-recap__list"><summary>${heading}</summary><ul class="cp-recap__items">${cp[field].map(line => `<li>${escapeHtml(String(line))}</li>`).join('')}</ul></details>`).join('')}</div></td></tr>`;
+                }
             });
             cpHtml += '</tbody></table></div>';
             cpContainer.innerHTML = cpHtml;
@@ -788,7 +795,7 @@ pages.activityDetail = {
             };
 
             html += `<tr style="background: ${bgColors[status] || ''};">
-                <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); font-weight: 500;">${escapeHtml(displayName(student))}</td>
+                <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); font-weight: 500;">${escapeHtml(displayName(student))} ${this.excusedHtml(activity.id, student, sub)}</td>
                 <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); text-align: center;">
                     <select onchange="pages.activityDetail.saveSubmission(${activity.id}, ${student.id}, this.value, null)" style="padding: 4px 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border); color: ${statusColors[status]};">
                         <option value="not-started" ${status === 'not-started' ? 'selected' : ''}>Not Started</option>
@@ -873,7 +880,7 @@ pages.activityDetail = {
             const bgColor = statusBgColors[status] || '';
 
             html += `<tr style="background: ${bgColor};">
-                <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); font-weight: 500;">${escapeHtml(displayName(student))}</td>
+                <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); font-weight: 500;">${escapeHtml(displayName(student))} ${this.excusedHtml(activity.id, student, sub)}</td>
                 <td style="padding: var(--space-sm); border-bottom: 1px solid var(--color-border); text-align: center;">
                     <input type="number" min="0" max="${maxPoints}" value="${score}" placeholder="—"
                         style="width: 70px; text-align: center; padding: 4px; border: 1px solid var(--color-border); border-radius: var(--radius-sm);"
@@ -1097,6 +1104,7 @@ pages.activityDetail = {
             html += `<details data-student-id="${student.id}" style="border: 1px solid ${statusBorders[currentStatus] || 'var(--color-border)'}; border-left: 4px solid ${statusBorders[currentStatus] || 'var(--color-border)'}; border-radius: var(--radius-md); margin-bottom: var(--space-sm); background: ${statusColors[currentStatus] || ''};">
                 <summary style="display: flex; justify-content: space-between; align-items: center; padding: var(--space-base); cursor: pointer; user-select: none;">
                     <strong>${escapeHtml(displayName(student))}</strong>
+                    <span onclick="event.stopPropagation()">${this.excusedHtml(activity.id, student, sub)}</span>
                     <select onclick="event.stopPropagation()" onchange="pages.activityDetail.saveSubmission(${activity.id}, ${student.id}, this.value, null)" style="padding: 4px 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);">
                         <option value="not-started" ${currentStatus === 'not-started' ? 'selected' : ''}>Not Started</option>
                         <option value="in-progress" ${currentStatus === 'in-progress' ? 'selected' : ''}>In Progress</option>
@@ -1379,6 +1387,36 @@ pages.activityDetail = {
         if (!this._data || !this._data.activity || this._data.activity.id !== activityId) return;
         const fresh = await db.activities.get(activityId);
         if (fresh) await this.renderSubmissions(fresh, this._data.allStudents);
+    },
+
+    // i435: the Excused mark for one student on one assignment (Grading tab). Teacher-only: a separate
+    // field on the student's submission row, never a status. With no row yet, one is made that the Hub
+    // treats as no row (markOnly), so nothing students see changes. Unticking keeps the row.
+    excusedHtml: function(activityId, student, sub) {
+        const on = !!(sub && sub.excused);
+        return `<label class="excused-toggle" title="Excused from this assignment: left off the Behind card and the missing-work email">
+            <input type="checkbox" id="excused-${student.id}" ${on ? 'checked' : ''} onchange="pages.activityDetail.setExcused(${activityId}, ${student.id}, this.checked)">
+            <span>Excused</span></label>`;
+    },
+
+    setExcused: async function(activityId, studentId, on) {
+        try {
+            const now = new Date().toISOString();
+            const existing = await db.submissions.where('activityId').equals(activityId)
+                .filter(s => s.studentId === studentId && !s.deletedAt).first();
+            if (existing) {
+                await db.submissions.update(existing.id, { excused: !!on, excusedAt: on ? now : null, updatedAt: now });
+            } else if (on) {
+                await db.submissions.add({ activityId, studentId, status: 'not-started', excused: true, excusedAt: now,
+                    markOnly: true, submittedAt: now, createdAt: now, updatedAt: now });
+            }
+            driveSync.markDirty();
+            await logAction('update', 'submission', studentId, `${on ? 'Excused' : 'No longer excused'}: student ${studentId} on assignment ${activityId}`);
+            behindList.pushMissingPlanSoon('excused');   // i435: the plan carries the excused emails; quiet; a run of ticks shares one push
+        } catch (err) {
+            console.error('Error saving Excused:', err);
+            ui.showToast('Failed to save Excused', 'error');
+        }
     },
 
     saveSubmission: async function(activityId, studentId, status, score) {
@@ -2522,22 +2560,29 @@ pages.activityDetail = {
         }
     },
 
-    // s810: the Professional Practice skills a rating on this activity applies to: the professional
-    // skills in the class's opportunity set (the engine's §6, today), plus the professional skills
-    // the activity itself lists. Retired and merged skills, and skills closed for the student, are left out.
-    // THE ONE PLACE that decides which PP skills a rating reaches. As built: res.opportunity (the class's
-    // opportunity set today) plus the activity-named set (its skillsAssessed, its live skill links and its
-    // checkpoints' skillsAssessable). Under Amendment 6 (her answer D-044 B: a contract's holistic PP rating
-    // rates all 11 PP skills), s820 replaces this target with all 11 PP skills of the class's course when a
-    // course is set; with no course set, it stays as built. (Her D-043: a PP skill counts for a student only
-    // from its first rating in the school year, never as an unrated Beginning; that is s820's engine change.)
+    // THE ONE PLACE that decides which Professional Practice skills a holistic rating on this activity reaches.
+    // Amendment 6 rule (d) (s820, her answer D-044 B "All"): when the class has a course set
+    // (masteryEngine.courseOf, the same switch as the engine's rule (a)), the target is all 11 Professional
+    // Practice skills of the course, matched by stored name (capitals ignored) from GRADED_SKILLS, whether or
+    // not the activity names them. With no course set it is s810 as built (PR #129's union): the professional
+    // skills in the class's opportunity set (res.opportunity) plus the ones the activity names (its
+    // skillsAssessed, its live skill links and its checkpoints' skillsAssessable). Either way, retired and
+    // merged skills, and skills closed for the student by a class or per-student override, are left out.
     professionalPracticeSkillsFor: async function(activity, studentId) {
-        const [snap, config, overrides] = await Promise.all([
-            masteryEngine.snapshot(activity.classId), masteryEngine.configFor(activity.classId), masteryEngine.overridesFor(activity.classId)
+        const [snap, config, overrides, schoolYear] = await Promise.all([
+            masteryEngine.snapshot(activity.classId), masteryEngine.configFor(activity.classId), masteryEngine.overridesFor(activity.classId), getActiveSchoolYear()
         ]);
-        snap.studentIds = [studentId];
-        const res = masteryEngine.compute(snap, activity.classId, { today: getTodayString(), config, mode: 'weighted-average', overrides });
         const skillById = new Map(snap.skills.filter(s => !isSkillHidden(s)).map(s => [String(s.id), s]));
+        const so = (overrides.students && overrides.students[String(studentId)]) || {};
+        const closed = new Set([...(overrides.closed || []), ...(so.closed || [])].map(String));
+        const course = masteryEngine.courseOf(config);
+        if (course) {
+            const ids = masteryEngine.gradedListCheck(course, config, schoolYear, skillById).professionalSkills;
+            return [...ids].filter(id => !closed.has(id)).map(id => skillById.get(id).id)
+                .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
+        }
+        snap.studentIds = [studentId];
+        const res = masteryEngine.compute(snap, activity.classId, { today: getTodayString(), config, mode: 'weighted-average', overrides, schoolYear });
         // The activity-named set: its skillsAssessed, its live skill links, and the skillsAssessable of its live checkpoints
         const named = masteryEngine.activitySkillIds(snap, activity);
         for (const c of snap.checkpoints) {
@@ -2546,8 +2591,7 @@ pages.activityDetail = {
         }
         const ids = new Set(res.opportunity);
         for (const id of named) ids.add(id);
-        const so = (overrides.students && overrides.students[String(studentId)]) || {};
-        for (const id of [...(overrides.closed || []), ...(so.closed || [])]) ids.delete(String(id));
+        for (const id of closed) ids.delete(id);
         return [...ids].filter(id => masteryEngine.isProfessional(skillById.get(id), config))
             .map(id => skillById.get(id).id)
             .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
@@ -2558,7 +2602,8 @@ pages.activityDetail = {
     // clearing the rating removes them (deletedAt, never revived: rating again adds new ones).
     // Two live ones on one skill (two devices rated before syncing; R6): the oldest is kept, the rest removed.
     // Call inside a transaction over skillObservations. Returns the number of observations written.
-    writeProfessionalPracticeObservations: async function(activityId, studentId, level, skillIds, now) {
+    // observedAt (optional; Amendment 6's conversion): the time a new observation counts from.
+    writeProfessionalPracticeObservations: async function(activityId, studentId, level, skillIds, now, observedAt) {
         const S = x => String(x);
         const mine = (await db.skillObservations.where('activityId').equals(activityId).toArray())
             .filter(o => o.evidenceType === 'professional-practice' && S(o.studentId) === S(studentId) && !o.deletedAt)
@@ -2582,10 +2627,64 @@ pages.activityDetail = {
                 await db.skillObservations.add({
                     studentId, skillId, activityId, checkpointId: null, rating: level, originalRating: level,
                     evidenceType: 'professional-practice', note: 'From the Professional Practice rating',
+                    ...(observedAt ? { observedAt } : {}),
                     createdAt: now, updatedAt: now
                 });
                 n++;
             }
+        }
+        return n;
+    },
+
+    // Amendment 6 step 10 (her answer D-049 A: "YES, they should count"): this school year's holistic ratings,
+    // saved on the submissions before the class's course was set, become the same observations a save writes
+    // (rule (d): all 11 Professional Practice skills, less closed and hidden ones), each dated to the activity's
+    // due date (observedAt = its endDate, else the submission's updatedAt). Only for a class with a course set.
+    // A student and activity that already has Professional Practice observations is skipped, so it never doubles
+    // (and a partial set saved before the course was set stays as it is). An earlier year's rating is not
+    // converted. Runs right after a course is first set and at app start; running it again writes nothing.
+    // Logs counts only. Returns the number of observations written.
+    convertHolisticRatings: async function(classId) {
+        const S = x => String(x);
+        const config = await masteryEngine.configFor(classId);
+        if (!masteryEngine.courseOf(config)) return 0;
+        const year = await getActiveSchoolYear();
+        const acts = (await db.activities.toArray()).filter(a => !a.deletedAt && S(a.classId) === S(classId));
+        const actById = new Map(acts.map(a => [S(a.id), a]));
+        const subs = (await db.submissions.toArray())
+            .filter(s => !s.deletedAt && s.professionalPractice && masteryEngine.LEVEL_KEYS[s.professionalPractice] && actById.has(S(s.activityId)));
+        const plan = [];
+        for (const sub of subs) {
+            const a = actById.get(S(sub.activityId));
+            const at = a.endDate || sub.updatedAt || '';
+            if (masteryEngine.schoolYearOf(at) !== year) continue;
+            plan.push({ sub, a, at, targets: await this.professionalPracticeSkillsFor(a, sub.studentId) });
+        }
+        if (!plan.length) return 0;
+        let written = 0, ratings = 0;
+        const now = new Date().toISOString();
+        await saveTogether(['skillObservations'], async () => {
+            for (const p of plan) {
+                const has = (await db.skillObservations.where('activityId').equals(p.sub.activityId).toArray())
+                    .some(o => !o.deletedAt && o.evidenceType === 'professional-practice' && S(o.studentId) === S(p.sub.studentId));
+                if (has || !p.targets.length) continue;
+                written += await this.writeProfessionalPracticeObservations(p.sub.activityId, p.sub.studentId, p.sub.professionalPractice, p.targets, now, p.at);
+                ratings++;
+            }
+        });
+        if (written) {
+            driveSync.markDirty();
+            logAction('update', 'skillObservations', classId, `Amendment 6 conversion for class ${classId}: ${ratings} holistic rating(s), ${written} Professional Practice observation(s)`);
+        }
+        return written;
+    },
+
+    // At app start: every class with a course set (idempotent; the skip rule above, no marker)
+    convertHolisticRatingsAll: async function() {
+        let n = 0;
+        for (const c of await db.classes.toArray()) {
+            if (c.deletedAt) continue;
+            try { n += await this.convertHolisticRatings(c.id); } catch (err) { console.error('Amendment 6 conversion failed for a class', err); }
         }
         return n;
     },

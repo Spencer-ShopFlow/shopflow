@@ -167,6 +167,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (startupError) throw startupError;   // i419: the rest of start-up stops where it did before
     await exportReminder.check();
     await deletionLog.start();   // s620: deletions left from a close go on the list before the pull
+    // Amendment 6 step 10 (D-049 A, Beta B26): this year's holistic ratings become observations in every class
+    // with a course set. Idempotent (it skips any student and activity that already has them); never stops start-up.
+    try { await pages.activityDetail.convertHolisticRatingsAll(); } catch (err) { console.error('Amendment 6 conversion failed:', err); }
     driveSyncPull.checkOnLoad();
     router.navigate('dashboard');
 

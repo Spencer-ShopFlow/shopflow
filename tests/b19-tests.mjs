@@ -932,8 +932,9 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                 assert(left.cp === 1 && left.done === 1, 'an old confirmation deleted the checkpoint or its record: ' + JSON.stringify(left));
                 // s1070 (i473): the PIN lock keeps what she typed
                 await page.evaluate(async () => {
-                    localStorage.setItem('pin-hash', await pinLock.hash('1357'));
-                    localStorage.setItem('pin-recovery-hash', await pinLock.hash('fake phrase one'));
+                    // through appStorage, so the beta build's own key names are used too (B01's namespace)
+                    appStorage.local.setItem('pin-hash', await pinLock.hash('1357'));
+                    appStorage.local.setItem('pin-recovery-hash', await pinLock.hash('fake phrase one'));
                     let vis = 'visible';
                     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => vis });
                     Object.defineProperty(document, 'hidden', { configurable: true, get: () => vis === 'hidden' });

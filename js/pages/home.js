@@ -612,7 +612,7 @@ const homeView = {
                 nextCard.querySelector('.home-next__shade').style.background = courseShade(nextCls);
             }
         }
-        await this.renderTodaysClasses(await this.dayPeriods(), hm);
+        await this.renderTodaysClasses(await this.dayPeriods(), hm, token);
         this.renderMorningList();
         await this.renderFollowUps();
         await this.renderWildcatTile();
@@ -654,9 +654,11 @@ const homeView = {
         });
     },
 
-    renderTodaysClasses: async function(times, hm) {
-        const body = this.section('home-classes');
-        if (!body) return;
+    // I641: the rows are built off the page and drawn in one step, only by the newest render. A render that a
+    // later one has superseded (render token) adds nothing, so two renders in flight never both append.
+    renderTodaysClasses: async function(times, hm, token = this._renderToken) {
+        if (!document.querySelector('#home-classes .home-card__body')) return;
+        const body = document.createDocumentFragment();
         const today = this.today();
         const att = (await db.attendance.where('date').equals(today).toArray()).filter(r => !r.deletedAt);
         const nextIdx = times.findIndex(([, t]) => t.start && t.start > hm);
@@ -706,6 +708,9 @@ const homeView = {
             body.appendChild(row);
         }
         if (!any) this.empty(body, priv ? 'No classes today.' : 'No class periods set up yet. Add classes in Settings, then link them to periods.');
+        if (token !== this._renderToken) return;
+        const slot = this.section('home-classes');
+        if (slot) slot.appendChild(body);
     },
 
     // M-8: the Morning list card waits on the Executive project. Built as drawn, fed by one adapter that

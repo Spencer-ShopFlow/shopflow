@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="ShopFlow for Teachers - Classroom management for engineering & CTE teachers">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://unpkg.com blob:; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com wss: ws:; img-src 'self' data:; object-src 'none'; worker-src 'self'; manifest-src 'self';">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com wss: ws:; img-src 'self' data:; object-src 'none'; worker-src 'self'; manifest-src 'self';">
     <title>ShopFlow for Teachers</title>
     <!-- 1-16 (s390): nothing but the PIN screen shows until the PIN lock has started (pinLock.showPanel removes the class) -->
     <style>html.pin-pending body > :not(#pin-lock-screen) { display: none !important; }</style>
@@ -114,7 +114,8 @@
             }
         }
     </script>
-    <script src="https://unpkg.com/dexie@4.0.8/dist/dexie.js" crossorigin="anonymous"></script>
+    <!-- Beta I609 (i609): Dexie 4.0.8 (dist/dexie.js, Apache-2.0) is carried inside the app, so a first launch needs no outside host -->
+    <script src="vendor/dexie-4.0.8.js"></script>
 
     <!-- Core -->
     <script src="js/ui/icons.js"></script>
@@ -147,6 +148,7 @@
     <script src="js/data/skillLevelAnchors.js"></script>
     <script src="js/features/progressReport.js"></script>
     <script src="js/features/contractReport.js"></script>
+    <script src="js/features/skillsSummary.js"></script>
     <script src="js/features/pinLock.js"></script>
     <script src="js/features/releaseCheck.js"></script>
     <script src="js/features/exportManager.js"></script>
@@ -158,6 +160,7 @@
     <script src="js/features/dashKeepers.js"></script>
     <script src="js/features/studentAlerts.js"></script>
     <script src="js/features/endClassKeepers.js"></script>
+    <script src="js/features/attendanceEmails.js"></script>
 
     <!-- Pages -->
     <script src="js/pages/dashboard.js"></script>
@@ -171,6 +174,8 @@
     <script src="js/pages/settings.js"></script>
     <script src="js/pages/skills.js"></script>
     <script src="js/pages/misc.js"></script>
+    <script src="js/pages/calendar.js"></script>
+    <script src="js/pages/tasks.js"></script>
     <script src="js/ui/guards.js"></script>
 
     <!-- Router + Init -->
@@ -186,6 +191,7 @@
     <link rel="stylesheet" href="css/utilities.css">
     <link rel="stylesheet" href="css/blocks.css">
     <link rel="stylesheet" href="css/home.css">
+    <link rel="stylesheet" href="css/calendar-tasks.css">
 </head>
 
 <body>
@@ -476,6 +482,9 @@
 
                 <!-- ============ C2: home with no class running (all classes) ============ -->
                 <section id="home-c2" class="home-c2" aria-label="All classes" hidden>
+                    <!-- Beta B12 (B12-1): "Absence emails for Period n were not sent · Review", one line each, dated;
+                         they carry over until she reviews them and never send by themselves -->
+                    <div id="home-absence-offers" class="home-offers" hidden></div>
                     <!-- Fix 5: two columns as the board: left Today's classes, Active assignments; right the Morning list
                          (only with items), Follow-ups, Behind, then the tiles. A hidden card takes no space. -->
                     <div class="home-c2-cols">
@@ -537,19 +546,12 @@
                     </div>
 
                     <!-- B10-1: pieces whose new home a later job builds stay here, folded, until that job removes them:
-                         #old-dashboard-stations (row #51, B21), #dashboard-wildcat-tasks (row #52, B22). B25 checks the card is gone.
+                         #old-dashboard-stations (row #51) moved to Inventory's Stations card in B21; #dashboard-wildcat-tasks (row #52)
+                         moved to Tasks in B22. B25 checks the card is gone.
                          B11 (i587) removed #old-dashboard-alerts (row #45) and #old-dashboard-for-you (rows #53-#58): their homes are
                          C1's check-in card, the student page's Alerts tab and the Follow-ups sheet (#modal-follow-ups). -->
                     <details id="old-dashboard-card" class="card old-dashboard">
                         <summary class="old-dashboard__summary">From the old dashboard</summary>
-                        <section id="old-dashboard-stations" class="old-dashboard__piece">
-                            <h3 class="card__title">Station issues</h3>
-                            <div id="station-issues-list"></div>
-                        </section>
-                        <section id="dashboard-wildcat-tasks" class="old-dashboard__piece">
-                            <h3 class="card__title"><span data-flex-label>Wildcat</span> emails</h3>
-                            <div id="wildcat-tasks-list"></div>
-                        </section>
                     </details>
                 </section>
             </section>
@@ -659,47 +661,55 @@
             <!-- PAGE: ATTENDANCE ENTRY               -->
             <!-- ==================================== -->
             <section id="page-attendance" class="page attendance-page hidden">
-                <header class="page-header" style="display: flex; justify-content: space-between; align-items: center;">
-                    <h2 class="page-title">Take Attendance</h2>
-                    <div style="display: flex; gap: var(--space-sm);">
-                        <button class="btn btn--secondary" onclick="exportManager.prompt((ferpa) => pages.attendance.exportAttendanceCSV('daily', ferpa))" style="font-size: var(--font-size-body-small);">
-                            <span data-icon="download"></span>Export Today
-                        </button>
-                        <button class="btn btn--secondary" onclick="exportManager.prompt((ferpa) => pages.attendance.exportAttendanceCSV('summary', ferpa))" style="font-size: var(--font-size-body-small);">
-                            <span data-icon="chart"></span>Export Summary
-                        </button>
+                <!-- Beta B12 (i597): board E1, Take attendance. Each tap saves (row #95): no Save button.
+                     Where you are: the period (row #92; opens the period sheet), the date chip (row #93),
+                     Back to today and Back to now. No inline handlers (js/pages/attendance.js wires them). -->
+                <div class="att-where">
+                    <span id="attendance-shade" class="shade-bar att-where__shade" aria-hidden="true"></span>
+                    <button type="button" id="attendance-period-btn" class="btn btn--secondary att-where__period" aria-haspopup="dialog">Choose a period</button>
+                    <button type="button" id="attendance-date-chip" class="att-date-chip" aria-haspopup="dialog">Today</button>
+                    <button type="button" id="attendance-back-today" class="btn btn--secondary" hidden>Back to today</button>
+                    <button type="button" id="attendance-back-now" class="btn btn--secondary att-where__now" hidden>Back to now</button>
+                </div>
+                <header class="page-header att-head">
+                    <div class="page-header__title-group">
+                        <h2 class="page-title">Take attendance</h2>
+                        <p class="att-head__sub">Tap a student to change: present, absent, late. Each tap saves.</p>
+                    </div>
+                    <div class="page-header__actions">
+                        <div class="filter-switch" role="group" aria-label="Show students">
+                            <button type="button" id="attendance-view-team" data-filter="team" aria-pressed="true" class="active">By team</button>
+                            <button type="button" id="attendance-view-az" data-filter="az" aria-pressed="false">A to Z</button>
+                        </div>
+                        <button type="button" id="attendance-more-btn" class="btn btn--secondary" aria-haspopup="dialog">More</button>
+                        <button type="button" id="attendance-mark-rest" class="btn btn--primary att-main">Mark the rest present</button>
                     </div>
                 </header>
-                
-                <!-- Period Selector -->
-                <div class="attendance__period-select" style="display: flex; gap: 1rem; flex-wrap: wrap;">
-                    <div class="form-group">
-                        <label class="form-label" for="attendance-period">Select Period:</label>
-                        <select id="attendance-period" class="form-select">
-                            <option value="">Choose a period...</option>
-                            <option value="1">Period 1</option>
-                            <option value="2">Period 2</option>
-                            <option value="3">Period 3</option>
-                            <option value="4">Period 4</option>
-                            <option value="5">Period 5</option>
-                            <option value="6">Period 6</option>
-                            <option value="7">Period 7</option>
-                            <option value="8">Period 8</option>
-                            <option value="wildcat" data-flex-label>Wildcat</option>
-                        </select>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label class="form-label" for="attendance-date">Select Date:</label>
-                        <input type="date" id="attendance-date" class="form-select" style="font-family: inherit; padding: 0.5rem; border-radius: var(--radius-sm); border: 1px solid var(--color-border);">
-                    </div>
+
+                <!-- Counts first: Present, Absent, Late, Not marked (they follow each tap) -->
+                <div id="attendance-counts" class="att-counts">
+                    <div class="card stat-tile" data-count="present"><span class="stat-tile__label">Present</span><span class="stat-tile__number">0</span></div>
+                    <div class="card stat-tile att-count--absent" data-count="absent"><span class="stat-tile__label">Absent</span><span class="stat-tile__number">0</span></div>
+                    <div class="card stat-tile att-count--late" data-count="late"><span class="stat-tile__label">Late</span><span class="stat-tile__number">0</span></div>
+                    <div class="card stat-tile att-count--unmarked" data-count="unmarked"><span class="stat-tile__label">Not marked</span><span class="stat-tile__number">0</span></div>
                 </div>
-                
-                <!-- Student List -->
-                <div class="attendance__student-list" id="attendance-student-list">
-                    <p style="text-align: center; color: var(--color-text-tertiary); padding: var(--space-2xl);">
-                        Please select a period to take attendance.
-                    </p>
+
+                <!-- The student tiles (row #94: tap, Enter or Space to change) -->
+                <div class="attendance__student-list att-list" id="attendance-student-list"></div>
+
+                <!-- Students not in this period (today's "Other Students" rows), folded -->
+                <details id="attendance-others" class="card att-others" hidden>
+                    <summary class="att-others__summary">Other students (<span id="attendance-others-count">0</span>): not in this period</summary>
+                    <div id="attendance-others-list"></div>
+                </details>
+
+                <!-- The status bar: "Saved <time>", or a failed write with Try again -->
+                <div id="attendance-status" class="att-status" data-kind="ok" role="status">
+                    <span class="att-status__dot" aria-hidden="true"></span>
+                    <span id="attendance-status-text" class="att-status__text">Each tap saves</span>
+                    <button type="button" id="attendance-retry" class="btn btn--secondary" hidden>Try again</button>
+                    <span class="att-status__note">Absence emails go out when you tap End class. Wildcat drop-ins are on the Wildcat list.</span>
+                    <button type="button" id="attendance-open-wildcat" class="btn btn--secondary" hidden>Open the <span data-flex-label>Wildcat</span> list</button>
                 </div>
             </section>
             
@@ -1432,101 +1442,123 @@
             <!-- PAGE: CHECKPOINT MARKING             -->
             <!-- ==================================== -->
             <section id="page-checkpoint" class="page checkpoint-page hidden">
-                <header class="page-header">
-                    <h2 class="page-title">Mark Checkpoints</h2>
+                <!-- Beta B13 (i603): board E2, Checkpoints. Where you are (the period and its class, with the
+                     course's shade); tap it to choose another period of today; "Back to now" returns. -->
+                <header class="page-header cp-e2-head">
+                    <h2 class="page-title cp-e2-head__title">Checkpoints</h2>
+                    <div class="cp-e2-head__where">
+                        <button type="button" class="btn btn--secondary cp-where" id="checkpoint-where" aria-haspopup="dialog" aria-label="Choose another period of today">
+                            <span class="cp-where__shade" id="checkpoint-where-shade" aria-hidden="true"></span>
+                            <span id="checkpoint-where-text">Choose a period</span>
+                        </button>
+                        <button type="button" class="btn btn--secondary" id="checkpoint-back-now">Back to now</button>
+                    </div>
                 </header>
-                
-                <!-- Step 1: Select Class -->
+
+                <!-- Row 176: today's class buttons. Shown when no period is open (outside a class period, as today) -->
                 <div id="checkpoint-step-year" class="checkpoint-step">
                     <h3>Select Class</h3>
-                    <div id="checkpoint-class-buttons" style="display: flex; gap: var(--space-sm); margin-top: var(--space-base); flex-wrap: wrap;">
+                    <div id="checkpoint-class-buttons" class="cp-class-buttons">
                         <!-- Populated dynamically -->
                     </div>
                 </div>
-                
-                <!-- Step 2: Select Assignment -->
-                <div id="checkpoint-step-activity" class="checkpoint-step hidden">
-                    <h3>Select Assignment</h3>
-                    
-                    <!-- Activity Filter Tabs -->
-                    <div class="filter-switch" style="margin-top: var(--space-base); margin-bottom: var(--space-base);">
-                        <button class="btn btn--secondary checkpoint-activity-filter active" data-filter="active" onclick="pages.checkpoint.filterActivities('active')">Active</button>
-                        <button class="btn btn--secondary checkpoint-activity-filter" data-filter="upcoming" onclick="pages.checkpoint.filterActivities('upcoming')">Upcoming</button>
-                        <button class="btn btn--secondary checkpoint-activity-filter" data-filter="past" onclick="pages.checkpoint.filterActivities('past')">Past</button>
-                        <button class="btn btn--secondary checkpoint-activity-filter" data-filter="all" onclick="pages.checkpoint.filterActivities('all')">All</button>
-                    </div>
-                    
-                    <div id="checkpoint-activities-list"></div>
+
+                <!-- Row 193: the page's empty states (one plain line and a button to the page that fixes it) -->
+                <div id="checkpoint-empty" class="cp-empty" role="status" hidden>
+                    <p class="cp-empty__line" id="checkpoint-empty-line"></p>
+                    <button type="button" class="btn btn--secondary" id="checkpoint-empty-btn"></button>
                 </div>
-                
-                <!-- Step 3: Select Team -->
-                <div id="checkpoint-step-team" class="checkpoint-step hidden">
-                    <h3>Select Team</h3>
-                    <!-- R3-1 (i390): the period chips, then one tile per team; one tap opens the team -->
-                    <div id="checkpoint-period-chips" class="cp-periods" role="group" aria-label="Period"></div>
-                    <div id="checkpoint-teams-list" class="cp-tiles"></div>
-                </div>
-                
-                <!-- Step 4: Select Checkpoint -->
-                <div id="checkpoint-step-checkpoint" class="checkpoint-step hidden">
-                    <h3>Select Checkpoint</h3>
-                    <div id="checkpoint-checkpoints-list" style="margin-top: var(--space-base);"></div>
-                </div>
-                
-                <!-- Step 5: Mark Students. R3 (s940, §3.6): header, checkpoint ruler, two cards, footer -->
-                <div id="checkpoint-step-students" class="checkpoint-step hidden">
-                    <div class="cp-head">
-                        <div class="cp-head__titles">
-                            <p class="cp-head__crumb" id="checkpoint-breadcrumb"></p>
-                            <h1 class="cp-head__team" id="checkpoint-team-title"></h1>
+
+                <div class="cp-e2" id="checkpoint-e2">
+                    <!-- Left: the team cards (i466, rows 179, 189, 102). One per team of this period on this assignment -->
+                    <aside id="checkpoint-step-team" class="checkpoint-step cp-e2__teams hidden" aria-labelledby="checkpoint-teams-label">
+                        <h3 class="cp-e2__teams-label" id="checkpoint-teams-label">Teams</h3>
+                        <!-- R3-1 (i390): the period chips, where the team list spans more than one period -->
+                        <div id="checkpoint-period-chips" class="cp-periods" role="group" aria-label="Period"></div>
+                        <div id="checkpoint-teams-list" class="cp-tiles" role="list" aria-label="Teams"></div>
+                        <p class="cp-e2__hint" id="checkpoint-teams-hint">Opened on this period's assignment. Each team opens at its own checkpoint.</p>
+                    </aside>
+
+                    <div class="cp-e2__main">
+                        <!-- Rows 177, 178: the assignment switcher (its sheet holds today's filters and assignment buttons) -->
+                        <div class="cp-e2__switch" id="checkpoint-switch-row" hidden>
+                            <button type="button" class="btn btn--secondary cp-switch" id="checkpoint-switch-btn" aria-haspopup="dialog" aria-label="Change assignment">
+                                <span id="checkpoint-switch-text"></span>
+                            </button>
                         </div>
-                        <!-- Pacing: a segmented control; what Save writes is unchanged (pacing on each member's completion row) -->
-                        <div class="checkpoint__pacing" id="checkpoint-pacing">
-                            <span class="checkpoint__pacing-label" id="checkpoint-pacing-label">Team pacing (your call):</span>
-                            <div class="cp-seg" role="group" aria-labelledby="checkpoint-pacing-label">
-                                <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ahead" data-pacing="ahead" aria-pressed="false" onclick="pages.checkpoint.setPacing('ahead')">Ahead</button>
-                                <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ontime" data-pacing="on-time" aria-pressed="false" onclick="pages.checkpoint.setPacing('on-time')">On time</button>
-                                <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--behind" data-pacing="behind" aria-pressed="false" onclick="pages.checkpoint.setPacing('behind')">Behind</button>
+                        <p class="cp-e2__pick" id="checkpoint-pick-team" hidden>Tap a team to open it at its own checkpoint.</p>
+
+                        <!-- Row 180: the checkpoint row (CP1 ... CPn). Built inside the open team's view below -->
+                        <div id="checkpoint-step-checkpoint" class="checkpoint-step hidden">
+                            <div id="checkpoint-checkpoints-list" hidden></div>
+                        </div>
+
+                        <!-- One team. R3 (s940, §3.6) kept: header, context, the checkpoint row, two cards, the save bar -->
+                        <div id="checkpoint-step-students" class="checkpoint-step hidden">
+                            <div class="cp-head">
+                                <div class="cp-head__titles">
+                                    <p class="cp-head__crumb" id="checkpoint-breadcrumb"></p>
+                                    <div class="cp-head__teamrow">
+                                        <h1 class="cp-head__team" id="checkpoint-team-title"></h1>
+                                        <!-- Rows 102, 104, 105: today's team page stays reachable (Decisions v2 answer 7) -->
+                                        <button type="button" class="btn btn--secondary" id="checkpoint-open-team-page">Open team page</button>
+                                    </div>
+                                    <p class="cp-head__cp" id="checkpoint-head-cp"></p>
+                                </div>
+                                <!-- Pacing (row 181): a filter switch; what Save writes is unchanged (pacing on each member's completion row) -->
+                                <div class="checkpoint__pacing" id="checkpoint-pacing">
+                                    <span class="checkpoint__pacing-label" id="checkpoint-pacing-label">Team pacing (your call):</span>
+                                    <div class="cp-seg" role="group" aria-labelledby="checkpoint-pacing-label">
+                                        <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ahead" data-pacing="ahead" aria-pressed="false">Ahead</button>
+                                        <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--ontime" data-pacing="on-time" aria-pressed="false">On time</button>
+                                        <button type="button" class="checkpoint__pacing-btn checkpoint__pacing-btn--behind" data-pacing="behind" aria-pressed="false">Behind</button>
+                                    </div>
+                                    <!-- i369: the computed result, worked out from the target date when she ticks; never her buttons' value -->
+                                    <span id="checkpoint-bydate" class="checkpoint__bydate"></span>
+                                </div>
                             </div>
-                            <!-- i369: the computed result, worked out from the target date when she ticks; never her buttons' value -->
-                            <span id="checkpoint-bydate" class="checkpoint__bydate"></span>
+
+                            <!-- Row 180: CP1 ... CPn (done in accent-chip, the shown one filled, later ones outlined) -->
+                            <div class="cp-cprow">
+                                <div class="ruler cp-ruler filter-switch" id="checkpoint-ruler" role="group" aria-label="Checkpoints in this assignment"></div>
+                                <p class="cp-cprow__hint" id="checkpoint-cprow-hint">Tap an earlier one for a catch-up</p>
+                            </div>
+
+                            <!-- R3-5 (i390): the next checkpoint needs a certification someone lacks (teacher view only) -->
+                            <div id="checkpoint-cert-banner" class="cp-banner" role="status" hidden></div>
+                            <!-- R3-2 (i390): the team's last note and who is back after an absence (teacher view only) -->
+                            <section id="checkpoint-context" class="cp-context" aria-label="About this team"></section>
+
+                            <div class="cp-grid">
+                                <section class="cp-card cp-card--info" aria-labelledby="checkpoint-title">
+                                    <p class="cp-card__label" id="checkpoint-label"></p>
+                                    <h2 class="cp-card__title" id="checkpoint-title"></h2>
+                                    <!-- Milestone (hidden if the checkpoint has none) -->
+                                    <div id="checkpoint-milestone" class="checkpoint__milestone" style="display: none;"></div>
+                                    <!-- LookFor (hidden if the checkpoint has none) -->
+                                    <details id="checkpoint-lookfor" class="checkpoint__lookfor" style="display: none;">
+                                        <summary>What to look for</summary>
+                                        <div class="checkpoint__lookfor-body" id="checkpoint-lookfor-body"></div>
+                                    </details>
+                                    <div id="checkpoint-skills-here" class="cp-card__skills"></div>
+                                    <div id="checkpoint-questions" class="cp-questions"></div>
+                                </section>
+                                <section class="cp-card cp-card--members" aria-labelledby="checkpoint-members-heading">
+                                    <h2 class="cp-card__heading" id="checkpoint-members-heading">Members</h2>
+                                    <div id="checkpoint-students-list"></div>
+                                </section>
+                            </div>
+
+                            <!-- The save bar (README "Save bar"; rows 190, 191, 192) -->
+                            <div class="cp-footer">
+                                <button type="button" class="btn btn--secondary" id="checkpoint-mark-all-btn">Mark whole team complete</button>
+                                <span id="checkpoint-save-state" class="cp-save-state" role="status" aria-live="polite"></span>
+                                <span class="cp-footer__end">
+                                    <button type="button" class="btn btn--secondary" id="checkpoint-start-over" hidden>Start over</button>
+                                    <button type="button" class="btn btn--primary" id="checkpoint-save-btn">Save &amp; next team</button>
+                                </span>
+                            </div>
                         </div>
-                    </div>
-
-                    <!-- R3-5 (i390): the next checkpoint needs a certification someone lacks (teacher view only) -->
-                    <div id="checkpoint-cert-banner" class="cp-banner" role="status" hidden></div>
-                    <!-- R3-2 (i390): the team's last note and who is back after an absence (teacher view only) -->
-                    <section id="checkpoint-context" class="cp-card cp-context" aria-label="About this team"></section>
-
-                    <div class="ruler cp-ruler" id="checkpoint-ruler" aria-label="Checkpoints in this assignment"></div>
-
-                    <div class="cp-grid">
-                        <section class="cp-card cp-card--info" aria-labelledby="checkpoint-title">
-                            <p class="cp-card__label" id="checkpoint-label"></p>
-                            <h2 class="cp-card__title" id="checkpoint-title"></h2>
-                            <!-- Milestone (hidden if the checkpoint has none) -->
-                            <div id="checkpoint-milestone" class="checkpoint__milestone" style="display: none;"></div>
-                            <!-- LookFor (hidden if the checkpoint has none) -->
-                            <details id="checkpoint-lookfor" class="checkpoint__lookfor" style="display: none;">
-                                <summary>What to look for</summary>
-                                <div class="checkpoint__lookfor-body" id="checkpoint-lookfor-body"></div>
-                            </details>
-                            <div id="checkpoint-skills-here" class="cp-card__skills"></div>
-                            <div id="checkpoint-questions" class="cp-questions"></div>
-                        </section>
-                        <section class="cp-card cp-card--members" aria-labelledby="checkpoint-members-heading">
-                            <h2 class="cp-card__heading" id="checkpoint-members-heading">Team members</h2>
-                            <div id="checkpoint-students-list"></div>
-                        </section>
-                    </div>
-
-                    <div class="cp-footer">
-                        <button type="button" class="btn btn--secondary" id="checkpoint-mark-all-btn" onclick="pages.checkpoint.markAllComplete()">Mark whole team complete</button>
-                        <span id="checkpoint-save-state" class="cp-save-state" role="status" aria-live="polite"></span>
-                        <span class="cp-footer__end">
-                            <button type="button" class="btn btn--ghost" onclick="pages.checkpoint.reset()">Start over</button>
-                            <button type="button" class="btn btn--primary" id="checkpoint-save-btn" onclick="pages.checkpoint.saveAndNext()">Save &amp; next team</button>
-                        </span>
                     </div>
                 </div>
             </section>
@@ -1536,80 +1568,164 @@
             <!-- PAGE: INVENTORY LIST                 -->
             <!-- ==================================== -->
             <section id="page-inventory" class="page inventory-page hidden">
-                <header class="page-header">
-                    <h2 class="page-title">Inventory</h2>
-                    <button class="btn btn--primary" onclick="modals.showAddInventoryItem()">Add Item</button>
-                </header>
-                
-                <!-- Filters -->
-                <div style="display: flex; gap: var(--space-sm); margin-bottom: var(--space-lg); flex-wrap: wrap; align-items: center;">
-                    <div class="filter-switch">
-                    <button class="btn btn--secondary inventory-filter-btn active" data-filter="all" onclick="pages.inventory.setFilter('all')">All Items</button>
-                    <button class="btn btn--secondary inventory-filter-btn" data-filter="tools" onclick="pages.inventory.setFilter('tools')">Tools</button>
-                    <button class="btn btn--secondary inventory-filter-btn" data-filter="materials" onclick="pages.inventory.setFilter('materials')">Materials</button>
-                    <button class="btn btn--secondary inventory-filter-btn" data-filter="low-stock" onclick="pages.inventory.setFilter('low-stock')">Low Stock</button>
-                    <button class="btn btn--secondary inventory-filter-btn" data-filter="checked-out" onclick="pages.inventory.setFilter('checked-out')">Checked Out</button>
+                <!-- Beta B21 (i588): boards H1 (#inventory-main), H2 (#inventory-item) and H3 (#inventory-shopping).
+                     No inline handlers: js/pages/misc.js wires every control. -->
+                <div id="inventory-main" class="inventory-view">
+                    <header class="page-header">
+                        <div class="page-header__title-group"><h2 class="page-title">Inventory</h2></div>
+                        <div class="page-header__actions">
+                            <button type="button" class="btn btn--secondary" id="inventory-import-btn">Update from a file</button>
+                            <!-- q12 (i458): read-only shopping list of low consumables, to copy or print (H3) -->
+                            <button type="button" class="btn btn--secondary" id="inventory-shopping-list-btn">Shopping list</button>
+                            <button type="button" class="btn btn--primary" id="inventory-add-btn">Add item</button>
+                        </div>
+                    </header>
+
+                    <div class="inventory-tiles">
+                        <div id="inventory-tile-out" class="card stat-tile"><span class="stat-tile__label">Tools out now</span><span class="stat-tile__number">0</span><span class="stat-tile__note"></span></div>
+                        <div id="inventory-tile-low" class="card stat-tile"><span class="stat-tile__label">Low on stock</span><span class="stat-tile__number">0</span><span class="stat-tile__note"></span></div>
+                        <div id="inventory-tile-stations" class="card stat-tile"><span class="stat-tile__label">Station issues</span><span class="stat-tile__number">0</span><span class="stat-tile__note"></span></div>
+                        <div id="inventory-tile-items" class="card stat-tile"><span class="stat-tile__label">Items</span><span class="stat-tile__number">0</span><span class="stat-tile__note"></span></div>
                     </div>
-                    <!-- q12 (i458): read-only shopping list of low consumables, to copy or print -->
-                    <button class="btn btn--secondary" id="inventory-shopping-list-btn" onclick="pages.inventory.showShoppingList()">Shopping list</button>
-                </div>
-                
-                <!-- Search Bar -->
-                <div style="margin-bottom: var(--space-lg); position: relative;">
-                    <i data-icon="search" class="icon-slot" style="position: absolute; left: var(--space-sm); top: 50%; transform: translateY(-50%); color: var(--color-text-tertiary);"></i>
-                    <input type="text" id="inventory-search" class="form-input" placeholder="Search inventory..." style="padding-left: var(--space-xl);">
+
+                    <!-- Row #51 (station issues, Mark Resolved), moved here from the old dashboard card -->
+                    <section id="inventory-stations" class="card inventory-stations" aria-labelledby="inventory-stations-title">
+                        <div class="inventory-stations__head">
+                            <h3 class="card__title" id="inventory-stations-title">Stations</h3>
+                            <span class="card__label" id="inventory-stations-sub"></span>
+                        </div>
+                        <div id="station-issues-list"></div>
+                        <div id="inventory-station-checks"></div>
+                    </section>
+
+                    <div class="inventory-controls">
+                        <div class="filter-switch" role="group" aria-label="Show">
+                            <button type="button" class="btn btn--secondary inventory-filter-btn active" data-filter="all" aria-pressed="true">All</button>
+                            <button type="button" class="btn btn--secondary inventory-filter-btn" data-filter="tools" aria-pressed="false">Tools</button>
+                            <button type="button" class="btn btn--secondary inventory-filter-btn" data-filter="materials" aria-pressed="false">Materials</button>
+                            <button type="button" class="btn btn--secondary inventory-filter-btn" data-filter="low-stock" aria-pressed="false">Low stock</button>
+                            <button type="button" class="btn btn--secondary inventory-filter-btn" data-filter="checked-out" aria-pressed="false">Checked out</button>
+                        </div>
+                        <select id="inventory-section-filter" class="form-select inventory-section-filter" aria-label="Section"><option value="">All sections</option></select>
+                        <div class="inventory-search">
+                            <i data-icon="search" class="icon-slot inventory-search__icon"></i>
+                            <input type="search" id="inventory-search" class="form-input" placeholder="Find an item" aria-label="Find an item">
+                        </div>
+                    </div>
+
+                    <div id="inventory-grid" class="inventory-groups"></div>
                 </div>
 
-                <!-- Inventory Grid -->
-                <div id="inventory-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-base);">
-                    </div>
+                <div id="inventory-item" class="inventory-view hidden">
+                    <button type="button" class="btn btn--secondary inventory-back" id="inventory-item-back">Inventory</button>
+                    <header class="page-header">
+                        <div class="page-header__title-group">
+                            <span class="card__label" id="inventory-item-where"></span>
+                            <h2 class="page-title" id="inventory-item-name"></h2>
+                            <p class="inventory-item__counts" id="inventory-item-counts"></p>
+                        </div>
+                        <div class="page-header__actions">
+                            <button type="button" class="btn btn--secondary" id="inventory-item-edit">Edit item</button>
+                            <button type="button" class="btn btn--primary" id="inventory-item-checkout">Check out</button>
+                        </div>
+                    </header>
+                    <!-- Row 214: who has them, with Check in -->
+                    <section id="active-checkouts-list" class="card" aria-labelledby="inventory-holders-title">
+                        <h3 class="card__title" id="inventory-holders-title">Who has them</h3>
+                        <div id="checkouts-container"></div>
+                    </section>
+                </div>
+
+                <!-- q12 (i458): Shopping list, read-only: copy or print only; nothing orders or spends (board H3) -->
+                <div id="inventory-shopping" class="inventory-view shopping-list hidden" aria-labelledby="shopping-list-title">
+                    <button type="button" class="btn btn--secondary inventory-back" id="shopping-list-back">Inventory</button>
+                    <header class="page-header">
+                        <div class="page-header__title-group">
+                            <h2 class="page-title" id="shopping-list-title">Shopping list</h2>
+                            <p class="shopping-list__note">Everything at or below its reorder number, grouped by where you buy it. ShopFlow never orders anything.</p>
+                        </div>
+                        <div class="page-header__actions shopping-list__actions">
+                            <button type="button" class="btn btn--secondary" id="shopping-list-copy">Copy</button>
+                            <button type="button" class="btn btn--primary" id="shopping-list-print">Print</button>
+                        </div>
+                    </header>
+                    <div id="shopping-list-body"></div>
+                </div>
             </section>
                       
                       
             <!-- ==================================== -->
             <!-- PAGE: CALENDAR                       -->
             <!-- ==================================== -->
+            <!-- Beta B22 (i598): Calendar, board I1, with i466's Month / Week / Day (js/pages/calendar.js). No inline handlers. -->
             <section id="page-calendar" class="page calendar-page hidden">
                 <header class="page-header">
-                    <h2 class="page-title">Calendar</h2>
-                    <div style="display: flex; gap: var(--space-sm);">
-                        <button class="btn btn--secondary" onclick="pages.calendar.previousMonth()">← Prev</button>
-                        <button class="btn btn--secondary" onclick="pages.calendar.nextMonth()">Next →</button>
-                        <button class="btn btn--secondary" onclick="pages.calendar.goToToday()">Today</button>
-                        <button class="btn btn--primary" onclick="modals.showAddEvent()">+ Add Event</button>                    
+                    <div class="page-header__title-group">
+                        <h2 class="page-title" id="calendar-month-year">Calendar</h2>
+                    </div>
+                    <div class="page-header__actions">
+                        <div id="calendar-views" class="filter-switch" role="group" aria-label="Calendar view">
+                            <button type="button" data-cal="view" data-view="month" aria-pressed="true">Month</button>
+                            <button type="button" data-cal="view" data-view="week" aria-pressed="false">Week</button>
+                            <button type="button" data-cal="view" data-view="day" aria-pressed="false">Day</button>
+                        </div>
+                        <button type="button" class="btn btn--secondary" id="calendar-prev" data-cal="prev" aria-label="Previous month">Previous</button>
+                        <button type="button" class="btn btn--secondary" id="calendar-today" data-cal="today">Today</button>
+                        <button type="button" class="btn btn--secondary" id="calendar-next" data-cal="next" aria-label="Next month">Next</button>
+                        <button type="button" class="btn btn--primary" id="calendar-add-event" data-cal="add-event">Add event</button>
                     </div>
                 </header>
-                
-                <!-- Month/Year Display -->
-                <div style="text-align: center; margin-bottom: var(--space-lg);">
-                    <h3 id="calendar-month-year" style="font-size: var(--font-size-h2);"></h3>
-                </div>
-                
-                <!-- Calendar Grid -->
-                <div id="calendar-grid" class="card" style="padding: var(--space-base);">
+
+                <div id="calendar-layout" class="cal-layout">
+                    <div class="cal-main">
+                        <div id="calendar-grid" class="card cal-grid"></div>
+                        <p id="calendar-legend" class="cal-legend">
+                            <span class="cal-legend__item"><span class="cal-legend__mark" style="--bar: var(--course-pe)" aria-hidden="true"></span>Pre-Engineering</span>
+                            <span class="cal-legend__item"><span class="cal-legend__mark" style="--bar: var(--course-e1)" aria-hidden="true"></span>Engineering 1</span>
+                            <span class="cal-legend__item"><span class="cal-legend__mark" style="--bar: var(--course-e2)" aria-hidden="true"></span>Engineering 2</span>
+                            <span class="cal-legend__item"><span class="cal-legend__mark" style="--bar: var(--course-e3)" aria-hidden="true"></span>Engineering 3</span>
+                            <span class="cal-legend__item">CP = checkpoint due</span>
+                        </p>
                     </div>
+                    <section id="calendar-day-panel" class="card cal-panel" aria-label="The chosen day"></section>
+                </div>
             </section>
             
             
             <!-- ==================================== -->
             <!-- PAGE: TASKS                          -->
             <!-- ==================================== -->
+            <!-- Beta B22 (i598): Tasks, board I2 (js/pages/tasks.js). Hers ("Mine") and the app's ("Automatic", with the
+                 reason), in Overdue / Today / This week / Later / No date. No inline handlers. -->
             <section id="page-tasks" class="page tasks-page hidden">
                 <header class="page-header">
                     <h2 class="page-title">Tasks</h2>
-                    <button class="btn btn--primary" id="add-task-btn">+ Add Task</button>
+                    <div class="page-header__actions">
+                    <div class="tasks-filters filter-switch" role="group" aria-label="Which tasks">
+                        <button type="button" class="active" data-filter="all" aria-pressed="true">Open</button>
+                        <button type="button" data-filter="today" aria-pressed="false">Today</button>
+                        <button type="button" data-filter="overdue" aria-pressed="false">Overdue</button>
+                        <button type="button" data-filter="completed" aria-pressed="false">Done</button>
+                    </div>
+                    <button type="button" class="btn btn--secondary" id="add-task-btn">Add with details</button>
+                    </div>
                 </header>
-                
-                <!-- Filters -->
-                <div class="tasks-filters filter-switch">
-                    <button class="btn btn--secondary active" data-filter="all">All</button>
-                    <button class="btn btn--secondary" data-filter="today">Today</button>
-                    <button class="btn btn--secondary" data-filter="overdue">Overdue</button>
-                    <button class="btn btn--secondary" data-filter="completed">Completed</button>
-                </div>
-                
-                <!-- Tasks List -->
-                <div class="tasks-list">
+
+                <div class="tasks-layout">
+                    <div class="tasks-main">
+                        <form id="task-quick-add" class="card task-quick-add" autocomplete="off">
+                            <label class="visually-hidden" for="task-quick-add-text">New task</label>
+                            <input type="text" id="task-quick-add-text" class="form-input" placeholder="Add a task, for example: order PLA filament Friday" data-no-dirty>
+                            <button type="submit" class="btn btn--primary" id="task-quick-add-btn">Add</button>
+                        </form>
+                        <!-- Tasks List -->
+                        <div class="tasks-list" aria-live="polite"></div>
+                    </div>
+                    <aside class="card tasks-side" aria-labelledby="tasks-side-title">
+                        <h3 class="card__title" id="tasks-side-title">Where tasks come from</h3>
+                        <p class="tasks-side__text">Yours, plus ones the app makes: absence follow-ups, grading reminders, low stock, tools not back and <span data-flex-label>Wildcat</span> emails. Automatic ones close themselves when the problem is fixed.</p>
+                        <p class="tasks-side__chips"><span class="task-chip task-chip--mine">Mine</span><span class="task-chip task-chip--auto">Automatic</span></p>
+                    </aside>
                 </div>
             </section>
             
@@ -2941,10 +3057,21 @@
                         </div>
                     </div>
                     
-                    <div class="form-group">
-                        <label class="form-label" for="inventory-location">Storage Location</label>
-                        <input type="text" id="inventory-location" class="form-input" placeholder="e.g., Tool Cabinet A, Shelf 3">
+                    <!-- Beta B21 (i588): where it lives, as her shop's section letters (A to S) and a spot (1 for A1).
+                         Saved in the same field as before ("A1", or "A" with no spot); an old location that is not a
+                         section letter stays as it is until she picks a section (#inventory-location keeps it). -->
+                    <div class="inventory-form__where">
+                        <div class="form-group">
+                            <label class="form-label" for="inventory-section">Section</label>
+                            <select id="inventory-section" class="form-select"><option value="">No section</option><option value="A">Section A</option><option value="B">Section B</option><option value="C">Section C</option><option value="D">Section D</option><option value="E">Section E</option><option value="F">Section F</option><option value="G">Section G</option><option value="H">Section H</option><option value="I">Section I</option><option value="J">Section J</option><option value="K">Section K</option><option value="L">Section L</option><option value="M">Section M</option><option value="N">Section N</option><option value="O">Section O</option><option value="P">Section P</option><option value="Q">Section Q</option><option value="R">Section R</option><option value="S">Section S</option></select>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="inventory-spot">Spot</label>
+                            <input type="number" id="inventory-spot" class="form-input" min="1" step="1" inputmode="numeric" placeholder="1 for A1">
+                        </div>
                     </div>
+                    <p class="form-helper" id="inventory-location-old" hidden></p>
+                    <input type="hidden" id="inventory-location">
 
                     <!-- q12 (i458): where she buys it; the Shopping list groups by it -->
                     <div class="form-group">
@@ -2956,63 +3083,63 @@
             </div>
             <div class="modal__footer save-bar">
                 <span class="save-bar__status" aria-live="polite"></span>
+                <!-- Row 211: Delete, in the Edit sheet (Undo on the toast, then Settings > Deleted Items) -->
+                <button type="button" class="btn btn--secondary inventory-delete" id="inventory-delete-btn" hidden>Delete</button>
                 <button class="btn btn--secondary" onclick="modals.hideInventoryModal()">Cancel</button>
                 <button class="btn btn--primary" onclick="modals.saveInventoryItem()">Save Item</button>
             </div>
         </div>
     </div>
     
-    <!-- Checkout/Check-in Modal -->
-    <div id="modal-checkout" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <!-- Check-out sheet (row 212, board H2): the period's roster with each student's status, the certification
+         line, Back by, then quantity, date and notes folded (row 213). Beta B21: no inline handlers (js/ui/modals.js). -->
+    <div id="modal-checkout" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="checkout-modal-title">
         <div class="modal">
             <div class="modal__header">
-                <h3 id="checkout-modal-title">Check Out Item</h3>
-                <button class="modal__close" onclick="modals.hideCheckoutModal()">&times;</button>
+                <h3 id="checkout-modal-title">Check out</h3>
+                <button type="button" class="modal__close" id="checkout-close-btn" aria-label="Close">&times;</button>
             </div>
             <div class="modal__body">
-                <div id="checkout-item-info" style="background-color: var(--color-background-tertiary); padding: var(--space-base); border-radius: var(--radius-md); margin-bottom: var(--space-lg);">
-                    <!-- Item info will be populated here -->
+                <div id="checkout-item-info" class="checkout-item"></div>
+                <div class="form-group">
+                    <label class="form-label" for="checkout-period">Roster</label>
+                    <select id="checkout-period" class="form-select"></select>
                 </div>
-                
-                <!-- Checkout Form -->
                 <div id="checkout-form">
                     <div class="form-group">
-                        <label class="form-label">Students *</label>
-                        <div id="checkout-students-list" style="max-height: 300px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm);">
-                            <!-- Student checkboxes will be populated here -->
+                        <div id="checkout-students-list" class="checkout-roster" role="group" aria-label="Students"></div>
+                        <p class="form-helper" id="checkout-students-helper">Tick each student who takes one.</p>
+                    </div>
+                    <p id="checkout-cert-line" class="checkout-cert" role="alert" hidden></p>
+                    <fieldset class="checkout-backby" id="checkout-backby">
+                        <legend class="form-label">Back by</legend>
+                        <label class="checkout-backby__choice"><input type="radio" name="checkout-backby" value="end-class"><span>End of class</span></label>
+                        <label class="checkout-backby__choice"><input type="radio" name="checkout-backby" value="tomorrow"><span>Tomorrow</span></label>
+                        <label class="checkout-backby__choice"><input type="radio" name="checkout-backby" value="contract"><span>End of the contract</span></label>
+                    </fieldset>
+                    <details class="checkout-more" id="checkout-more">
+                        <summary>Quantity, date and notes</summary>
+                        <!-- Quantity field (only for materials) -->
+                        <div class="form-group" id="checkout-quantity-group" style="display: none;">
+                            <label class="form-label" for="checkout-quantity">Quantity *</label>
+                            <input type="number" id="checkout-quantity" class="form-input" min="1" placeholder="1">
+                            <p class="form-helper">How many units each student takes</p>
                         </div>
-                        <p class="form-helper" id="checkout-students-helper">Select students to check out items.</p>
-                    </div>
-                    
-                    <!-- Quantity field (only for materials) -->
-                    <div class="form-group" id="checkout-quantity-group" style="display: none;">
-                        <label class="form-label" for="checkout-quantity">Quantity *</label>
-                        <input type="number" id="checkout-quantity" class="form-input" min="1" placeholder="1">
-                        <p class="form-helper">How many units to check out?</p>
-                    </div>
-                    
-                    <!-- Due date (only for tools/equipment) -->
-                    <div class="form-group" id="checkout-duedate-group">
-                        <label class="form-label" for="checkout-due-date">Expected Return Date</label>
-                        <input type="date" id="checkout-due-date" class="form-input">
-                        <p class="form-helper">When should this be returned?</p>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label class="form-label" for="checkout-notes">Notes</label>
-                        <textarea id="checkout-notes" class="form-input" rows="2" placeholder="Optional notes..."></textarea>
-                    </div>
-                </div>
-                
-                <!-- Active Checkouts List -->
-                <div id="active-checkouts-list" style="margin-top: var(--space-lg);">
-                    <h4 style="margin-bottom: var(--space-base);">Currently Checked Out:</h4>
-                    <div id="checkouts-container"></div>
+                        <!-- Due date (only for tools/equipment); Back by fills it -->
+                        <div class="form-group" id="checkout-duedate-group">
+                            <label class="form-label" for="checkout-due-date">Expected Return Date</label>
+                            <input type="date" id="checkout-due-date" class="form-input">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="checkout-notes">Notes</label>
+                            <textarea id="checkout-notes" class="form-input" rows="2" placeholder="Optional notes"></textarea>
+                        </div>
+                    </details>
                 </div>
             </div>
             <div class="modal__footer">
-                <button class="btn btn--secondary" onclick="modals.hideCheckoutModal()">Close</button>
-                <button class="btn btn--primary" id="checkout-submit-btn" onclick="modals.submitCheckout()">Check Out</button>
+                <button type="button" class="btn btn--secondary" id="checkout-cancel-btn">Cancel</button>
+                <button type="button" class="btn btn--primary" id="checkout-submit-btn">Check out</button>
             </div>
         </div>
     </div>
@@ -3035,7 +3162,8 @@
     
     <!-- End Class Modal -->
     <!-- i335: at the start of a class period, that period's behind list (counts first) -->
-    <!-- Beta B10 (i586): the Wildcat list (row 50; also the home of rows 96 and 201 once B12 and B14 move them) -->
+    <!-- Beta B10 (i586): the Wildcat list (row 50; also the home of rows 96 and 201 once B12 and B14 move them).
+         Beta B12 (i597): row 96 is here: each drop-in's remove (x) and "Send no-show emails". -->
     <div id="modal-wildcat" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="wildcat-sheet-title">
         <div class="modal" style="max-width: 560px;">
             <div class="modal__header">
@@ -3049,7 +3177,175 @@
             </div>
             <div class="modal__footer">
                 <button type="button" id="wildcat-sheet-done" class="btn btn--secondary">Close</button>
+                <!-- Beta B12 (row #96): the drop-ins' no-show email step, moved here from the attendance page's Save -->
+                <button type="button" id="btn-wildcat-noshow-emails" class="btn btn--secondary" hidden>Send no-show emails</button>
                 <button type="button" id="btn-send-roster-emails" class="btn btn--dark" style="display: none;">Notify teachers</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Beta B13 (i603): Checkpoints' sheets (board E2). The period sheet (another period of today, row 176),
+         the assignment switcher (today's filters and assignment buttons, rows 177, 178) and a skill's rubric (row 186). -->
+    <div id="modal-cp-period" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cp-period-title">
+        <div class="modal" style="max-width: 480px;">
+            <div class="modal__header">
+                <h3 id="cp-period-title">Choose a period</h3>
+                <button type="button" class="modal__close" id="cp-period-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p class="cp-sheet__label">Today's periods</p>
+                <div id="cp-period-list" class="cp-sheet__list" role="list"></div>
+                <p class="cp-sheet__label">Every class</p>
+                <div id="cp-period-classes" class="cp-sheet__list" role="list"></div>
+            </div>
+            <div class="modal__footer">
+                <button type="button" class="btn btn--secondary" id="cp-period-done">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-cp-switcher" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cp-switcher-title">
+        <div class="modal" style="max-width: 560px;">
+            <div class="modal__header">
+                <h3 id="cp-switcher-title">Change assignment</h3>
+                <button type="button" class="modal__close" id="cp-switcher-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p class="cp-sheet__label" id="cp-switcher-class"></p>
+                <!-- Rows 177, 178: today's assignment filters and buttons, moved here from the page -->
+                <div id="checkpoint-step-activity" class="checkpoint-step">
+                    <div class="filter-switch cp-switcher__filters" role="group" aria-label="Which assignments">
+                        <button type="button" class="btn btn--secondary checkpoint-activity-filter active" data-filter="active" aria-pressed="true">Active</button>
+                        <button type="button" class="btn btn--secondary checkpoint-activity-filter" data-filter="upcoming" aria-pressed="false">Upcoming</button>
+                        <button type="button" class="btn btn--secondary checkpoint-activity-filter" data-filter="past" aria-pressed="false">Past</button>
+                        <button type="button" class="btn btn--secondary checkpoint-activity-filter" data-filter="all" aria-pressed="false">All</button>
+                    </div>
+                    <div id="checkpoint-activities-list" class="cp-sheet__list" role="list"></div>
+                </div>
+            </div>
+            <div class="modal__footer">
+                <button type="button" class="btn btn--secondary" id="cp-switcher-done">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-cp-rubric" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cp-rubric-title">
+        <div class="modal" style="max-width: 560px;">
+            <div class="modal__header">
+                <h3 id="cp-rubric-title">Rubric</h3>
+                <button type="button" class="modal__close" id="cp-rubric-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <div id="cp-rubric-body" class="checkpoint__rubric open"></div>
+            </div>
+            <div class="modal__footer">
+                <button type="button" class="btn btn--secondary" id="cp-rubric-done">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Beta B12 (i597): Take attendance's sheets. The period picker (row #92) and the date picker (row #93)
+         are today's controls, in sheets opened from E1's header. -->
+    <div id="modal-attendance-period" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="attendance-period-title">
+        <div class="modal" style="max-width: 420px;">
+            <div class="modal__header">
+                <h3 id="attendance-period-title">Choose a period</h3>
+                <button type="button" class="modal__close" id="attendance-period-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <div class="form-group">
+                    <label class="form-label" for="attendance-period">Period</label>
+                    <select id="attendance-period" class="form-select" data-no-dirty>
+                        <option value="">Choose a period...</option>
+                        <option value="1">Period 1</option>
+                        <option value="2">Period 2</option>
+                        <option value="3">Period 3</option>
+                        <option value="4">Period 4</option>
+                        <option value="5">Period 5</option>
+                        <option value="6">Period 6</option>
+                        <option value="7">Period 7</option>
+                        <option value="8">Period 8</option>
+                        <option value="wildcat" data-flex-label>Wildcat</option>
+                    </select>
+                </div>
+            </div>
+            <div class="modal__footer">
+                <button type="button" id="attendance-period-done" class="btn btn--secondary">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-attendance-date" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="attendance-date-title">
+        <div class="modal" style="max-width: 420px;">
+            <div class="modal__header">
+                <h3 id="attendance-date-title">Take or fix attendance for another day</h3>
+                <button type="button" class="modal__close" id="attendance-date-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <div class="form-group">
+                    <label class="form-label" for="attendance-date">Day</label>
+                    <input type="date" id="attendance-date" class="form-select" data-no-dirty>
+                </div>
+                <p class="card__label">Every tap on another day saves at once too.</p>
+            </div>
+            <div class="modal__footer">
+                <button type="button" id="attendance-date-today" class="btn btn--secondary">Back to today</button>
+                <button type="button" id="attendance-date-done" class="btn btn--secondary">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- E1's "More" (Decisions v2): the two exports (rows 90 and 91, through the Full / FERPA-Safe choice,
+         row 25) and Clear today's attendance (row 281; Settings > Data keeps its own until B24) -->
+    <div id="modal-attendance-more" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="attendance-more-title">
+        <div class="modal" style="max-width: 420px;">
+            <div class="modal__header">
+                <h3 id="attendance-more-title">More</h3>
+                <button type="button" class="modal__close" id="attendance-more-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body att-more">
+                <button type="button" id="attendance-export-daily" class="btn btn--secondary">Export daily attendance CSV</button>
+                <button type="button" id="attendance-export-summary" class="btn btn--secondary">Export attendance summary CSV</button>
+                <button type="button" id="attendance-clear-today" class="btn btn--secondary att-more__danger">Clear today's attendance</button>
+            </div>
+            <div class="modal__footer">
+                <button type="button" id="attendance-more-cancel" class="btn btn--secondary">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-attendance-clear" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="attendance-clear-title">
+        <div class="modal" style="max-width: 460px;">
+            <div class="modal__header">
+                <h3 id="attendance-clear-title">Clear today's attendance?</h3>
+                <button type="button" class="modal__close" id="attendance-clear-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p id="attendance-clear-text"></p>
+            </div>
+            <div class="modal__footer">
+                <button type="button" id="attendance-clear-confirm" class="btn btn--danger">Clear marks</button>
+                <button type="button" id="attendance-clear-cancel" class="btn btn--secondary">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- B12-1: C2's "Absence emails for Period n were not sent · Review" opens End class's absence step for that
+         period and day (modals.loadEndClassAbsences). Nothing here sends by itself. -->
+    <div id="modal-absence-review" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="absence-review-title">
+        <div class="modal" style="max-width: 640px;">
+            <div class="modal__header">
+                <h3 id="absence-review-title">Absence emails</h3>
+                <button type="button" class="modal__close" id="absence-review-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p class="card__label">These absences were not emailed. Tick who gets an absence email, or choose Don't send.</p>
+                <div id="absence-review-list"></div>
+            </div>
+            <div class="modal__footer">
+                <button type="button" id="absence-review-later" class="btn btn--secondary">Not now</button>
+                <button type="button" id="absence-review-skip" class="btn btn--secondary">Don't send</button>
+                <button type="button" id="absence-review-send" class="btn btn--primary">Send absence emails</button>
             </div>
         </div>
     </div>
@@ -3244,7 +3540,7 @@
     <div id="modal-add-task" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="modal">
             <div class="modal__header">
-                <h3>Add Task</h3>
+                <h3 id="task-modal-title">Add Task</h3>
                 <button class="modal__close" onclick="modals.hideAddTask()">&times;</button>
             </div>
             <div class="modal__body">
@@ -3284,10 +3580,26 @@
                         <option value="">-- Select --</option>
                     </select>
                 </div>
+                <!-- Beta B22 (i598): an open task's sheet (Tasks, I2): its linked item, Snooze (row 225). Wired in js/pages/tasks.js. -->
+                <div id="task-sheet-more" class="task-sheet-more" hidden>
+                    <p id="task-sheet-kind" class="task-sheet-kind"></p>
+                    <button type="button" class="btn btn--secondary" id="task-open-linked" hidden>Open linked item</button>
+                    <fieldset class="task-snooze" id="task-snooze">
+                        <legend class="form-label">Snooze</legend>
+                        <div class="task-snooze__row">
+                            <label class="visually-hidden" for="task-snooze-date">Snooze to</label>
+                            <input type="date" id="task-snooze-date" class="form-input" data-no-dirty>
+                            <button type="button" class="btn btn--secondary" id="task-snooze-go">Snooze</button>
+                            <button type="button" class="btn btn--secondary" id="task-snooze-tomorrow">Tomorrow</button>
+                            <button type="button" class="btn btn--secondary" id="task-snooze-monday">Mon</button>
+                        </div>
+                    </fieldset>
+                </div>
             </div>
             <div class="modal__footer save-bar">
                 <span class="save-bar__status" aria-live="polite"></span>
                 <button class="btn btn--secondary" onclick="modals.hideAddTask()">Cancel</button>
+                <button type="button" class="btn btn--danger" id="task-delete-btn" hidden>Delete</button>
                 <button class="btn btn--primary" onclick="modals.saveTask()">Add Task</button>
             </div>
         </div>
@@ -3389,22 +3701,6 @@
             </div>
             <div class="modal__body" id="ripple-body"></div>
             <div class="modal__footer" id="ripple-footer"></div>
-        </div>
-    </div>
-
-    <!-- q12 (i458): Shopping list, read-only: copy or print only; nothing orders or spends -->
-    <div id="modal-shopping-list" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shopping-list-title">
-        <div class="modal shopping-list">
-            <div class="modal__header">
-                <h3 id="shopping-list-title">Shopping list (draft)</h3>
-                <button class="modal__close" aria-label="Close" onclick="pages.inventory.hideShoppingList()">&times;</button>
-            </div>
-            <div class="modal__body" id="shopping-list-body"></div>
-            <div class="modal__footer">
-                <button class="btn btn--secondary" onclick="pages.inventory.hideShoppingList()">Close</button>
-                <button class="btn btn--secondary" id="shopping-list-print" onclick="pages.inventory.printShoppingList()">Print</button>
-                <button class="btn btn--primary" id="shopping-list-copy" onclick="pages.inventory.copyShoppingList()">Copy</button>
-            </div>
         </div>
     </div>
 

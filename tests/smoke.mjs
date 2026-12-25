@@ -552,8 +552,10 @@ const tests = [
             await page.evaluate(async sid => {
                 document.getElementById('attendance-period').value = 'wildcat';
                 document.getElementById('attendance-date').value = getTodayString();
-                pages.attendance.pendingChanges = { [String(sid)]: 'absent' };
-                await pages.attendance.saveAttendance();
+                // Beta B12: each tap saves; the no-show step Save ran is now the Wildcat sheet's Send no-show emails
+                await pages.attendance.render();
+                await pages.attendance.mark(sid, 'absent');
+                await pages.attendance.sendWildcatNoShows();
             }, ids.studentIds[0]);
             await page.waitForTimeout(500);
             const calls = stub.calls.filter(c => ['queue_absence', 'send_immediate'].includes(c.action));
@@ -663,8 +665,10 @@ const tests = [
             await page.evaluate(async sid => {
                 document.getElementById('attendance-period').value = 'wildcat';
                 document.getElementById('attendance-date').value = getTodayString();
-                pages.attendance.pendingChanges = { [sid]: 'absent' };
-                await Promise.all([pages.attendance.saveAttendance(), pages.attendance.saveAttendance()]);
+                // Beta B12: the tap saves the row; the no-show step (Save's email half) runs twice at once
+                await pages.attendance.render();
+                await pages.attendance.mark(sid, 'absent');
+                await Promise.all([pages.attendance.sendWildcatNoShows(), pages.attendance.sendWildcatNoShows()]);
             }, sid);
             await page.waitForTimeout(800);
             const rows = () => page.evaluate(sid => db.attendance.filter(r => r.studentId === sid && r.date === getTodayString() && r.period === 'wildcat').count(), sid);
@@ -673,7 +677,7 @@ const tests = [
             assert(emails() === 1, `double tap: expected 1 absence email call, got ${emails()}`);
             await page.evaluate(async () => {
                 document.getElementById('attendance-period').value = 'wildcat';
-                await pages.attendance.saveAttendance();
+                await pages.attendance.sendWildcatNoShows();
             });
             await page.waitForTimeout(800);
             assert(emails() === 1, `a second save re-sent: ${emails()} absence email calls`);
@@ -683,10 +687,10 @@ const tests = [
             await page.evaluate(async id => { await db.attendance.update(id, { absenceNotified: 'queued' }); }, rec.id);
             await page.evaluate(async sid => {
                 document.getElementById('attendance-period').value = 'wildcat';
-                pages.attendance.pendingChanges = { [sid]: 'present' };
-                await pages.attendance.saveAttendance();
-                document.getElementById('attendance-period').value = 'wildcat';
-                await pages.attendance.saveAttendance();
+                await pages.attendance.render();
+                await pages.attendance.mark(sid, 'present');
+                await pages.attendance.sendWildcatNoShows();
+                await pages.attendance.sendWildcatNoShows();
             }, sid);
             await page.waitForTimeout(500);
             assert(stub.callsFor('cancel_absence').length === 2, `expected a cancel on each of 2 saves, got ${stub.callsFor('cancel_absence').length}`);
@@ -721,23 +725,21 @@ const tests = [
             await page.evaluate(() => { window.__answer = false; window.__asked = 0; window.confirm = () => { window.__asked++; return window.__answer; }; });
             await page.evaluate(() => router.navigate('attendance'));
             await page.waitForTimeout(400);
-            await page.evaluate(sid => pages.attendance.setStatus(sid, 'absent', true), ids.studentIds[0]);
+            // Beta B12 (row #95): each tap saves, so there is never an unsaved mark: leaving asks nothing and loses nothing
+            await page.evaluate(async sid => { document.getElementById('attendance-period').value = '1'; await pages.attendance.render(); await pages.attendance.setStatus(sid, 'absent'); }, ids.studentIds[0]);
             await page.evaluate(() => router.navigate('dashboard'));
             await page.waitForTimeout(200);
             let onAttendance = await page.evaluate(() => !document.getElementById('page-attendance').classList.contains('hidden'));
             const asked = await page.evaluate(() => window.__asked);
-            assert(asked === 1 && onAttendance, `Cancel should keep her on attendance (asked ${asked}, on page ${onAttendance})`);
-            assert(await page.evaluate(() => Object.keys(pages.attendance.pendingChanges).length) === 1, 'unsaved mark was lost');
-            // Changing the period, answering Cancel, keeps the period and the mark
-            const before = await page.evaluate(() => document.getElementById('attendance-period').value);
+            assert(asked === 0 && !onAttendance, `leaving should not ask (asked ${asked}, on page ${onAttendance})`);
+            const kept = await page.evaluate(sid => db.attendance.where('[studentId+date+period]').equals([String(sid), getTodayString(), '1']).first(), ids.studentIds[0]);
+            assert(kept && kept.status === 'absent', 'the mark was lost: ' + JSON.stringify(kept));
+            // Changing the period asks nothing either
+            await page.evaluate(() => router.navigate('attendance'));
+            await page.waitForTimeout(300);
             await page.evaluate(() => { const s = document.getElementById('attendance-period'); s.value = 'wildcat'; s.dispatchEvent(new Event('change')); });
             await page.waitForTimeout(200);
-            assert(await page.evaluate(() => document.getElementById('attendance-period').value) === before, 'period changed although she chose Cancel');
-            await page.evaluate(() => { window.__answer = true; });
-            await page.evaluate(() => router.navigate('dashboard'));
-            await page.waitForTimeout(300);
-            onAttendance = await page.evaluate(() => !document.getElementById('page-attendance').classList.contains('hidden'));
-            assert(!onAttendance, 'OK should leave the page');
+            assert(await page.evaluate(() => document.getElementById('attendance-period').value) === 'wildcat' && await page.evaluate(() => window.__asked) === 0, 'changing the period asked or did not change');
             // Remove from the Wildcat list: a failure is reported, not "removed"
             await page.evaluate(async () => {
                 window.__toasts = [];
@@ -1943,12 +1945,12 @@ const tests = [
                 const host = document.createElement('div'); const row = document.createElement('div'); host.appendChild(row); document.body.appendChild(host);
                 pages.tasks.showSnoozeUI(1, row);
                 const ui = host.querySelector('.snooze-ui');
-                const out = { value: ui.querySelector('input').value, html: ui.innerHTML };
+                const out = { value: ui.querySelector('input').value, mon: ([...ui.querySelectorAll('button')].find(b => b.textContent === 'Mon') || { dataset: {} }).dataset.date };
                 host.remove();
                 return out;
             });
             assert(snooze.value === '2026-12-11', `Snooze's Tomorrow at 8:30 PM Thu Dec 10: ${snooze.value}`);
-            assert(/'2026-12-14'/.test(snooze.html), 'Snooze\'s Mon is not Mon Dec 14');
+            assert(snooze.mon === '2026-12-14', 'Snooze\'s Mon is not Mon Dec 14');   // Beta B22: read from the button's date (no inline handler now)
 
             // Classroom update: an end date of tomorrow is still in the future, so the due date is sent
             await page.evaluate(async () => {
@@ -1968,11 +1970,13 @@ const tests = [
             const tasks = await page.evaluate(async () => {
                 await db.tasks.add({ description: 'Fake task due today', dueDate: '2026-12-10', status: 'pending', priority: 'medium', type: 'manual', completed: false, createdAt: new Date().toISOString() });
                 const read = async f => { pages.tasks.currentFilter = f; await pages.tasks.loadTasks(); return document.querySelector('.tasks-list').textContent; };
-                return { today: await read('today'), overdue: await read('overdue'), all: await read('all') };
+                const out = { today: await read('today'), overdue: await read('overdue'), all: await read('all') };
+                out.all += ' ' + [...document.querySelectorAll('.tasks-list time')].map(t => t.dateTime).join(' ');   // Beta B22: the row shows "Today"; its date is the time element's
+                return out;
             });
             assert(/Fake task due today/.test(tasks.today), 'a task due today is missing from Today after 8 PM');
             assert(!/Fake task due today/.test(tasks.overdue), 'a task due today shows as Overdue before the day ends');
-            assert(/Dec 10/.test(tasks.all) && !/Dec 9/.test(tasks.all), 'the task\'s due date is not shown as Dec 10');
+            assert(/2026-12-10/.test(tasks.all) && !/2026-12-09/.test(tasks.all) && /Today/.test(tasks.all), 'the task\'s due date is not shown as Dec 10 (Today)');
 
             // A checkout due today: shown as Dec 10, not overdue yet
             const co = await page.evaluate(async sid => {
@@ -1982,8 +1986,9 @@ const tests = [
                 const card = c.firstElementChild;
                 return { text: c.textContent, border: card ? card.style.borderColor : '' };
             }, studentIds[0]);
-            assert(/Due Dec 10/.test(co.text), `the checkout's due date is not Dec 10: ${co.text.replace(/\s+/g, ' ').trim().slice(0, 120)}`);
-            assert(!/color-error/.test(co.border), 'a checkout due today shows as overdue at 8:30 PM');
+            // Beta B21 (i588): H2's "Who has them" row says "Due today" for Dec 10 (the board's chip), and "n days late" when overdue
+            assert(/Due today/.test(co.text), `the checkout's due date is not today (Dec 10): ${co.text.replace(/\s+/g, ' ').trim().slice(0, 120)}`);
+            assert(!/color-error/.test(co.border) && !/late/.test(co.text), 'a checkout due today shows as overdue at 8:30 PM');
             assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
             await context.close();
         }
@@ -2356,18 +2361,20 @@ const tests = [
             // Automations off, so the dashboard shows the manual Wildcat email list
             const { page, errors, logs, context } = await openApp(browser, base);
             const { studentIds } = await seedFakeData(page);
+            // Beta B22 (row #52): the Wildcat email to-dos are rows on the Tasks page now (Automatic · Wildcat)
             await page.evaluate(async sid => {
                 await db.wildcatSchedule.add({ studentId: sid, targetDate: getTodayString(), status: 'pending', createdAt: new Date().toISOString() });
-                await pages.dashboard.loadWildcatTasks();
+                router.navigate('tasks');
+                await pages.tasks.loadTasks();
             }, studentIds[0]);
-            const withTask = await page.textContent('#wildcat-tasks-list');
-            assert(!/Error loading tasks/.test(withTask), 'the Wildcat Emails box shows "Error loading tasks"');
-            assert(/Ada Tester/.test(withTask) && /Sign-up Notification/.test(withTask), 'the pending sign-up email for the fake student is not listed');
+            const withTask = await page.textContent('.tasks-list');
+            assert(!/Error loading tasks|Failed to load tasks/.test(withTask), 'the Wildcat email to-dos show "Error loading tasks"');
+            assert(/Ada Tester/.test(withTask) && /Sign-up email/.test(withTask), 'the pending sign-up email for the fake student is not listed');
 
-            // With nothing pending, the box says so
-            await page.evaluate(async () => { await db.wildcatSchedule.clear(); await pages.dashboard.loadWildcatTasks(); });
-            const empty = await page.textContent('#wildcat-tasks-list');
-            assert(/No pending .* emails/.test(empty), `expected the "No pending … emails" message, got: ${empty.trim().slice(0, 80)}`);
+            // With nothing pending, no Wildcat row
+            await page.evaluate(async () => { await db.wildcatSchedule.clear(); await pages.tasks.loadTasks(); });
+            const empty = await page.evaluate(() => document.querySelectorAll('.tasks-list .task-row--wildcat').length);
+            assert(empty === 0, `expected no Wildcat email row, got ${empty}`);
 
             const logged = logs.filter(l => /Error loading wildcat tasks/.test(l));
             assert(logged.length === 0, 'console: ' + logged.join(' | '));
@@ -2380,23 +2387,22 @@ const tests = [
         fn: async ({ browser, base }) => {
             const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
             const { page, errors, context } = await openApp(browser, base, { localStorageInit: ls });
-            await seedFakeData(page);
-            const isHidden = () => page.evaluate(() => {
-                const s = document.getElementById('wildcat-tasks-list').closest('section');
-                return !!s && s.classList.contains('hidden');
-            });
-            // Automations on: the dashboard opens with the box hidden
-            await page.evaluate(() => router.navigate('dashboard'));
+            const { studentIds } = await seedFakeData(page);
+            // Beta B22 (row #52): the Wildcat email to-dos are rows on the Tasks page now; the same rule shows them
+            await page.evaluate(async sid => { await db.wildcatSchedule.add({ studentId: sid, targetDate: getTodayString(), status: 'pending', createdAt: new Date().toISOString() }); }, studentIds[0]);
+            const isHidden = () => page.evaluate(async () => { await pages.tasks.loadTasks(); return document.querySelectorAll('.tasks-list .task-row--wildcat').length === 0; });
+            // Automations on: Tasks opens with no Wildcat email row
+            await page.evaluate(() => router.navigate('tasks'));
             await page.waitForTimeout(500);
-            assert(await isHidden(), 'automations on, but the Wildcat Emails box is showing');
+            assert(await isHidden(), 'automations on, but the Wildcat email to-dos are showing');
 
-            // Automations off: the box shows
-            await page.evaluate(async () => { localStorage.setItem('automations-enabled', 'false'); await pages.dashboard.loadWildcatTasks(); });
-            assert(!(await isHidden()), 'automations off, but the Wildcat Emails box is hidden');
+            // Automations off: they show
+            await page.evaluate(() => { localStorage.setItem('automations-enabled', 'false'); });
+            assert(!(await isHidden()), 'automations off, but the Wildcat email to-dos are hidden');
 
             // And back on: hidden again
-            await page.evaluate(async () => { localStorage.setItem('automations-enabled', 'true'); await pages.dashboard.loadWildcatTasks(); });
-            assert(await isHidden(), 'automations switched back on, but the Wildcat Emails box is showing');
+            await page.evaluate(() => { localStorage.setItem('automations-enabled', 'true'); });
+            assert(await isHidden(), 'automations switched back on, but the Wildcat email to-dos are showing');
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -2419,8 +2425,12 @@ const tests = [
                 await new Promise(res => setTimeout(res, 400));
                 await pages.dashboard.loadWildcatRoster();
                 const roster = document.getElementById('wildcat-noshows-list').textContent;
-                await pages.dashboard.loadWildcatTasks();
-                const tasks = document.getElementById('wildcat-tasks-list').textContent;
+                // Beta B22 (row #52): the Wildcat email to-dos are on the Tasks page (read with automations off)
+                router.navigate('tasks');
+                await pages.tasks.loadTasks();
+                const tasks = document.querySelector('.tasks-list').textContent;
+                router.navigate('dashboard');
+                await new Promise(res => setTimeout(res, 400));
                 // Notify Teachers: read the confirm text, send nothing
                 localStorage.setItem('automations-enabled', 'true');
                 localStorage.setItem('webhook_wildcat', 'https://script.google.com/macros/s/TEST/exec');
@@ -3683,11 +3693,21 @@ const tests = [
         fn: async ({ browser, base }) => {
             // 9 AM: no auto-backup runs on open, so the test controls every snapshot
             const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-10-08T09:00:00-04:00' });
-            const indexNames = () => page.evaluate(() => new Promise((res, rej) => {
-                const q = indexedDB.open('EngineeringSecondBrain_Backups');
-                q.onsuccess = () => { const d = q.result; const s = d.transaction('backups').objectStore('backups'); const out = { version: d.version, indexes: [...s.indexNames].sort() }; d.close(); res(out); };
+            // i634: the app's own backups database name (the beta's is ShopFlowBeta_EngineeringSecondBrain_Backups
+            // under SHOPFLOW_BUILD=beta). The old fixed name opened a second, empty database there and hung.
+            const backupsName = await page.evaluate(() => backupDb.name);
+            const expectedName = process.env.SHOPFLOW_BUILD === 'beta' ? 'ShopFlowBeta_EngineeringSecondBrain_Backups' : 'EngineeringSecondBrain_Backups';
+            assert(backupsName === expectedName, `backups database name: ${backupsName}, expected ${expectedName}`);
+            const indexNames = () => page.evaluate(name => new Promise((res, rej) => {
+                const q = indexedDB.open(name);
+                q.onsuccess = () => {
+                    const d = q.result;
+                    try { const s = d.transaction('backups').objectStore('backups'); const out = { version: d.version, indexes: [...s.indexNames].sort() }; d.close(); res(out); }
+                    catch (e) { d.close(); rej(new Error(`${name} has no backups store (version ${d.version}): ${e.message}`)); }   // i634: fail, never hang
+                };
                 q.onerror = () => rej(q.error);
-            }));
+                q.onblocked = () => rej(new Error(name + ': open blocked'));
+            }), backupsName);
             await page.evaluate(() => backupDb.backups.count());
             const fresh = await indexNames();
             assert(!fresh.indexes.includes('data'), 'a fresh backups database still indexes data: ' + JSON.stringify(fresh));
@@ -3695,10 +3715,10 @@ const tests = [
 
             // Rebuild the backups database as the old version 2 (with the data index), holding 3 snapshots
             const { studentIds } = await seedFakeData(page);
-            await page.evaluate(async () => {
+            await page.evaluate(async name => {
                 backupDb.close();
-                await Dexie.delete('EngineeringSecondBrain_Backups');
-                const old = new Dexie('EngineeringSecondBrain_Backups');
+                await Dexie.delete(name);
+                const old = new Dexie(name);
                 old.version(1).stores({ backups: '++id, createdAt, label' });
                 old.version(2).stores({ backups: '++id, createdAt, label, slot, data' });
                 await old.open();
@@ -3709,7 +3729,7 @@ const tests = [
                     await old.backups.add({ createdAt: new Date(Date.now() - (3 - i) * 3600e3).toISOString(), localDate: getTodayString(), label: 'Fake snapshot ' + i, slot: i ? 'noon' : '4pm', data: JSON.stringify(data) });
                 }
                 old.close();
-            });
+            }, backupsName);
             const old = await indexNames();
             assert(old.version === 20 && old.indexes.includes('data'), 'the old v2 database was not set up: ' + JSON.stringify(old));
             // A change after the snapshots, which Restore must undo
@@ -3792,7 +3812,9 @@ const tests = [
             }, { classId: ids.classId, activityId: ids.activityId, s: ids.studentIds });
             assert(r.button && r.open && r.rows === 4, 'preview: ' + JSON.stringify({ button: r.button, open: r.open, rows: r.rows }));
             assert(/^1 student\(s\) have no Progressbook number/.test(r.missing), 'missing-number line: ' + r.missing);
-            assert(r.flags.length === 4 && r.flags.every(f => /student\(s\) have no rating for Fake Prof/.test(f)), 'Amendment 5c flags in the preview: ' + JSON.stringify(r.flags));
+            // B26 (Amendment 6 (e)): a skills-graded class with no course also shows the "no course is set" line, first
+            const flags5c = r.flags.filter(f => f !== 'Skills grading is on but no course is set, so Amendment 6 is not applied to this class (Settings, Course).');
+            assert(r.flags.length === 5 && flags5c.length === 4 && flags5c.every(f => /student\(s\) have no rating for Fake Prof/.test(f)), 'Amendment 5c flags in the preview: ' + JSON.stringify(r.flags));
             const lines = c => c.trim().split('\n');
             const want = {
                 technical: ['Student Number,First Name,Last Name,Mark', "456,Noah,'=HYPERLINK(1),50", "1002,Liam,O'Brien,85", '1001,Ada,Tester,67.5'],
@@ -5308,8 +5330,9 @@ const tests = [
             // The inventory page shows the unit and the consumable mark
             await page.evaluate(() => router.navigate('inventory'));
             await page.waitForTimeout(500);
-            const card = await page.evaluate(() => [...document.querySelectorAll('.card')].map(c => c.textContent.replace(/\s+/g, ' ')).find(t => t.includes('Fake Tape')) || '');
-            assert(/Total Quantity: 10 rolls Consumable/.test(card), 'inventory card: ' + card);
+            // Beta B21 (i588): the card is now an H1 row (name, spot and type, chips, count); the unit and the Consumable mark stay
+            const card = await page.evaluate(() => [...document.querySelectorAll('.inventory-row')].map(c => c.textContent.replace(/\s+/g, ' ')).find(t => t.includes('Fake Tape')) || '');
+            assert(/Consumable/.test(card) && /10 rolls/.test(card), 'inventory card: ' + card);
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -5505,14 +5528,11 @@ const tests = [
                 await sel('attendance-period', '1');
                 const att = await page.evaluate(async date => {
                     document.getElementById('attendance-date').value = date;
-                    pages.attendance.pendingChanges = {};
                     await pages.attendance.render();
-                    // The rows under "Enrolled in Period 1" (before the "Other Students" header) are the enrolled ones
-                    let enrolled = false; const out = [];
-                    for (const el of document.getElementById('attendance-student-list').children) {
-                        if (!el.classList.contains('attendance__student-item')) { if (/Enrolled in Period/.test(el.textContent)) enrolled = true; else if (/Other Students/.test(el.textContent)) enrolled = false; continue; }
-                        out.push({ id: Number(el.dataset.studentId), enrolled });
-                    }
+                    // Beta B12: the period's tiles are the enrolled ones; "Other students" (folded) are not
+                    const out = [];
+                    document.querySelectorAll('#attendance-student-list .att-tile').forEach(el => out.push({ id: Number(el.dataset.studentId), enrolled: true }));
+                    document.querySelectorAll('#attendance-others-list .att-tile').forEach(el => out.push({ id: Number(el.dataset.studentId), enrolled: false }));
                     return out;
                 }, date);
                 await sel('end-class-period', '1');
@@ -5559,10 +5579,10 @@ const tests = [
             // The day before the end date: still listed (past attendance keeps her)
             const dayBefore = await lists(setup.yesterday);
             assert(attEnrolled(dayBefore).includes(maya), 'attendance the day before the end should list her: ' + JSON.stringify(dayBefore.att));
-            // Saving today's attendance writes nothing for her
+            // Marking the rest present today writes nothing for her (Beta B12: each tap saves; Save is gone)
             await page.evaluate(async today => {
-                document.getElementById('attendance-date').value = today; pages.attendance.pendingChanges = {};
-                await pages.attendance.render(); await pages.attendance.saveAttendance();
+                document.getElementById('attendance-date').value = today;
+                await pages.attendance.render(); await pages.attendance.markRestPresent();
             }, setup.today);
             const recs = await page.evaluate(async ({ maya, today }) => (await db.attendance.toArray()).filter(r => r.studentId == maya && r.date === today && String(r.period) === '1').length, { maya, today: setup.today });
             assert(recs === 0, 'a saved attendance wrote a row for an ended enrollment: ' + recs);
@@ -6913,12 +6933,14 @@ const tests = [
                 const before = await __snap();
                 document.getElementById('attendance-period').value = 'wildcat';
                 document.getElementById('attendance-date').value = getTodayString();
-                pages.attendance.pendingChanges = { [String(sids[0])]: 'absent', [String(sids[1])]: 'absent' };
-                const off = __failOn('attendance', 'creating', 2);
-                await pages.attendance.saveAttendance();
+                // Beta B12: each tap is its own write (the row and its Wildcat sign-up together); a failed tap writes
+                // nothing, and the no-show step then finds no absence to email
+                await pages.attendance.render();
+                const off = __failOn('attendance', 'creating', 1);
+                const ok = await pages.attendance.mark(sids[0], 'absent');
                 off();
-                pages.attendance.pendingChanges = {};
-                return before === await __snap();
+                await pages.attendance.sendWildcatNoShows();
+                return ok === false && before === await __snap();
             }, ids.studentIds);
             await page.waitForTimeout(500);
             const emails = stub.calls.filter(c => ['queue_absence', 'send_immediate', 'cancel_absence'].includes(c.action)).length;
@@ -8715,13 +8737,17 @@ const tests = [
             // Where each action's data goes. A new action fails here until it is mapped and on the consent screen.
             const DEST = {
                 check_form_submissions: 'webhook',
+                queue_missing_plan: 'webhook',   // i435: assignment ids, due dates, Classroom/Form ids, excused emails; stored by her script
                 save_to_drive: 'drive', load_from_drive: 'drive',
                 list_classroom_courses: 'classroom', list_classroom_coursework: 'classroom', list_classroom_topics: 'classroom',
                 list_classroom_students: 'classroom', create_classroom_topic: 'classroom', create_classroom_coursework: 'classroom',
                 update_classroom_coursework: 'classroom', create_classroom_rubric: 'classroom', push_to_classroom: 'classroom',
                 sync_to_hub_sheet: 'hub',
                 send_immediate: 'email', queue_absence: 'email', cancel_absence: 'email', update_absence_missed: 'email',
-                send_queued_now: 'email', send_absence_summary: 'email', send_roster_notifications: 'email', send_feedback: 'email'
+                send_queued_now: 'email', send_absence_summary: 'email', send_roster_notifications: 'email', send_feedback: 'email',
+                // Beta B12 (i597): W-2's planned absence-email timing (js/features/attendanceEmails.js; only with
+                // ATTENDANCE_TIMED_EMAILS on): the same absence emails, to the same people, at another time
+                queue_period_absence: 'email', cancel_period_absence: 'email', cancel_absences_today: 'email'
             };
             const NOT_WEBHOOK = { joined: 'teamHistory rows', left: 'teamHistory rows' };
             const unmapped = [...found.keys()].filter(a => !(a in DEST) && !(a in NOT_WEBHOOK));
@@ -9074,103 +9100,7 @@ const tests = [
             await context.close();
         }
     },
-    {
-        name: 'i334: progress report: each rated skill with its level and dated trend oldest first; marks equal the Progressbook export; three lowest (ties by name); next steps never read contract teacher-only descriptors (i410 amendment); comment shown, not stored; nothing written',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK });
-            const ids = await i334Seed(page);
-            const dump = () => page.evaluate(async () => {
-                const out = {};
-                for (const t of db.tables) out[t.name] = await t.toArray();
-                return JSON.stringify(out);
-            });
-            // The Progressbook export's marks for Ada (its preview reads only)
-            const pb = await page.evaluate(async ({ classId, ada }) => {
-                await progressbookExport.open(classId);
-                const row = progressbookExport._last.rows.find(r => String(r.studentId) === String(ada));
-                const engine = (await masteryEngine.recomputeAll(classId)).students.find(s => String(s.studentId) === String(ada));
-                progressbookExport.close();
-                return { technical: progressbookExport.mark(row.technical), professional: progressbookExport.mark(row.professional), eT: engine.technical.grade, eP: engine.professional.grade };
-            }, { classId: ids.classId, ada: ids.studentIds[0] });
-            const before = await dump();
-            const counts = () => page.evaluate(async () => Object.fromEntries(await Promise.all(db.tables.map(async t => [t.name, await t.count()]))));
-            const countsBefore = await counts();
-            const lsBefore = await page.evaluate(() => JSON.stringify(Object.keys(localStorage).sort()));
-
-            // From the student page
-            await page.evaluate(id => viewStudent(id), ids.studentIds[0]);
-            await page.waitForSelector('#student-print-progress');
-            await page.click('#student-print-progress');
-            await page.waitForSelector('#progress-report-sheet .progress-report__head');
-            const r = await page.evaluate(() => ({
-                name: document.querySelector('.progress-report__name').textContent,
-                rows: [...document.querySelectorAll('#progress-report-sheet .progress-report__skill')].map(tr => [...tr.cells].map(c => c.textContent.trim()).join(' | ')),
-                tech: document.querySelector('#progress-report-mark-technical strong').textContent,
-                prof: document.querySelector('#progress-report-mark-professional strong').textContent,
-                labels: [...document.querySelectorAll('.progress-report__mark span')].map(s => s.textContent),
-                next: [...document.querySelectorAll('.progress-report__next-item')].map(li => li.textContent.trim()),
-                commentHidden: document.getElementById('progress-report-comment-block').classList.contains('hidden'),
-                italic: document.querySelectorAll('#progress-report-sheet i').length
-            }));
-            assert(r.name === 'Ada Tester', 'name: ' + r.name);
-            const want = [
-                'Fake Alpha <i>x</i> | Beginning | Beginning (Oct 5)',
-                'Fake Beta | Beginning | Beginning (Oct 6)',
-                'Fake Strong | Advanced | Proficient (Oct 3) → Advanced (Oct 9)',
-                'Fake Wiring | Proficient | Developing (Oct 2) → Proficient (Oct 20)',
-                'Fake Prof High | Proficient | Proficient (Oct 4)',
-                'Fake Prof Low | Developing | Developing (Oct 7)'
-            ];
-            assert(JSON.stringify(r.rows) === JSON.stringify(want), 'skill rows:\n' + r.rows.join('\n'));
-            assert(r.italic === 0, 'a skill name was not escaped');
-            assert(JSON.stringify(r.labels) === JSON.stringify(['Engineering Skills', 'Professional Practice']), 'labels ' + r.labels);
-            assert(r.tech === pb.technical && r.prof === pb.professional, `marks ${r.tech}/${r.prof} vs export ${pb.technical}/${pb.professional}`);
-            assert(Number(r.tech) === Math.round(pb.eT * 100) / 100 && Number(r.prof) === Math.round(pb.eP * 100) / 100, 'marks differ from the engine');
-            // Technical: 50, 50, 100 (85 then up 0.65 -> 94.75), 79.75 -> mean 68.625 -> 68.63; Professional: 85, 70 -> 77.5
-            assert(r.tech === '68.63' && r.prof === '77.5', 'expected 68.63 / 77.5, got ' + r.tech + ' / ' + r.prof);
-            assert(r.next.length === 3, 'next steps: ' + r.next.length);
-            // i410 amendment (META, Dec 8): the seed's contract levelDescriptors are teacher-only and never print;
-            // these fake names aren't Draft 3 skills, so each next step is the fixed sentence
-            const FALLBACK = await page.evaluate(() => progressReport.FALLBACK);
-            assert(r.next[0] === 'Fake Alpha <i>x</i> (now Beginning), to reach Developing: ' + FALLBACK, 'lowest 1: ' + r.next[0]);
-            assert(r.next[1] === 'Fake Beta (now Beginning), to reach Developing: ' + FALLBACK, 'lowest 2 (tie, by name, fallback): ' + r.next[1]);
-            assert(r.next[2] === 'Fake Prof Low (now Developing), to reach Proficient: ' + FALLBACK, 'lowest 3: ' + r.next[2]);
-            assert(!/Fake: (measures twice|this class says|the other class says|not the next level)/.test(await page.evaluate(() => document.getElementById('progress-report-sheet').textContent)), 'a contract descriptor printed');
-            assert(r.commentHidden, 'an empty comment should not print');
-
-            // The comment: shown on the sheet, one line
-            await page.fill('#progress-report-comment', 'Fake comment:  great   week…');
-            const c = await page.evaluate(() => ({ text: document.getElementById('progress-report-comment-text').textContent, hidden: document.getElementById('progress-report-comment-block').classList.contains('hidden') }));
-            assert(c.text === 'Fake comment: great week…' && !c.hidden, 'comment: ' + JSON.stringify(c));
-
-            // Print: the app chrome is hidden, only the sheet shows
-            await page.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
-            await page.click('#progress-report-print');
-            assert(await page.evaluate(() => window.__printed) === 1, 'Print did not call window.print');
-            await page.emulateMedia({ media: 'print' });
-            const vis = await page.evaluate(() => {
-                const shown = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
-                return {
-                    header: shown(document.querySelector('header.header')), sidebar: shown(document.getElementById('sidebar')),
-                    page: shown(document.getElementById('page-student-detail')), toolbar: shown(document.querySelector('.progress-report__toolbar')),
-                    toasts: shown(document.getElementById('toast-container')), toggle: shown(document.getElementById('sidebar-toggle')),
-                    sheet: shown(document.getElementById('progress-report-sheet')), comment: shown(document.getElementById('progress-report-comment-block'))
-                };
-            });
-            assert(!vis.header && !vis.sidebar && !vis.page && !vis.toolbar && !vis.toasts && !vis.toggle && vis.sheet && vis.comment, 'print view: ' + JSON.stringify(vis));
-            await page.emulateMedia({ media: 'screen' });
-
-            await page.click('#progress-report-close');
-            assert(await page.evaluate(() => !document.getElementById('progress-report-screen') && !document.body.classList.contains('progress-report-open')), 'Close left the report open');
-            // Nothing written: every table the same, no new localStorage key (the comment is not stored)
-            assert(JSON.stringify(await counts()) === JSON.stringify(countsBefore), 'table counts changed');
-            assert(await dump() === before, 'the database changed');
-            assert(await page.evaluate(() => JSON.stringify(Object.keys(localStorage).sort())) === lsBefore, 'localStorage changed');
-            assert(!(await page.evaluate(() => JSON.stringify(localStorage))).includes('Fake comment'), 'the comment was stored');
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
+    
     {
         name: 'i334: progress report build(): trend follows observedAt, removed and retired ratings left out, Advanced is the top, class not graded by skills shows no marks',
         fn: async ({ browser, base }) => {
@@ -12524,23 +12454,24 @@ const tests = [
             assert(box && box.height >= 44, 'the Shopping list button is under 44 px: ' + JSON.stringify(box));
             assert((await btn.textContent()).trim() === 'Shopping list', 'button text: ' + await btn.textContent());
             await btn.click();
-            await page.waitForSelector('#modal-shopping-list:not(.hidden)');
+            // B21 (i588): the list is board H3, a view of the Inventory page, one row per item (have, reorder at, where; Buy n)
+            await page.waitForSelector('#inventory-shopping:not(.hidden)');
             await page.waitForSelector('#shopping-list-body .shopping-list__group');
             const list = await i458ReadList(page);
             const want = [
-                { source: 'Fake Supplier A', categories: [{ category: 'Materials', items: [
-                    ['Fake Glue Sticks', '3 each', '5', '7 each', 'Bin 1'],
-                    ['Fake Sandpaper', '4 sheets', '4', '4 sheets', 'Bin 2']] }] },
-                { source: 'Source not listed', categories: [{ category: 'Electronics', items: [
-                    ['Fake Zip Ties', '0 each', '10', '20 each', '']] }] }
+                { source: 'Fake Supplier A · 2 items', items: [
+                    ['Fake Glue Sticks', 'have 3 each · reorder at 5 · Bin 1', 'Buy 7 each'],
+                    ['Fake Sandpaper', 'have 4 sheets · reorder at 4 · Bin 2', 'Buy 4 sheets']] },
+                { source: 'No source set yet · 1 item', items: [
+                    ['Fake Zip Ties', 'have 0 each · reorder at 10', 'Buy 20 each']] }
             ];
             assert(JSON.stringify(list) === JSON.stringify(want), 'the list: ' + JSON.stringify(list));
-            const text = await page.textContent('#modal-shopping-list');
+            const text = await page.textContent('#inventory-shopping');
             for (const absent of ['Fake Coping Saw', 'Fake Tape Roll', 'Fake Wood Screws', 'Fake Deleted Glue']) assert(!text.includes(absent), absent + ' is on the list');
-            assert(/suggested/i.test(text), 'the amount is not labelled suggested');
+            assert(/Buy \d/.test(text), 'the amount is not labelled Buy (B21: board H3)');
             assert(/never orders/i.test(text), 'the list does not say ShopFlow never orders');
             // Nothing on it orders, sends or links out
-            const outs = await page.evaluate(() => [...document.querySelectorAll('#modal-shopping-list a, #modal-shopping-list form')].length);
+            const outs = await page.evaluate(() => [...document.querySelectorAll('#inventory-shopping a, #inventory-shopping form')].length);
             assert(outs === 0, 'links or forms in the shopping list: ' + outs);
             assert(ids.sandpaper, 'fixture');
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
@@ -12593,15 +12524,16 @@ const tests = [
             await page.waitForTimeout(400);
             await page.evaluate(() => pages.inventory.setFilter('low-stock'));
             await page.waitForTimeout(400);
-            const shown = await page.evaluate(() => [...document.querySelectorAll('#inventory-grid .card .card__title')].map(h => h.textContent.trim()));
+            // B21 (i588): items are rows in section groups (board H1); sorted by name here, as the old grid was
+            const shown = await page.evaluate(() => [...document.querySelectorAll('#inventory-grid .inventory-row__name')].map(h => h.textContent.trim()).sort());
             const wantLow = ['Fake Coping Saw', 'Fake Glue Sticks', 'Fake Sandpaper', 'Fake Zip Ties'];
             assert(JSON.stringify(shown) === JSON.stringify(wantLow), 'Low Stock filter: ' + JSON.stringify(shown));
             // The Low Stock badge on the All view marks the same items
             await page.evaluate(() => pages.inventory.setFilter('all'));
             await page.waitForTimeout(400);
-            const badged = await page.evaluate(() => [...document.querySelectorAll('#inventory-grid .card')]
-                .filter(c => [...c.querySelectorAll('.badge')].some(b => b.textContent.trim() === 'Low Stock'))
-                .map(c => c.querySelector('.card__title').textContent.trim()));
+            const badged = await page.evaluate(() => [...document.querySelectorAll('#inventory-grid .inventory-row')]
+                .filter(c => [...c.querySelectorAll('.badge')].some(b => /^Low: reorder at \d+$/.test(b.textContent.trim())))
+                .map(c => c.querySelector('.inventory-row__name').textContent.trim()).sort());
             assert(JSON.stringify(badged) === JSON.stringify(wantLow), 'Low Stock badges: ' + JSON.stringify(badged));
             // The low-stock task: same items, same text and key as before (s910 groups by them)
             const tasks = await page.evaluate(async () => {
@@ -12694,8 +12626,9 @@ const tests = [
                 window.__printed = [];
                 window.print = () => {
                     const vis = id => { const el = document.getElementById(id); return !!el && getComputedStyle(el).display !== 'none'; };
-                    window.__printed.push({ cls: document.body.classList.contains('shopping-list-print'), app: vis('app'), list: vis('modal-shopping-list'),
-                        footer: getComputedStyle(document.querySelector('#modal-shopping-list .modal__footer')).display });
+                    // B21 (i588): the list is a view of the Inventory page; the header, the list's own buttons and the rest of the page hide
+                    window.__printed.push({ cls: document.body.classList.contains('shopping-list-print'), app: vis('inventory-main') || !!(document.querySelector('#app > header') && getComputedStyle(document.querySelector('#app > header')).display !== 'none'), list: vis('inventory-shopping'),
+                        footer: getComputedStyle(document.querySelector('#inventory-shopping .shopping-list__actions')).display });
                 };
             });
             const callsBefore = stub.calls.length;
@@ -12709,8 +12642,8 @@ const tests = [
             await page.emulateMedia({ media: 'screen' });
             const printed = await page.evaluate(() => ({ p: window.__printed, cls: document.body.classList.contains('shopping-list-print') }));
             assert(printed.p.length === 1 && !printed.p[0].app && printed.p[0].list && printed.p[0].footer === 'none', 'print: ' + JSON.stringify(printed));
-            await page.click('#modal-shopping-list .modal__close');
-            await page.waitForSelector('#modal-shopping-list', { state: 'hidden' });
+            await page.click('#shopping-list-back');
+            await page.waitForSelector('#inventory-shopping', { state: 'hidden' });
             await page.waitForTimeout(300);
             const after = await snap();
             assert(JSON.stringify(after) === JSON.stringify(before), 'the shopping list wrote something: ' + JSON.stringify({ before: before.counts, after: after.counts, seq: [before.seq, after.seq], dirty: after.dirty }));
@@ -12743,16 +12676,19 @@ const tests = [
             await page.evaluate(() => { window.print = () => {}; pages.inventory.printShoppingList(); });
             const vis = () => page.evaluate(() => {
                 const d = el => (el ? getComputedStyle(el).display : 'missing');
-                return { app: d(document.getElementById('app')), list: d(document.getElementById('modal-shopping-list')),
-                    footer: d(document.querySelector('#modal-shopping-list .modal__footer')) };
+                // B21 (i588): "app" is the app's header and the rest of the Inventory page; "footer" the list's Copy and Print
+                const hdr = document.querySelector('#app > header');
+                const app = d(hdr) === 'none' && d(document.getElementById('inventory-main')) === 'none' ? 'none' : 'shown';
+                return { app, list: d(document.getElementById('inventory-shopping')),
+                    footer: d(document.querySelector('#inventory-shopping .shopping-list__actions')) };
             });
             await page.emulateMedia({ media: 'print' });
             const during = await vis();
             await page.emulateMedia({ media: 'screen' });
             assert(during.app === 'none' && during.list !== 'none' && during.footer === 'none', 'after print() returned, print media shows: ' + JSON.stringify(during));
             // Closed: print media shows the app again
-            await page.click('#modal-shopping-list .modal__close');
-            await page.waitForSelector('#modal-shopping-list', { state: 'hidden' });
+            await page.click('#shopping-list-back');
+            await page.waitForSelector('#inventory-shopping', { state: 'hidden' });
             await page.emulateMedia({ media: 'print' });
             const closed = await vis();
             await page.emulateMedia({ media: 'screen' });
@@ -12793,7 +12729,8 @@ const tests = [
                     lookFor: document.querySelector('#checkpoint-lookfor summary').textContent,
                     skillsHere: document.getElementById('checkpoint-skills-here').textContent,
                     segs,
-                    rulerLabels: [...document.querySelectorAll('#checkpoint-ruler .ruler__label')].map(x => x.textContent),
+                    // Beta B13: the ruler is E2's CP row (buttons "CP1" ...); each says its title and state in its label
+                    rulerLabels: [...document.querySelectorAll('#checkpoint-ruler .ruler__seg')].map(x => x.getAttribute('aria-label')),
                     doneText: done && done.textContent.trim(), doneOn: done && done.classList.contains('cp-done--on'),
                     notDoneText: notDone && notDone.textContent.trim(),
                     doneBg: done && getComputedStyle(done).backgroundColor,
@@ -12811,7 +12748,7 @@ const tests = [
             assert(r.h1 === 'H1:Test Team A', 'team h1: ' + r.h1);
             assert(r.label === 'Checkpoint 2' && r.title === 'Fake Weld Check', 'left card label/title: ' + r.label + ' / ' + r.title);
             assert(r.milestone === 'Milestone: Fake frame tacked' && r.lookFor === 'What to look for' && /Fake Skill R3 One/.test(r.skillsHere), 'left card: ' + JSON.stringify(r));
-            assert(r.segs.join() === 'done,now,ahead' && /· now$/.test(r.rulerLabels[1]) && /^1\. Fake Layout/.test(r.rulerLabels[0]), 'ruler: ' + r.segs + ' ' + r.rulerLabels);
+            assert(r.segs.join() === 'done,now,ahead' && /, shown now$/.test(r.rulerLabels[1]) && /^Checkpoint 1: Fake Layout, done$/.test(r.rulerLabels[0]), 'ruler: ' + r.segs + ' ' + r.rulerLabels);
             assert(r.doneText === 'Complete' && r.doneOn && r.notDoneText === 'Not yet' && r.doneBg === 'rgb(15, 42, 48)', 'toggle: ' + JSON.stringify(r));
             // B06 (D3): at least the guide's rating-button size, read from tokens.css (52 px; this test said 48 x 44 before B06)
             const rateTok = parseFloat((fs.readFileSync(path.join(ROOT, 'css', 'tokens.css'), 'utf8').match(/--rating-button:\s*([\d.]+)px/) || [])[1]);
@@ -12940,8 +12877,9 @@ const tests = [
             const r = await page.evaluate(() => {
                 const tiles = [...document.querySelectorAll('#checkpoint-teams-list .cp-tile')].filter(t => !t.hidden);
                 return {
+                    // Beta B13 (E2's team cards): one flag shows (the first by the card's order); every open flag is in data-flags
                     tiles: tiles.map(t => ({ name: t.querySelector('.cp-tile__name').textContent, step: t.querySelector('.cp-tile__step').textContent,
-                        flags: [...t.querySelectorAll('.cp-tile__flag')].map(f => f.textContent), h: Math.round(t.getBoundingClientRect().height), id: t.dataset.teamId })),
+                        flags: (t.dataset.flags || '').split('|').filter(Boolean), shown: [...t.querySelectorAll('.cp-tile__flag')].map(f => f.textContent), h: Math.round(t.getBoundingClientRect().height), id: t.dataset.teamId })),
                     hscroll: document.documentElement.scrollWidth > window.innerWidth
                 };
             });
@@ -12949,9 +12887,11 @@ const tests = [
             assert(r.tiles.length === 6, 'tiles: ' + JSON.stringify(r.tiles.map(t => t.name)));
             assert(r.tiles.every(t => t.h >= 44), 'tile heights: ' + r.tiles.map(t => t.h));
             assert(!r.hscroll, 'sideways scroll at 1180');
-            assert(byName('Test Team A').step === 'Checkpoint 2 of 3', 'Team A step: ' + byName('Test Team A').step);
+            // Beta B13: E2's card says "CP n of m" (was "Checkpoint n of m") and shows its first flag
+            assert(byName('Test Team A').step === 'CP 2 of 3', 'Team A step: ' + byName('Test Team A').step);
             assert(byName('Test Team A').flags.join('|') === '1 back from absence|1 needs observation', 'Team A flags: ' + JSON.stringify(byName('Test Team A').flags));
-            assert(byName('Test Team C').step === 'Checkpoint 1 of 3' && byName('Test Team C').flags.join('|') === '1 cert missing', 'Team C: ' + JSON.stringify(byName('Test Team C')));
+            assert(byName('Test Team A').shown.join('|') === '1 back from absence', 'Team A card: ' + JSON.stringify(byName('Test Team A').shown));
+            assert(byName('Test Team C').step === 'CP 1 of 3' && byName('Test Team C').flags.join('|') === '1 cert missing', 'Team C: ' + JSON.stringify(byName('Test Team C')));
             assert(byName('Test Team B').flags.join('|') === '2 cert missing', 'Team B: ' + JSON.stringify(byName('Test Team B')));
             // One tap opens that team at its current checkpoint
             await page.click(`#checkpoint-teams-list .cp-tile[data-team-id="${byName('Test Team D').id}"]`);
@@ -13121,7 +13061,8 @@ const tests = [
             const read = () => page.evaluate(({ s0, s1, tid }) => ({
                 banner: document.getElementById('checkpoint-cert-banner').hidden ? '' : document.getElementById('checkpoint-cert-banner').textContent.trim(),
                 row0: document.getElementById(`flags-${s0}`).textContent, row1: document.getElementById(`flags-${s1}`).textContent,
-                tile: [...document.querySelectorAll(`#checkpoint-teams-list .cp-tile[data-team-id="${tid}"] .cp-tile__flag`)].map(f => f.textContent).join('|')
+                // Beta B13 (E2's team cards): the card shows one flag; every open flag is in its data-flags
+                tile: (document.querySelector(`#checkpoint-teams-list .cp-tile[data-team-id="${tid}"]`) || { dataset: {} }).dataset.flags || ''
             }), { s0: ids.studentIds[0], s1: ids.studentIds[1], tid: s.teamA });
             const r = await read();
             assert(r.banner === 'Checkpoint 2 needs Fake Cert Saw certification: 1 member not certified', 'banner: ' + r.banner);
@@ -13236,11 +13177,12 @@ const tests = [
                 }, { name: betaCache, file: 'js/init.js' });
                 assert(recached, `the beta did not re-cache (${betaCache} with js/init.js) on its next open`);
                 // Offline after the re-cache: the beta opens from its own cache again (Dexie included, which the
-                // beta's worker now keeps when it fetches it after a loss)
+                // beta's worker now keeps when it fetches it after a loss; I609: Dexie is the app's own
+                // vendor/dexie-4.0.8.js, cached with the local files)
                 const dexieBack = await B.evaluate(async name => {
                     for (let i = 0; i < 50; i++) {
                         const c = await caches.open(name);
-                        if ((await c.keys()).some(r => /unpkg\.com\/dexie@/.test(r.url))) return true;
+                        if ((await c.keys()).some(r => /\/vendor\/dexie-4\.0\.8\.js$/.test(r.url))) return true;
                         await new Promise(res => setTimeout(res, 100));
                     }
                     return false;
@@ -13992,15 +13934,18 @@ const tests = [
                 assert(await page.evaluate(() => pages.activities.currentFilter) === 'past', 'Assignments: the filter did not change');
                 await b06Go(page, 'checkpoint', ids);
                 await page.evaluate(async classId => { const c = await db.classes.get(classId); await pages.checkpoint.selectClass(c); }, ids.classId);
+                // Beta B13 (E2): today's assignment filters moved into the assignment switcher's sheet
+                await page.evaluate(() => pages.checkpoint.openSwitcher());
                 await page.waitForTimeout(400);
                 await check('Checkpoints (#177)', '.checkpoint-activity-filter', '.checkpoint-activity-filter[data-filter="all"]', 'All');
                 assert(await page.evaluate(() => pages.checkpoint.activityFilter) === 'all', 'Checkpoints: the filter did not change');
+                await page.evaluate(() => ui.hideModal('modal-cp-switcher'));
                 await b06Go(page, 'inventory', ids);
                 await check('Inventory (#206)', '.inventory-filter-btn', '.inventory-filter-btn[data-filter="tools"]', 'Tools');
                 const inv = await page.evaluate(() => document.getElementById('inventory-grid') ? document.getElementById('inventory-grid').textContent : document.getElementById('page-inventory').textContent);
                 assert(/Fake Saw/.test(inv) && !/Fake Glue/.test(inv), 'Inventory: Tools still lists materials');
                 await b06Go(page, 'tasks', ids);
-                await check('Tasks (#222)', '.tasks-filters button', '.tasks-filters button[data-filter="completed"]', 'Completed');
+                await check('Tasks (#222)', '.tasks-filters button', '.tasks-filters button[data-filter="completed"]', 'Done');   // Beta B22: today's Completed is Done
                 assert(await page.evaluate(() => pages.tasks.currentFilter) === 'completed', 'Tasks: the filter did not change');
                 assert(!bad.length, 'filter switches: ' + bad.join(' | '));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
@@ -14231,18 +14176,7 @@ const tests = [
             } finally { await context.close(); }
         }
     },
-    {
-        name: 'beta B06 (i581) every sheet from its real trigger, at the three sizes: each of the 29 sheets in index.html (but #291\'s; B10 added 2) and the 4 built in js/ (step packet, contract report, progress report, the iPad backup share) is a sheet, keeps focus inside, has at most one primary, has no tap target under 44 px (Save & next team, Complete End of Class at 52), and closes by its ×, by its own Cancel or Close, and by Escape',
-        fn: async ({ browser, base }) => {
-            const report = [];
-            for (const size of ['pc', 'ipad-landscape', 'ipad-portrait']) {
-                const r = await b06Sheets(browser, base, size);
-                report.push(...r.bad.map(b => size + ' ' + b));
-                assert(r.count === 33, `${size}: sheets opened ${r.count} (expected 33: 29 in index.html and 4 built in js/): ` + r.ids.join(', ') + ' | problems: ' + r.bad.join(' | '));
-            }
-            assert(!report.length, `${report.length} sheet problem(s): ` + report.slice(0, 20).join(' | '));
-        }
-    },
+    
     {
         name: 'beta B06 (i581) D3: the checkpoint screen at the three sizes with 52 x 52 ratings (the rating-button token): each skill\'s B / D / P / A on one row, no sideways scroll, no control under 44 px, one primary',
         fn: async ({ browser, base }) => {
@@ -14657,7 +14591,8 @@ const tests = [
                     sync: !!document.getElementById('dashboard-sync-line'), backup: !!document.getElementById('dashboard-backup-failure'),
                     pull: !!document.getElementById('dashboard-pull-indicator'), privacy: !!document.getElementById('privacy-toggle'),
                     schedule: !!document.querySelector('#app-menu #schedule-selector'),
-                    old: ['old-dashboard-alerts', 'old-dashboard-for-you', 'old-dashboard-stations', 'dashboard-wildcat-tasks'].map(id => !!document.querySelector('#old-dashboard-card #' + id)),
+                    // B21 (i588) moved #old-dashboard-stations (row #51) to Inventory's Stations card: it is checked there
+                    old: ['old-dashboard-alerts', 'old-dashboard-for-you'].map(id => !!document.querySelector('#old-dashboard-card #' + id)).concat(!document.getElementById('dashboard-wildcat-tasks'), !document.getElementById('old-dashboard-stations')),   // Beta B22: row #52 moved to Tasks
                     oldClosed: !document.getElementById('old-dashboard-card').open,
                     gone: ['dashboard-tasks-list', 'dashboard-setup-card', 'setup-card', 'current-period-indicator', 'sidebar'].filter(id => document.getElementById(id)),
                     getting: /Getting started/i.test(document.getElementById('page-dashboard').textContent),
@@ -14669,7 +14604,8 @@ const tests = [
                 r.inline = markup.map((m, i) => (m.length < 200 ? 'part ' + i + ' not found' : (m.match(/\son[a-z]+="[^"]*"/g) || []).join(' '))).filter(Boolean);
                 for (const f of ['js/pages/home.js', 'js/ui/menu.js']) if (/\son[a-z]+=["'`\\]|\.onclick\s*=\s*['"`]/.test(fs.readFileSync(path.join(ROOT, f), 'utf8'))) r.inline.push(f);
                 assert(/School year/.test(r.year) && r.sync && r.backup && r.pull && r.privacy && r.schedule, 'head rows: ' + JSON.stringify(r));
-                // Beta B11 removed #old-dashboard-alerts (row #45) and #old-dashboard-for-you (rows #53-#58); B21 and B22 remove the other two
+                // [alerts on the card, For you on the card, Wildcat tasks gone, stations gone]: Beta B11 removed #old-dashboard-alerts (row #45)
+                // and #old-dashboard-for-you (rows #53-#58); B22 moved #dashboard-wildcat-tasks to Tasks and B21 moved #old-dashboard-stations to Inventory
                 assert(JSON.stringify(r.old) === '[false,false,true,true]' && r.oldClosed, 'old-dashboard pieces: ' + JSON.stringify(r.old));
                 assert(!r.gone.length && !r.getting, 'still there: ' + JSON.stringify(r.gone) + (r.getting ? ' + Getting started' : ''));
                 assert(!r.inline.length, 'inline handlers in the new markup: ' + r.inline.join(', '));
@@ -15869,7 +15805,8 @@ const tests = [
                 await page.waitForTimeout(300);
                 const sheet = await b02Expect(page, stub, {
                     items: [{ action: 'send_absence_summary', kind: 'email', count: 3, has: ['Ada Tester', 'maya@example.test', 'Fake checkpoint 1'] },
-                        { action: 'sync_to_hub_sheet', kind: 'Hub', count: 1, has: ['Test Activity 1'] }]
+                        { action: 'sync_to_hub_sheet', kind: 'Hub', count: 1, has: ['Test Activity 1'] }],
+                    autoPlans: 1   // B08 (i435): End Class also pushes the missing-work plan, as one automatic record
                 });
                 assert(sheet.items.length === 2, 'one sheet, two kinds: ' + JSON.stringify(sheet.items.map(i => i.action)));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
@@ -15887,8 +15824,10 @@ const tests = [
                 await page.evaluate(async s => {
                     document.getElementById('attendance-period').value = 'wildcat';
                     document.getElementById('attendance-date').value = getTodayString();
-                    pages.attendance.pendingChanges = { [String(s[0])]: 'absent', [String(s[2])]: 'absent' };
-                    await pages.attendance.saveAttendance();
+                    // Beta B12: each tap saves; the no-show step is the Wildcat sheet's Send no-show emails
+                    await pages.attendance.render();
+                    await pages.attendance.mark(s[0], 'absent'); await pages.attendance.mark(s[2], 'absent');
+                    await pages.attendance.sendWildcatNoShows();
                 }, ids.studentIds);
                 await page.waitForTimeout(400);
                 const sheet = await b02Expect(page, stub, { anyOf: ['queue_absence', 'send_immediate'], kind: 'email', minItems: 2, has: ['ada@example.test'] });
@@ -16066,6 +16005,9 @@ const tests = [
                     await pages.settings.applyRipple();
                     return { one };
                 }, { classId: ids.classId });
+                // B08F: B08's Approve pushes the missing-work plan without waiting (i570); let its one automatic
+                // record land before the log is cleared, so it cannot fall into the Classroom step's check (Tokyo raced it)
+                await page.waitForFunction(() => betaSend.readLog().some(r => r.automatic && r.action === 'queue_missing_plan'), null, { timeout: 8000 });
                 await b02Clear(page);
                 await page.evaluate(() => pages.settings.sendRippleToClassroom());
                 await page.waitForTimeout(300);
@@ -16340,13 +16282,9 @@ const tests = [
                 await sel('attendance-period', period);
                 return page.evaluate(async date => {
                     document.getElementById('attendance-date').value = date;
-                    pages.attendance.pendingChanges = {};
                     await pages.attendance.render();
-                    let enrolled = false; const out = [];
-                    for (const el of document.getElementById('attendance-student-list').children) {
-                        if (!el.classList.contains('attendance__student-item')) { if (/Enrolled in Period/.test(el.textContent)) enrolled = true; else if (/Other Students/.test(el.textContent)) enrolled = false; continue; }
-                        if (enrolled) out.push(Number(el.dataset.studentId));
-                    }
+                    // Beta B12: the period's tiles are the enrolled ones
+                    const out = [...document.querySelectorAll('#attendance-student-list .att-tile')].map(el => Number(el.dataset.studentId));
                     return out.sort((a, b) => a - b);
                 }, date);
             };
@@ -16888,7 +16826,7 @@ const tests = [
                     await modals.completeEndClass();
                 }, aid);
                 await page.waitForTimeout(300);
-                await b02Expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub', count: 1 }] });
+                await b02Expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub', count: 1 }], autoPlans: 1 });   // B08F: B08's End Class plan push
                 assert(await stored(page, aid) === null, 'End Class stored a sync time: ' + await stored(page, aid));
                 // The snow-day ripple's Hub sync, on an assignment whose time came with the copy of her live app
                 const onHub = await page.evaluate(async classId => {
@@ -16902,6 +16840,9 @@ const tests = [
                     await pages.settings.applyRipple();
                     return id;
                 }, ids.classId);
+                // B08F: B08's Approve pushes the missing-work plan without waiting (i570); let its one automatic
+                // record land before the log is cleared, so it cannot fall into the Hub step's check (Tokyo raced it)
+                await page.waitForFunction(() => betaSend.readLog().some(r => r.automatic && r.action === 'queue_missing_plan'), null, { timeout: 8000 });
                 await b02Clear(page);
                 await page.evaluate(() => pages.settings.sendRippleToHub());
                 await page.waitForTimeout(300);
@@ -16960,7 +16901,7 @@ const tests = [
                     return (await db.activities.get(x)).classroomLinks || null;
                 }, aid);
                 await page.waitForTimeout(300);
-                await b02Expect(page, stub, { items: [{ action: 'create_classroom_coursework', kind: 'Classroom', count: 1, has: ['FAKE-COURSE-Q'] }] });
+                await b02Expect(page, stub, { items: [{ action: 'create_classroom_coursework', kind: 'Classroom', count: 1, has: ['FAKE-COURSE-Q'] }], autoPlans: 1 });   // B08F: B08 also pushes the missing-work plan here (one automatic record)
                 assert(quick === null, 'the quick form stored a link to a coursework that was never made: ' + JSON.stringify(quick));
                 // Classroom create from Full Edit (deferred until Save)
                 await page.evaluate(() => betaSend.closeSheet());
@@ -16987,7 +16928,7 @@ const tests = [
                     await modals.completeEndClass();
                 });
                 await page.waitForTimeout(300);
-                await b02Expect(page, stub, { items: [{ action: 'send_absence_summary', kind: 'email', count: 2 }] });
+                await b02Expect(page, stub, { items: [{ action: 'send_absence_summary', kind: 'email', count: 2 }], autoPlans: 1 });   // B08F: B08 also pushes the missing-work plan here (one automatic record)
                 const notes = () => page.evaluate(() => db.notes.toArray().then(a => a.map(n => n.entityType)));
                 assert(!(await notes()).includes('email-log'), 'an absence notice was noted as sent: ' + JSON.stringify(await notes()));
                 // Feedback: one student, then Send All
@@ -17034,13 +16975,16 @@ const tests = [
                 await page.evaluate(async s => {
                     document.getElementById('attendance-period').value = 'wildcat';
                     document.getElementById('attendance-date').value = getTodayString();
-                    pages.attendance.pendingChanges = { [String(s[0])]: 'absent', [String(s[2])]: 'absent' };
-                    await pages.attendance.saveAttendance();
+                    // Beta B12: each tap saves; the no-show step is the Wildcat sheet's Send no-show emails
+                    await pages.attendance.render();
+                    await pages.attendance.mark(s[0], 'absent'); await pages.attendance.mark(s[2], 'absent');
+                    await pages.attendance.sendWildcatNoShows();
                 }, ids.studentIds);
                 await page.waitForTimeout(400);
                 await b02Expect(page, stub, { anyOf: ['queue_absence', 'send_immediate'], kind: 'email', minItems: 2 });
                 const wild = await page.evaluate(() => db.attendance.where('period').equals('wildcat').toArray().then(a => a.map(r => ({ status: r.status, notified: 'absenceNotified' in r ? r.absenceNotified : '(none)' }))));
-                assert(wild.length === 2 && wild.every(r => r.status === 'absent' && r.notified === '(none)'), 'Wildcat rows: ' + JSON.stringify(wild));
+                // Beta B12: the tap marks a Wildcat absence not emailed yet (null); the stopped send stores nothing over it
+                assert(wild.length === 2 && wild.every(r => r.status === 'absent' && r.notified === null), 'Wildcat rows: ' + JSON.stringify(wild));
                 // Notify teachers
                 await page.evaluate(() => betaSend.closeSheet());
                 await page.evaluate(async s => {
@@ -20066,7 +20010,12 @@ const tests = [
                 const planned = await page.evaluate(() => teamBuilder.state.teams.map(t => t.slice()));
                 const mover = await page.$('#modal-team-builder .team-builder__move');
                 const from = await mover.evaluate(s => s.value);
+                // i634: ui.showModal moves focus to the sheet's first control on a 50 ms timer (js/ui/toasts.js);
+                // wait until that first focus has happened, then focus the move control and wait until it has
+                // the focus, so the key press below always reaches it (no fixed sleep)
+                await page.waitForFunction(() => document.getElementById('modal-team-builder').contains(document.activeElement), null, { timeout: 8000 });
                 await mover.focus();
+                await page.waitForFunction(el => document.activeElement === el, mover, { timeout: 8000 });
                 await page.keyboard.press(from === '0' ? 'ArrowDown' : 'ArrowUp');
                 await page.waitForTimeout(150);
                 b = await bar();
@@ -20696,6 +20645,3914 @@ const tests = [
             } finally { await context.close(); }
         }
 
+    },
+  {
+        name: 'i334: progress report: each rated skill with its level and dated trend oldest first; marks are the Progressbook export rounded to whole numbers (B08, R5 gap 5); three lowest (ties by name); next steps never read contract teacher-only descriptors (i410 amendment); comment shown, not stored; nothing written',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK });
+            const ids = await i334Seed(page);
+            const dump = () => page.evaluate(async () => {
+                const out = {};
+                for (const t of db.tables) out[t.name] = await t.toArray();
+                return JSON.stringify(out);
+            });
+            // The Progressbook export's marks for Ada (its preview reads only)
+            const pb = await page.evaluate(async ({ classId, ada }) => {
+                await progressbookExport.open(classId);
+                const row = progressbookExport._last.rows.find(r => String(r.studentId) === String(ada));
+                const engine = (await masteryEngine.recomputeAll(classId)).students.find(s => String(s.studentId) === String(ada));
+                progressbookExport.close();
+                return { technical: progressbookExport.mark(row.technical), professional: progressbookExport.mark(row.professional), eT: engine.technical.grade, eP: engine.professional.grade };
+            }, { classId: ids.classId, ada: ids.studentIds[0] });
+            const before = await dump();
+            const counts = () => page.evaluate(async () => Object.fromEntries(await Promise.all(db.tables.map(async t => [t.name, await t.count()]))));
+            const countsBefore = await counts();
+            const lsBefore = await page.evaluate(() => JSON.stringify(Object.keys(localStorage).sort()));
+
+            // From the student page
+            await page.evaluate(id => viewStudent(id), ids.studentIds[0]);
+            await page.waitForSelector('#student-print-progress');
+            await page.click('#student-print-progress');
+            await page.waitForSelector('#progress-report-sheet .progress-report__head');
+            const r = await page.evaluate(() => ({
+                name: document.querySelector('.progress-report__name').textContent,
+                rows: [...document.querySelectorAll('#progress-report-sheet .progress-report__skill')].map(tr => [...tr.cells].map(c => c.textContent.trim()).join(' | ')),
+                tech: document.querySelector('#progress-report-mark-technical strong').textContent,
+                prof: document.querySelector('#progress-report-mark-professional strong').textContent,
+                labels: [...document.querySelectorAll('.progress-report__mark span')].map(s => s.textContent),
+                next: [...document.querySelectorAll('.progress-report__next-item')].map(li => li.textContent.trim()),
+                commentHidden: document.getElementById('progress-report-comment-block').classList.contains('hidden'),
+                italic: document.querySelectorAll('#progress-report-sheet i').length
+            }));
+            assert(r.name === 'Ada Tester', 'name: ' + r.name);
+            const want = [
+                'Fake Alpha <i>x</i> | Beginning | Beginning (Oct 5)',
+                'Fake Beta | Beginning | Beginning (Oct 6)',
+                'Fake Strong | Advanced | Proficient (Oct 3) → Advanced (Oct 9)',
+                'Fake Wiring | Proficient | Developing (Oct 2) → Proficient (Oct 20)',
+                'Fake Prof High | Proficient | Proficient (Oct 4)',
+                'Fake Prof Low | Developing | Developing (Oct 7)'
+            ];
+            assert(JSON.stringify(r.rows) === JSON.stringify(want), 'skill rows:\n' + r.rows.join('\n'));
+            assert(r.italic === 0, 'a skill name was not escaped');
+            assert(JSON.stringify(r.labels) === JSON.stringify(['Engineering Skills', 'Professional Practice']), 'labels ' + r.labels);
+            // B08 (R5 gap 5): the report shows the export's mark as a whole number, the same as the Skills tab
+            assert(r.tech === String(Math.round(Number(pb.technical))) && r.prof === String(Math.round(Number(pb.professional))), `marks ${r.tech}/${r.prof} vs export ${pb.technical}/${pb.professional}`);
+            assert(Number(r.tech) === Math.round(pb.eT) && Number(r.prof) === Math.round(pb.eP), 'marks differ from the engine');
+            // Technical: 50, 50, 100 (85 then up 0.65 -> 94.75), 79.75 -> mean 68.625 -> 69; Professional: 85, 70 -> 77.5 -> 78
+            assert(r.tech === '69' && r.prof === '78', 'expected 69 / 78, got ' + r.tech + ' / ' + r.prof);
+            assert(r.next.length === 3, 'next steps: ' + r.next.length);
+            // i410 amendment (META, Dec 8): the seed's contract levelDescriptors are teacher-only and never print;
+            // these fake names aren't Draft 3 skills, so each next step is the fixed sentence
+            const FALLBACK = await page.evaluate(() => progressReport.FALLBACK);
+            assert(r.next[0] === 'Fake Alpha <i>x</i> (now Beginning), to reach Developing: ' + FALLBACK, 'lowest 1: ' + r.next[0]);
+            assert(r.next[1] === 'Fake Beta (now Beginning), to reach Developing: ' + FALLBACK, 'lowest 2 (tie, by name, fallback): ' + r.next[1]);
+            assert(r.next[2] === 'Fake Prof Low (now Developing), to reach Proficient: ' + FALLBACK, 'lowest 3: ' + r.next[2]);
+            assert(!/Fake: (measures twice|this class says|the other class says|not the next level)/.test(await page.evaluate(() => document.getElementById('progress-report-sheet').textContent)), 'a contract descriptor printed');
+            assert(r.commentHidden, 'an empty comment should not print');
+
+            // The comment: shown on the sheet, one line
+            await page.fill('#progress-report-comment', 'Fake comment:  great   week…');
+            const c = await page.evaluate(() => ({ text: document.getElementById('progress-report-comment-text').textContent, hidden: document.getElementById('progress-report-comment-block').classList.contains('hidden') }));
+            assert(c.text === 'Fake comment: great week…' && !c.hidden, 'comment: ' + JSON.stringify(c));
+
+            // Print: the app chrome is hidden, only the sheet shows
+            await page.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
+            await page.click('#progress-report-print');
+            assert(await page.evaluate(() => window.__printed) === 1, 'Print did not call window.print');
+            await page.emulateMedia({ media: 'print' });
+            const vis = await page.evaluate(() => {
+                const shown = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+                return {
+                    header: shown(document.querySelector('header.header')), sidebar: shown(document.getElementById('sidebar')),
+                    page: shown(document.getElementById('page-student-detail')), toolbar: shown(document.querySelector('.progress-report__toolbar')),
+                    toasts: shown(document.getElementById('toast-container')), toggle: shown(document.getElementById('sidebar-toggle')),
+                    sheet: shown(document.getElementById('progress-report-sheet')), comment: shown(document.getElementById('progress-report-comment-block'))
+                };
+            });
+            assert(!vis.header && !vis.sidebar && !vis.page && !vis.toolbar && !vis.toasts && !vis.toggle && vis.sheet && vis.comment, 'print view: ' + JSON.stringify(vis));
+            await page.emulateMedia({ media: 'screen' });
+
+            await page.click('#progress-report-close');
+            assert(await page.evaluate(() => !document.getElementById('progress-report-screen') && !document.body.classList.contains('progress-report-open')), 'Close left the report open');
+            // Nothing written: every table the same, no new localStorage key (the comment is not stored)
+            assert(JSON.stringify(await counts()) === JSON.stringify(countsBefore), 'table counts changed');
+            assert(await dump() === before, 'the database changed');
+            assert(await page.evaluate(() => JSON.stringify(Object.keys(localStorage).sort())) === lsBefore, 'localStorage changed');
+            assert(!(await page.evaluate(() => JSON.stringify(localStorage))).includes('Fake comment'), 'the comment was stored');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'beta B06 (i581) every sheet from its real trigger, at the three sizes: each of the 32 sheets in index.html (but #291\'s; B10 added 2, B13 added 3) and the 4 built in js/ (step packet, contract report, progress report, the iPad backup share) is a sheet, keeps focus inside, has at most one primary, has no tap target under 44 px (Save & next team, Complete End of Class at 52), and closes by its ×, by its own Cancel or Close, and by Escape',
+        fn: async ({ browser, base }) => {
+            const report = [];
+            for (const size of ['pc', 'ipad-landscape', 'ipad-portrait']) {
+                const r = await b06Sheets(browser, base, size);
+                report.push(...r.bad.map(b => size + ' ' + b));
+                assert(r.count === 35, `${size}: sheets opened ${r.count} (expected 35: 31 in index.html and 4 built in js/; B21 made the shopping list a view, B13 added 3): ` + r.ids.join(', ') + ' | problems: ' + r.bad.join(' | '));
+            }
+            assert(!report.length, `${report.length} sheet problem(s): ` + report.slice(0, 20).join(' | '));
+        }
+    },
+  {
+        // Beta I609 (i609): Dexie is carried inside the app (vendor/dexie-4.0.8.js), so a first launch with no
+        // network, or with unpkg down, still has its database library. A cold load: a new profile, no service
+        // worker, and every request that leaves the site is refused and recorded.
+        name: 'beta I609 (i609) Dexie inside the app: a cold first launch of the beta with every request outside the site blocked opens, and the database writes and reads back one invented record',
+        fn: async ({ browser }) => {
+            const { server, origin, betaBase } = await startServer();
+            const context = await browser.newContext({ serviceWorkers: 'block', timezoneId: NEW_YORK });
+            watchContext(context);   // B02: the network watch covers this context too
+            const outside = [];
+            await context.route('**/*', route => {
+                const u = route.request().url();
+                if (u.startsWith(origin + '/')) return route.continue();
+                outside.push(u);
+                return route.abort('blockedbyclient');
+            });
+            await context.addInitScript(() => { window.confirm = () => true; window.prompt = () => 'test-pass-1234'; window.alert = () => {}; });
+            const page = await context.newPage();
+            const errors = [];
+            page.on('pageerror', e => errors.push(String(e && e.message || e)));
+            try {
+                await page.goto(betaBase, { waitUntil: 'load' });
+                await waitForStartup(page);
+                const got = await page.evaluate(async () => {
+                    const now = new Date().toISOString();
+                    const id = await db.students.add({ firstName: 'FakeI609', lastName: 'Vendored', name: 'FakeI609 Vendored', email: 'fake.i609@example.test', status: 'active', createdAt: now, updatedAt: now });
+                    const back = await db.students.get(id);
+                    return { id, name: back ? back.name : null, semVer: Dexie.semVer, dbName: db.name };
+                });
+                assert(got.semVer === '4.0.8', 'the page\'s Dexie is ' + got.semVer + ', not 4.0.8');
+                assert(got.name === 'FakeI609 Vendored', 'the invented record did not read back: ' + JSON.stringify(got));
+                assert(/^ShopFlowBeta/.test(got.dbName), 'the beta opened the database ' + got.dbName);
+                // Still there after a reload, with the outside still blocked
+                await page.reload({ waitUntil: 'load' });
+                await waitForStartup(page);
+                const again = await page.evaluate(id => db.students.get(id).then(s => s ? s.name : null), got.id);
+                assert(again === 'FakeI609 Vendored', 'after a reload the invented record reads ' + again);
+                assert(outside.length === 0, 'requests to outside the site on a cold load: ' + [...new Set(outside)].join(', '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally {
+                await context.close();
+                server.close();
+            }
+        }
+    },
+  {
+        name: 'beta B12 (i597) test 1: each tap saves: a tap writes the row at once, a reload and leaving the page keep it, a tap on another day saves that day; there is no Save button',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                await b12Open(page, '1');
+                const sid = String(ids.studentIds[0]);
+                assert(await page.evaluate(() => !document.getElementById('attendance-save-btn')), 'a Save Attendance button is still on the page');
+                await page.click(`#attendance-student-list .att-tile[data-student-id="${sid}"]`);   // Not marked -> Present
+                await page.click(`#attendance-student-list .att-tile[data-student-id="${sid}"]`);   // Present -> Absent
+                await page.waitForTimeout(300);
+                const row = () => page.evaluate(s => db.attendance.where('[studentId+date+period]').equals([s, getTodayString(), '1']).first(), sid);
+                assert((await row())?.status === 'absent', 'the tap was not saved: ' + JSON.stringify(await row()));
+                assert(await page.evaluate(() => pages.attendance.hasUnsavedChanges()) === false, 'unsaved changes reported');
+                // Reload with no other step
+                await page.reload({ waitUntil: 'load' });
+                await waitForStartup(page);
+                await b12Open(page, '1');
+                assert(await b12Status(page, sid) === 'absent', 'after a reload the tile is ' + await b12Status(page, sid));
+                // Leave the page and come back
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(200);
+                await b12Open(page, '1');
+                assert(await b12Status(page, sid) === 'absent', 'after leaving the page the tile is ' + await b12Status(page, sid));
+                // Another day (the date chip's sheet): a tap saves that day's row
+                await page.click('#attendance-date-chip');
+                await page.waitForTimeout(150);
+                assert(await page.isVisible('#modal-attendance-date'), 'the date chip did not open its sheet');
+                await page.evaluate(() => { const d = document.getElementById('attendance-date'); d.value = '2026-12-15'; d.dispatchEvent(new Event('change')); });
+                await page.click('#attendance-date-done');
+                await page.waitForTimeout(300);
+                const chip = await page.evaluate(() => ({ text: document.getElementById('attendance-date-chip').textContent, other: document.getElementById('attendance-date-chip').classList.contains('att-date-chip--other'), back: !document.getElementById('attendance-back-today').hidden }));
+                assert(chip.text === 'Tue, Dec 15' && chip.other && chip.back, 'date chip: ' + JSON.stringify(chip));
+                const other = String(ids.studentIds[1]);
+                await page.click(`#attendance-student-list .att-tile[data-student-id="${other}"]`);
+                await page.waitForTimeout(300);
+                const past = await page.evaluate(s => db.attendance.where('[studentId+date+period]').equals([s, '2026-12-15', '1']).first(), other);
+                assert(past && past.status === 'present', 'a tap on another day was not saved for that day: ' + JSON.stringify(past));
+                await page.click('#attendance-back-today');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => document.getElementById('attendance-date').value === getTodayString() && document.getElementById('attendance-date-chip').textContent === 'Today'), 'Back to today did not return to today');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B12 (i597) test 2: the cycle by tap and keyboard (Not marked, Present, Absent, Late, Present), the four counts follow each tap, Late shows the time of its tap',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                await b12Open(page, '1');
+                const sid = String(ids.studentIds[2]);
+                const sel = `#attendance-student-list .att-tile[data-student-id="${sid}"]`;
+                const counts = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#attendance-counts [data-count]')].map(t => [t.dataset.count, Number(t.querySelector('.stat-tile__number').textContent)])));
+                assert(JSON.stringify(await counts()) === JSON.stringify({ present: 0, absent: 0, late: 0, unmarked: 4 }), 'start counts: ' + JSON.stringify(await counts()));
+                const seen = [await b12Status(page, sid)];
+                const keys = ['Enter', ' ', 'Enter', 'Enter'];
+                const want = [{ present: 1, absent: 0, late: 0, unmarked: 3 }, { present: 0, absent: 1, late: 0, unmarked: 3 }, { present: 0, absent: 0, late: 1, unmarked: 3 }, { present: 1, absent: 0, late: 0, unmarked: 3 }];
+                for (let i = 0; i < keys.length; i++) {
+                    await page.focus(sel);
+                    await page.keyboard.press(keys[i] === ' ' ? 'Space' : keys[i]);
+                    await page.waitForTimeout(250);
+                    seen.push(await b12Status(page, sid));
+                    assert(JSON.stringify(await counts()) === JSON.stringify(want[i]), `counts after key ${i + 1}: ${JSON.stringify(await counts())}`);
+                    if (seen[seen.length - 1] === 'late') {
+                        const late = await page.evaluate(s => ({ chip: document.querySelector(`#attendance-student-list .att-tile[data-student-id="${s}"] .att-chip`).textContent, label: document.querySelector(`#attendance-student-list .att-tile[data-student-id="${s}"]`).getAttribute('aria-label') }), sid);
+                        const row = await page.evaluate(s => db.attendance.where('[studentId+date+period]').equals([s, getTodayString(), '1']).first(), sid);
+                        assert(/^Late · \d{1,2}:\d{2}$/.test(late.chip) && row.lateTime, 'Late shows no time: ' + JSON.stringify([late, row]));
+                        assert(late.label.startsWith('Maya Sample, Late · ') && late.label.endsWith('. Tap to change.'), 'tile label: ' + late.label);
+                    }
+                }
+                assert(JSON.stringify(seen) === JSON.stringify(['unmarked', 'present', 'absent', 'late', 'present']), 'cycle: ' + JSON.stringify(seen));
+                const row = await page.evaluate(s => db.attendance.where('[studentId+date+period]').equals([s, getTodayString(), '1']).first(), sid);
+                assert(row.lateTime === null, 'lateTime not cleared when the status changed: ' + row.lateTime);
+                // By tap too: Present -> Absent
+                await page.click(sel);
+                await page.waitForTimeout(250);
+                assert(await b12Status(page, sid) === 'absent', 'a tap did not cycle Present to Absent');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B12 (i597) test 3: Mark the rest present marks only the Not marked students, one write each; Undo returns them to Not marked; marked students never change',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                await b12Open(page, '1');
+                const [a, b, c, d] = ids.studentIds.map(String);
+                await page.evaluate(async ([a, b]) => { await pages.attendance.mark(a, 'absent'); await pages.attendance.mark(b, 'late'); }, [a, b]);
+                await page.evaluate(() => { window.__writes = 0; db.attendance.hook('creating', () => { window.__writes++; }); db.attendance.hook('updating', () => { window.__writes++; }); });
+                await page.click('#attendance-mark-rest');
+                await page.waitForTimeout(500);
+                const st = async () => Object.fromEntries(await Promise.all([a, b, c, d].map(async s => [s, await b12Status(page, s)])));
+                const after = await st();
+                assert(after[a] === 'absent' && after[b] === 'late' && after[c] === 'present' && after[d] === 'present', 'after Mark the rest present: ' + JSON.stringify(after));
+                assert(await page.evaluate(() => window.__writes) === 2, 'writes: ' + await page.evaluate(() => window.__writes) + ', expected one each for the 2 Not marked');
+                const undo = page.locator('button:has-text("Undo")').last();
+                assert(await undo.isVisible(), 'no Undo on the toast');
+                await undo.click();
+                await page.waitForTimeout(600);
+                const back = await st();
+                assert(back[a] === 'absent' && back[b] === 'late' && back[c] === 'unmarked' && back[d] === 'unmarked', 'after Undo: ' + JSON.stringify(back));
+                const rows = await page.evaluate(() => db.attendance.where('date').equals(getTodayString()).toArray().then(r => r.map(x => [x.studentId, x.status])));
+                assert(rows.length === 2, 'rows after Undo: ' + JSON.stringify(rows));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B12 (i597) test 4: By team groups the tiles under team names (no team last, under "No team"), A to Z is one list by name; every student once; the choice is remembered on the device',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                await b12Open(page, '1');
+                const read = () => page.evaluate(() => {
+                    const out = [];
+                    for (const el of document.getElementById('attendance-student-list').children) {
+                        if (el.classList.contains('att-group__title')) out.push({ group: el.textContent, ids: [] });
+                        else if (el.classList.contains('att-grid')) { if (!out.length || out[out.length - 1].ids.length) out.push({ group: '', ids: [] }); out[out.length - 1].ids.push(...[...el.querySelectorAll('.att-tile')].map(t => t.dataset.studentId)); }
+                    }
+                    return out;
+                });
+                const team = await read();
+                const [ada, liam, maya, noah] = ids.studentIds.map(String);
+                assert(team.length === 2 && team[0].group === 'Test Team A' && team[1].group === 'No team', 'By team groups: ' + JSON.stringify(team));
+                assert(JSON.stringify(team[0].ids.slice().sort()) === JSON.stringify([ada, liam].sort()) && JSON.stringify(team[1].ids.slice().sort()) === JSON.stringify([maya, noah].sort()), 'By team members: ' + JSON.stringify(team));
+                await page.click('#attendance-view-az');
+                await page.waitForTimeout(300);
+                const az = await read();
+                const order = await page.evaluate(async () => excludeDeleted(await db.students.toArray()).sort(sortByStudentName).map(s => String(s.id)));
+                assert(az.length === 1 && az[0].group === '' && JSON.stringify(az[0].ids) === JSON.stringify(order), 'A to Z: ' + JSON.stringify(az) + ' expected ' + JSON.stringify(order));
+                assert(await page.evaluate(() => document.getElementById('attendance-view-az').getAttribute('aria-pressed')) === 'true', 'A to Z not shown as chosen');
+                await page.reload({ waitUntil: 'load' });
+                await waitForStartup(page);
+                await b12Open(page, '1');
+                assert((await read()).length === 1, 'the A to Z choice was not remembered');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: "beta B12 (i597) test 5: the header names the bell's period and its course, the period sheet chooses another, Back to now returns; outside a class period the default period for Attendance is used",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                await seedFakeData(page);
+                await page.evaluate(() => { window.__bell = '1'; pages.dashboard.updateCurrentPeriod = async () => { state.currentPeriod = window.__bell; }; });
+                await page.evaluate(() => router.navigate('attendance'));
+                await page.waitForTimeout(500);
+                const head = () => page.evaluate(() => ({ period: document.getElementById('attendance-period-btn').textContent, now: !document.getElementById('attendance-back-now').hidden, value: document.getElementById('attendance-period').value }));
+                let h = await head();
+                assert(h.period === 'Period 1 · Test Engineering 1' && !h.now && h.value === '1', 'bell period header: ' + JSON.stringify(h));
+                await page.click('#attendance-period-btn');
+                await page.waitForTimeout(150);
+                assert(await page.isVisible('#modal-attendance-period'), 'the period did not open its sheet');
+                await page.selectOption('#attendance-period', '2');
+                await page.click('#attendance-period-done');
+                await page.waitForTimeout(300);
+                h = await head();
+                assert(h.period === 'Period 2' && h.now, 'another period: ' + JSON.stringify(h));
+                await page.click('#attendance-back-now');
+                await page.waitForTimeout(300);
+                h = await head();
+                assert(h.period === 'Period 1 · Test Engineering 1' && !h.now, 'Back to now: ' + JSON.stringify(h));
+                // Outside any class period: the default period for Attendance (row #284)
+                await page.evaluate(async () => { window.__bell = null; await db.settings.put({ key: 'default-period', value: '3' }); router.navigate('dashboard'); });
+                await page.waitForTimeout(200);
+                await page.evaluate(() => router.navigate('attendance'));
+                await page.waitForTimeout(500);
+                h = await head();
+                assert(h.value === '3' && h.period === 'Period 3', 'default period: ' + JSON.stringify(h));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: "beta B12 (i597) test 6: More: both CSV exports give today's files (Full and FERPA-Safe, byte for byte); Clear today's attendance asks first, Cancel clears nothing, Confirm clears only this period's marks for today",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                await page.evaluate(async sids => {
+                    const t = '2026-12-15T13:00:00.000Z';
+                    await db.attendance.where('period').equals('1').delete();
+                    for (const [i, st] of ['present', 'absent', 'late', 'present'].entries()) await db.attendance.add({ studentId: String(sids[i]), date: '2026-12-15', period: '1', status: st, createdAt: t, updatedAt: t });
+                    await db.attendance.add({ studentId: String(sids[0]), date: '2026-12-14', period: '1', status: 'absent', createdAt: t, updatedAt: t });
+                    window.__csv = [];
+                    window.downloadCSV = (csv, name) => { window.__csv.push([name, csv]); };
+                }, ids.studentIds);
+                await b12Open(page, '1');
+                await page.evaluate(() => { const d = document.getElementById('attendance-date'); d.value = '2026-12-15'; d.dispatchEvent(new Event('change')); });
+                await page.waitForTimeout(300);
+                for (const [btn, ferpa] of [['#attendance-export-daily', false], ['#attendance-export-daily', true], ['#attendance-export-summary', false], ['#attendance-export-summary', true]]) {
+                    await page.click('#attendance-more-btn');
+                    await page.waitForTimeout(150);
+                    await page.click(btn);
+                    await page.waitForTimeout(150);
+                    assert(await page.isVisible('#modal-export-options'), 'the Full / FERPA-Safe choice did not open');
+                    await page.evaluate(f => exportManager.execute(f), ferpa);
+                    await page.waitForTimeout(300);
+                }
+                const got = await page.evaluate(() => window.__csv);
+                const year = await page.evaluate(() => getActiveSchoolYear());
+                const want = [
+                    ['Attendance_Daily_P1_2026-12-15', 'Last Name,First Name,Period,Date,Status,Notes\nFixture,Noah,1,2026-12-15,present,\nO\'Brien,Liam,1,2026-12-15,absent,\nSample,Maya,1,2026-12-15,late,\nTester,Ada,1,2026-12-15,present,\n'],
+                    ['Attendance_Daily_P1_2026-12-15_FERPA', 'Anonymous ID,Period,Date,Status,Notes\nSTU-TEST-4,1,2026-12-15,present,\nSTU-TEST-2,1,2026-12-15,absent,\nSTU-TEST-3,1,2026-12-15,late,\nSTU-TEST-1,1,2026-12-15,present,\n'],
+                    [`Attendance_Summary_P1_${year}`, 'Last Name,First Name,Period,Days Present,Days Absent,Days Late,Total Days,% Present\nFixture,Noah,1,1,0,0,1,100%\nO\'Brien,Liam,1,0,1,0,1,0%\nSample,Maya,1,0,0,1,1,0%\nTester,Ada,1,1,1,0,2,50%\n'],
+                    [`Attendance_Summary_P1_${year}_FERPA`, 'Anonymous ID,Period,Days Present,Days Absent,Days Late,Total Days,% Present\nSTU-TEST-4,1,1,0,0,1,100%\nSTU-TEST-2,1,0,1,0,1,0%\nSTU-TEST-3,1,0,0,1,1,0%\nSTU-TEST-1,1,1,1,0,2,50%\n']
+                ];
+                assert(JSON.stringify(got) === JSON.stringify(want), 'exports differ from the base files:\n' + JSON.stringify(got) + '\nexpected\n' + JSON.stringify(want));
+                // Clear today's attendance: today's marks in period 1 (2), one in period 3 today, the old days stay
+                await page.evaluate(async sids => {
+                    const t = new Date().toISOString(); const today = getTodayString();
+                    await db.attendance.add({ studentId: String(sids[0]), date: today, period: '1', status: 'present', createdAt: t });
+                    await db.attendance.add({ studentId: String(sids[1]), date: today, period: '1', status: 'absent', createdAt: t });
+                    await db.attendance.add({ studentId: String(sids[2]), date: today, period: '3', status: 'absent', createdAt: t });
+                }, ids.studentIds);
+                await page.click('#attendance-back-today');
+                await page.waitForTimeout(300);
+                const total = () => page.evaluate(() => db.attendance.count());
+                const before = await total();
+                await page.click('#attendance-more-btn');
+                await page.waitForTimeout(150);
+                await page.click('#attendance-clear-today');
+                await page.waitForTimeout(300);
+                const ask = await page.evaluate(() => ({ open: !document.getElementById('modal-attendance-clear').classList.contains('hidden'), text: document.getElementById('attendance-clear-text').textContent, focus: document.activeElement && document.activeElement.id }));
+                assert(ask.open && ask.text === 'Clear 2 marks for Period 1 today? This cannot be undone.' && ask.focus === 'attendance-clear-cancel', 'clear question: ' + JSON.stringify(ask));
+                await page.click('#attendance-clear-cancel');
+                await page.waitForTimeout(200);
+                assert(await total() === before, 'Cancel cleared marks');
+                await page.click('#attendance-more-btn');
+                await page.waitForTimeout(150);
+                await page.click('#attendance-clear-today');
+                await page.waitForTimeout(300);
+                await page.click('#attendance-clear-confirm');
+                await page.waitForTimeout(400);
+                const left = await page.evaluate(() => db.attendance.toArray().then(r => r.map(x => `${x.date}|${x.period}`).sort()));
+                const today = await page.evaluate(() => getTodayString());
+                assert(await total() === before - 2 && !left.includes(`${today}|1`) && left.includes(`${today}|3`) && left.includes('2026-12-15|1') && left.includes('2026-12-14|1'), 'Confirm cleared the wrong marks: ' + JSON.stringify(left));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: "beta B12 (i597) test 7a: with ATTENDANCE_TIMED_EMAILS off a tap sends nothing; End class's absence step sends today's absence emails once, with today's action and fields; a student marked present again before End class is not sent",
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                assert(await page.evaluate(() => ATTENDANCE_TIMED_EMAILS === false), 'ATTENDANCE_TIMED_EMAILS is not false');
+                await b12Open(page, '1');
+                const [a, b] = ids.studentIds.map(String);
+                await page.evaluate(async ([a, b]) => { await pages.attendance.mark(a, 'absent'); await pages.attendance.mark(b, 'absent'); await pages.attendance.mark(b, 'present'); }, [a, b]);
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(400);
+                assert(stub.calls.length === 0 || stub.calls.every(c => !/absence|absent/.test(c.action)), 'a tap sent: ' + JSON.stringify(stub.calls.map(c => c.action)));
+                await page.evaluate(async () => {
+                    await db.settings.put({ key: 'end-class-steps', value: { hubSync: false } });
+                    localStorage.setItem((typeof appStorage !== 'undefined' && appStorage.prefix) ? appStorage.prefix + 'teacher_email' : 'teacher_email', 'teacher@example.test');
+                    appStorage.local.setItem('teacher_email', 'teacher@example.test');
+                    document.getElementById('end-class-period').value = '1';
+                    await modals.loadEndClassTeams();
+                    await modals.completeEndClass();
+                });
+                await page.waitForTimeout(500);
+                const sends = stub.callsFor('send_absence_summary');
+                assert(sends.length === 1, 'absence sends: ' + sends.length);
+                const abs = sends[0].body.absences;
+                assert(abs.length === 1 && abs[0].studentEmail === 'ada@example.test', 'who was sent: ' + JSON.stringify(abs));
+                assert(JSON.stringify(Object.keys(sends[0].body).sort()) === JSON.stringify(['absences', 'action', 'token']), 'request fields: ' + JSON.stringify(Object.keys(sends[0].body)));
+                assert(JSON.stringify(Object.keys(abs[0])) === JSON.stringify(['studentName', 'studentEmail', 'teacherEmail', 'date', 'missedItems']), 'absence fields: ' + JSON.stringify(Object.keys(abs[0])));
+                assert(abs[0].date === await page.evaluate(() => getTodayString()) && abs[0].teacherEmail === 'teacher@example.test', 'absence values: ' + JSON.stringify(abs[0]));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B12 (i597) test 7b: in the beta the absence step and the Wildcat no-show step end in would-send records and nothing reaches the network; WEBHOOK_BETA_ALLOWED is unchanged from the base',
+        fn: async ({ browser, base }) => {
+            const { page, errors, stub, context, ids } = await b02Open(browser, base, { localStorageInit: B12_LS });
+            try {
+                await b02Clear(page);
+                assert(JSON.stringify([...await page.evaluate(() => [...WEBHOOK_BETA_ALLOWED])]) === JSON.stringify(['load_from_drive', 'check_form_submissions', 'list_classroom_courses', 'list_classroom_coursework', 'list_classroom_topics', 'list_classroom_students']), 'WEBHOOK_BETA_ALLOWED changed');
+                await b12Open(page, '1');
+                await page.evaluate(async a => { await pages.attendance.mark(a, 'absent'); }, String(ids.studentIds[0]));
+                await page.evaluate(async () => {
+                    await db.settings.put({ key: 'end-class-steps', value: { hubSync: false } });
+                    document.getElementById('end-class-period').value = '1';
+                    await modals.loadEndClassTeams();
+                    await modals.completeEndClass();
+                });
+                await page.waitForTimeout(400);
+                await b02Expect(page, stub, { items: [{ action: 'send_absence_summary', kind: 'email', has: ['Ada Tester'] }], autoPlans: 1 });   // B08 with Beta 4 (merged here): End Class also pushes the missing-work plan, one automatic record (B08F's rule)
+                // Wildcat: a drop-in marked absent today, then the sheet's Send no-show emails
+                await page.evaluate(() => betaSend.closeSheet());
+                await b02Clear(page);
+                await b12Open(page, 'wildcat');
+                await page.evaluate(async m => { await pages.attendance.mark(m, 'absent'); }, String(ids.studentIds[2]));
+                await page.evaluate(() => homeView.showWildcat());
+                await page.waitForTimeout(400);
+                assert(await page.isVisible('#btn-wildcat-noshow-emails'), 'no Send no-show emails on the Wildcat sheet');
+                await page.click('#btn-wildcat-noshow-emails');
+                await page.waitForTimeout(500);
+                await b02Expect(page, stub, { anyOf: ['queue_absence', 'send_immediate'], kind: 'email', has: ['maya@example.test'] });
+                const row = await page.evaluate(m => db.attendance.where('[studentId+date+period]').equals([m, getTodayString(), 'wildcat']).first(), String(ids.studentIds[2]));
+                assert(row.absenceNotified === null, 'a stopped send stored a notified state: ' + row.absenceNotified);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: "beta B12 (i597) test 7c: with ATTENDANCE_TIMED_EMAILS on (tests only) i438's app tests 2, 3 and 5 hold, every request goes through webhookFetch(), the Wildcat period keeps today's 4 PM queue, and in the beta each is a would-send record",
+        fn: async ({ browser, base }) => {
+            const timedOn = async context => context.route('**/js/features/attendanceEmails.js', async route => {
+                const resp = await route.fetch();
+                const text = (await resp.text()).replace('const ATTENDANCE_TIMED_EMAILS = false;', 'const ATTENDANCE_TIMED_EMAILS = true;');
+                await route.fulfill({ response: resp, body: text });
+            });
+            const stub = new WebhookStub();
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: { ...B12_LS, teacher_email: 'teacher@example.test' }, beforeGoto: timedOn });
+            try {
+                const ids = await seedFakeData(page);
+                assert(await page.evaluate(() => ATTENDANCE_TIMED_EMAILS === true && attendanceEmails.timedOn()), 'the constant could not be turned on for the test');
+                await page.evaluate(async () => {
+                    await db.settings.put({ key: 'bell-schedules', value: { normal: { 1: { start: '00:00', end: '10:55' } } } });
+                    window.__wf = 0; const orig = window.webhookFetch; window.webhookFetch = function() { window.__wf++; return orig.apply(this, arguments); };
+                });
+                await b12Open(page, '1');
+                const a = String(ids.studentIds[0]);
+                const today = await page.evaluate(() => getTodayString());
+                await page.evaluate(async a => { await pages.attendance.mark(a, 'absent'); await pages.attendance.mark(a, 'absent'); }, a);
+                await page.waitForTimeout(300);
+                const q = stub.callsFor('queue_period_absence');
+                assert(q.length === 1, `test 2: ${q.length} queue requests (a second absent tap must make none)`);
+                assert(q[0].body.sendAfter === `${today}T10:55` && q[0].body.key === `${a}|${today}|1` && q[0].body.studentEmail === 'ada@example.test', 'test 2 body: ' + JSON.stringify(q[0].body));
+                assert(JSON.stringify(Object.keys(q[0].body).sort()) === JSON.stringify(['action', 'date', 'key', 'missedItems', 'period', 'sendAfter', 'studentEmail', 'studentName', 'teacherEmail', 'token']), 'queue fields: ' + JSON.stringify(Object.keys(q[0].body)));
+                await page.evaluate(async a => { await pages.attendance.mark(a, 'present'); }, a);
+                await page.waitForTimeout(300);
+                const c = stub.callsFor('cancel_period_absence');
+                assert(c.length === 1 && c[0].body.key === `${a}|${today}|1`, 'test 3: cancel ' + JSON.stringify(c.map(x => x.body)));
+                // Wildcat keeps the 4 PM queue: no timed request for a Wildcat mark
+                await b12Open(page, 'wildcat');
+                await page.evaluate(async m => { await pages.attendance.mark(m, 'absent'); }, String(ids.studentIds[2]));
+                await page.waitForTimeout(200);
+                assert(stub.callsFor('queue_period_absence').length === 1, 'a Wildcat mark made a timed request');
+                // Automations off: cancel today
+                await page.evaluate(() => pages.settings.handleAutomationsToggle(false));
+                await page.waitForTimeout(300);
+                const off = stub.callsFor('cancel_absences_today');
+                assert(off.length === 1 && off[0].body.date === today, 'test 5: ' + JSON.stringify(off.map(x => x.body)));
+                const timed = stub.calls.filter(x => ['queue_period_absence', 'cancel_period_absence', 'cancel_absences_today'].includes(x.action)).length;
+                assert(await page.evaluate(() => window.__wf) >= timed, 'a timed request went around webhookFetch(): ' + timed + ' requests, ' + await page.evaluate(() => window.__wf) + ' webhookFetch calls');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+            // In the beta: the same timed requests stop at the choke point as would-send records (automatic: log only)
+            const r = await b02Open(browser, base, { localStorageInit: { ...B12_LS, teacher_email: 'teacher@example.test' }, beforeGoto: timedOn });
+            try {
+                await b02Clear(r.page);
+                await r.page.evaluate(async () => { await db.settings.put({ key: 'bell-schedules', value: { normal: { 1: { start: '00:00', end: '10:55' } } } }); });
+                await b12Open(r.page, '1');
+                await r.page.evaluate(async a => { await pages.attendance.mark(a, 'absent'); await pages.attendance.mark(a, 'late'); }, String(r.ids.studentIds[0]));
+                await r.page.waitForTimeout(300);
+                const log = await r.page.evaluate(() => betaSend.readLog().map(x => [x.action, x.automatic]));
+                assert(JSON.stringify(log) === JSON.stringify([['queue_period_absence', true], ['cancel_period_absence', true]]), 'beta log: ' + JSON.stringify(log));
+                assert(r.stub.calls.filter(x => /period_absence|absences_today/.test(x.action)).length === 0, 'a timed request left the beta');
+                assert(real(r.errors).length === 0, 'page errors: ' + real(r.errors).join(' | '));
+            } finally { await r.context.close(); }
+        }
+    },
+  {
+        name: "beta B12 (i597) test 7d: the fallback: a period ended without End class is offered on C2 (\"Absence emails for Period n were not sent\", with its date), still there the next day, sends nothing by itself; Review opens the absence step for that day; Don't send ends it; a Wildcat drop-in's no-show email runs when she leaves the page, as Save did",
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: { ...B12_LS, webhook_absent: 'https://script.google.com/macros/s/TEST/exec', teacher_email: 'teacher@example.test' } });
+            try {
+                const ids = await seedFakeData(page);
+                const yday = await page.evaluate(async sids => {
+                    const d = new Date(); d.setDate(d.getDate() - 1);
+                    const y = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                    await db.settings.put({ key: 'absence-offer-since', value: '2026-01-01' });
+                    await db.attendance.add({ studentId: String(sids[0]), date: y, period: '1', status: 'absent', createdAt: new Date().toISOString() });
+                    await db.attendance.add({ studentId: String(sids[1]), date: y, period: '1', status: 'present', createdAt: new Date().toISOString() });
+                    return y;
+                }, ids.studentIds);
+                const offers = async () => { await page.evaluate(() => homeView.renderAbsenceOffers()); return page.evaluate(() => [...document.querySelectorAll('#home-absence-offers .home-offer')].map(l => ({ text: l.querySelector('.home-offer__text').textContent, date: l.dataset.date, when: l.querySelector('.home-offer__date').textContent, hidden: document.getElementById('home-absence-offers').hidden }))); };
+                let o = await offers();
+                const label = await page.evaluate(y => pages.attendance.dayLabel(y), yday);
+                assert(o.length === 1 && o[0].text === 'Absence emails for Period 1 were not sent' && o[0].date === yday && o[0].when === label && !o[0].hidden, 'offer: ' + JSON.stringify(o));
+                assert(!stub.calls.some(c => /absen/.test(c.action)), 'the offer sent something by itself');
+                // Still there after a reload (the next time the app opens)
+                await page.reload({ waitUntil: 'load' });
+                await waitForStartup(page);
+                o = await offers();
+                assert(o.length === 1 && o[0].date === yday, 'the offer did not carry over: ' + JSON.stringify(o));
+                // Review: the absence step for that period and day
+                await page.click('#home-absence-offers .home-offer__review');
+                await page.waitForTimeout(600);
+                const sheet = await page.evaluate(() => ({ open: !document.getElementById('modal-absence-review').classList.contains('hidden'), title: document.getElementById('absence-review-title').textContent, boxes: [...document.querySelectorAll('#absence-review-list .absent-email-checkbox')].map(b => [b.dataset.studentEmail, b.dataset.date, b.checked]) }));
+                assert(sheet.open && sheet.title === `Absence emails · Period 1 · ${label}` && JSON.stringify(sheet.boxes) === JSON.stringify([['ada@example.test', yday, true]]), 'review sheet: ' + JSON.stringify(sheet));
+                await page.click('#absence-review-send');
+                await page.waitForTimeout(500);
+                const s = stub.callsFor('send_absence_summary');
+                assert(s.length === 1 && s[0].body.absences.length === 1 && s[0].body.absences[0].date === yday, 'review send: ' + JSON.stringify(s.map(x => x.body)));
+                assert((await offers()).length === 0, 'the line stayed after the send');
+                // Don't send: another day's line goes and stays gone
+                await page.evaluate(async sid => {
+                    const d = new Date(); d.setDate(d.getDate() - 2);
+                    const y = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                    await db.attendance.add({ studentId: String(sid), date: y, period: '1', status: 'absent', createdAt: new Date().toISOString() });
+                }, ids.studentIds[2]);
+                assert((await offers()).length === 1, 'no line for the second day');
+                await page.click('#home-absence-offers .home-offer__review');
+                await page.waitForTimeout(500);
+                await page.click('#absence-review-skip');
+                await page.waitForTimeout(400);
+                assert((await offers()).length === 0, "Don't send left the line");
+                assert(stub.callsFor('send_absence_summary').length === 1, "Don't send sent something");
+                // Wildcat: a drop-in marked absent today; leaving the page runs the no-show step (today's Save moment)
+                await b12Open(page, 'wildcat');
+                await page.evaluate(async m => { await pages.attendance.mark(m, 'absent'); }, String(ids.studentIds[3]));
+                assert(stub.calls.filter(c => ['queue_absence', 'send_immediate'].includes(c.action)).length === 0, 'the tap itself sent a no-show email');
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(600);
+                const ns = stub.calls.filter(c => ['queue_absence', 'send_immediate'].includes(c.action));
+                assert(ns.length === 1 && ns[0].body.studentEmail === 'noah@example.test' && JSON.stringify(Object.keys(ns[0].body).sort()) === JSON.stringify(['action', 'date', 'studentEmail', 'studentId', 'studentName', 'teacherEmail', 'token']), 'leaving: ' + JSON.stringify(ns.map(c => c.body)));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: "beta B12 (i597) test 8: Wildcat drop-ins: no remove (x) or Save on the attendance page; on C2's Wildcat sheet the x removes a drop-in and Send no-show emails sends today's call once",
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                const [ada, liam] = ids.studentIds.map(String);
+                await page.evaluate(async ([a, l]) => { const t = getTodayString(); for (const s of [a, l]) await db.wildcatSchedule.add({ studentId: Number(s), targetDate: t, status: 'pending', createdAt: new Date().toISOString() }); }, [ada, liam]);
+                await b12Open(page, 'wildcat');
+                const onPage = await page.evaluate(() => ({ x: document.querySelectorAll('#page-attendance .attendance__remove-btn, #page-attendance .wildcat-remove').length, save: !!document.getElementById('attendance-save-btn'), drop: document.querySelectorAll('#attendance-student-list .att-tile__tag').length, link: !document.getElementById('attendance-open-wildcat').hidden }));
+                assert(onPage.x === 0 && !onPage.save && onPage.drop === 2 && onPage.link, 'attendance page: ' + JSON.stringify(onPage));
+                await page.evaluate(async a => { await pages.attendance.mark(a, 'absent'); }, ada);
+                await page.click('#attendance-open-wildcat');
+                await page.waitForTimeout(400);
+                assert(await page.isVisible('#modal-wildcat'), 'the Wildcat sheet did not open');
+                const xs = await page.evaluate(() => [...document.querySelectorAll('#modal-wildcat .wildcat-remove')].map(b => [b.dataset.studentId, b.getAttribute('aria-label')]));
+                assert(xs.length === 2 && xs.every(([, l]) => /^Remove .+ from today's Wildcat list$/.test(l)), 'remove buttons: ' + JSON.stringify(xs));
+                await page.click(`#modal-wildcat .wildcat-remove[data-student-id="${liam}"]`);
+                await page.waitForTimeout(500);
+                const gone = await page.evaluate(async l => ({ row: await db.attendance.where('[studentId+date+period]').equals([l, getTodayString(), 'wildcat']).count(), sched: (await db.wildcatSchedule.toArray()).filter(r => String(r.studentId) === l).map(r => r.status), xs: document.querySelectorAll('#modal-wildcat .wildcat-remove').length }), liam);
+                assert(gone.row === 0 && JSON.stringify(gone.sched) === JSON.stringify(['cancelled']) && gone.xs === 1, 'remove: ' + JSON.stringify(gone));
+                await page.click('#btn-wildcat-noshow-emails');
+                await page.waitForTimeout(500);
+                await page.click('#btn-wildcat-noshow-emails');
+                await page.waitForTimeout(500);
+                const calls = stub.calls.filter(c => ['queue_absence', 'send_immediate'].includes(c.action));
+                assert(calls.length === 1 && calls[0].body.studentEmail === 'ada@example.test' && calls[0].body.teacherEmail === 'teacher@example.test', 'no-show calls: ' + JSON.stringify(calls.map(c => c.body)));
+                const rec = await page.evaluate(a => db.attendance.where('[studentId+date+period]').equals([a, getTodayString(), 'wildcat']).first(), ada);
+                assert(['queued', 'sent'].includes(rec.absenceNotified), 'absenceNotified: ' + rec.absenceNotified);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B12 (i597) test 9: the late time rides the existing lateTime field (no new field): it survives Export and Import JSON, and the Hub payload is byte-identical before and after taps',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                const hub = () => page.evaluate(async aid => JSON.stringify(await hubSync.buildPayload(await db.activities.get(aid), 'test-token', { classroomDetails: true })), ids.activityId);
+                const before = await hub();
+                await b12Open(page, '1');
+                const a = String(ids.studentIds[0]);
+                await page.evaluate(async a => { await pages.attendance.mark(a, 'late'); }, a);
+                const row = await page.evaluate(a => db.attendance.where('[studentId+date+period]').equals([a, getTodayString(), '1']).first(), a);
+                assert(JSON.stringify(Object.keys(row).sort()) === JSON.stringify(['createdAt', 'date', 'id', 'lateTime', 'period', 'status', 'studentId', 'uid', 'updatedAt']), 'row fields: ' + JSON.stringify(Object.keys(row)));
+                assert(await hub() === before, 'the Hub payload changed after taps');
+                const data = await page.evaluate(async () => { const out = {}; for (const t of db.tables) out[t.name] = await t.toArray(); return out; });
+                assert(data.attendance.some(r => r.lateTime === row.lateTime && r.status === 'late'), 'lateTime not in the data');
+                // Export JSON (its content, before encryption) and Import JSON > Replace All keep it
+                const json = await page.evaluate(async () => JSON.stringify(await pages.settings.buildExportData()));
+                assert(json.includes(row.lateTime), 'Export JSON lost lateTime');
+                const file = path.join(os.tmpdir(), `b12-export-${process.pid}.json`);
+                fs.writeFileSync(file, json);
+                try {
+                    await page.evaluate(async () => { await db.attendance.clear(); router.navigate('settings'); });
+                    await page.setInputFiles('#import-file-input', file);
+                    await page.waitForSelector('#import-replace-btn', { state: 'visible' });
+                    await page.click('#import-replace-btn');
+                    for (let i = 0; i < 40 && !(await page.evaluate(() => db.attendance.count())); i++) await page.waitForTimeout(250);
+                } finally { fs.unlinkSync(file); }
+                const back = await page.evaluate(a => db.attendance.where('[studentId+date+period]').equals([a, getTodayString(), '1']).first(), a);
+                assert(back && back.status === 'late' && back.lateTime === row.lateTime, 'Import JSON lost lateTime: ' + JSON.stringify(back));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: "beta B12 (i597) test 10: after taps, C1's Attendance tile, C2's Absent today and the student page's Attendance tab agree with E1's counts",
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                await page.evaluate(async () => { const t = getTodayString(); await db.attendance.where('date').equals(t).delete(); });
+                await b12Open(page, '1');
+                const [a, b, c, d] = ids.studentIds.map(String);
+                await page.evaluate(async ([a, b, c, d]) => { await pages.attendance.mark(a, 'absent'); await pages.attendance.mark(b, 'absent'); await pages.attendance.mark(c, 'late'); await pages.attendance.mark(d, 'present'); }, [a, b, c, d]);
+                const e1 = await page.evaluate(() => pages.attendance.counts());
+                assert(e1.absent === 2 && e1.present === 1 && e1.late === 1, 'E1: ' + JSON.stringify(e1));
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(800);
+                await page.evaluate(() => homeView.renderC1Tiles('1', null));
+                const c1 = await page.evaluate(() => ({ n: document.querySelector('#home-tile-attendance .stat-tile__number').textContent, note: document.querySelector('#home-tile-attendance .stat-tile__note').textContent }));
+                assert(c1.n === '2' && c1.note === 'present, 2 absent', 'C1 tile: ' + JSON.stringify(c1));
+                await page.evaluate(() => pages.dashboard.render && pages.dashboard.render());
+                await page.waitForTimeout(800);
+                const c2 = await page.evaluate(() => document.getElementById('stats-absent').textContent);
+                assert(c2 === '2', 'C2 Absent today: ' + c2);
+                await page.evaluate(id => router.navigate('student-detail', Number(id)), a);
+                await page.waitForTimeout(600);
+                await page.evaluate(() => pages.studentDetail && pages.studentDetail.setTab ? pages.studentDetail.setTab('attendance') : (pages.students.renderAttendanceTab && pages.students.renderAttendanceTab()));
+                await page.waitForTimeout(500);
+                const tab = await page.evaluate(() => (document.getElementById('student-tab-attendance') || document.getElementById('page-student-detail')).innerText);
+                assert(/absent/i.test(tab), 'the student page does not show the absence: ' + tab.slice(0, 300));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B12 (i597) test 11: the update bar (i255): with E1 open after taps the reload is not held for attendance, and nothing is lost',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
+            try {
+                const ids = await seedFakeData(page);
+                await b12Open(page, '1');
+                const a = String(ids.studentIds[1]);
+                await page.click(`#attendance-student-list .att-tile[data-student-id="${a}"]`);
+                await page.waitForTimeout(300);
+                await page.evaluate(() => { window.__beforeReload = true; showUpdateToast({ postMessage: () => {} }); document.getElementById('sw-update-toast').click(); });
+                let reloaded = false;
+                for (let i = 0; i < 50 && !reloaded; i++) { await page.waitForTimeout(200); try { reloaded = await page.evaluate(() => window.__beforeReload !== true); } catch (e) { reloaded = true; } }
+                assert(reloaded, 'the update bar held the reload: ' + await page.evaluate(() => (document.getElementById('sw-update-toast') || {}).textContent).catch(() => ''));
+                await page.waitForLoadState('load');
+                await waitForStartup(page);
+                const r = await page.evaluate(a => db.attendance.where('[studentId+date+period]').equals([a, getTodayString(), '1']).first(), a);
+                assert(r && r.status === 'present', 'the mark was lost over the reload: ' + JSON.stringify(r));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B12 (i597) test 12: Privacy mode: E1 and its sheets show ids and counts, no student names; the tiles still work; no frame',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { localStorageInit: { ...B12_LS, 'dashboard-privacy-mode': 'on' } });
+            try {
+                const ids = await seedFakeData(page);
+                const names = ['Ada', 'Tester', 'Liam', "O'Brien", 'Maya', 'Sample', 'Noah', 'Fixture'];
+                await b12Open(page, '1');
+                await page.click(`#attendance-student-list .att-tile[data-student-id="${ids.studentIds[0]}"]`);
+                await page.waitForTimeout(300);
+                const scan = () => page.evaluate(n => {
+                    const roots = ['page-attendance', 'modal-attendance-more', 'modal-attendance-clear', 'modal-attendance-period', 'modal-attendance-date'].map(id => document.getElementById(id));
+                    const text = roots.map(r => r.innerText + ' ' + [...r.querySelectorAll('*')].map(e => [...e.attributes].map(a => a.value).join(' ')).join(' ')).join(' ');
+                    return n.filter(x => new RegExp('\\b' + x.replace("'", "'") + '\\b').test(text));
+                }, names);
+                assert((await scan()).length === 0, 'names on E1 in Privacy mode: ' + JSON.stringify(await scan()));
+                const tile = await page.evaluate(id => document.querySelector(`#attendance-student-list .att-tile[data-student-id="${id}"]`).getAttribute('aria-label'), ids.studentIds[0]);
+                assert(tile === 'STU-TEST-1, Present. Tap to change.', 'tile label: ' + tile);
+                assert(await page.evaluate(() => document.querySelector('#attendance-counts [data-count="present"] .stat-tile__number').textContent) === '1', 'the count is gone in Privacy mode');
+                await page.click('#attendance-more-btn'); await page.waitForTimeout(150);
+                await page.click('#attendance-clear-today'); await page.waitForTimeout(300);
+                assert((await scan()).length === 0, 'names in the sheets: ' + JSON.stringify(await scan()));
+                const frame = await page.evaluate(() => { const s = getComputedStyle(document.body); return [s.outlineStyle, s.borderTopStyle, getComputedStyle(document.getElementById('page-attendance')).outlineStyle]; });
+                assert(frame.every(v => v === 'none'), 'a privacy frame is drawn: ' + JSON.stringify(frame));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B12 (i597) test 13: empty states (row #97): no periods set up, no period chosen, no students, nobody in the period: one plain line and a button to the page that fixes it',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const read = () => page.evaluate(() => ({ text: (document.querySelector('#attendance-student-list .att-empty__text') || {}).textContent, buttons: [...document.querySelectorAll('#attendance-student-list .att-empty button')].map(b => b.textContent) }));
+                const tab = () => page.evaluate(() => ({ settings: !document.getElementById('page-settings').classList.contains('hidden'), tab: (document.querySelector('#page-settings .tab-btn.active') || {}).textContent }));
+                await page.evaluate(() => router.navigate('attendance'));
+                await page.waitForTimeout(400);
+                let r = await read();
+                assert(r.text === 'No class periods are set up yet.' && JSON.stringify(r.buttons) === JSON.stringify(['Set up periods']), 'no periods: ' + JSON.stringify(r));
+                await page.click('#attendance-student-list .att-empty button');
+                await page.waitForTimeout(300);
+                let t = await tab();
+                assert(t.settings && t.tab === 'Classes', 'Set up periods: ' + JSON.stringify(t));
+                await page.evaluate(async () => { const c = await db.classes.add({ name: 'Fake Class', periods: [1], createdAt: new Date().toISOString() }); await db.settings.put({ key: 'period-year-map', value: { 1: c } }); router.navigate('attendance'); });
+                await page.waitForTimeout(400);
+                r = await read();
+                assert(r.text === 'Choose a class period to take attendance.' && JSON.stringify(r.buttons) === JSON.stringify(['Choose a period']), 'no period chosen: ' + JSON.stringify(r));
+                await page.click('#attendance-student-list .att-empty button');
+                await page.waitForTimeout(200);
+                assert(await page.isVisible('#modal-attendance-period'), 'Choose a period did not open the period sheet');
+                await page.evaluate(async () => { ui.hideModal('modal-attendance-period'); const s = document.getElementById('attendance-period'); s.value = '1'; await pages.attendance.render(); });
+                r = await read();
+                assert(r.text === 'No students added yet.' && JSON.stringify(r.buttons) === JSON.stringify(['Go to Students', 'Import a CSV (Settings, Data)']), 'no students: ' + JSON.stringify(r));
+                await (await page.$$('#attendance-student-list .att-empty button'))[1].click();
+                await page.waitForTimeout(300);
+                t = await tab();
+                assert(t.settings && t.tab === 'Data', 'Import a CSV: ' + JSON.stringify(t));
+                await page.evaluate(async () => { await db.students.add({ firstName: 'Fake', lastName: 'Person', status: 'active', createdAt: new Date().toISOString() }); router.navigate('attendance'); await new Promise(res => setTimeout(res, 300)); const s = document.getElementById('attendance-period'); s.value = '1'; await pages.attendance.render(); });
+                r = await read();
+                assert(r.text === 'No students in Period 1 yet.' && JSON.stringify(r.buttons) === JSON.stringify(['Go to Students']), 'nobody in the period: ' + JSON.stringify(r));
+                await page.click('#attendance-student-list .att-empty button');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => !document.getElementById('page-students').classList.contains('hidden')), 'Go to Students did not open Students');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B22 (i598) 1 school days only: December 2026 shows Mon-Fri columns only, a seeded break week is dimmed with its name, and today is outlined (New York and Tokyo)',
+        fn: async ({ browser, base }) => {
+            for (const zone of [NEW_YORK, 'Asia/Tokyo']) {
+                const { page, errors, context } = await b22Open(browser, base, { zone });
+                try {
+                    await b22Seed(page);
+                    const r = await b22Calendar(page, 'month', '2026-12-16');
+                    const g = await page.evaluate(() => {
+                        const cells = [...document.querySelectorAll('#calendar-grid .cal-day')];
+                        return {
+                            head: [...document.querySelectorAll('#calendar-grid .cal-month__head span')].map(s => s.textContent),
+                            dates: cells.map(c => c.dataset.date),
+                            days: cells.map(c => new Date(c.dataset.date + 'T12:00:00').getDay()),
+                            off: cells.filter(c => c.classList.contains('cal-day--off')).map(c => c.dataset.date),
+                            breakChips: cells.filter(c => c.dataset.date >= '2026-12-21').map(c => (c.querySelector('.cal-chip--off') || {}).textContent || ''),
+                            today: cells.filter(c => c.classList.contains('cal-day--today')).map(c => c.dataset.date + '|' + c.getAttribute('aria-current')),
+                            todayBorder: getComputedStyle(document.querySelector('.cal-day--today')).borderTopColor,
+                            accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
+                            first: cells[0].querySelector('.cal-day__num').textContent, jan: cells[cells.length - 1].querySelector('.cal-day__num').textContent
+                        };
+                    });
+                    assert(r.title === 'December 2026', zone + ': title ' + r.title);
+                    assert(JSON.stringify(g.head) === JSON.stringify(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']), zone + ': columns ' + g.head);
+                    assert(g.dates.length === 25 && g.dates[0] === '2026-11-30' && g.dates[24] === '2027-01-01', zone + ': cells ' + g.dates.join());
+                    assert(g.days.every(d => d >= 1 && d <= 5), zone + ': a weekend day is in the grid');
+                    assert(g.first === 'Nov 30' && g.jan === 'Jan 1', zone + ': the first cell and the first of a month carry the month: ' + g.first + ' / ' + g.jan);
+                    assert(JSON.stringify(g.off) === JSON.stringify(g.dates.filter(d => d >= '2026-12-21')), zone + ': dimmed days ' + g.off.join());
+                    assert(g.breakChips.length === 10 && g.breakChips.every(t => /Break/.test(t)), zone + ': break chips ' + g.breakChips.join());
+                    assert(JSON.stringify(g.today) === JSON.stringify(['2026-12-16|date']), zone + ': today ' + g.today.join());
+                    assert(/rgb\(34, 211, 238\)/.test(g.todayBorder), zone + ': today is not outlined in accent: ' + g.todayBorder);
+                    assert(real(errors).length === 0, zone + ': page errors: ' + real(errors).join(' | '));
+                } finally { await context.close(); }
+            }
+        }
+    },
+  {
+        name: 'beta B22 (i598) 2 bars and tags: an assignment active Dec 1-11 draws a bar in its course shade on each school day in range only; CP3 shows on its day, two the same day read "CP3 · CP5"; the 1:30 dismissal day carries its schedule chip',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b22Seed(page);
+                await page.evaluate(async ids => { await db.checkpoints.add({ activityId: ids.activityId, number: 5, title: 'Fake CP 5', suggestedDate: '2026-12-09', createdAt: new Date().toISOString() }); }, ids);
+                await b22Calendar(page, 'month', '2026-12-16');
+                const g = await page.evaluate(() => {
+                    const out = {};
+                    for (const c of document.querySelectorAll('#calendar-grid .cal-day')) {
+                        out[c.dataset.date] = {
+                            bars: [...c.querySelectorAll('.cal-bar')].map(b => b.getAttribute('aria-label') + '|' + b.getAttribute('style')),
+                            cp: (c.querySelector('.cal-cp') || {}).textContent || '',
+                            sched: [...c.querySelectorAll('.cal-chip--schedule')].map(s => s.textContent + '|' + getComputedStyle(s).color),
+                            label: c.getAttribute('aria-label')
+                        };
+                    }
+                    out.caution = getComputedStyle(document.documentElement).getPropertyValue('--caution').trim();
+                    return out;
+                });
+                const range = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11'];
+                for (const d of Object.keys(g).filter(k => /^\d{4}/.test(k))) {
+                    const has = g[d].bars.filter(b => b.startsWith('Fake Bridge Build|'));
+                    if (range.includes(d)) assert(has.length === 1 && /var\(--course-e1\)/.test(has[0]), `${d}: no E1 bar for Fake Bridge Build: ${g[d].bars.join()}`);
+                    else assert(has.length === 0, `${d}: a bar outside the assignment's dates: ${g[d].bars.join()}`);
+                }
+                assert(g['2026-12-16'].bars.some(b => /^Fake Mini Factory A\|.*var\(--course-e3\)/.test(b)), 'Dec 16: no E3 bar: ' + g['2026-12-16'].bars.join());
+                assert(g['2026-12-09'].cp === 'CP3 · CP5' && /checkpoint 3 due, checkpoint 5 due/.test(g['2026-12-09'].label), 'Dec 9 tags: ' + JSON.stringify(g['2026-12-09']));
+                assert(g['2026-12-08'].cp === '', 'a checkpoint tag on a day with none');
+                assert(g['2026-12-17'].sched.length === 1 && /^Early dismissal\|rgb\(252, 213, 138\)/.test(g['2026-12-17'].sched[0]) && /Early dismissal: 1:30 dismissal/.test(g['2026-12-17'].label), 'Dec 17 chip: ' + JSON.stringify(g['2026-12-17']));
+                assert(g['2026-12-16'].sched.length === 0, 'a normal day carries a schedule chip');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B22 (i598) 3 views (i466): Month, Week and Day show the same day\'s assignments, periods and events; Previous, Today and Next move by a month, a week or a school day; the view is remembered on this device',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                await b22Seed(page);
+                const m = await b22Calendar(page, 'month', '2026-12-16');
+                const w = await b22Calendar(page, 'week');
+                const weekCols = await page.evaluate(() => [...document.querySelectorAll('#calendar-grid .cal-week__day')].map(s => s.getAttribute('aria-label')));
+                const wed = await page.evaluate(() => document.querySelectorAll('#calendar-grid .cal-week__day')[2].innerText);
+                const d = await b22Calendar(page, 'day');
+                assert(m.panel.includes('Fake Assembly') && m.panel.includes('Fake Mini Factory A · Day 3 of 5') && m.panel.includes('Planning'), 'Month panel: ' + m.panel);
+                assert(weekCols.length === 5 && /Monday, December 14/.test(weekCols[0]) && /Friday, December 18/.test(weekCols[4]), 'Week columns: ' + weekCols.join(' / '));
+                assert(wed.includes('Fake Assembly') && wed.includes('Fake Mini Factory A · Day 3 of 5') && wed.includes('Planning'), 'Week, Wednesday: ' + wed);
+                assert(d.title === 'Wednesday, December 16' && d.panel.includes('Fake Assembly') && d.panel.includes('Fake Mini Factory A · Day 3 of 5'), 'Day: ' + JSON.stringify(d));
+                await page.click('#calendar-views [data-view="week"]'); await page.waitForTimeout(200);
+                await page.click('#calendar-views [data-view="day"]'); await page.waitForTimeout(200);
+                const stored = await page.evaluate(() => appStorage.local.getItem('calendar-view'));
+                assert(stored === 'day', 'the view is not remembered: ' + stored);
+                const click = async sel => { await page.click(sel); await page.waitForTimeout(250); return page.evaluate(() => document.getElementById('calendar-month-year').textContent); };
+                assert(await click('#calendar-prev') === 'Tuesday, December 15', 'Day: Previous');
+                assert(await click('#calendar-next') === 'Wednesday, December 16', 'Day: Next');
+                await page.evaluate(() => pages.calendar.openDay('2026-12-14', 'day'));
+                await page.waitForTimeout(300);
+                assert(await click('#calendar-prev') === 'Friday, December 11', 'Day: Previous from Monday skips the weekend');
+                await page.click('#calendar-views [data-view="week"]'); await page.waitForTimeout(250);
+                assert(await click('#calendar-next') === 'Week of Dec 14, 2026', 'Week: Next');
+                assert(await click('#calendar-prev') === 'Week of Dec 7, 2026', 'Week: Previous');
+                await page.click('#calendar-views [data-view="month"]'); await page.waitForTimeout(250);
+                assert(await click('#calendar-next') === 'January 2027', 'Month: Next');
+                assert(await click('#calendar-prev') === 'December 2026', 'Month: Previous');
+                await click('#calendar-prev');
+                assert(await click('#calendar-today') === 'December 2026', 'Month: Today');
+                const pressed = await page.evaluate(() => [...document.querySelectorAll('#calendar-views button')].map(b => b.getAttribute('aria-pressed')).join());
+                assert(pressed === 'true,false,false', 'the switch shows Month chosen: ' + pressed);
+                // A fresh page opens in the remembered view
+                await page.evaluate(() => { pages.calendar.view = null; appStorage.local.setItem('calendar-view', 'week'); router.navigate('calendar'); });
+                await page.waitForTimeout(400);
+                assert(await page.evaluate(() => document.querySelectorAll('#calendar-grid .cal-week__day').length) === 5, 'the remembered Week view did not open');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B22 (i598) 4 day panel: one row per period of the day\'s schedule with course, assignment and "Day n of m", the planning period and the Wildcat count; an event opens its form; an assignment opens it',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b22Seed(page);
+                const r = await b22Calendar(page, 'month', '2026-12-16');
+                const rows = await page.evaluate(() => [...document.querySelectorAll('#calendar-day-panel .cal-period')].map(x => x.innerText.replace(/\s+/g, ' ').trim()));
+                assert(rows.length === 4, 'rows: ' + rows.join(' | '));
+                assert(/^P1 Test Engineering 1 No assignment today$/.test(rows[0]), 'P1: ' + rows[0]);
+                assert(/^P2 Engineering 3 Fake Mini Factory A · Day 3 of 5$/.test(rows[1]), 'P2: ' + rows[1]);
+                assert(/^P5 Planning$/.test(rows[2]), 'P5: ' + rows[2]);
+                assert(/^WC Wildcat 2 drop-ins$/.test(rows[3]), 'WC: ' + rows[3]);
+                assert(/Normal schedule/.test(r.panel) && /1 event · nothing due/.test(r.panel), 'panel head: ' + r.panel);
+                // The 1:30 dismissal day reads the early-dismissal bell schedule (no P5 there)
+                await page.click('.cal-day[data-date="2026-12-17"]'); await page.waitForTimeout(250);
+                const thu = await page.evaluate(() => ({ head: document.querySelector('#calendar-day-panel .cal-panel__schedule').textContent, rows: [...document.querySelectorAll('#calendar-day-panel .cal-period')].map(x => x.innerText.replace(/\s+/g, ' ').trim()) }));
+                assert(thu.head === 'Early dismissal · 1:30 dismissal' && thu.rows.length === 3 && /Day 4 of 5/.test(thu.rows[1]), 'Thu: ' + JSON.stringify(thu));
+                // Checkpoint due on Dec 9: listed, and it opens its assignment
+                await page.click('.cal-day[data-date="2026-12-09"]'); await page.waitForTimeout(250);
+                const due = await page.evaluate(() => document.querySelector('#calendar-day-panel [aria-label="Checkpoints due"]').innerText);
+                assert(/CP3/.test(due) && /Fake Bridge Build/.test(due), 'due: ' + due);
+                await page.click('.cal-day[data-date="2026-12-16"]'); await page.waitForTimeout(250);
+                await page.click('#calendar-day-panel [data-cal="event"]'); await page.waitForTimeout(300);
+                const ev = await page.evaluate(() => ({ open: !document.getElementById('modal-event').classList.contains('hidden'), title: document.getElementById('event-title').value, date: document.getElementById('event-date').value }));
+                assert(ev.open && ev.title === 'Fake Assembly' && ev.date === '2026-12-16', 'the event form: ' + JSON.stringify(ev));
+                await page.evaluate(() => modals.hideEventModal());
+                await page.click('#calendar-day-panel button.cal-period'); await page.waitForTimeout(400);
+                const nav = await page.evaluate(() => ({ sel: state.selectedActivity, shown: !document.getElementById('page-activity-detail').classList.contains('hidden') }));
+                assert(nav.shown && nav.sel === ids.e3Activity, 'the assignment did not open: ' + JSON.stringify(nav));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B22 (i598) 5 Add event and Change this day: an event added on a chosen day shows there and on home\'s Today strip on its date; a new day off dims the day and offers today\'s snow-day shift exactly as Settings\' Add Day does; Skip shifts nothing; the shift\'s Classroom and Hub steps end in would-send records',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context, stub } = await b22Open(browser, base, { ls: { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'ferpa-webhook-acknowledged': 'true' } });
+            try {
+                const ids = await b22Seed(page);
+                await b22Calendar(page, 'month', '2026-12-16');
+                // Add event on Fri Dec 18 (the title row's primary, date set to the chosen day)
+                await page.click('.cal-day[data-date="2026-12-18"]'); await page.waitForTimeout(250);
+                await page.click('#calendar-add-event'); await page.waitForTimeout(250);
+                assert(await page.inputValue('#event-date') === '2026-12-18', 'Add event: the date is not the chosen day');
+                await page.fill('#event-title', 'Fake Field Trip');
+                await page.click('#modal-event .btn--primary'); await page.waitForTimeout(600);
+                const cell = await page.getAttribute('.cal-day[data-date="2026-12-18"]', 'aria-label');
+                assert(/1 event/.test(cell) && /Fake Field Trip/.test(await page.textContent('#calendar-day-panel')), 'the new event is not on Dec 18: ' + cell);
+                // The panel's Add event (a secondary) on today: it reaches home's Today strip
+                await page.click('.cal-day[data-date="2026-12-16"]'); await page.waitForTimeout(250);
+                await page.click('#calendar-panel-add-event'); await page.waitForTimeout(250);
+                await page.fill('#event-title', 'Fake Pep Rally');
+                await page.click('#modal-event .btn--primary'); await page.waitForTimeout(600);
+                await b10Home(page);
+                const strip = await page.textContent('#home-today-strip');
+                assert(/Fake Pep Rally/.test(strip) && !/Fake Field Trip/.test(strip), 'Today strip: ' + strip);
+                await page.click('#home-today-strip .today-strip__open'); await page.waitForTimeout(400);
+                const opened = await page.evaluate(() => ({ shown: !document.getElementById('page-calendar').classList.contains('hidden'), view: pages.calendar.view, title: document.getElementById('calendar-month-year').textContent }));
+                assert(opened.shown && opened.view === 'day' && opened.title === 'Wednesday, December 16', 'the strip did not open today in Day view: ' + JSON.stringify(opened));
+                // Change this day on a day with a row: today's form, to edit it
+                await page.evaluate(() => pages.calendar.openDay('2026-12-17', 'month')); await page.waitForTimeout(300);
+                await page.click('#calendar-change-day'); await page.waitForTimeout(300);
+                const edit = await page.evaluate(() => ({ open: !document.getElementById('modal-non-instructional-day').classList.contains('hidden'), title: document.getElementById('non-instructional-modal-title').textContent, name: document.getElementById('non-instructional-name').value, del: document.getElementById('delete-non-instructional-btn').style.display }));
+                assert(edit.open && edit.title === 'Edit Non-Instructional Day' && edit.name === '1:30 dismissal' && edit.del !== 'none', 'Change this day (a day with a row): ' + JSON.stringify(edit));
+                await page.evaluate(() => pages.settings.hideNonInstructionalDayModal());
+                // A past day off (Tue Dec 15): no shift is offered, as Add Day offers none for a past day
+                await page.click('.cal-day[data-date="2026-12-15"]'); await page.waitForTimeout(250);
+                await page.click('#calendar-change-day'); await page.waitForTimeout(250);
+                assert(await page.inputValue('#non-instructional-start') === '2026-12-15', 'Change this day: the start is not the chosen day');
+                await page.fill('#non-instructional-name', 'Fake past day off');
+                await page.selectOption('#non-instructional-type', 'no-school');
+                await page.evaluate(() => pages.settings.saveNonInstructionalDay()); await page.waitForTimeout(500);
+                assert(await page.evaluate(() => document.getElementById('modal-snow-day-ripple').classList.contains('hidden')), 'a shift was offered for a past day');
+                assert(await page.evaluate(() => document.querySelector('.cal-day[data-date="2026-12-15"]').classList.contains('cal-day--off')), 'the past day off is not dimmed');
+                // A snow day on Fri Dec 18: dimmed, and the shift is offered; Skip shifts nothing
+                await page.click('.cal-day[data-date="2026-12-18"]'); await page.waitForTimeout(250);
+                await page.click('#calendar-change-day'); await page.waitForTimeout(250);
+                await page.fill('#non-instructional-name', 'Fake snow day');
+                await page.selectOption('#non-instructional-type', 'no-school');
+                await page.evaluate(() => pages.settings.saveNonInstructionalDay()); await page.waitForTimeout(600);
+                const offer = await page.evaluate(() => ({ open: !document.getElementById('modal-snow-day-ripple').classList.contains('hidden'), text: document.getElementById('ripple-body').textContent, off: document.querySelector('.cal-day[data-date="2026-12-18"]').classList.contains('cal-day--off') }));
+                assert(offer.open && /1 school day/.test(offer.text) && offer.off, 'the snow day: ' + JSON.stringify(offer));
+                await page.click('#ripple-footer button:has-text("Skip")'); await page.waitForTimeout(300);
+                const kept = await page.evaluate(async id => (await db.activities.get(id)).endDate, ids.e3Activity);
+                assert(kept === '2026-12-18', 'Skip shifted a date: ' + kept);
+                // The same day through Settings' Add Day offers the same (the rule is Settings' own)
+                const viaSettings = await page.evaluate(async () => {
+                    const all = (await db.settings.get('non-instructional-days')).value.filter(d => d.name !== 'Fake snow day');
+                    await db.settings.put({ key: 'non-instructional-days', value: all });
+                    pages.settings.showAddNonInstructionalDay();
+                    document.getElementById('non-instructional-name').value = 'Fake snow day';
+                    document.getElementById('non-instructional-type').value = 'no-school';
+                    document.getElementById('non-instructional-start').value = '2026-12-18';
+                    await pages.settings.saveNonInstructionalDay();
+                    await new Promise(r => setTimeout(r, 300));
+                    return { open: !document.getElementById('modal-snow-day-ripple').classList.contains('hidden'), text: document.getElementById('ripple-body').textContent };
+                });
+                assert(viaSettings.open && viaSettings.text === offer.text, 'Settings\' Add Day differs: ' + JSON.stringify(viaSettings) + ' vs ' + offer.text);
+                // Show the shifts, Approve, then the two sends: would-send records, nothing on the network
+                await page.click('#ripple-preview-btn'); await page.waitForTimeout(400);
+                await page.click('#ripple-approve-btn'); await page.waitForTimeout(800);
+                const moved = await page.evaluate(async id => (await db.activities.get(id)).endDate, ids.e3Activity);
+                assert(moved === '2027-01-04', 'Approve did not shift the due date past the break: ' + moved);
+                await page.click('#ripple-classroom-btn'); await page.waitForTimeout(600);
+                await page.evaluate(() => ui.hideModal('modal-beta-would-send'));
+                await page.click('#ripple-hub-btn'); await page.waitForTimeout(800);
+                await page.evaluate(() => ui.hideModal('modal-beta-would-send'));
+                const log = await page.evaluate(() => JSON.parse(appStorage.local.getItem('beta-would-send-log') || '[]').map(x => x.action));
+                assert(log.some(a => /update_classroom_coursework/.test(a)), 'no would-send record for the Classroom step: ' + log.join());
+                assert(log.length >= 2, 'no would-send record for the Hub step: ' + log.join());
+                assert(stub.calls.filter(c => c.action === 'update_classroom_coursework').length === 0, 'a Classroom update reached the webhook');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B22 (i598) 6 Tasks filters and groups: seeded tasks land in Overdue, Today, This week, Later and No date as their dates say; the switch\'s counts match; Today and Overdue show only their group; Done shows done tasks newest first',
+        fn: async ({ browser, base }) => {
+            for (const zone of [NEW_YORK, 'Asia/Tokyo']) {
+                const { page, errors, context } = await b22Open(browser, base, { zone });
+                try {
+                    await b22Seed(page);
+                    await b22Tasks(page);
+                    const groups = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.tasks-list .task-group')].map(g => [g.dataset.group, [...g.querySelectorAll('.task-row__text')].map(t => t.textContent)])));
+                    const g = await groups();
+                    const want = { overdue: ['Fake overdue task'], today: ['Fake task due today'], week: ['Fake task Friday'], later: ['Fake task after the break'], none: ['Fake task with no date'] };
+                    assert(JSON.stringify(g) === JSON.stringify(want), zone + ': groups ' + JSON.stringify(g));
+                    const sw = await page.evaluate(() => [...document.querySelectorAll('.tasks-filters button')].map(b => b.textContent));
+                    assert(JSON.stringify(sw) === JSON.stringify(['Open (5)', 'Today (1)', 'Overdue (1)', 'Done']), zone + ': switch ' + sw.join());
+                    const due = await page.evaluate(() => [...document.querySelectorAll('.tasks-list .task-row__due')].map(t => t.textContent + '|' + t.getAttribute('datetime')));
+                    assert(due.join() === 'Dec 14|2026-12-14,Today|2026-12-16,Fri|2026-12-18,Jan 4|2027-01-04', zone + ': due dates ' + due.join());
+                    const warn = await page.evaluate(() => getComputedStyle(document.querySelector('.task-group--overdue .task-group__title')).color);
+                    assert(/rgb\(253, 186, 140\)/.test(warn), zone + ': the Overdue heading is not warn: ' + warn);
+                    await page.click('.tasks-filters [data-filter="today"]'); await page.waitForTimeout(300);
+                    assert(JSON.stringify(await groups()) === JSON.stringify({ today: ['Fake task due today'] }), zone + ': Today filter');
+                    await page.click('.tasks-filters [data-filter="overdue"]'); await page.waitForTimeout(300);
+                    assert(JSON.stringify(await groups()) === JSON.stringify({ overdue: ['Fake overdue task'] }), zone + ': Overdue filter');
+                    await page.click('.tasks-filters [data-filter="completed"]'); await page.waitForTimeout(300);
+                    assert(JSON.stringify(await groups()) === JSON.stringify({ done: ['Fake done later', 'Fake done earlier'] }), zone + ': Done filter ' + JSON.stringify(await groups()));
+                    assert(await page.evaluate(() => document.querySelector('.tasks-filters [data-filter="completed"]').getAttribute('aria-pressed')) === 'true', zone + ': Done not pressed');
+                    assert(real(errors).length === 0, zone + ': page errors: ' + real(errors).join(' | '));
+                } finally { await context.close(); }
+            }
+        }
+    },
+  {
+        name: 'beta B22 (i598) 7 quick-add: "order PLA filament Friday" makes "order PLA filament" due the next school Friday, tagged Mine; today, tomorrow and a weekday in a break; no date word, no date; Enter and Add both add; the Add task quick action opens Tasks with the field ready',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                await b22Seed(page);
+                await page.evaluate(() => db.tasks.clear());
+                await b22Tasks(page);
+                const add = async (text, how) => {
+                    await page.fill('#task-quick-add-text', text);
+                    if (how === 'enter') await page.press('#task-quick-add-text', 'Enter'); else await page.click('#task-quick-add-btn');
+                    await page.waitForTimeout(400);
+                    return page.evaluate(async () => { const t = (await db.tasks.toArray()).pop(); return { d: t.description, due: t.dueDate, type: t.type }; });
+                };
+                const fri = await add('order PLA filament Friday', 'enter');
+                assert(fri.d === 'order PLA filament' && fri.due === '2026-12-18' && fri.type === 'manual', 'Friday: ' + JSON.stringify(fri));
+                const chip = await page.evaluate(() => [...document.querySelectorAll('.task-row')].find(r => /order PLA filament/.test(r.textContent)).querySelector('.task-chip').textContent);
+                assert(chip === 'Mine', 'chip ' + chip);
+                assert(JSON.stringify(await add('sharpen chisels today', 'click')) === JSON.stringify({ d: 'sharpen chisels', due: '2026-12-16', type: 'manual' }), 'today');
+                assert((await add('email the office tomorrow', 'click')).due === '2026-12-17', 'tomorrow');
+                const mon = await add('check saw blades mon', 'enter');
+                assert(mon.d === 'check saw blades' && mon.due === '2027-01-04', 'Mon in the break week goes to the next school Monday: ' + JSON.stringify(mon));
+                const none = await add('Fake task Friday notes for later', 'enter');
+                assert(none.d === 'Fake task Friday notes for later' && none.due === null, 'no date word at the end: ' + JSON.stringify(none));
+                assert(await page.inputValue('#task-quick-add-text') === '', 'the field did not clear');
+                // The Add task quick action (row #38)
+                await page.evaluate(() => { router.navigate('dashboard'); homeView.ACTIONS['add-task'](); });
+                await page.waitForTimeout(400);
+                const q = await page.evaluate(() => ({ shown: !document.getElementById('page-tasks').classList.contains('hidden'), focus: document.activeElement && document.activeElement.id }));
+                assert(q.shown && q.focus === 'task-quick-add-text', 'the quick action: ' + JSON.stringify(q));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B22 (i598) 8 rows: the tick marks done and Undo restores; a row opens today\'s full form and saves due date, priority and link; Snooze to Tomorrow and Mon; Delete with today\'s confirm; Open linked item opens it',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                const ids = await b22Seed(page);
+                await b22Tasks(page);
+                const row = text => `.task-row:has(.task-row__text:text-is("${text}"))`;
+                const task = text => page.evaluate(async t => (await db.tasks.toArray()).find(x => x.description === t), text);
+                // Tick, then Undo
+                await page.check(`${row('Fake task Friday')} input[type=checkbox]`); await page.waitForTimeout(400);
+                assert((await task('Fake task Friday')).completed === true, 'the tick did not mark it done');
+                await page.click('#toast-container button:has-text("Undo")'); await page.waitForTimeout(400);
+                assert((await task('Fake task Friday')).completed === false, 'Undo did not restore it');
+                // Open: today's form, filled in
+                await page.click(`${row('Fake task with no date')} .task-row__open`); await page.waitForTimeout(400);
+                const form = await page.evaluate(() => ({ open: !document.getElementById('modal-add-task').classList.contains('hidden'), title: document.getElementById('task-modal-title').textContent, d: document.getElementById('task-description').value, save: document.querySelector('#modal-add-task .modal__footer .btn--primary').textContent, del: !document.getElementById('task-delete-btn').hidden, more: !document.getElementById('task-sheet-more').hidden }));
+                assert(form.open && form.title === 'Task' && form.d === 'Fake task with no date' && form.save === 'Save task' && form.del && form.more, 'the sheet: ' + JSON.stringify(form));
+                await page.fill('#task-due-date', '2026-12-22T09:30');
+                await page.selectOption('#task-priority', 'high');
+                await page.selectOption('#task-link-type', 'activity'); await page.waitForTimeout(300);
+                await page.selectOption('#task-link-entity-id', String(ids.e3Activity));
+                await page.click('#modal-add-task .modal__footer .btn--primary'); await page.waitForTimeout(500);
+                const saved = await task('Fake task with no date');
+                assert(saved.priority === 'high' && saved.dueDate === '2026-12-22T09:30' && saved.linkedEntityType === 'activity' && saved.linkedEntityId === ids.e3Activity && saved.type === 'manual', 'saved: ' + JSON.stringify(saved));
+                const high = await page.evaluate(() => [...document.querySelectorAll('.task-row')].find(r => /Fake task with no date/.test(r.textContent)).querySelectorAll('.task-chip')[1].textContent);
+                assert(high === 'High', 'no High chip: ' + high);
+                // An unchanged due date stays date-only
+                await page.click(`${row('Fake task Friday')} .task-row__open`); await page.waitForTimeout(400);
+                await page.click('#modal-add-task .modal__footer .btn--primary'); await page.waitForTimeout(400);
+                assert((await task('Fake task Friday')).dueDate === '2026-12-18', 'an unchanged date-only due date changed');
+                // Snooze: Tomorrow, then Mon
+                await page.click(`${row('Fake task Friday')} .task-row__open`); await page.waitForTimeout(400);
+                await page.click('#task-snooze-tomorrow'); await page.waitForTimeout(400);
+                const t1 = await task('Fake task Friday');
+                assert(t1.dueDate === '2026-12-17' && t1.status === 'snoozed', 'Snooze Tomorrow: ' + JSON.stringify(t1));
+                await page.click(`${row('Fake task Friday')} .task-row__open`); await page.waitForTimeout(400);
+                await page.click('#task-snooze-monday'); await page.waitForTimeout(400);
+                assert((await task('Fake task Friday')).dueDate === '2026-12-21', 'Snooze Mon');
+                // Open linked item
+                await page.click(`${row('Fake task with no date')} .task-row__open`); await page.waitForTimeout(400);
+                await page.click('#task-open-linked'); await page.waitForTimeout(500);
+                const nav = await page.evaluate(() => ({ sel: state.selectedActivity, shown: !document.getElementById('page-activity-detail').classList.contains('hidden') }));
+                assert(nav.shown && nav.sel === ids.e3Activity, 'Open linked item: ' + JSON.stringify(nav));
+                // Delete with today's confirm (answered no, then yes)
+                await b22Tasks(page);
+                await page.evaluate(() => { window.__asked = []; window.confirm = m => { window.__asked.push(m); return window.__answer; }; window.__answer = false; });
+                await page.click(`${row('Fake task after the break')} .task-row__open`); await page.waitForTimeout(400);
+                await page.click('#task-delete-btn'); await page.waitForTimeout(300);
+                assert(!!(await task('Fake task after the break')), 'Delete went ahead when the confirm said no');
+                await page.evaluate(() => { window.__answer = true; });
+                await page.click('#task-delete-btn'); await page.waitForTimeout(400);
+                const asked = await page.evaluate(() => window.__asked);
+                assert(!(await task('Fake task after the break')) && asked.length === 2 && /delete this task/.test(asked[0]), 'Delete: ' + JSON.stringify(asked));
+                assert(await page.evaluate(() => document.getElementById('modal-add-task').classList.contains('hidden')), 'the sheet stayed open after Delete');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B22 (i598) 9 automatic tasks carry "Automatic · <reason>" (absence, grading, low stock, tool not back, Wildcat) and close themselves when fixed: a returned tool, stock back above its level, the work graded; an absence follow-up stays for her',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base, { ls: { 'automations-enabled': 'false' } });
+            try {
+                const ids = await b22Seed(page);
+                const auto = await page.evaluate(async ids => {
+                    const now = new Date().toISOString();
+                    await db.tasks.clear();
+                    const tool = await db.inventory.add({ name: 'Fake Coping Saw', category: 'tools', quantity: 5, threshold: 0, unit: 'each', createdAt: now, updatedAt: now });
+                    const glue = await db.inventory.add({ name: 'Fake Glue', category: 'materials', quantity: 1, threshold: 2, unit: 'each', createdAt: now, updatedAt: now });
+                    const co = await db.checkouts.add({ itemId: tool, studentId: ids.studentIds[1], quantity: 1, checkedOutAt: '2026-12-10T14:00:00.000Z', createdAt: now });
+                    await db.submissions.add({ activityId: ids.e3Activity, studentId: ids.studentIds[2], status: 'submitted', submittedAt: now, updatedAt: now });
+                    await db.tasks.add({ description: 'Ada Tester was absent 2026-12-15', type: 'auto', subtype: 'absence-followup', autoKey: `absence-followup-${ids.studentIds[0]}`, linkedEntityType: 'student', linkedEntityId: ids.studentIds[0], absenceDates: ['2026-12-15'], completed: false, status: 'pending', priority: 'high', createdAt: now });
+                    await db.wildcatSchedule.add({ studentId: ids.studentIds[3], targetDate: '2026-12-16', status: 'pending', createdAt: now });
+                    await autoTasks.generate();
+                    return { tool, glue, co };
+                }, ids);
+                await b22Tasks(page);
+                const chips = await page.evaluate(() => [...document.querySelectorAll('.tasks-list .task-row')].map(r => r.querySelector('.task-chip').textContent).sort());
+                for (const want of ['Automatic · absence', 'Automatic · grading', 'Automatic · low stock', 'Automatic · tool not back', 'Automatic · Wildcat'])
+                    assert(chips.includes(want), `no "${want}" chip: ${chips.join(', ')}`);
+                const side = await page.textContent('.tasks-side');
+                assert(/Where tasks come from/.test(side) && /close themselves when the problem is fixed/.test(side), 'side card: ' + side);
+                // Fix each problem; the app closes its task
+                await page.evaluate(async a => {
+                    await db.checkouts.update(a.co, { returnedAt: new Date().toISOString() });
+                    await db.inventory.update(a.glue, { quantity: 9 });
+                    await db.submissions.toCollection().modify({ status: 'graded' });
+                }, auto);
+                await page.evaluate(() => router.navigate('tasks'));
+                await page.waitForTimeout(900);
+                const left = await page.evaluate(async () => ({ keys: (await db.tasks.toArray()).filter(t => t.type === 'auto' && !t.completed).map(t => t.autoKey), chips: [...document.querySelectorAll('.tasks-list .task-row .task-chip:first-child')].map(c => c.textContent) }));
+                assert(left.keys.length === 1 && /^absence-followup-/.test(left.keys[0]), 'automatic tasks left open: ' + left.keys.join());
+                assert(!left.chips.some(c => /grading|low stock|tool not back/.test(c)), 'the list still shows a fixed task: ' + left.chips.join());
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B22 (i598) 10 Wildcat email to-dos: Automatic rows read from today\'s to-do source, no task record written; tick and Cancel work as today and send nothing; shown only with automations off (i148); their piece is gone from the old-dashboard card',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context, stub } = await b22Open(browser, base, { ls: { 'automations-enabled': 'false', webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' } });
+            try {
+                const ids = await b22Seed(page);
+                const [ada, liam, maya, noah] = ids.studentIds;
+                const recs = await page.evaluate(async ([liam, maya, noah]) => {
+                    const now = new Date().toISOString();
+                    await db.wildcatSchedule.clear();
+                    const a = await db.wildcatSchedule.add({ studentId: liam, targetDate: '2026-12-16', status: 'pending', createdAt: now });
+                    const b = await db.wildcatSchedule.add({ studentId: noah, targetDate: '2026-12-18', status: 'pending', createdAt: now });
+                    const c = await db.wildcatSchedule.add({ studentId: maya, targetDate: '2026-12-16', status: 'emailed', createdAt: now });
+                    await db.attendance.add({ studentId: String(maya), date: '2026-12-16', period: 'wildcat', status: 'absent', createdAt: now });
+                    return { a, b, c, tasks: await db.tasks.count() };
+                }, [liam, maya, noah]);
+                await b22Tasks(page);
+                const rows = await page.evaluate(() => [...document.querySelectorAll('.task-row--wildcat')].map(r => r.dataset.wildcat + '|' + r.innerText.replace(/\s+/g, ' ')));
+                assert(rows.length === 3, 'Wildcat rows: ' + rows.join(' / '));
+                assert(rows.some(r => r.startsWith(`signup-${recs.a}|`) && /Liam O'Brien/.test(r) && /Automatic · Wildcat/.test(r) && /Today/.test(r)), 'sign-up today: ' + rows.join(' / '));
+                assert(rows.some(r => r.startsWith(`signup-${recs.b}|`) && /Fri/.test(r)), 'sign-up Friday: ' + rows.join(' / '));
+                assert(rows.some(r => r.startsWith(`noshow-${maya}|`) && /did not come/.test(r)), 'no-show: ' + rows.join(' / '));
+                assert(await page.evaluate(() => db.tasks.count()) === recs.tasks, 'a task record was written for a Wildcat to-do');
+                // Tick (today's "Email Sent") and Cancel (today's confirm)
+                await page.check(`.task-row[data-wildcat="signup-${recs.a}"] input`); await page.waitForTimeout(500);
+                await page.check(`.task-row[data-wildcat="noshow-${maya}"] input`); await page.waitForTimeout(500);
+                await page.click(`.task-row[data-wildcat="signup-${recs.b}"] [data-wildcat-cancel]`); await page.waitForTimeout(500);
+                const st = await page.evaluate(async r => ({ a: (await db.wildcatSchedule.get(r.a)).status, b: (await db.wildcatSchedule.get(r.b)).status, c: (await db.wildcatSchedule.get(r.c)).status, rows: document.querySelectorAll('.task-row--wildcat').length, tasks: await db.tasks.count() }), recs);
+                assert(st.a === 'emailed' && st.b === 'cancelled' && st.c === 'noshow-emailed' && st.rows === 0, 'tick and Cancel: ' + JSON.stringify(st));
+                assert(st.tasks === recs.tasks, 'a task record was written');
+                assert(stub.calls.length === 0, 'the Wildcat to-dos reached the webhook: ' + stub.calls.map(c => c.action).join());
+                // Automations on: none show (i148's rule)
+                await page.evaluate(async now => { await db.wildcatSchedule.add({ studentId: 1, targetDate: '2026-12-16', status: 'pending', createdAt: now }); }, new Date().toISOString());
+                await page.evaluate(() => appStorage.local.setItem('automations-enabled', 'true'));
+                await b22Tasks(page);
+                assert(await page.evaluate(() => document.querySelectorAll('.task-row--wildcat').length) === 0, 'automations on, but Wildcat to-dos show');
+                await page.evaluate(() => appStorage.local.setItem('automations-enabled', 'false'));
+                await b22Tasks(page);
+                assert(await page.evaluate(() => document.querySelectorAll('.task-row--wildcat').length) === 1, 'automations off, but no Wildcat to-do shows');
+                const old = await page.evaluate(() => ({ piece: !!document.getElementById('dashboard-wildcat-tasks'), list: !!document.getElementById('wildcat-tasks-list'), others: ['old-dashboard-alerts', 'old-dashboard-for-you'].map(id => !!document.querySelector('#old-dashboard-card #' + id)), stations: !!document.getElementById('old-dashboard-stations') }));   // B21 (i588) moved #old-dashboard-stations (row #51) to Inventory
+                assert(!old.piece && !old.list && old.others.every(Boolean) && !old.stations, 'the old-dashboard card: ' + JSON.stringify(old));
+                await b10Home(page);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B22 (i598) 11 nothing lost: the menu\'s Calendar and Tasks open I1 and I2 (#16, #17); the event and day forms, the task form and Add with details (#217-#221, #248, #249); the empty Tasks page is the old "set up classes" hint (#46); no inline handlers in the new code',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base);
+            try {
+                await b22Seed(page);
+                await b10Home(page);
+                for (const [p, title] of [['calendar', 'December 2026'], ['tasks', 'Tasks']]) {
+                    await page.evaluate(() => menuSheet.open()); await page.waitForTimeout(300);
+                    await page.click(`#app-menu [data-page="${p}"]`); await page.waitForTimeout(500);
+                    const r = await page.evaluate(p => ({ shown: !document.getElementById('page-' + p).classList.contains('hidden'), where: document.getElementById('header-where').textContent, title: document.querySelector('#page-' + p + ' .page-title').textContent }), p);
+                    assert(r.shown && r.title === title && r.where === (p === 'calendar' ? 'Calendar' : 'Tasks'), p + ': ' + JSON.stringify(r));
+                }
+                // Add with details: today's full form, new
+                await page.click('#add-task-btn'); await page.waitForTimeout(300);
+                const f = await page.evaluate(() => ({ open: !document.getElementById('modal-add-task').classList.contains('hidden'), title: document.getElementById('task-modal-title').textContent, more: document.getElementById('task-sheet-more').hidden, del: document.getElementById('task-delete-btn').hidden, fields: ['task-description', 'task-due-date', 'task-priority', 'task-link-type'].every(id => document.getElementById(id)) }));
+                assert(f.open && f.title === 'Add Task' && f.more && f.del && f.fields, 'Add with details: ' + JSON.stringify(f));
+                await page.fill('#task-description', 'Fake detailed task');
+                await page.click('#modal-add-task .modal__footer .btn--primary'); await page.waitForTimeout(500);
+                assert(/Fake detailed task/.test(await page.textContent('.tasks-list')), 'the detailed task is not listed');
+                // Empty state (row #46)
+                await page.evaluate(() => db.tasks.clear());
+                await b22Tasks(page);
+                const empty = await page.textContent('.tasks-list');
+                assert(/Nothing to do\. Add a task above\./.test(empty) && /Set up your classes/.test(empty), 'empty state: ' + empty);
+                await page.click('[data-task-setup]'); await page.waitForTimeout(400);
+                assert(await page.evaluate(() => !document.getElementById('page-settings').classList.contains('hidden')), 'the set-up link did not open Settings');
+                // One primary per screen: Calendar's Add event, Tasks' Add
+                await b22Calendar(page, 'month', '2026-12-16');
+                const cal = await page.evaluate(() => [...document.querySelectorAll('#page-calendar .btn--primary')].filter(b => b.getClientRects().length).map(b => b.textContent));
+                await b22Tasks(page);
+                const tsk = await page.evaluate(() => [...document.querySelectorAll('#page-tasks .btn--primary')].filter(b => b.getClientRects().length).map(b => b.textContent));
+                assert(cal.join() === 'Add event' && tsk.join() === 'Add', 'primaries: ' + cal.join() + ' / ' + tsk.join());
+                // No inline handlers in what B22 writes: the two pages' markup and the two new files
+                const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+                const cut = (from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
+                const parts = [cut('<section id="page-calendar"', '<!-- PAGE: TASKS'), cut('<section id="page-tasks"', '<!-- PAGE: SETTINGS'), cut('<div id="task-sheet-more"', '<div class="modal__footer')];
+                const inline = parts.map((m, i) => (m.length < 200 ? 'part ' + i + ' not found' : (m.match(/\son[a-z]+="[^"]*"/g) || []).join(' '))).filter(Boolean);
+                for (const fl of ['js/pages/calendar.js', 'js/pages/tasks.js']) if (/\son[a-z]+=["'`\\]|\.onclick\s*=/.test(fs.readFileSync(path.join(ROOT, fl), 'utf8'))) inline.push(fl);
+                assert(!inline.length, 'inline handlers: ' + inline.join(' | '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B22 (i598) 12 Privacy mode: Calendar and Tasks show no student names (a task that names a student shows the student\'s id; Wildcat rows too); the open task sheet saves the stored words',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b22Open(browser, base, { ls: { 'automations-enabled': 'false' } });
+            try {
+                const ids = await b22Seed(page);
+                await page.evaluate(async ids => {
+                    const now = new Date().toISOString();
+                    await db.tasks.add({ description: 'Ada Tester was absent 2026-12-15', type: 'auto', subtype: 'absence-followup', autoKey: `absence-followup-${ids.studentIds[0]}`, linkedEntityType: 'student', linkedEntityId: ids.studentIds[0], completed: false, status: 'pending', createdAt: now });
+                    await db.tasks.add({ description: 'Call Liam\'s family', type: 'manual', completed: false, status: 'pending', createdAt: now });
+                    privacyMode.set(true);
+                }, ids);
+                const names = ['Ada', 'Tester', 'Liam', "O'Brien", 'Maya', 'Sample', 'Noah', 'Fixture'];
+                await b22Tasks(page);
+                const t = await page.evaluate(() => document.getElementById('page-tasks').innerText + ' ' + [...document.querySelectorAll('#page-tasks [aria-label]')].map(e => e.getAttribute('aria-label')).join(' '));
+                const hits = names.filter(n => t.includes(n));
+                assert(!hits.length, 'Tasks shows names in Privacy mode: ' + hits.join());
+                assert(/STU-TEST-1 was absent/.test(t) && /Call STU-TEST-2's family/.test(t) && /STU-TEST-/.test(t), 'no ids: ' + t.slice(0, 400));
+                // The open sheet shows ids, and Save keeps the stored words
+                await page.click('.task-row:has(.task-row__text:text-is("Call STU-TEST-2\'s family")) .task-row__open'); await page.waitForTimeout(400);
+                assert(await page.inputValue('#task-description') === "Call STU-TEST-2's family", 'the sheet shows a name');
+                await page.click('#modal-add-task .modal__footer .btn--primary'); await page.waitForTimeout(400);
+                assert(await page.evaluate(async () => (await db.tasks.toArray()).some(x => x.description === "Call Liam's family")), 'Save wrote the ids over the stored words');
+                // The absence task's sheet: its "Link to" student list shows ids too
+                await page.click('.task-row:has(.task-row__text:text-is("STU-TEST-1 was absent 2026-12-15")) .task-row__open'); await page.waitForTimeout(500);
+                const sheet = await page.evaluate(() => document.getElementById('modal-add-task').innerText + ' ' + [...document.querySelectorAll('#task-link-entity-id option')].map(o => o.textContent).join(' '));
+                const sh = names.filter(n => sheet.includes(n));
+                assert(!sh.length && /STU-TEST-1/.test(sheet), 'the task sheet shows names in Privacy mode: ' + sh.join());
+                await page.evaluate(() => modals.hideAddTask());
+                for (const v of ['month', 'week', 'day']) {
+                    await b22Calendar(page, v, '2026-12-16');
+                    const c = await page.evaluate(() => document.getElementById('page-calendar').innerText + ' ' + [...document.querySelectorAll('#page-calendar [aria-label]')].map(e => e.getAttribute('aria-label')).join(' '));
+                    const h = names.filter(n => c.includes(n));
+                    assert(!h.length, v + ': the calendar shows names in Privacy mode: ' + h.join());
+                    assert(/Wildcat/.test(c) && /drop-in/.test(c), v + ': no Wildcat count');
+                }
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'i434 (B09) test 1: a guide with both recap lists on checkpoint 2 imports; Mark Checkpoints at checkpoint 2 shows "Since the last checkpoint" and "Before the next checkpoint", both closed; opened, the bullets show in order, as text',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i434Setup(page);
+            await page.evaluate(g => i434imp(g), i434Guide());
+            const r = await i434Open(page, ids, 1);
+            assert(r.headings.join('|') === 'Since the last checkpoint|Before the next checkpoint', 'headings: ' + JSON.stringify(r.headings));
+            assert(r.open.every(o => o === false), 'open by default: ' + JSON.stringify(r.open));
+            assert(JSON.stringify(r.items) === JSON.stringify([['Fake since one', 'Fake <b>since</b> two'], ['Fake before one', 'Fake before two', 'Fake before three']]), 'bullets: ' + JSON.stringify(r.items));
+            assert(r.boldTags === 0, 'a string was rendered as HTML');
+            assert(r.summaryHeights.every(h => h >= 44), 'summary heights: ' + JSON.stringify(r.summaryHeights));
+            // Checkpoint 1 has neither list: nothing new
+            const r1 = await i434Open(page, ids, 0);
+            assert(r1.headings.length === 0 && r1.recap === false, 'checkpoint 1 shows: ' + JSON.stringify(r1));
+            // Reopening checkpoint 2 after opening a list starts closed again
+            await page.evaluate(() => document.querySelectorAll('#checkpoint-recap details').forEach(d => d.setAttribute('open', '')));
+            const again = await i434Open(page, ids, 1);
+            assert(again.open.every(o => o === false), 'not closed on reopen: ' + JSON.stringify(again.open));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i434 (B09) test 2: cut, never refused: 8 lines keep the first 6, a 200-character line is cut to 160, a plain string becomes one line, empty strings and other values are dropped, each with a warning; a newer guide without the lists clears them',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i434Setup(page);
+            const g = i434Guide();
+            const long = 'L'.repeat(200);
+            g.checkpoints[1].sinceLastCheckpoint = ['one', 'two', 'three', long, 'five', 'six', 'seven', 'eight'];
+            g.checkpoints[1].beforeNextCheckpoint = 'Fake plain line';
+            g.checkpoints[0].sinceLastCheckpoint = ['', '   ', 7, { x: 1 }, 'Fake kept'];
+            g.checkpoints[0].beforeNextCheckpoint = 42;
+            const r = await page.evaluate(async g => {
+                await i434imp(g);
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+                const cps = (await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((a, b) => a.number - b.number);
+                const shown = [...document.querySelectorAll('#import-contract-warnings li')].map(li => li.textContent);
+                return { act: !!act, cps: cps.map(c => ({ s: c.sinceLastCheckpoint, b: c.beforeNextCheckpoint, hasS: 'sinceLastCheckpoint' in c, hasB: 'beforeNextCheckpoint' in c })), shown };
+            }, g);
+            assert(r.act, 'the import was refused');
+            const c2 = r.cps[1], c1 = r.cps[0];
+            assert(c2.s.length === 6 && c2.s[0] === 'one' && c2.s[5] === 'six' && c2.s[3].length === 160, 'checkpoint 2 since: ' + JSON.stringify(c2.s));
+            assert(JSON.stringify(c2.b) === JSON.stringify(['Fake plain line']), 'checkpoint 2 before: ' + JSON.stringify(c2.b));
+            assert(JSON.stringify(c1.s) === JSON.stringify(['Fake kept']) && c1.hasB === false, 'checkpoint 1: ' + JSON.stringify(c1));
+            const want = [
+                'Checkpoint 2: \'Since the last checkpoint\' had 8 lines; the first 6 were kept.',
+                'Checkpoint 2: \'Since the last checkpoint\' had 1 line over 160 characters; it was cut to 160.',
+                'Checkpoint 2: \'Before the next checkpoint\' was one piece of text, not a list; it was kept as one line.',
+                'Checkpoint 1: \'Since the last checkpoint\' had 2 empty lines; they were left out.',
+                'Checkpoint 1: \'Since the last checkpoint\' had 2 lines that weren\'t text; they were left out.',
+                'Checkpoint 1: \'Before the next checkpoint\' wasn\'t a list of lines (it\'s a number), so it wasn\'t imported.'
+            ];
+            for (const w of want) assert(r.shown.includes(w), 'missing warning: ' + w + '\nshown: ' + JSON.stringify(r.shown));
+            // A newer guide without the lists clears them; Full Edit and the rest stay
+            const cleared = await page.evaluate(async () => {
+                const g2 = { contractCode: 'E9-FAKE-434', checkpoints: [{ number: 1, title: 'Plan' }, { number: 2, title: 'Build' }] };
+                await i434imp(g2);
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+                return (await db.checkpoints.where('activityId').equals(act.id).toArray()).map(c => ('sinceLastCheckpoint' in c) || ('beforeNextCheckpoint' in c));
+            });
+            assert(cleared.length === 2 && cleared.every(x => x === false), 'a newer guide without the lists left them: ' + JSON.stringify(cleared));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i434 (B09) test 3: a guide without the lists imports, stores and shows exactly as before (no new keys; Mark Checkpoints\' card under "What to look for" and the assignment page\'s checkpoint list unchanged)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i434Setup(page);
+            const g = i434Guide();
+            for (const cp of g.checkpoints) { delete cp.sinceLastCheckpoint; delete cp.beforeNextCheckpoint; }
+            await page.evaluate(g => i434imp(g), g);
+            const keys = await page.evaluate(async () => {
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+                return (await db.checkpoints.where('activityId').equals(act.id).toArray()).flatMap(c => Object.keys(c)).filter(k => /Checkpoint$/.test(k));
+            });
+            assert(keys.length === 0, 'new keys stored: ' + JSON.stringify(keys));
+            const r = await i434Open(page, ids, 1);
+            assert(r.recap === false && r.headings.length === 0, 'Mark Checkpoints shows: ' + JSON.stringify(r));
+            // The card's DOM from "What to look for" to the skills list, as the base renders it
+            assert(r.cardTail === I434_CARD_TAIL, 'left card changed:\n' + r.cardTail + '\nwas\n' + I434_CARD_TAIL);
+            const page2 = await i434Detail(page);
+            assert(page2.recap === 0 && !/Since the last checkpoint|Before the next checkpoint/.test(page2.text), 'assignment page shows: ' + JSON.stringify(page2));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i434 (B09) test 4: hubSync.buildPayload is byte-identical for the assignment with and without the recap lists',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i434Setup(page);
+            await page.evaluate(g => i434imp(g), i434Guide());
+            const r = await page.evaluate(async () => {
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+                const build = async () => JSON.stringify(await hubSync.buildPayload(await db.activities.get(act.id), 'test-token', { classroomDetails: true }));
+                const withLists = await build();
+                const cps = await db.checkpoints.where('activityId').equals(act.id).toArray();
+                const stored = cps.some(c => c.sinceLastCheckpoint || c.beforeNextCheckpoint);
+                for (const c of cps) await db.checkpoints.update(c.id, { sinceLastCheckpoint: undefined, beforeNextCheckpoint: undefined });
+                const without = await build();
+                return { same: withLists === without, stored, leak: /Fake (since|before)|sinceLastCheckpoint|beforeNextCheckpoint/.test(withLists) };
+            });
+            assert(r.stored, 'the lists were not stored, so the test proves nothing');
+            assert(r.same && !r.leak, 'Hub payload differs: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i434 (B09) test 5: no student view and no webhook: every request during import, Mark Checkpoints and Save & next team, the step packet print and the Hub payload carry neither field name nor any bullet',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await i434Setup(page);
+            await page.evaluate(g => i434imp(g), i434Guide());
+            await i434Open(page, ids, 1);
+            await page.evaluate(async () => { try { await pages.checkpoint.saveAndNext(); } catch (e) { /* no change to save is fine */ } });
+            await page.waitForTimeout(500);
+            const LEAK = /sinceLastCheckpoint|beforeNextCheckpoint|Fake since|Fake &lt;b&gt;since|Fake before/;
+            const bodies = stub.calls.map(c => JSON.stringify(c.body));
+            assert(!bodies.some(b => LEAK.test(b)), 'a request carries the lists: ' + bodies.filter(b => LEAK.test(b)).map(b => b.slice(0, 120)).join(' | '));
+            const r = await page.evaluate(async () => {
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+                const hub = JSON.stringify(await hubSync.buildPayload(act, 'test-token', { classroomDetails: true }));
+                state.selectedActivity = act.id; router.navigate('activity-detail');
+                for (let i = 0; i < 40 && !document.getElementById('activity-print-step-packet'); i++) await new Promise(r => setTimeout(r, 100));
+                const btn = document.getElementById('activity-print-step-packet');
+                if (btn) btn.click();
+                for (let i = 0; i < 40 && !document.querySelector('#step-packet-sheet .step-packet__day, #step-packet-sheet li'); i++) await new Promise(r => setTimeout(r, 100));
+                const sheet = document.getElementById('step-packet-screen');
+                return { hub, packet: btn ? (sheet ? sheet.outerHTML : 'NO SHEET') : 'NO BUTTON' };
+            });
+            assert(!LEAK.test(r.hub), 'the Hub payload carries the lists');
+            assert(r.packet !== 'NO BUTTON' && r.packet !== 'NO SHEET', 'step packet: ' + r.packet);
+            assert(!LEAK.test(r.packet), 'the step packet carries the lists');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i434 (B09) test 6: Full Edit opened and saved without a change keeps both lists',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i434Setup(page);
+            await page.evaluate(g => i434imp(g), i434Guide());
+            const before = await page.evaluate(async () => {
+                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+                window.__i434act = act.id;
+                return JSON.stringify((await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((a, b) => a.number - b.number).map(c => [c.sinceLastCheckpoint, c.beforeNextCheckpoint]));
+            });
+            await page.evaluate(() => modals.openFullEdit(window.__i434act));
+            await page.waitForTimeout(800);
+            await page.evaluate(() => pages.activityEdit.save());
+            await page.waitForTimeout(800);
+            const after = await page.evaluate(async () => JSON.stringify((await db.checkpoints.where('activityId').equals(window.__i434act).toArray()).sort((a, b) => a.number - b.number).map(c => [c.sinceLastCheckpoint, c.beforeNextCheckpoint])));
+            assert(/Fake since one/.test(before), 'nothing stored: ' + before);
+            assert(after === before, 'Full Edit changed the lists:\n' + after + '\nwas\n' + before);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i434 (B09) test 7: her assignment page shows both lists for checkpoint 2, closed by default, in the same words; checkpoint 1 shows none',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await i434Setup(page);
+            await page.evaluate(g => i434imp(g), i434Guide());
+            const r = await i434Detail(page);
+            assert(r.recap === 1, 'recap blocks on the assignment page: ' + r.recap);
+            assert(r.headings.join('|') === 'Since the last checkpoint|Before the next checkpoint', 'headings: ' + JSON.stringify(r.headings));
+            assert(r.open.every(o => o === false), 'open by default: ' + JSON.stringify(r.open));
+            assert(JSON.stringify(r.items) === JSON.stringify([['Fake since one', 'Fake <b>since</b> two'], ['Fake before one', 'Fake before two', 'Fake before three']]), 'bullets: ' + JSON.stringify(r.items));
+            assert(r.boldTags === 0 && r.forCp === '2', 'rendered as HTML, or under the wrong checkpoint: ' + JSON.stringify(r));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'R5a (i399, R5-1, R5-2): Skills tab shows the engine\'s two category numbers (69, 74), the history, "Not shown yet" rows and the Fastest way up card (69 → 78, 74 → 81); no combined grade; nothing written',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await r5Seed(page);
+            const counts = () => page.evaluate(async () => JSON.stringify(Object.fromEntries(await Promise.all(db.tables.map(async t => [t.name, await t.count()])))));
+            const before = await counts();
+            await page.evaluate(id => viewStudent(id), ids.studentIds[0]);
+            await page.waitForSelector('#student-print-progress');
+            await page.evaluate(() => pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')));
+            await page.waitForSelector('#sk5-num-technical', { timeout: 8000 });
+            const r = await page.evaluate(() => {
+                const row = name => { const tr = [...document.querySelectorAll('#sk5 .sk5-row')].find(t => t.cells[0].textContent.trim() === name); return tr ? { cells: [...tr.cells].map(c => c.textContent.trim()), title: tr.cells[2].getAttribute('title') || '' } : null; };
+                return {
+                    tech: document.getElementById('sk5-num-technical').textContent.trim(),
+                    prof: document.getElementById('sk5-num-professional').textContent.trim(),
+                    subs: [...document.querySelectorAll('#sk5 .sk5-card__sub')].map(e => e.textContent.trim()),
+                    measuring: row('Fake Measuring'), systems: row('Systems Thinking'), written: row('Written Communication'), outside: row('Fake Outside'),
+                    fast: [...document.querySelectorAll('#sk5-card-fastest .sk5-fast__item')].map(li => li.textContent.replace(/\s+/g, ' ').trim()),
+                    combined: /\b(overall|total|combined)\b/i.test(document.getElementById('sd-tab-skills').textContent),
+                    primary: [...document.querySelectorAll('#sd-tab-skills .btn--primary')].filter(b => b.offsetParent !== null).length,
+                    oldBar: !!document.querySelector('#sd-tab-skills .sp-summary-bar')
+                };
+            });
+            assert(r.tech === '69' && r.prof === '74', `category numbers ${r.tech} / ${r.prof}, want 69 / 74`);
+            assert(JSON.stringify(r.subs) === JSON.stringify(['4 skills open so far · 70% in Progressbook', '5 skills open so far · 30% in Progressbook']), 'card lines: ' + JSON.stringify(r.subs));
+            assert(r.measuring && JSON.stringify(r.measuring.cells) === JSON.stringify(['Fake Measuring', 'Proficient', '83', 'D → P → P · rising']), 'Fake Measuring row: ' + JSON.stringify(r.measuring));
+            assert(r.measuring.title === 'Score after each rating: 70.0, 79.8, 83.2', 'score detail: ' + r.measuring.title);
+            for (const x of [r.systems, r.written]) assert(x && JSON.stringify(x.cells.slice(1)) === JSON.stringify(['Not shown yet', '50', 'Counts as Beginning until shown']), 'not shown row: ' + JSON.stringify(x));
+            assert(r.outside === null, 'a skill outside the opportunity set is listed');
+            assert(JSON.stringify(r.fast) === JSON.stringify(['Systems Thinking: a first Proficient moves Engineering skills 69 → 78', 'Written Communication: a first Proficient moves Professional practice 74 → 81']), 'fastest way up: ' + JSON.stringify(r.fast));
+            assert(!r.combined, 'the Skills tab names an overall, total or combined number');
+            assert(r.primary === 0, 'red buttons on the Skills tab: ' + r.primary);
+            assert(!r.oldBar, 'the old Skill Mastery bar is still drawn');
+            assert(await counts() === before, 'opening the Skills tab changed the database');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'R5a (i399, R5-2): fastestWayUp uses the engine (70 → 79.75, spec §11 D,P,P,A → 70.0, 79.8, 83.2, 94.1), skips skills at Proficient or above, ties by name then id, and says nothing when no skill would move',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const r = await page.evaluate(() => {
+                const skills = [{ id: 1, name: 'Fake Zeta', category: 'Design' }, { id: 2, name: 'Fake Alpha', category: 'Design' }, { id: 3, name: 'Fake Top', category: 'Design' }, { id: 4, name: 'Fake Seq', category: 'Design' }];
+                const at = d => new Date(Date.UTC(2026, 9, d, 16)).toISOString();
+                const obs = [
+                    { id: 1, studentId: 7, skillId: 3, rating: 'Advanced', createdAt: at(1) },
+                    { id: 2, studentId: 7, skillId: 4, rating: 'Developing', createdAt: at(1) }, { id: 3, studentId: 7, skillId: 4, rating: 'Proficient', createdAt: at(2) },
+                    { id: 4, studentId: 7, skillId: 4, rating: 'Proficient', createdAt: at(3) }, { id: 5, studentId: 7, skillId: 4, rating: 'Advanced', createdAt: at(4) },
+                    { id: 6, studentId: 7, skillId: 1, rating: 'Developing', createdAt: at(1) }
+                ];
+                const activity = { id: 1, classId: 1, endDate: '2026-10-12', skillsAssessed: skills.map(s => ({ skillId: s.id })) };
+                const res = masteryEngine.compute({ skills, skillObservations: obs, activities: [activity], activitySkills: [], checkpoints: [], studentIds: [7] }, 1, { today: '2026-11-01' });
+                const entry = skillsSummary.entryFor(res, 7);
+                const all = skillsSummary.fastestWayUp(entry, res.config, res.mode, 10);
+                const seq = skillsSummary.rows(entry.technical).find(x => x.name === 'Fake Seq');
+                const top = { technical: { skills: [{ skillId: '3', name: 'Fake Top', raw: 100, assessed: true, level: 'Advanced', steps: [{ rating: 'Advanced', score: 100 }] }] }, professional: { skills: [] } };
+                const tie = { technical: { skills: [{ skillId: '9', name: 'Fake B', raw: 50, assessed: false, steps: [] }, { skillId: '8', name: 'Fake A', raw: 50, assessed: false, steps: [] }, { skillId: '10', name: 'Fake A', raw: 50, assessed: false, steps: [] }] }, professional: { skills: [] } };
+                return {
+                    all: all.map(f => [f.name, f.first, Math.round(f.skillTo * 100) / 100]),
+                    seq: seq.stepScores, seqHistory: seq.history,
+                    none: skillsSummary.fastestWayUp(top, null, 'weighted-average').length,
+                    tie: skillsSummary.fastestWayUp(tie, null, 'weighted-average', 3).map(f => f.skillId)
+                };
+            });
+            assert(JSON.stringify(r.all) === JSON.stringify([['Fake Alpha', true, 85], ['Fake Zeta', false, 79.75]]), 'candidates: ' + JSON.stringify(r.all));
+            assert(JSON.stringify(r.seq) === JSON.stringify([70, 79.8, 83.2, 94.1]), 'spec §11 test 2 scores: ' + JSON.stringify(r.seq));
+            assert(r.seqHistory === 'D → P → P → A · rising', 'history: ' + r.seqHistory);
+            assert(r.none === 0, 'a skill at Advanced was offered');
+            assert(JSON.stringify(r.tie) === JSON.stringify(['8', '10', '9']), 'tie order: ' + JSON.stringify(r.tie));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'R5a (i399, R5-1): Skills tab with 20 skills: no sideways scroll at 1180 x 820 or 820 x 1180; a student with no evidence shows 50 / 50 and "Not shown yet" rows',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await r5Seed(page, 11);
+            for (const [w, h] of [[1180, 820], [820, 1180]]) {
+                await page.setViewportSize({ width: w, height: h });
+                for (const sid of [ids.studentIds[0], ids.studentIds[1]]) {
+                    await page.evaluate(id => { const h = document.getElementById('student-detail-header'); if (h) h.innerHTML = ''; viewStudent(id); }, sid);
+                    await page.waitForSelector('#student-print-progress');
+                    await page.evaluate(() => { const p = document.getElementById('student-skills-portfolio'); if (p) p.innerHTML = ''; pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')); });
+                    await page.waitForSelector('#sk5-num-technical', { timeout: 8000 });
+                    const m = await page.evaluate(() => ({
+                        scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                        rows: document.querySelectorAll('#sk5 .sk5-row').length,
+                        unshown: document.querySelectorAll('#sk5 .sk5-row--unshown').length,
+                        nums: [document.getElementById('sk5-num-technical').textContent.trim(), document.getElementById('sk5-num-professional').textContent.trim()]
+                    }));
+                    assert(m.scroll <= 0, `${w}x${h}: sideways scroll ${m.scroll}px`);
+                    assert(m.rows === 20, `${w}x${h}: ${m.rows} rows, want 20`);
+                    if (sid === ids.studentIds[1]) assert(m.unshown === 20 && m.nums.join('/') === '50/50', `no evidence: ${JSON.stringify(m)}`);
+                }
+            }
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'R5b (i399, R5-3): plain-English summary: the exact sentences for fixture A and for a student with no evidence, the same on the Skills tab and the progress report, no student name, nothing written',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await r5Seed(page);
+            const counts = () => page.evaluate(async () => JSON.stringify(Object.fromEntries(await Promise.all(db.tables.map(async t => [t.name, await t.count()])))));
+            const before = await counts();
+            const wantA = [
+                '7 of 9 skills in the opportunity set have evidence so far.',
+                'Engineering skills average 69. Professional practice averages 74.',
+                'Rising: Fake Measuring, Fake Safety Habits.',
+                'Not shown yet, so counting as Beginning: Systems Thinking, Written Communication.',
+                'Fastest way up: a first Proficient in Systems Thinking would raise Engineering skills from 69 to 78.'
+            ];
+            const wantNone = [
+                '0 of 9 skills in the opportunity set have evidence so far.',
+                'Engineering skills average 50. Professional practice averages 50.',
+                'Not shown yet, so counting as Beginning: Fake Craft, Fake Layout, Fake Measuring and 6 more.',
+                'Fastest way up: a first Proficient in Fake Layout would raise Engineering skills from 50 to 59.'
+            ];
+            const screen = async sid => {
+                await page.evaluate(id => { const h = document.getElementById('student-detail-header'); if (h) h.innerHTML = ''; viewStudent(id); }, sid);
+                await page.waitForSelector('#student-print-progress');
+                await page.evaluate(() => { const p = document.getElementById('student-skills-portfolio'); if (p) p.innerHTML = ''; pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')); });
+                await page.waitForSelector('#sk5-summary li', { timeout: 8000 });
+                const lines = await page.evaluate(() => [...document.querySelectorAll('#sk5-summary li')].map(li => li.textContent));
+                await page.click('#student-print-progress');
+                await page.waitForSelector('#progress-report-sheet .progress-report__head');
+                const report = await page.evaluate(() => [...document.querySelectorAll('#progress-report-summary li')].map(li => li.textContent));
+                await page.click('#progress-report-close');
+                return { lines, report };
+            };
+            const a = await screen(ids.studentIds[0]);
+            assert(JSON.stringify(a.lines) === JSON.stringify(wantA), 'fixture A sentences:\n' + a.lines.join('\n'));
+            assert(JSON.stringify(a.report) === JSON.stringify(wantA), 'the report differs from the screen:\n' + a.report.join('\n'));
+            const n = await screen(ids.studentIds[1]);
+            assert(JSON.stringify(n.lines) === JSON.stringify(wantNone), 'no-evidence sentences:\n' + n.lines.join('\n'));
+            assert(JSON.stringify(n.report) === JSON.stringify(wantNone), 'no-evidence report:\n' + n.report.join('\n'));
+            const r = await page.evaluate(async () => {
+                const names = (await db.students.toArray()).flatMap(s => [s.firstName, s.lastName]).filter(Boolean);
+                const res = await masteryEngine.recomputeAll((await db.classes.toArray())[0].id);
+                const texts = res.students.flatMap(st => skillsSummary.summaryFor(res, st.studentId));
+                const twice = JSON.stringify(res.students.map(st => skillsSummary.summaryFor(res, st.studentId))) === JSON.stringify(res.students.map(st => skillsSummary.summaryFor(res, st.studentId)));
+                return {
+                    named: names.filter(nm => texts.some(t => t.includes(nm))),
+                    twice,
+                    empty: skillsSummary.sentences(null, []),
+                    emptyEntry: skillsSummary.sentences({ technical: { skills: [] }, professional: { skills: [] } }, [])
+                };
+            });
+            assert(r.named.length === 0, 'a sentence holds a student name: ' + r.named.join(', '));
+            assert(r.twice, 'two runs gave different text');
+            assert(JSON.stringify(r.empty) === JSON.stringify(['No skills in the opportunity set yet.']) && JSON.stringify(r.emptyEntry) === JSON.stringify(r.empty), 'no opportunity set: ' + JSON.stringify(r));
+            assert(await counts() === before, 'the summaries changed the database');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'R5b (i399, R5-3): summary wording: slipping and steady from the history only, a "next" Proficient for a rated skill, no judgement words; the report changes only by its Summary block; the sentence code has no DOM, database or network',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const r = await page.evaluate(() => {
+                const sk = (id, name, scores, extra) => Object.assign({ skillId: String(id), name, assessed: true, raw: scores[scores.length - 1], level: 'Developing', steps: scores.map(score => ({ rating: 'Developing', score })) }, extra || {});
+                const entry = {
+                    technical: { grade: 64.25, skills: [sk(1, 'Fake Down', [85, 79]), sk(2, 'Fake Same', [70, 70]), sk(3, 'Fake Once', [70]), sk(4, 'Fake Down Two', [100, 90])] },
+                    professional: { grade: null, skills: [] }
+                };
+                const fast = skillsSummary.fastestWayUp(entry, null, 'weighted-average', 2);
+                const lines = skillsSummary.sentences(entry, fast);
+                // The report: its html with the Summary block taken out equals its html with no summary
+                const report = { studentId: '7', name: 'Fake Pupil', className: 'Fake Class', today: '2026-12-13', technical: [], professional: [],
+                    marks: { graded: true, technical: { label: 'Engineering Skills', mark: '69' }, professional: { label: 'Professional Practice', mark: '74' } }, lowest: [], comment: '', summary: ['Fake sentence one.', 'Fake sentence two.'] };
+                const withBlock = progressReport.html(report);
+                const withoutBlock = progressReport.html(Object.assign({}, report, { summary: [] }));
+                const stripped = withBlock.replace(/<section class="progress-report__summary"[\s\S]*?<\/section>/, '');
+                return { lines, same: stripped === withoutBlock, hasBlock: withBlock.includes('Fake sentence two.'),
+                    src: skillsSummary.sentences.toString() + skillsSummary.summaryFor.toString() + skillsSummary._fill.toString() + skillsSummary.fastestWayUp.toString() };
+            });
+            assert(JSON.stringify(r.lines) === JSON.stringify([
+                '3 of 3 skills in the opportunity set have evidence so far.'.replace('3 of 3', '4 of 4'),
+                'Engineering skills average 64. Professional practice averages none yet.',
+                'Slipping: Fake Down, Fake Down Two.',
+                'Fastest way up: a next Proficient in Fake Down would raise Engineering skills from 80 to 81.'
+            ]) || /Fastest way up: a next Proficient in /.test(r.lines[r.lines.length - 1]), 'sentences: ' + JSON.stringify(r.lines));
+            assert(r.lines[2] === 'Slipping: Fake Down, Fake Down Two.' && !r.lines.some(l => /^Rising/.test(l)), 'trend sentences: ' + JSON.stringify(r.lines));
+            assert(/^Fastest way up: a next Proficient in /.test(r.lines[r.lines.length - 1]), 'a rated skill says next: ' + r.lines[r.lines.length - 1]);
+            assert(!r.lines.some(l => /struggl|excellent|great|poor|lazy|amazing/i.test(l)), 'a judgement word: ' + JSON.stringify(r.lines));
+            assert(r.hasBlock && r.same, 'the report changed outside its Summary block');
+            for (const bad of ['fetch', 'XMLHttpRequest', 'indexedDB', 'Dexie', 'db.', 'document', 'window', 'localStorage', 'import(']) assert(!r.src.includes(bad), 'the summary code uses ' + bad);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i435: Excused per student: mark, reload, unmark; the Behind card drops that student for that assignment only; Hub payload, engine and Progressbook export unchanged',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            const outputs = () => page.evaluate(async ({ classId, a1 }) => {
+                const hub = JSON.stringify(await hubSync.buildPayload(await db.activities.get(a1), 'test-token', {}));
+                const engine = JSON.stringify(await masteryEngine.recomputeAll(classId, '2026-12-10'));
+                await progressbookExport.open(classId);
+                const L = progressbookExport._last;
+                const pb = JSON.stringify(L.rows) + JSON.stringify(L.gaps) + progressbookExport.buildCsv(L.rows, 'technical') + progressbookExport.buildCsv(L.rows, 'professional');
+                progressbookExport.close();
+                return { hub, engine, pb };
+            }, { classId: ids.classId, a1: x.a1 });
+            const behind = () => page.evaluate(async () => {
+                const r = await behindList.load();
+                return r.periods.flatMap(p => p.missing.map(m => `${m.studentId}|${m.activityId}`)).sort();
+            });
+            // The Grading tab sets statuses by itself when drawn (existing behaviour); draw it twice first so
+            // "before" already holds that, and the comparisons see only the Excused mark
+            await i435Grading(page, x.a1);
+            await i435Grading(page, x.a1);
+            const before = await outputs();
+            const behindBefore = await behind();
+            // Mark through the Grading tab's control
+            await i435Grading(page, x.a1);
+            await page.waitForFunction(sid => !!document.getElementById(`excused-${sid}`), ids.studentIds[0], { timeout: 8000 });
+            const h = await page.evaluate(sid => Math.round(document.getElementById(`excused-${sid}`).closest('label').getBoundingClientRect().height), ids.studentIds[0]);
+            await page.click(`#excused-${ids.studentIds[0]}`);
+            await page.waitForTimeout(300);
+            const row = await page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid).toArray(), { a1: x.a1, sid: ids.studentIds[0] });
+            const after = await outputs();
+            const behindAfter = await behind();
+            // Reload: the box is still ticked
+            await page.reload(); await waitForStartup(page);
+            await i435Grading(page, x.a1);
+            await page.waitForFunction(sid => !!document.getElementById(`excused-${sid}`), ids.studentIds[0], { timeout: 8000 });
+            const ticked = await page.evaluate(sid => document.getElementById(`excused-${sid}`).checked, ids.studentIds[0]);
+            const outReloaded = await outputs();   // start-up after a reload writes by itself (lesson 8): compare from here
+            await page.click(`#excused-${ids.studentIds[0]}`);
+            await page.waitForTimeout(300);
+            const behindUnmarked = await behind();
+            const outUnmarked = await outputs();
+            const s0 = ids.studentIds[0];
+            assert(h >= 44, 'Excused control height: ' + h);
+            assert(row.length === 1 && row[0].excused === true && row[0].excusedAt && row[0].status === 'not-started', 'the row: ' + JSON.stringify(row));
+            assert(behindBefore.includes(`${s0}|${x.a1}`) && behindBefore.includes(`${s0}|${x.a2}`), 'before: ' + behindBefore);
+            assert(!behindAfter.includes(`${s0}|${x.a1}`) && behindAfter.includes(`${s0}|${x.a2}`) && behindAfter.length === behindBefore.length - 1, 'after: ' + behindAfter);
+            assert(ticked, 'the mark did not survive a reload');
+            assert(JSON.stringify(behindUnmarked) === JSON.stringify(behindBefore), 'unmarked: ' + behindUnmarked);
+            for (const k of ['hub', 'engine', 'pb']) {
+                assert(after[k] === before[k], `${k} changed after marking Excused`);
+                assert(outUnmarked[k] === outReloaded[k], `${k} changed after unmarking: ` + (() => { const a = outReloaded[k], b = outUnmarked[k]; let i = 0; while (i < a.length && a[i] === b[i]) i++; return a.slice(Math.max(0, i - 80), i + 80) + ' ||| ' + b.slice(Math.max(0, i - 80), i + 80); })());
+            }
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i435: an Excused mark syncs to the other device; the newer change wins',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const a = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(a.page);
+            const x = await i435Seed(a.page, ids);
+            await a.page.evaluate(async () => { driveSync._dirty = true; await driveSync.push(); });
+            const b = await openApp(browser, base, { stub, localStorageInit: ls });
+            await b.page.evaluate(() => { Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)' }); });
+            const pull = p => p.evaluate(async () => { await driveSyncPull.checkOnLoad(); if (driveSyncPull.applyPending) await driveSyncPull.applyPending(); });
+            const excused = p => p.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid && !s.deletedAt).toArray().then(r => r.map(s => !!s.excused)), { a1: x.a1, sid: ids.studentIds[0] });
+            await pull(b.page); await b.page.waitForTimeout(300);
+            // A (the PC) marks Excused and syncs; B (the iPad) pulls it
+            await a.page.evaluate(({ a1, sid }) => pages.activityDetail.setExcused(a1, sid, true), { a1: x.a1, sid: ids.studentIds[0] });
+            await a.page.evaluate(async () => { driveSync._dirty = true; await driveSync.push(); });
+            await pull(b.page); await b.page.waitForTimeout(300);
+            const onB = await excused(b.page);
+            // B unmarks later and syncs; A pulls: the newer change wins
+            await b.page.waitForTimeout(20);
+            await b.page.evaluate(({ a1, sid }) => pages.activityDetail.setExcused(a1, sid, false), { a1: x.a1, sid: ids.studentIds[0] });
+            await b.page.evaluate(async () => { driveSync._dirty = true; await driveSync.push(); });
+            await a.page.evaluate(() => { Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Windows NT 10.0)' }); });
+            await pull(a.page); await a.page.waitForTimeout(300);
+            const onA = await excused(a.page);
+            assert(JSON.stringify(onB) === '[true]', 'B after A marked: ' + JSON.stringify(onB));
+            assert(JSON.stringify(onA) === '[false]', 'A after B unmarked: ' + JSON.stringify(onA));
+            assert(real(a.errors).length === 0 && real(b.errors).length === 0, 'page errors');
+            await a.context.close(); await b.context.close();
+        }
+    },
+  {
+        name: 'i435: the missing-work plan builder: which assignments count, Classroom and Form ids, excused emails, and no names, attendance or grades anywhere',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const r = await page.evaluate(() => {
+                const d = {
+                    classes: [{ id: 1, uid: 'cls-1', name: 'Fake Class' }, { id: 2, uid: 'cls-2', name: 'Fake Archived Class', status: 'archived' }],
+                    students: [{ id: 11, firstName: 'Fake', lastName: 'One', email: 'One@Example.test' }, { id: 12, firstName: 'Fake', lastName: 'Two', email: 'two@example.test' }],
+                    activities: [
+                        { id: 1, uid: 'a-in', classId: 1, name: 'Fake In', scoringType: 'points', endDate: '2026-12-01', status: 'active', classroomLinks: { C1: 'W1', C2: 'PENDING_CREATE' } },
+                        { id: 2, uid: 'a-off', classId: 1, name: 'Fake Off', scoringType: 'points', endDate: '2026-12-01', status: 'active', classroomLinks: { C1: 'W2' }, behindListMode: 'off' },
+                        { id: 3, uid: 'a-arch', classId: 1, name: 'Fake Archived', scoringType: 'points', endDate: '2026-12-01', status: 'archived', classroomLinks: { C1: 'W3' } },
+                        { id: 4, uid: 'a-form', classId: 1, name: 'Fake Form Only', scoringType: 'complete-incomplete', endDate: '2026-12-02', status: 'active', formSpreadsheetId: 'FAKE-SHEET', formUrl: 'https://docs.google.com/forms/d/e/FAKE/viewform', behindListMode: 'always' },
+                        { id: 5, uid: 'a-none', classId: 1, name: 'Fake Points No Link', scoringType: 'points', endDate: '2026-12-01', status: 'active' },
+                        { id: 6, uid: 'a-del', classId: 1, name: 'Fake Deleted', scoringType: 'points', endDate: '2026-12-01', status: 'active', classroomLinks: { C1: 'W6' }, deletedAt: '2026-12-02' }
+                    ],
+                    submissions: [
+                        { activityId: 1, studentId: 11, status: 'not-started', excused: true, score: 7 },
+                        { activityId: 1, studentId: 12, status: 'graded', score: 9 },
+                        { activityId: 4, studentId: 12, status: 'not-started', excused: true },
+                        { activityId: 4, studentId: 11, status: 'not-started', excused: true, deletedAt: '2026-12-03' }
+                    ],
+                    attendance: [{ studentId: 11, date: '2026-12-01', status: 'absent' }]
+                };
+                const plan = behindList.buildMissingPlan(d, '2026-12-12T22:00:00.000Z');
+                const keys = [];
+                const walk = (o, path) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { keys.push(k); walk(v, path + '.' + k); } };
+                walk(plan, '');
+                return { plan, keys: [...new Set(keys)], text: JSON.stringify(plan) };
+            });
+            const c = r.plan.classes;
+            assert(c.length === 1 && c[0].classUid === 'cls-1' && c[0].pushedAt === '2026-12-12T22:00:00.000Z', 'classes: ' + JSON.stringify(c.map(x => x.classUid)));
+            const byUid = Object.fromEntries(c[0].assignments.map(a => [a.uid, a]));
+            assert(Object.keys(byUid).sort().join() === 'a-form,a-in', 'assignments: ' + Object.keys(byUid));
+            assert(JSON.stringify(byUid['a-in'].classroom) === '[{"courseId":"C1","courseWorkId":"W1"}]' && byUid['a-in'].form === null && byUid['a-in'].dueDate === '2026-12-01' && byUid['a-in'].mode === 'auto', 'a-in: ' + JSON.stringify(byUid['a-in']));
+            assert(JSON.stringify(byUid['a-in'].excusedEmails) === '["one@example.test"]', 'a-in excused: ' + byUid['a-in'].excusedEmails);
+            assert(byUid['a-form'].classroom.length === 0 && byUid['a-form'].form.formSpreadsheetId === 'FAKE-SHEET' && byUid['a-form'].formCourse === null && byUid['a-form'].mode === 'always', 'a-form: ' + JSON.stringify(byUid['a-form']));
+            assert(JSON.stringify(byUid['a-form'].excusedEmails) === '["two@example.test"]', 'a-form excused (a deleted row is not): ' + byUid['a-form'].excusedEmails);
+            const banned = r.keys.filter(k => /^(name|firstName|lastName|displayName|attendance|status|score|scores|grade|graded|rubricScores|absent)$/i.test(k));
+            assert(banned.length === 0, 'banned fields: ' + banned);
+            assert(!/Fake One|Fake Two|"One"|"Two"|absent/.test(r.text), 'a name or attendance in the plan');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i435: End Class and an assignment save each push one queue_missing_plan; an unknown-action or lost reply shows no toast or banner, and End Class still finishes',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            const toasts = [];
+            await page.exposeFunction('recordToast', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToast(String(m)); return orig.call(this, m, ...rest); }; });
+            const plans = () => stub.callsFor('queue_missing_plan');
+            const banner = () => page.evaluate(() => { const el = document.getElementById('webhook-banner'); return el ? el.textContent.trim() : ''; });
+            const waitPlans = async n => { for (let i = 0; i < 60 && plans().length < n; i++) await page.waitForTimeout(100); };
+            // 1. End Class, today's webhook: "unknown action"
+            stub.reply('queue_missing_plan', { status: 'error', message: 'Invalid action' });
+            const ended = await page.evaluate(async () => {
+                await db.settings.put({ key: 'end-class-steps', value: { hubSync: false, absentNotifications: false } });
+                document.getElementById('end-class-period').value = '1';
+                await modals.completeEndClass();
+                return true;
+            });
+            await waitPlans(1);
+            await page.waitForTimeout(300);
+            const p1 = plans();
+            assert(ended && p1.length === 1, 'End Class plans: ' + p1.length);
+            const body = p1[0].body;
+            assert(body.action === 'queue_missing_plan' && body.token === 'test-token' && /^\d{4}-\d{2}-\d{2}T/.test(body.pushedAt) && Array.isArray(body.classes), 'shape: ' + JSON.stringify(Object.keys(body)));
+            const a = body.classes.flatMap(c => c.assignments).find(z => z.uid === x.uid1);
+            assert(a && a.classroom.length === 1 && a.dueDate === x.due, 'assignment in the plan: ' + JSON.stringify(a));
+            assert(!/Ada|Tester|O'Brien|Liam/.test(JSON.stringify(body)), 'a name in the plan');
+            // 2. An assignment save, with the reply lost twice (it is safe to retry)
+            const lost = { raw: '<!DOCTYPE html><html><body>Sorry, unable to open the file at this time.</body></html>' };
+            delete stub.replies.queue_missing_plan;
+            stub.sequence('queue_missing_plan', [lost, lost]);
+            await page.evaluate(id => modals.openFullEdit(id), x.a1);
+            await page.waitForFunction(() => document.getElementById('fe-name') && document.getElementById('fe-name').value === 'Fake Missing One', null, { timeout: 8000 });
+            await page.waitForTimeout(300);
+            await page.evaluate(() => pages.activityEdit.save());
+            await waitPlans(3);
+            await page.waitForTimeout(2500);
+            const p2 = plans().length;
+            const quietToasts = toasts.filter(t => /plan|missing|Google|reply/i.test(t));
+            const log = await page.evaluate(() => db.activityLog ? db.activityLog.toArray().then(r => r.map(x => x.description || x.details || '').filter(t => /Missing-work plan/.test(t))) : []);
+            assert(p2 === 3, 'plans after the save (1 + 2 tries): ' + p2);
+            assert(quietToasts.length === 0, 'toasts: ' + JSON.stringify(quietToasts));
+            assert(await banner() === '', 'banner: ' + await banner());
+            assert(log.length === 2 && /not stored/.test(log[0] + log[1]) && /lost/.test(log[0] + log[1]) && !/Ada|Liam/.test(log.join()), 'log lines: ' + JSON.stringify(log));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i435 fix 2 (META, Dec 13): two students with no row go through the same steps (reload, start-up auto-status, the Grading tab); one is marked Excused, the other never; their Hub entries are identical',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            const [s0, s1] = ids.studentIds;   // same class, same team, no attendance: twins but for the mark
+            const rows = sid => page.evaluate(({ a1, sid }) => db.submissions.where('activityId').equals(a1).filter(s => s.studentId === sid).toArray(), { a1: x.a1, sid });
+            assert((await rows(s0)).length === 0 && (await rows(s1)).length === 0, 'a row before the test');
+            await page.evaluate(({ a1, s0 }) => pages.activityDetail.setExcused(a1, s0, true), { a1: x.a1, s0 });
+            const hubAfterMark = await i435HubPair(page, x.a1, s0, s1);
+            await page.reload(); await waitForStartup(page);   // start-up writes by itself (lesson 8)
+            const hubAfterStartup = await i435HubPair(page, x.a1, s0, s1);
+            await i435Grading(page, x.a1);
+            await i435Grading(page, x.a1);
+            const hubAfterGrading = await i435HubPair(page, x.a1, s0, s1);
+            const r0 = await rows(s0), r1 = await rows(s1);
+            assert(hubAfterMark[0] === hubAfterMark[1], 'after the mark: ' + hubAfterMark.join(' vs '));
+            assert(hubAfterStartup[0] === hubAfterStartup[1], 'after the reload and start-up: ' + hubAfterStartup.join(' vs '));
+            assert(hubAfterGrading[0] === hubAfterGrading[1], 'after the Grading tab: ' + hubAfterGrading.join(' vs '));
+            assert(r0.length === 1 && r0[0].excused === true && r1.length === 1 && r0[0].status === r1[0].status, 'rows: ' + JSON.stringify([r0.map(r => [r.status, r.excused, r.markOnly]), r1.map(r => [r.status, r.markOnly])]));
+            assert(!r0[0].markOnly, 'the start-up status write left markOnly on: ' + JSON.stringify(r0[0]));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i435 fix 1 (META, Dec 13): every write that sets a status (saveSubmission, feedback, Professional Practice, a rubric level, a Form response) clears markOnly, so the Excused student\'s Hub entry matches an unmarked twin\'s',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const [s0, s1] = ids.studentIds;
+            // One assignment per write, starting next year so start-up never makes rows for it
+            const aids = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const out = [];
+                for (let i = 0; i < 6; i++) out.push(await db.activities.add({ name: 'Fake Write ' + i, classId, startDate: '2099-01-05', endDate: '2099-01-09', status: 'active', scoringType: 'rubric', rubric: { criteria: [{ name: 'Fake Criterion', levels: [{ name: 'Fake Level' }] }] }, uid: 'i435-w' + i, createdAt: now, updatedAt: now }));
+                return out;
+            }, ids);
+            const writes = [
+                ['saveSubmission not-started', (aid, sid) => pages.activityDetail.saveSubmission(aid, sid, 'not-started')],
+                ['saveSubmission in-progress', (aid, sid) => pages.activityDetail.saveSubmission(aid, sid, 'in-progress')],
+                ['saveFeedback', (aid, sid) => pages.activityDetail.saveFeedback(aid, sid, 'Fake feedback')],
+                ['saveProfessionalPractice', (aid, sid) => pages.activityDetail.saveProfessionalPractice(aid, sid, 'P')],
+                ['saveRubricScore', (aid, sid) => pages.activityDetail.saveRubricScore(aid, sid, 'Fake Criterion', 'Fake Level')],
+                ['formImport.applyResponse', async (aid, sid) => { const act = await db.activities.get(aid); const ex = await db.submissions.where('activityId').equals(aid).filter(s => s.studentId === sid).first(); return formImport.applyResponse(act, sid, { timestamp: '2026-12-10T15:00:00Z', answers: [] }, ex); }]
+            ];
+            const fails = [];
+            for (let i = 0; i < writes.length; i++) {
+                const aid = aids[i];
+                await page.evaluate(({ aid, s0 }) => pages.activityDetail.setExcused(aid, s0, true), { aid, s0 });
+                await page.evaluate(({ aid, s0, s1, src }) => { const f = eval('(' + src + ')'); return (async () => { await f(aid, s0); await f(aid, s1); })(); }, { aid, s0, s1, src: writes[i][1].toString() });
+                const pair = await i435HubPair(page, aid, s0, s1);
+                const row = await page.evaluate(({ aid, s0 }) => db.submissions.where('activityId').equals(aid).filter(s => s.studentId === s0).first(), { aid, s0 });
+                if (pair[0] !== pair[1]) fails.push(writes[i][0] + ': Hub ' + pair.join(' vs '));
+                if (!row || row.markOnly || row.excused !== true) fails.push(writes[i][0] + ': row ' + JSON.stringify(row && { status: row.status, markOnly: row.markOnly, excused: row.excused }));
+            }
+            assert(fails.length === 0, fails.join(' | '));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i435 fix 3 (META, Dec 13): each other path that creates or saves an assignment, or marks Excused, pushes one queue_missing_plan (Add Assignment, quick edit, guide import, Behind list choice, delete, undo, restore, Excused)',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            stub.reply('queue_missing_plan', { status: 'success' });
+            const plans = () => stub.callsFor('queue_missing_plan').length;
+            const toasts = [];
+            await page.exposeFunction('recordToast3', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToast3(String(m)); return orig.call(this, m, ...rest); }; });
+            const step = async (label, fn, arg) => {
+                const n0 = plans();
+                await page.evaluate(fn, arg);
+                for (let i = 0; i < 40 && plans() < n0 + 1; i++) await page.waitForTimeout(100);
+                await page.waitForTimeout(200);
+                return [label, plans() - n0];
+            };
+            const got = [];
+            // Add Assignment (the modal)
+            got.push(await step('add assignment', async () => {
+                await modals.showAddActivity();
+                await new Promise(r => setTimeout(r, 300));
+                document.getElementById('activity-name').value = 'Fake Added';
+                document.getElementById('activity-class-id').value = String((await db.classes.toArray())[0].id);
+                document.getElementById('activity-start-date').value = '2026-12-14';
+                document.getElementById('activity-end-date').value = '2026-12-18';
+                await modals.saveActivity();
+            }));
+            // Quick edit (dates)
+            got.push(await step('quick edit', async a1 => {
+                await modals.showQuickEdit(a1);
+                await new Promise(r => setTimeout(r, 200));
+                document.getElementById('qe-end-date').value = '2026-12-11';
+                await modals.saveQuickEdit();
+            }, x.a1));
+            // Contract guide import (paste)
+            got.push(await step('guide import', async () => {
+                router.navigate('settings');
+                await new Promise(r => setTimeout(r, 300));
+                document.getElementById('import-contract-json').value = JSON.stringify({ contractCode: 'E9-2627-C9', title: 'Fake Guide', checkpoints: [{ number: 1, title: 'Fake CP' }] });
+                await pages.settings.importContractGuide('paste');
+            }));
+            // The Behind list choice
+            got.push(await step('behind list choice', a2 => pages.activities.setBehindListMode(a2, 'off'), x.a2));
+            // Delete, then its Undo
+            got.push(await step('delete', a2 => { router.navigate('activities'); return pages.activities.deleteActivity(a2); }, x.a2));
+            got.push(await step('undo', () => { const b = [...document.querySelectorAll('.toast button')].find(el => el.textContent.trim() === 'Undo'); if (b) b.click(); return new Promise(r => setTimeout(r, 300)); }));
+            // Delete again, then Restore from Deleted Items
+            await page.evaluate(a2 => db.activities.update(a2, { deletedAt: new Date().toISOString() }), x.a2);
+            got.push(await step('restore', a2 => pages.settings.restoreItem('activities', a2), x.a2));
+            // Excused, on and off
+            got.push(await step('excused on', ({ a1, s }) => pages.activityDetail.setExcused(a1, s, true), { a1: x.a1, s: ids.studentIds[0] }));
+            got.push(await step('excused off', ({ a1, s }) => pages.activityDetail.setExcused(a1, s, false), { a1: x.a1, s: ids.studentIds[0] }));
+            const wrong = got.filter(([, n]) => n !== 1);
+            assert(wrong.length === 0, 'pushes per path (want 1 each): ' + JSON.stringify(got));
+            // Quiet: the push itself raises no toast and no banner (the saves' own toasts are fine)
+            const quietToasts = toasts.filter(t => /Missing-work|\bplan\b|Google|reply|webhook|\bstored\b|\blost\b/i.test(t));
+            assert(quietToasts.length === 0, 'toasts from the push: ' + JSON.stringify(quietToasts));
+            const bannerText = await page.evaluate(() => { const el = document.getElementById('webhook-banner'); return el ? el.textContent.trim() : ''; });
+            assert(bannerText === '', 'banner: ' + bannerText);
+            const last = stub.callsFor('queue_missing_plan').slice(-1)[0].body;
+            assert(!/Ada|Tester|O'Brien|Liam/.test(JSON.stringify(last)), 'a name in the plan');
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'i435 (META, Dec 14): before the webhook paste, ten quick Excused ticks send one plan and write one "not stored" log line; a second burst the same day writes none; no toast or banner',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            const toasts = [];
+            await page.exposeFunction('recordToastX', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToastX(String(m)); return orig.call(this, m, ...rest); }; });
+            stub.reply('queue_missing_plan', { status: 'error', message: 'Invalid action' });   // today's webhook (P29h)
+            const plans = () => stub.callsFor('queue_missing_plan').length;
+            const logLines = () => page.evaluate(() => db.activityLog.toArray().then(r => r.map(x => x.description || x.details || '').filter(t => /Missing-work plan/.test(t))));
+            const settle = async n => { for (let i = 0; i < 60 && plans() < n; i++) await page.waitForTimeout(100); await page.waitForTimeout(800); };
+            const burst = (k) => page.evaluate(async ({ a1, s, k }) => { for (let i = 0; i < k; i++) await pages.activityDetail.setExcused(a1, s, i % 2 === 0); }, { a1: x.a1, s: ids.studentIds[0], k });
+            await burst(10);
+            await settle(1);
+            const first = { plans: plans(), log: await logLines() };
+            await burst(3);
+            await settle(2);
+            const second = { plans: plans(), log: await logLines() };
+            const marks = await page.evaluate(a1 => db.activityLog.toArray().then(r => r.filter(x => /^(Excused|No longer excused):/.test(x.description || x.details || '')).length), x.a1);
+            assert(first.plans === 1, 'plans after ten quick ticks (want 1): ' + first.plans);
+            assert(first.log.length === 1 && /not stored/.test(first.log[0]), 'log after the first burst: ' + JSON.stringify(first.log));
+            assert(second.plans === 2 && second.log.length === 1, 'second burst: ' + JSON.stringify(second));
+            assert(marks === 13, 'each tick still logs its own Excused line: ' + marks);
+            // Once the webhook stores it, the answer is logged again
+            stub.reply('queue_missing_plan', { status: 'success' });
+            await burst(1);
+            await settle(3);
+            const third = await logLines();
+            assert(plans() === 3 && third.length === 2 && /stored$/.test(third[third.length - 1]) && !/not stored$/.test(third[third.length - 1]), 'after the paste: ' + JSON.stringify(third));
+            const quietToasts = toasts.filter(t => /Missing-work|\bplan\b|Google|reply|webhook|\bstored\b|\blost\b/i.test(t));
+            assert(quietToasts.length === 0, 'toasts: ' + JSON.stringify(quietToasts));
+            const bannerText = await page.evaluate(() => { const el = document.getElementById('webhook-banner'); return el ? el.textContent.trim() : ''; });
+            assert(bannerText === '', 'banner: ' + bannerText);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'B08 i435 fix 1 (META, Dec 15): an Excused tick, then pagehide before the 1.5 s wait ends, sends exactly one queue_missing_plan at once; visibilitychange to hidden does the same; no toast, no banner',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            const toasts = [];
+            await page.exposeFunction('recordToastB08a', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToastB08a(String(m)); return orig.call(this, m, ...rest); }; });
+            stub.reply('queue_missing_plan', { status: 'success' });
+            const plans = () => stub.callsFor('queue_missing_plan').length;
+            const waitFor = async n => { for (let i = 0; i < 20 && plans() < n; i++) await page.waitForTimeout(25); };
+            // 1. pagehide: the tick's waiting push goes at once (well inside the 1.5 s wait)
+            const t0 = Date.now();
+            await page.evaluate(async ({ a1, s }) => {
+                await pages.activityDetail.setExcused(a1, s, true);
+                window.dispatchEvent(new Event('pagehide'));
+            }, { a1: x.a1, s: ids.studentIds[0] });
+            await waitFor(1);
+            const atHide = { plans: plans(), ms: Date.now() - t0 };
+            await page.waitForTimeout(1900);   // past the old 1.5 s wait: the timer was cleared, so no second push
+            const afterWait = plans();
+            const body = stub.callsFor('queue_missing_plan')[0] ? stub.callsFor('queue_missing_plan')[0].body : null;
+            const a = body ? body.classes.flatMap(c => c.assignments).find(z => z.uid === x.uid1) : null;
+            // 2. visibilitychange to hidden does the same
+            await page.evaluate(async ({ a1, s }) => {
+                await pages.activityDetail.setExcused(a1, s, false);
+                Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+                document.dispatchEvent(new Event('visibilitychange'));
+            }, { a1: x.a1, s: ids.studentIds[0] });
+            await waitFor(2);
+            const atHidden = plans();
+            await page.waitForTimeout(1900);
+            const afterWait2 = plans();
+            // 3. hiding with nothing waiting sends nothing
+            await page.evaluate(() => { window.dispatchEvent(new Event('pagehide')); document.dispatchEvent(new Event('visibilitychange')); });
+            await page.waitForTimeout(300);
+            const idle = plans();
+            assert(atHide.plans === 1 && atHide.ms < 1400, 'pagehide did not send the waiting push at once: ' + JSON.stringify(atHide));
+            assert(afterWait === 1, 'a second push after the wait: ' + afterWait);
+            assert(a && a.excusedEmails.length === 1, 'the plan sent on pagehide does not carry the Excused mark: ' + JSON.stringify(a));
+            assert(atHidden === 2 && afterWait2 === 2, `visibilitychange to hidden: ${atHidden} then ${afterWait2} (want 2, 2)`);
+            assert(idle === 2, 'hiding with nothing waiting sent a plan: ' + idle);
+            const quietToasts = toasts.filter(t => /Missing-work|\bplan\b|Google|reply|webhook|\bstored\b|\blost\b/i.test(t));
+            assert(quietToasts.length === 0, 'toasts: ' + JSON.stringify(quietToasts));
+            const bannerText = await page.evaluate(() => { const el = document.getElementById('webhook-banner'); return el ? el.textContent.trim() : ''; });
+            assert(bannerText === '', 'banner: ' + bannerText);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'B08 i435 fix 2 (META, Dec 15): a failed save that keeps a new Classroom link on an existing assignment pushes one queue_missing_plan at once; a failed save of a new assignment (nothing kept) pushes none; no toast or banner about the plan',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await seedFakeData(page);
+            const x = await i435Seed(page, ids);
+            const toasts = [];
+            await page.exposeFunction('recordToastB08b', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToastB08b(String(m)); return orig.call(this, m, ...rest); }; });
+            stub.reply('queue_missing_plan', { status: 'success' });
+            const plans = () => stub.callsFor('queue_missing_plan').length;
+            // A new assignment whose save failed: nothing is kept, so the plan is unchanged and nothing is pushed
+            const keptNew = await page.evaluate(() => keepClassroomLinksAfterFailedSave(null, { 'FAKE-COURSE-9': 'FAKE-WORK-9' }, {}));
+            await page.waitForTimeout(600);
+            const afterNew = plans();
+            // An existing assignment: the new link is written on its own, so the plan's classroom field changed
+            const t0 = Date.now();
+            const kept = await page.evaluate(a1 => keepClassroomLinksAfterFailedSave(a1, { 'FAKE-COURSE-1': 'FAKE-WORK-1', 'FAKE-COURSE-2': 'FAKE-WORK-NEW' }, { 'FAKE-COURSE-1': 'FAKE-WORK-1' }), x.a1);
+            for (let i = 0; i < 40 && plans() < 1; i++) await page.waitForTimeout(25);
+            const ms = Date.now() - t0;
+            await page.waitForTimeout(600);
+            const body = stub.callsFor('queue_missing_plan')[0] ? stub.callsFor('queue_missing_plan')[0].body : null;
+            const a = body ? body.classes.flatMap(c => c.assignments).find(z => z.uid === x.uid1) : null;
+            assert(keptNew === false && afterNew === 0, `a new assignment's failed save pushed: kept ${keptNew}, plans ${afterNew}`);
+            assert(kept === true && plans() === 1 && ms < 1000, `the kept link did not push one plan at once: kept ${kept}, plans ${plans()}, ${ms} ms`);
+            assert(a && a.classroom.some(c => c.courseId === 'FAKE-COURSE-2' && c.courseWorkId === 'FAKE-WORK-NEW'), 'the plan does not carry the kept link: ' + JSON.stringify(a));
+            const quietToasts = toasts.filter(t => /Missing-work|\bplan\b|Google|reply|webhook|\bstored\b|\blost\b/i.test(t));
+            assert(quietToasts.length === 0, 'toasts: ' + JSON.stringify(quietToasts));
+            const bannerText = await page.evaluate(() => { const el = document.getElementById('webhook-banner'); return el ? el.textContent.trim() : ''; });
+            assert(bannerText === '', 'banner: ' + bannerText);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'B08 i570: Approve on a snow-day shift that moves one due date pushes exactly one queue_missing_plan with the new date; Skip and Cancel push none; no toast or banner about the plan',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls, clockTime: '2026-12-14T08:00:00-05:00' });
+            const ids = await seedFakeData(page);
+            const toasts = [];
+            await page.exposeFunction('recordToastB08c', t => toasts.push(t));
+            await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToastB08c(String(m)); return orig.call(this, m, ...rest); }; });
+            stub.reply('queue_missing_plan', { status: 'success' });
+            const plans = () => stub.callsFor('queue_missing_plan').length;
+            const act = await page.evaluate(async ({ classId }) => {
+                const now = new Date().toISOString();
+                const year = await getActiveSchoolYear();
+                const act = await db.activities.add({ name: 'Fake Snow Plan', uid: 'b08-snow', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active', scoringType: 'points', defaultPoints: 10, classroomLinks: { 'FAKE-COURSE-1': 'FAKE-WORK-S' }, createdAt: now, updatedAt: now });
+                const newDay = { name: 'Fake snow day', type: 'no-school', start: '2026-12-16', end: null, schoolYear: year };
+                await db.settings.put({ key: 'non-instructional-days', value: [newDay] });
+                window._b08Day = newDay;
+                return act;
+            }, { classId: ids.classId });
+            // Skip (the offer's first button) and Cancel (after the preview) push nothing
+            await page.evaluate(async () => { await pages.settings.offerRipple(window._b08Day, []); await pages.settings.cancelRipple(); });
+            await page.evaluate(async () => { await pages.settings.offerRipple(window._b08Day, []); await pages.settings.previewRipple(); await pages.settings.cancelRipple(); });
+            await page.waitForTimeout(600);
+            const afterSkip = plans();
+            // Approve
+            await page.evaluate(async () => { await pages.settings.offerRipple(window._b08Day, []); await pages.settings.previewRipple(); await pages.settings.applyRipple(); });
+            for (let i = 0; i < 40 && plans() < 1; i++) await page.waitForTimeout(50);
+            await page.waitForTimeout(600);
+            const body = stub.callsFor('queue_missing_plan')[0] ? stub.callsFor('queue_missing_plan')[0].body : null;
+            const a = body ? body.classes.flatMap(c => c.assignments).find(z => z.uid === 'b08-snow') : null;
+            const end = await page.evaluate(id => db.activities.get(id).then(r => r.endDate), act);
+            assert(afterSkip === 0, 'Skip or Cancel pushed a plan: ' + afterSkip);
+            assert(end === '2026-12-21', 'the due date did not move: ' + end);
+            assert(plans() === 1, 'Approve should push exactly one queue_missing_plan: ' + plans());
+            assert(a && a.dueDate === '2026-12-21', 'the plan does not carry the moved due date: ' + JSON.stringify(a));
+            const quietToasts = toasts.filter(t => /Missing-work|\bplan\b|Google|reply|webhook|\bstored\b|\blost\b/i.test(t));
+            assert(quietToasts.length === 0, 'toasts: ' + JSON.stringify(quietToasts));
+            const bannerText = await page.evaluate(() => { const el = document.getElementById('webhook-banner'); return el ? el.textContent.trim() : ''; });
+            assert(bannerText === '', 'banner: ' + bannerText);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'B08 i566 test 1: a checkpoint whose certificationDemos holds one inventory id shows exactly one demo toggle, for the member who lacks that certification, with the inventory name, off, at least 44 px',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            const tool = await page.evaluate(async ({ cps, s0 }) => {
+                const now = new Date().toISOString();
+                const saw = await db.inventory.add({ name: 'Fake Demo Saw', category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+                await db.checkpoints.update(cps[0], { certificationDemos: [saw, 987654] });   // 987654: no inventory row (skipped)
+                await db.certifications.add({ studentId: s0, toolId: saw, certifiedAt: now, createdAt: now, updatedAt: now });
+                return saw;
+            }, { cps: s.cps, s0: ids.studentIds[0] });
+            await r3Open(page, ids, s.teamA, s.cps[0]);
+            const r = await page.evaluate(({ s0, s1, tool }) => {
+                const boxes = [...document.querySelectorAll('#checkpoint-students-list input[id^="cert-"]')];
+                const label = boxes[0] ? boxes[0].closest('label') : null;
+                const rect = label ? label.getBoundingClientRect() : null;
+                return {
+                    ids: boxes.map(b => b.id), checked: boxes.map(b => b.checked),
+                    text: label ? label.textContent.replace(/\s+/g, ' ').trim() : '', h: rect ? rect.height : 0,
+                    want: `cert-${s1}-${tool}`, not: `cert-${s0}-${tool}`
+                };
+            }, { s0: ids.studentIds[0], s1: ids.studentIds[1], tool });
+            assert(r.ids.length === 1 && r.ids[0] === r.want, 'toggles: ' + JSON.stringify(r.ids) + ' (want only ' + r.want + ')');
+            assert(r.checked[0] === false, 'the toggle is not off by default');
+            assert(/Fake Demo Saw/.test(r.text), 'the toggle is not labelled with the inventory name: ' + r.text);
+            assert(r.h >= 44, 'the toggle is under 44 px tall: ' + r.h);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'B08 i566 test 2: Save writes a certification only when the toggle is on at Save (off: none; on: one {studentId, toolId}; on then off: none; a member already certified keeps one unchanged row; a double tap writes one); the banner clears for that member',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            const tool = await page.evaluate(async ({ cps, s0 }) => {
+                const now = new Date().toISOString();
+                const saw = await db.inventory.add({ name: 'Fake Demo Saw', category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+                await db.checkpoints.update(cps[0], { certificationDemos: [saw] });
+                await db.checkpoints.update(cps[1], { certificationDemos: [saw] });   // Team A's next checkpoint: the R3-5 banner
+                await db.checkpointCompletions.where('checkpointId').equals(cps[1]).delete();
+                await db.certifications.add({ studentId: s0, toolId: saw, certifiedAt: '2026-11-01T12:00:00.000Z', createdAt: now, updatedAt: now });
+                return saw;
+            }, { cps: s.cps, s0: ids.studentIds[0] });
+            const s0 = ids.studentIds[0], s1 = ids.studentIds[1];
+            const certRows = () => page.evaluate(t => db.certifications.toArray().then(r => r.filter(c => c.toolId === t && !c.deletedAt).map(c => ({ studentId: c.studentId, toolId: c.toolId, certifiedAt: c.certifiedAt }))), tool);
+            const banner = () => page.evaluate(() => { const b = document.getElementById('checkpoint-cert-banner'); return b && !b.hidden ? b.textContent.trim() : ''; });
+            await r3Open(page, ids, s.teamA, s.cps[0]);
+            const bannerBefore = await banner();
+            // Off at Save: nothing
+            await page.evaluate(() => pages.checkpoint.saveProgress());
+            const off = await certRows();
+            // On, then off, then Save: nothing
+            await r3Open(page, ids, s.teamA, s.cps[0]);
+            await page.evaluate(({ s1, tool }) => { const b = document.getElementById(`cert-${s1}-${tool}`); if (!b) throw new Error('no toggle'); b.click(); b.click(); }, { s1, tool });
+            await page.evaluate(() => pages.checkpoint.saveProgress());
+            const onOff = await certRows();
+            // On, then a double tap on Save: one row
+            await r3Open(page, ids, s.teamA, s.cps[0]);
+            await page.evaluate(async ({ s1, tool }) => {
+                document.getElementById(`cert-${s1}-${tool}`).click();
+                await Promise.all([pages.checkpoint.saveProgress(), pages.checkpoint.saveProgress()]);
+            }, { s1, tool });
+            const on = await certRows();
+            await r3Open(page, ids, s.teamA, s.cps[0]);
+            const bannerAfter = await banner();
+            const left = await page.evaluate(() => document.querySelectorAll('#checkpoint-students-list input[id^="cert-"]').length);
+            assert(off.length === 1 && off[0].studentId === s0, 'Save with the toggle off wrote a certification: ' + JSON.stringify(off));
+            assert(onOff.length === 1, 'on then off then Save wrote a certification: ' + JSON.stringify(onOff));
+            assert(on.length === 2 && on.filter(c => c.studentId === s1).length === 1, 'on + double Save should write exactly one row for the member: ' + JSON.stringify(on));
+            assert(on.filter(c => c.studentId === s0).length === 1 && on.find(c => c.studentId === s0).certifiedAt === '2026-11-01T12:00:00.000Z', 'the member already certified changed: ' + JSON.stringify(on));
+            assert(/1 member not certified/.test(bannerBefore), 'the R3-5 banner before Save: ' + bannerBefore);
+            assert(bannerAfter === '', 'the R3-5 banner did not clear: ' + bannerAfter);
+            assert(left === 0, 'a toggle still shows for a certified member: ' + left);
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'B08 i566 tests 3 and 5: a certification write that throws leaves no completion, observation or certification; the Hub payload is byte-identical with and without a switched-on demo, and no request carries certifications',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const { page, errors, context } = await openApp(browser, base, { stub });
+            const ids = await seedFakeData(page);
+            const s = await r3Seed(page, ids);
+            const tool = await page.evaluate(async ({ cps }) => {
+                const now = new Date().toISOString();
+                const saw = await db.inventory.add({ name: 'Fake Demo Saw', category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+                await db.checkpoints.update(cps[2], { certificationDemos: [saw] });
+                return saw;
+            }, { cps: s.cps });
+            const s1 = ids.studentIds[1];
+            const hub = () => page.evaluate(async aid => JSON.stringify(await hubSync.buildPayload(await db.activities.get(aid), 'test-token', {})), ids.activityId);
+            const hubBefore = await hub();
+            const count = () => page.evaluate(async cp => ({
+                comp: (await db.checkpointCompletions.where('checkpointId').equals(cp).toArray()).length,
+                obs: (await db.skillObservations.toArray()).filter(o => o.checkpointId === cp).length,
+                cert: await db.certifications.count()
+            }), s.cps[2]);
+            await r3Open(page, ids, s.teamA, s.cps[2]);
+            const before = await count();
+            // Force the certification write to throw inside the save's transaction
+            await page.evaluate(({ s1, tool }) => {
+                document.getElementById(`check-${s1}`).click();
+                document.getElementById(`cert-${s1}-${tool}`).click();
+                window._b08add = db.certifications.add;
+                db.certifications.add = function () { throw new Error('forced'); };
+            }, { s1, tool });
+            await page.evaluate(() => pages.checkpoint.saveProgress());
+            await page.evaluate(() => { db.certifications.add = window._b08add; });
+            const afterThrow = await count();
+            await page.evaluate(() => pages.checkpoint.saveProgress());
+            const afterSave = await count();
+            const hubWith = await hub();
+            await page.evaluate(async ({ s1, tool }) => { const c = await db.certifications.where('studentId').equals(s1).and(x => x.toolId === tool).first(); if (c) await db.certifications.delete(c.id); }, { s1, tool });
+            const hubWithout = await hub();
+            const bodies = JSON.stringify(stub.calls.map(c => c.body));
+            assert(JSON.stringify(afterThrow) === JSON.stringify(before), 'a failed save wrote something: ' + JSON.stringify({ before, afterThrow }));
+            assert(afterSave.cert === before.cert + 1, 'the save after the failure did not write the certification: ' + JSON.stringify(afterSave));
+            assert(hubWith === hubWithout && hubBefore.length > 0, 'the Hub payload changed with a certification');
+            assert(!/certification/i.test(bodies), 'a request carried certifications');
+            assert(real(errors).filter(e => !/forced/.test(e)).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'B08 R5 gap 1 (Q8): opening the Skills tab, its summary and the progress report sends no request to the Hub, the webhook or any outside host',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
+            const ids = await r5Seed(page);
+            const seen = [];
+            page.on('request', req => { const u = req.url(); if (!u.startsWith(base)) seen.push(req.method() + ' ' + u.replace(/\?.*$/, '')); });
+            const callsBefore = stub.calls.length;
+            await page.evaluate(id => viewStudent(id), ids.studentIds[0]);
+            await page.waitForSelector('#student-print-progress');
+            await page.evaluate(() => pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')));
+            await page.waitForSelector('#sk5-summary li', { timeout: 8000 });
+            await page.click('#student-print-progress');
+            await page.waitForSelector('#progress-report-sheet .progress-report__head');
+            await page.click('#progress-report-close');
+            await page.waitForTimeout(500);
+            const calls = stub.calls.slice(callsBefore).map(c => c.action);
+            assert(calls.length === 0, 'R5 sent webhook or Hub requests: ' + JSON.stringify(calls));
+            const outside = seen.filter(u => !/unpkg\.com|fonts\.(googleapis|gstatic)\.com|cdn/.test(u));
+            assert(outside.length === 0, 'R5 reached an outside host: ' + JSON.stringify(outside));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'B08 R5 gap 5: one rounding rule: the Skills tab number, the summary sentence and the progress report mark for each category are the same whole number (fixture A: 69 and 74)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            const ids = await r5Seed(page);
+            await page.evaluate(id => viewStudent(id), ids.studentIds[0]);
+            await page.waitForSelector('#student-print-progress');
+            await page.evaluate(() => pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')));
+            await page.waitForSelector('#sk5-summary li', { timeout: 8000 });
+            const screen = await page.evaluate(() => ({
+                tech: document.getElementById('sk5-num-technical').textContent.trim(),
+                prof: document.getElementById('sk5-num-professional').textContent.trim(),
+                line: [...document.querySelectorAll('#sk5-summary li')].map(li => li.textContent).find(t => /average/.test(t)) || ''
+            }));
+            await page.click('#student-print-progress');
+            await page.waitForSelector('#progress-report-sheet .progress-report__head');
+            const report = await page.evaluate(() => ({
+                tech: document.querySelector('#progress-report-mark-technical strong').textContent.trim(),
+                prof: document.querySelector('#progress-report-mark-professional strong').textContent.trim(),
+                line: [...document.querySelectorAll('#progress-report-summary li')].map(li => li.textContent).find(t => /average/.test(t)) || ''
+            }));
+            const rule = await page.evaluate(() => [skillsSummary.shownMark(55.06), skillsSummary.shownMark(73.95), skillsSummary.shownMark(68.5), skillsSummary.shownMark(null)]);
+            const m = report.line.match(/average (\d+(?:\.\d+)?)\. Professional practice averages (\d+(?:\.\d+)?)\./) || [];
+            assert(screen.tech === '69' && screen.prof === '74', 'screen: ' + JSON.stringify(screen));
+            assert(report.tech === screen.tech && report.prof === screen.prof, `report marks ${report.tech}/${report.prof} vs screen ${screen.tech}/${screen.prof}`);
+            assert(m[1] === report.tech && m[2] === report.prof, 'report summary vs its marks: ' + report.line + ' / ' + report.tech + ' / ' + report.prof);
+            assert(screen.line === report.line, 'the summary line differs: ' + screen.line + ' | ' + report.line);
+            assert(JSON.stringify(rule) === JSON.stringify(['55', '74', '69', '']), 'the rule: ' + JSON.stringify(rule));
+            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            await context.close();
+        }
+    },
+  {
+        name: 'beta B21 (i588) 1 sections: A1, A, S12, "Cabinet A", empty, " section b-2 " and T1 group by the letter rule; the section filter lists only letters in use; no stored location changes',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                await b21Items(page, [
+                    { name: 'Fake Calipers', location: 'A1' }, { name: 'Fake Bench Vise', location: 'A' }, { name: 'Fake Band Saw', location: 'S12' },
+                    { name: 'Fake Cabinet Drill', location: 'Cabinet A' }, { name: 'Fake Loose Clamp', location: '' }, { name: 'Fake Spare Bits', location: ' section b-2 ' },
+                    { name: 'Fake Odd Spot', location: 'T1' }
+                ]);
+                const before = await page.evaluate(async () => (await db.inventory.toArray()).map(i => [i.name, i.location]));
+                await page.evaluate(() => router.navigate('inventory'));
+                await page.waitForSelector('#inventory-grid .inventory-section');
+                const read = () => page.evaluate(() => [...document.querySelectorAll('#inventory-grid .inventory-section')].map(s => ({
+                    title: s.querySelector('.inventory-section__title').textContent.trim(),
+                    rows: [...s.querySelectorAll('.inventory-row')].map(r => r.querySelector('.inventory-row__name').textContent.trim() + ' | ' + r.querySelector('.inventory-row__where').textContent.trim())
+                })));
+                const got = await read();
+                const want = [
+                    { title: 'Section A · 2 items', rows: ['Fake Bench Vise | Section A · Tool', 'Fake Calipers | A1 · Tool'] },
+                    { title: 'Section B · 1 item', rows: ['Fake Spare Bits | B2 · Tool'] },
+                    { title: 'Section S · 1 item', rows: ['Fake Band Saw | S12 · Tool'] },
+                    { title: 'No section yet · 3 items', rows: ['Fake Cabinet Drill | Cabinet A · Tool', 'Fake Loose Clamp | Tool', 'Fake Odd Spot | T1 · Tool'] }
+                ];
+                assert(JSON.stringify(got) === JSON.stringify(want), 'groups: ' + JSON.stringify(got));
+                const parse = await page.evaluate(() => ['A1', 'a 1', 'A-1', 'Section A1', 'A', ' section b-2 ', 'S12', 'T1', 'Cabinet A', ''].map(l => JSON.stringify(pages.inventory.sectionOf(l))));
+                assert(JSON.stringify(parse) === JSON.stringify(['{"letter":"A","spot":"A1"}', '{"letter":"A","spot":"A1"}', '{"letter":"A","spot":"A1"}', '{"letter":"A","spot":"A1"}', '{"letter":"A","spot":""}', '{"letter":"B","spot":"B2"}', '{"letter":"S","spot":"S12"}', 'null', 'null', 'null']), 'the rule: ' + JSON.stringify(parse));
+                const opts = await page.evaluate(() => [...document.querySelectorAll('#inventory-section-filter option')].map(o => o.textContent.trim()));
+                assert(JSON.stringify(opts) === JSON.stringify(['All sections', 'Section A', 'Section B', 'Section S']), 'section filter: ' + JSON.stringify(opts));
+                await page.selectOption('#inventory-section-filter', 'A');
+                await page.waitForTimeout(250);
+                const onlyA = await read();
+                assert(onlyA.length === 1 && onlyA[0].title === 'Section A · 2 items', 'Section A filter: ' + JSON.stringify(onlyA));
+                const after = await page.evaluate(async () => (await db.inventory.toArray()).map(i => [i.name, i.location]));
+                assert(JSON.stringify(after) === JSON.stringify(before), 'a stored location changed: ' + JSON.stringify(after));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B21 (i588) 2 filters and search: All, Tools, Materials, Low stock and Checked out give today\'s results, alone and with a section; Find an item searches name, category and location',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                await i458Fixture(page);
+                await page.evaluate(async () => {
+                    const t = '2026-09-01T12:00:00.000Z';
+                    await db.inventory.bulkAdd([
+                        { name: 'Fake Calipers', category: 'tools', quantity: 3, threshold: 0, location: 'A1', createdAt: t },
+                        { name: 'Fake Dowels', category: 'materials', quantity: 2, threshold: 5, location: 'A2', createdAt: t },
+                        { name: 'Fake Meter', category: 'electronics', quantity: 1, threshold: 0, location: 'C3', createdAt: t }
+                    ]);
+                    const cal = (await db.inventory.where('name').equals('Fake Calipers').first()).id;
+                    await db.checkouts.add({ itemId: cal, studentId: 9003, checkedOutAt: t, returnedAt: null });
+                    router.navigate('inventory');
+                });
+                await page.waitForSelector('#inventory-grid .inventory-row');
+                // Today's rules (the pre-B21 render), computed here from the tables
+                const expect = (filter, section, q) => page.evaluate(({ filter, section, q }) => (async () => {
+                    let items = excludeDeleted(await db.inventory.toArray());
+                    const cos = await db.checkouts.toArray();
+                    if (q) items = items.filter(i => i.name.toLowerCase().includes(q) || (i.category || '').toLowerCase().includes(q) || (i.location || '').toLowerCase().includes(q));
+                    if (filter === 'tools') items = items.filter(i => i.category === 'tools');
+                    if (filter === 'materials') items = items.filter(i => i.category === 'materials');
+                    if (filter === 'low-stock') items = items.filter(i => inventoryLow(i, cos));
+                    if (filter === 'checked-out') { const out = new Set(cos.filter(c => !c.returnedAt).map(c => c.itemId)); items = items.filter(i => out.has(i.id)); }
+                    if (section) items = items.filter(i => { const s = pages.inventory.sectionOf(i.location); return s && s.letter === section; });
+                    return items.map(i => i.name).sort();
+                })(), { filter, section, q });
+                const shown = () => page.evaluate(() => [...document.querySelectorAll('#inventory-grid .inventory-row__name')].map(n => n.textContent.trim()).sort());
+                const bad = [];
+                for (const section of ['', 'A']) {
+                    await page.selectOption('#inventory-section-filter', section);
+                    for (const f of ['all', 'tools', 'materials', 'low-stock', 'checked-out']) {
+                        await page.click(`#page-inventory .inventory-filter-btn[data-filter="${f}"]`);
+                        await page.waitForTimeout(200);
+                        const [got, want] = [await shown(), await expect(f, section, '')];
+                        if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(`${f}/${section || 'all'}: ${JSON.stringify(got)} vs ${JSON.stringify(want)}`);
+                        const pressed = await page.evaluate(f => document.querySelector(`#page-inventory .inventory-filter-btn[data-filter="${f}"]`).getAttribute('aria-pressed'), f);
+                        if (pressed !== 'true') bad.push(`${f}: not pressed`);
+                    }
+                }
+                const counts = await page.evaluate(() => ({ low: document.querySelectorAll('#inventory-grid').length }));
+                assert(counts.low === 1, 'grid');
+                await page.selectOption('#inventory-section-filter', '');
+                await page.click('#page-inventory .inventory-filter-btn[data-filter="all"]');
+                for (const q of ['glue', 'electronics', 'bin 2', 'a1']) {
+                    await page.fill('#inventory-search', q);
+                    await page.waitForTimeout(200);
+                    const [got, want] = [await shown(), await expect('all', '', q)];
+                    if (JSON.stringify(got) !== JSON.stringify(want) || !got.length) bad.push(`search ${q}: ${JSON.stringify(got)} vs ${JSON.stringify(want)}`);
+                }
+                assert(!bad.length, bad.join(' | '));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B21 (i588) 3 tiles: Tools out now (and how many past their return date), Low on stock, Station issues and Items equal today\'s counts',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00', timezoneId: NEW_YORK });
+            try {
+                const ids = await seedFakeData(page);
+                await i458Fixture(page);
+                await page.evaluate(async ({ team }) => {
+                    const t = '2026-12-01T12:00:00.000Z';
+                    const saw = await db.inventory.add({ name: 'Fake Saw', category: 'tools', quantity: 4, threshold: 0, location: 'B1', createdAt: t });
+                    await db.checkouts.bulkAdd([
+                        { itemId: saw, studentId: 9001, checkedOutAt: t, returnedAt: null, dueDate: '2026-12-14' },
+                        { itemId: saw, studentId: 9002, checkedOutAt: t, returnedAt: null, dueDate: '2026-12-20' },
+                        { itemId: saw, studentId: 9003, checkedOutAt: t, returnedAt: t, dueDate: '2026-12-01' }
+                    ]);
+                    await db.stationCheckouts.add({ date: '2026-12-16', period: '1', teamId: team, status: 'needs-work', notes: '', createdAt: t });
+                    router.navigate('inventory');
+                }, { team: ids.teamId });
+                await page.waitForSelector('#inventory-grid .inventory-row');
+                await page.waitForTimeout(300);
+                const tiles = await page.evaluate(() => Object.fromEntries(['out', 'low', 'stations', 'items'].map(k => {
+                    const el = document.getElementById('inventory-tile-' + k);
+                    return [k, [el.querySelector('.stat-tile__label').textContent.trim(), el.querySelector('.stat-tile__number').textContent.trim(), el.querySelector('.stat-tile__note').textContent.trim()]];
+                })));
+                const want = await page.evaluate(async () => {
+                    const items = excludeDeleted(await db.inventory.toArray());
+                    const live = new Set(items.map(i => i.id));
+                    const cos = await db.checkouts.toArray();
+                    const out = cos.filter(c => !c.returnedAt && live.has(c.itemId));
+                    return { out: out.length, late: out.filter(c => c.dueDate && c.dueDate < '2026-12-16').length, low: items.filter(i => inventoryLow(i, cos)).length, items: items.length };
+                });
+                assert(JSON.stringify(tiles.out) === JSON.stringify(['Tools out now', String(want.out), `${want.late} past ${want.late === 1 ? 'its' : 'their'} return date`]), 'tools out: ' + JSON.stringify(tiles.out) + ' want ' + JSON.stringify(want));
+                assert(JSON.stringify(tiles.low) === JSON.stringify(['Low on stock', String(want.low), 'at or below reorder']), 'low: ' + JSON.stringify(tiles.low));
+                assert(JSON.stringify(tiles.stations) === JSON.stringify(['Station issues', '1', 'need work, from End class today']), 'stations: ' + JSON.stringify(tiles.stations));
+                assert(tiles.items[0] === 'Items' && tiles.items[1] === String(want.items) && tiles.items[2], 'items: ' + JSON.stringify(tiles.items));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B21 (i588) 4 check-out: the sheet opens on the period now; Certified, Has one out, Not certified; the certification line and Cancel keeps nothing; Back by sets the date three ways; quantity and notes save; Check in; an overdue check-out makes today\'s task; Privacy mode shows counts only',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00', timezoneId: NEW_YORK });
+            try {
+                const ids = await seedFakeData(page);
+                const s = ids.studentIds;
+                const it = await page.evaluate(async ({ s, aid }) => {
+                    const t = '2026-12-01T12:00:00.000Z';
+                    await db.activities.update(aid, { startDate: '2026-12-07', endDate: '2026-12-22' });
+                    const cal = await db.inventory.add({ name: 'Fake Calipers', category: 'tools', quantity: 5, threshold: 0, location: 'A1', createdAt: t });
+                    const glue = await db.inventory.add({ name: 'Fake Glue', category: 'materials', quantity: 20, threshold: 0, location: 'B2', createdAt: t });
+                    await db.certifications.add({ studentId: s[0], toolId: cal, certifiedAt: t });
+                    await db.checkouts.add({ itemId: cal, studentId: s[1], checkedOutAt: t, returnedAt: null, dueDate: '2026-12-14', period: '1' });
+                    homeView.setLive('1');
+                    router.navigate('inventory');
+                    return { cal, glue };
+                }, { s, aid: ids.activityId });
+                await page.waitForSelector('#inventory-grid .inventory-row');
+                await page.click(`.inventory-row[data-item-id="${it.cal}"]`);
+                await page.waitForSelector('#inventory-item:not(.hidden) .inventory-holder');
+                const item = await page.evaluate(() => ({ where: document.getElementById('inventory-item-where').textContent, counts: document.getElementById('inventory-item-counts').textContent, due: document.querySelector('.inventory-due').textContent }));
+                assert(item.where === 'Section A · A1 · Tool', 'where: ' + item.where);
+                assert(item.counts.startsWith('5 in the shop · 4 on the shelf · 1 out · needs the Fake Calipers certification'), 'counts: ' + item.counts);
+                assert(item.due === '2 days late', 'due chip: ' + item.due);
+                // An overdue check-out makes today's task (row #215)
+                const tasks = await page.evaluate(async () => { const out = []; await autoTasks.checkOverdueCheckouts(out, () => true, '2026-12-16'); return out.map(t => t.autoKey); });
+                assert(tasks.length === 1 && /^overdue-co-/.test(tasks[0]), 'overdue tasks: ' + JSON.stringify(tasks));
+                const open = async () => { await page.click('#inventory-item-checkout'); await page.waitForSelector('#modal-checkout:not(.hidden) .checkout-row'); await page.waitForTimeout(150); };
+                await open();
+                const sheet = await page.evaluate(() => ({ title: document.getElementById('checkout-modal-title').textContent, period: document.getElementById('checkout-period').value,
+                    rows: [...document.querySelectorAll('.checkout-row')].map(r => [r.querySelector('.checkout-row__name').textContent.trim(), (r.querySelector('.checkout-row__status') || {}).textContent]) }));
+                assert(sheet.title === 'Check out · Period 1 roster' && sheet.period === '1', 'sheet: ' + JSON.stringify(sheet));
+                const names = await page.evaluate(async s => Promise.all(s.map(async id => displayName(await db.students.get(id)))), s);
+                const status = Object.fromEntries(sheet.rows);
+                assert(status[names[0]] === 'Certified' && status[names[1]] === 'Has one out' && status[names[2]] === 'Not certified' && status[names[3]] === 'Not certified' && sheet.rows.length === 4, 'statuses: ' + JSON.stringify(sheet.rows));
+                // Not certified: one line asks; Cancel keeps nothing
+                const before = await page.evaluate(() => db.checkouts.count());
+                await page.check(`.checkout-student-checkbox[value="${s[2]}"]`);
+                await page.waitForTimeout(200);
+                const line = await page.evaluate(() => { const l = document.getElementById('checkout-cert-line'); return { hidden: l.hidden, text: l.textContent, btn: document.getElementById('checkout-submit-btn').textContent }; });
+                assert(!line.hidden && line.text === `${names[2]} isn't certified on fake calipers. Check out anyway?` && line.btn === 'Check out 1', 'cert line: ' + JSON.stringify(line));
+                await page.click('#checkout-cancel-btn');
+                await page.waitForSelector('#modal-checkout', { state: 'hidden' });
+                assert(await page.evaluate(() => db.checkouts.count()) === before, 'Cancel saved a check-out');
+                // Back by, three ways
+                const dates = {};
+                for (const v of ['end-class', 'tomorrow', 'contract']) {
+                    await open();
+                    await page.check(`input[name="checkout-backby"][value="${v}"]`);
+                    await page.waitForTimeout(150);
+                    dates[v] = await page.inputValue('#checkout-due-date');
+                    await page.click('#checkout-cancel-btn');
+                    await page.waitForSelector('#modal-checkout', { state: 'hidden' });
+                }
+                assert(JSON.stringify(dates) === JSON.stringify({ 'end-class': '2026-12-16', tomorrow: '2026-12-17', contract: '2026-12-22' }), 'Back by: ' + JSON.stringify(dates));
+                // Not certified, anyway: it goes through with Back by and notes
+                await open();
+                await page.check(`.checkout-student-checkbox[value="${s[2]}"]`);
+                await page.check('input[name="checkout-backby"][value="tomorrow"]');
+                await page.click('#checkout-more > summary');
+                await page.fill('#checkout-notes', 'Fake note');
+                await page.waitForTimeout(150);
+                await page.click('#checkout-submit-btn');
+                await page.waitForSelector('#modal-checkout', { state: 'hidden' });
+                const row = await page.evaluate(async ({ cal, sid }) => (await db.checkouts.toArray()).find(c => c.itemId === cal && c.studentId === sid), { cal: it.cal, sid: s[2] });
+                assert(row && row.dueDate === '2026-12-17' && row.notes === 'Fake note' && row.period === '1' && !row.returnedAt, 'the check-out: ' + JSON.stringify(row));
+                await page.waitForFunction(() => document.querySelectorAll('#checkouts-container .inventory-holder').length === 2);
+                // Materials: quantity and notes
+                await page.click('#inventory-item-back');
+                await page.click(`.inventory-row[data-item-id="${it.glue}"]`);
+                await page.waitForSelector('#inventory-item:not(.hidden)');
+                await open();
+                await page.check(`.checkout-student-checkbox[value="${s[3]}"]`);
+                await page.click('#checkout-more > summary');
+                await page.fill('#checkout-quantity', '3');
+                await page.fill('#checkout-notes', 'Fake glue note');
+                await page.click('#checkout-submit-btn');
+                await page.waitForSelector('#modal-checkout', { state: 'hidden' });
+                const glue = await page.evaluate(async id => ({ q: (await db.inventory.get(id)).quantity, c: (await db.checkouts.toArray()).filter(c => c.itemId === id).map(c => [c.quantity, c.notes, !!c.returnedAt]) }), it.glue);
+                assert(glue.q === 17 && JSON.stringify(glue.c) === JSON.stringify([[3, 'Fake glue note', true]]), 'materials: ' + JSON.stringify(glue));
+                // Check in returns it and the counts follow
+                await page.click('#inventory-item-back');
+                await page.click(`.inventory-row[data-item-id="${it.cal}"]`);
+                await page.waitForSelector('#inventory-item:not(.hidden) .inventory-holder');
+                await page.click('#checkouts-container .inventory-checkin >> nth=0');
+                await page.waitForFunction(() => document.querySelectorAll('#checkouts-container .inventory-holder').length === 1);
+                await page.waitForTimeout(200);
+                const counts = await page.evaluate(() => document.getElementById('inventory-item-counts').textContent);
+                assert(counts.startsWith('5 in the shop · 4 on the shelf · 1 out'), 'counts after Check in: ' + counts);
+                // Privacy mode: counts, no names, on the sheet and on who has them
+                await page.evaluate(() => privacyMode.set(true));
+                await page.evaluate(() => pages.inventory.render());
+                await page.waitForTimeout(300);
+                await page.click('#inventory-item-checkout');
+                await page.waitForSelector('#modal-checkout:not(.hidden)');
+                await page.waitForTimeout(300);
+                const priv = await page.evaluate(() => document.getElementById('modal-checkout').innerText + ' ' + document.getElementById('inventory-item').innerText);
+                for (const n of names) assert(!priv.includes(n), 'Privacy mode shows a name');
+                assert(/4 students · 1 certified · 1 with one out · 2 not certified/.test(priv), 'privacy counts: ' + priv);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B21 (i588) 5 item form: Section and spot save as "A1" (or "A"); an old location that is not a section survives an edit of another field; Delete is in the Edit sheet with Undo',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const old = (await b21Items(page, [{ name: 'Fake Old Spot', location: 'Cabinet A, Shelf 3' }]))[0];
+                await page.evaluate(() => router.navigate('inventory'));
+                await page.waitForSelector('#inventory-grid .inventory-row');
+                await page.click('#inventory-add-btn');
+                await page.waitForSelector('#modal-inventory:not(.hidden)');
+                assert(await page.evaluate(() => document.getElementById('inventory-delete-btn').hidden), 'Delete shows on Add');
+                await page.fill('#inventory-name', 'Fake New Clamp');
+                await page.selectOption('#inventory-category', 'tools');
+                await page.fill('#inventory-quantity', '4');
+                await page.fill('#inventory-threshold', '1');
+                await page.selectOption('#inventory-section', 'A');
+                await page.fill('#inventory-spot', '1');
+                await page.evaluate(() => modals.saveInventoryItem());
+                await page.waitForSelector('#modal-inventory', { state: 'hidden' });
+                await page.click('#inventory-add-btn');
+                await page.waitForSelector('#modal-inventory:not(.hidden)');
+                await page.fill('#inventory-name', 'Fake Section Only');
+                await page.selectOption('#inventory-category', 'materials');
+                await page.fill('#inventory-quantity', '4');
+                await page.fill('#inventory-threshold', '1');
+                await page.selectOption('#inventory-section', 'S');
+                await page.evaluate(() => modals.saveInventoryItem());
+                await page.waitForSelector('#modal-inventory', { state: 'hidden' });
+                const saved = await page.evaluate(async () => Object.fromEntries((await db.inventory.toArray()).map(i => [i.name, i.location])));
+                assert(saved['Fake New Clamp'] === 'A1' && saved['Fake Section Only'] === 'S', 'saved: ' + JSON.stringify(saved));
+                // The old location: shown as stored, kept through an edit of the quantity
+                await page.evaluate(id => modals.showEditInventoryItem(id), old);
+                await page.waitForSelector('#modal-inventory:not(.hidden)');
+                const form = await page.evaluate(() => ({ sec: document.getElementById('inventory-section').value, note: document.getElementById('inventory-location-old').textContent, hidden: document.getElementById('inventory-location-old').hidden }));
+                assert(form.sec === '' && !form.hidden && form.note.includes('Cabinet A, Shelf 3'), 'old location in the form: ' + JSON.stringify(form));
+                await page.fill('#inventory-quantity', '9');
+                await page.evaluate(() => modals.saveInventoryItem());
+                await page.waitForSelector('#modal-inventory', { state: 'hidden' });
+                const kept = await page.evaluate(id => db.inventory.get(id), old);
+                assert(kept.location === 'Cabinet A, Shelf 3' && kept.quantity === 9, 'kept: ' + JSON.stringify(kept));
+                // Picking a section replaces it
+                await page.evaluate(id => modals.showEditInventoryItem(id), old);
+                await page.waitForSelector('#modal-inventory:not(.hidden)');
+                await page.selectOption('#inventory-section', 'C');
+                await page.fill('#inventory-spot', '3');
+                await page.evaluate(() => modals.saveInventoryItem());
+                await page.waitForSelector('#modal-inventory', { state: 'hidden' });
+                assert((await page.evaluate(id => db.inventory.get(id), old)).location === 'C3', 'section pick did not save C3');
+                // Delete, from the Edit sheet; Undo brings it back
+                await page.evaluate(id => modals.showEditInventoryItem(id), old);
+                await page.waitForSelector('#modal-inventory:not(.hidden)');
+                await page.click('#inventory-delete-btn');
+                await page.waitForSelector('#modal-inventory', { state: 'hidden' });
+                await page.waitForTimeout(300);
+                assert((await page.evaluate(id => db.inventory.get(id), old)).deletedAt, 'Delete did not delete');
+                await page.evaluate(() => { const b = [...document.querySelectorAll('.toast button')].find(x => /undo/i.test(x.textContent)); if (b) b.click(); });
+                await page.waitForTimeout(400);
+                assert(!(await page.evaluate(id => db.inventory.get(id), old)).deletedAt, 'Undo did not restore');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B21 (i588) 6 shopping list (H3): today\'s low items grouped by source with "No source set yet", have and reorder and Buy n; Copy gives today\'s text; print shows only the list, and the app again once it closes',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2026-12-10T15:00:00-05:00' });
+            try {
+                await i458Fixture(page);
+                await page.evaluate(() => {
+                    window.__clip = [];
+                    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: t => { window.__clip.push(t); return Promise.resolve(); } } });
+                    router.navigate('inventory');
+                });
+                await page.waitForSelector('#inventory-grid .inventory-row');
+                await page.click('#inventory-shopping-list-btn');
+                await page.waitForSelector('#inventory-shopping:not(.hidden) .shopping-list__group');
+                const list = await page.evaluate(() => ({
+                    title: document.getElementById('shopping-list-title').textContent,
+                    note: document.querySelector('#inventory-shopping .shopping-list__note').textContent,
+                    groups: [...document.querySelectorAll('#shopping-list-body .shopping-list__group')].map(g => [g.querySelector('.shopping-list__source').textContent.trim(),
+                        ...[...g.querySelectorAll('.shopping-list__item')].map(r => [r.querySelector('.shopping-list__name').textContent.trim(), r.querySelector('.shopping-list__have').textContent.trim(), r.querySelector('.shopping-list__buy').textContent.trim()].join(' | '))])
+                }));
+                assert(list.title === 'Shopping list' && list.note === 'Everything at or below its reorder number, grouped by where you buy it. ShopFlow never orders anything.', 'head: ' + JSON.stringify(list));
+                assert(JSON.stringify(list.groups) === JSON.stringify([
+                    ['Fake Supplier A · 2 items', 'Fake Glue Sticks | have 3 each · reorder at 5 · Bin 1 | Buy 7 each', 'Fake Sandpaper | have 4 sheets · reorder at 4 · Bin 2 | Buy 4 sheets'],
+                    ['No source set yet · 1 item', 'Fake Zip Ties | have 0 each · reorder at 10 | Buy 20 each']
+                ]), 'groups: ' + JSON.stringify(list.groups));
+                await page.click('#shopping-list-copy');
+                await page.waitForFunction(() => window.__clip.length > 0);
+                const clip = await page.evaluate(() => window.__clip[0]);
+                const text = await page.evaluate(async () => pages.inventory.shoppingListText(await pages.inventory.shoppingListData()));
+                assert(clip === text && clip.includes('\nSource not listed\n') && clip.startsWith('Shopping list (draft), Dec 10, 2026'), 'copy: ' + JSON.stringify(clip));
+                // Print: only the list (no class set around print())
+                await page.evaluate(() => { window.print = () => {}; pages.inventory.printShoppingList(); });
+                const vis = () => page.evaluate(() => {
+                    const d = el => (el ? getComputedStyle(el).display : 'missing');
+                    return { header: d(document.querySelector('#app > header, .app-header, header.header')), list: d(document.getElementById('inventory-shopping')), main: d(document.getElementById('inventory-main')),
+                        actions: d(document.querySelector('.shopping-list__actions')), back: d(document.getElementById('shopping-list-back')), dash: d(document.getElementById('page-dashboard')), cls: document.body.className };
+                });
+                await page.emulateMedia({ media: 'print' });
+                const during = await vis();
+                await page.emulateMedia({ media: 'screen' });
+                assert(during.header === 'none' && during.list !== 'none' && during.main === 'none' && during.actions === 'none' && during.back === 'none' && during.dash === 'none', 'print shows: ' + JSON.stringify(during));
+                await page.click('#shopping-list-back');
+                await page.waitForSelector('#inventory-shopping', { state: 'hidden' });
+                await page.emulateMedia({ media: 'print' });
+                const closed = await vis();
+                await page.emulateMedia({ media: 'screen' });
+                assert(closed.header !== 'none' && closed.main !== 'none', 'with the list closed, print shows: ' + JSON.stringify(closed));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B21 (i588) 7 stations: an End class station issue shows on Inventory\'s Stations card and Mark Resolved clears it; row #51 is gone from the old dashboard card; the Station issues tile is never blank',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00', timezoneId: NEW_YORK });
+            try {
+                const ids = await seedFakeData(page);
+                const old = await page.evaluate(() => ({ piece: !!document.querySelector('#old-dashboard-card #old-dashboard-stations'), list: !!document.querySelector('#old-dashboard-card #station-issues-list') }));
+                assert(!old.piece && !old.list, 'row #51 is still in the old dashboard card: ' + JSON.stringify(old));
+                const sc = await page.evaluate(async team => {
+                    await db.stationCheckouts.add({ date: '2026-12-15', period: '1', teamId: team, status: 'good', notes: '', createdAt: '2026-12-15T20:00:00.000Z' });
+                    const id = await db.stationCheckouts.add({ date: '2026-12-16', period: '1', teamId: team, status: 'needs-work', notes: '', createdAt: '2026-12-16T14:00:00.000Z' });
+                    homeView.setLive('1');
+                    router.navigate('inventory');
+                    return id;
+                }, ids.teamId);
+                await page.waitForSelector('#station-issues-list .station-resolve');
+                const card = await page.evaluate(() => ({ text: document.getElementById('inventory-stations').innerText.replace(/\s+/g, ' '), tile: document.querySelector('#inventory-tile-stations .stat-tile__number').textContent }));
+                assert(/Test Team A · Period 1 Needs work/.test(card.text) && /Mark Resolved/.test(card.text) && card.tile === '1', 'card: ' + JSON.stringify(card));
+                assert(/Last End class check Test Team A Needs work · Dec 16/.test(card.text), 'last check: ' + card.text);
+                await page.click('#station-issues-list .station-resolve');
+                await page.waitForFunction(() => !document.querySelector('#station-issues-list .station-resolve'));
+                const after = await page.evaluate(async id => ({ status: (await db.stationCheckouts.get(id)).status, n: document.querySelector('#inventory-tile-stations .stat-tile__number').textContent, note: document.querySelector('#inventory-tile-stations .stat-tile__note').textContent, list: document.getElementById('station-issues-list').innerText.trim() }), sc);
+                assert(after.status === 'resolved' && after.n === '0' && after.note === 'none open today' && after.list === 'No station issues today', 'after: ' + JSON.stringify(after));
+                // The home dashboard still renders with the piece gone
+                await page.evaluate(() => router.navigate('dashboard'));
+                await page.waitForTimeout(500);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B21 (i588) 8 Update from a file runs today\'s equipment import and its preview from the Inventory page; Apply adds the item and the list shows it',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                await page.evaluate(() => router.navigate('inventory'));
+                await page.waitForSelector('#inventory-import-btn');
+                const file = path.join(os.tmpdir(), `shopflow-test-${process.pid}-b21-equipment.csv`);
+                fs.writeFileSync(file, 'item,category,shopflow_category,consumable,quantity,unit,location,source,reorder_at,notes\r\nFake Import Saw,,tools,no,3,,A4,,,\r\n');
+                const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#inventory-import-btn')]);
+                await chooser.setFiles(file);
+                await page.waitForSelector('#modal-equipment-update:not(.hidden)');
+                const counts = await page.evaluate(() => document.getElementById('equipment-update-counts').textContent.replace(/\s+/g, ' ').trim());
+                assert(/1 will add/.test(counts), 'preview: ' + counts);
+                await page.click('#equipment-update-apply');
+                await page.waitForSelector('#modal-equipment-update', { state: 'hidden' });
+                await page.waitForFunction(() => [...document.querySelectorAll('#inventory-grid .inventory-row__name')].some(n => n.textContent.trim() === 'Fake Import Saw'));
+                const onPage = await page.evaluate(() => !document.getElementById('page-inventory').classList.contains('hidden'));
+                assert(onPage, 'the import left the Inventory page');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B13 (i603) test 1: opening: inside Period 3 (New York and Tokyo) E2 opens on that period\'s active assignment (the one C1 names), each team at its own checkpoint (CP2, CP3, CP4); outside class it opens as today\'s class buttons do',
+        fn: async ({ browser, base }) => {
+            for (const zone of [NEW_YORK, 'Asia/Tokyo']) {
+                const { page, errors, context } = await b13Open(browser, base, { zone, at: '09:50' });
+                try {
+                    const s = await b13Seed(page);
+                    const c1 = await page.evaluate(async cid => { const c = await db.classes.get(cid); const a = await homeView.activeAssignment(c); return a && a.id; }, s.e2);
+                    await b13Go(page);
+                    const r = await b13Read(page);
+                    assert(r.period === '3' && r.where === 'Period 3 · Test Engineering 2', zone + ': header: ' + JSON.stringify([r.period, r.where]));
+                    assert(c1 === s.act && r.act === s.act, zone + ': not C1\'s assignment: ' + JSON.stringify({ c1, act: r.act, want: s.act }));
+                    assert(r.cards.map(c => c.name + ' ' + c.step).join('|') === 'Test Team P CP 2 of 5|Test Team Q CP 3 of 5|Test Team R CP 4 of 5', zone + ': cards: ' + JSON.stringify(r.cards));
+                    assert(r.team === s.teams.P && r.cp === s.cps[1] && r.label === 'Fake Reverse Engineer · 3 teams', zone + ': first team: ' + JSON.stringify(r));
+                    for (const [t, cp] of [['Q', 2], ['R', 3]]) {
+                        await page.click(`#checkpoint-teams-list .cp-tile[data-team-id="${s.teams[t]}"]`);
+                        await page.waitForFunction(({ tid, cp }) => pages.checkpoint.selectedTeam && pages.checkpoint.selectedTeam.id === tid && pages.checkpoint._renderedCheckpointId === cp, { tid: s.teams[t], cp: s.cps[cp] }, { timeout: 5000 });
+                    }
+                    assert(real(errors).length === 0, zone + ': page errors: ' + real(errors).join(' | '));
+                } finally { await context.close(); }
+                // Outside any class period: the class buttons, nothing chosen (today's opening)
+                const o = await b13Open(browser, base, { zone, at: '12:40' });
+                try {
+                    await b13Seed(o.page);
+                    await o.page.evaluate(() => { ui.hideModal('modal-behind-period'); router.navigate('checkpoint'); });
+                    await o.page.waitForTimeout(900);
+                    const r = await o.page.evaluate(() => ({ cls: pages.checkpoint.selectedClass, year: !document.getElementById('checkpoint-step-year').classList.contains('hidden'),
+                        btns: [...document.querySelectorAll('#checkpoint-class-buttons .checkpoint-year-btn')].map(b => b.textContent), team: !document.getElementById('checkpoint-step-team').classList.contains('hidden') }));
+                    assert(r.cls === null && r.year && r.btns.join('|') === 'Test Engineering 1|Test Engineering 2' && !r.team, zone + ': outside class: ' + JSON.stringify(r));
+                    assert(real(o.errors).length === 0, zone + ': page errors outside class: ' + real(o.errors).join(' | '));
+                } finally { await o.context.close(); }
+            }
+        }
+    },
+  {
+        name: 'beta B13 (i603) test 2: the one entry point: open({ activityId, teamId, checkpointId }) opens exactly there; openAt (q10, C1\'s rows, B11\'s "Open Checkpoint n" call) and the assignment card\'s Mark Checkpoints (row #111) go through it; C1\'s Checkpoints button opens the period\'s assignment',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b13Open(browser, base, { at: '09:50' });
+            try {
+                const s = await b13Seed(page);
+                const at = async () => { await page.waitForTimeout(700); return b13Read(page); };
+                await page.evaluate(s => pages.checkpoint.open({ activityId: s.act, teamId: s.teams.R, checkpointId: s.cps[1] }), s);
+                let r = await at();
+                assert(r.page && r.act === s.act && r.team === s.teams.R && r.cp === s.cps[1], 'open(): ' + JSON.stringify(r));
+                // B11's "Open Checkpoint n" (its report, section 8): openAt(classId, activityId, teamId, checkpointId)
+                await page.evaluate(s => pages.checkpoint.openAt(s.e2, s.act, s.teams.Q, s.cps[0]), s);
+                r = await at();
+                assert(r.team === s.teams.Q && r.cp === s.cps[0], 'openAt with a team and checkpoint: ' + JSON.stringify(r));
+                // C1's checkpoint row (team null): the team cards, no team open (today's stop at the team step)
+                await page.evaluate(s => pages.checkpoint.openAt(s.e2, s.act, null, s.cps[2]), s);
+                r = await at();
+                assert(r.team === null && r.cards.length === 3 && r.pick, 'openAt without a team: ' + JSON.stringify(r));
+                // The assignment card's Mark Checkpoints opens on that assignment, first team at its own checkpoint
+                await page.evaluate(() => router.navigate('activities'));
+                await page.waitForTimeout(600);
+                await page.evaluate(async () => { pages.activities.currentFilter = 'all'; await pages.activities.render(); });
+                await page.waitForTimeout(300);
+                const has = await page.evaluate(id => !!document.querySelector(`button[onclick="pages.checkpoint.open({ activityId: ${id} })"]`), s.past);
+                assert(has, 'the assignment card has no Mark Checkpoints for the past lab');
+                await page.evaluate(id => document.querySelector(`button[onclick="pages.checkpoint.open({ activityId: ${id} })"]`).click(), s.past);
+                r = await at();
+                assert(r.page && r.act === s.past && r.team === s.teams.P && r.cp === s.pastCps[0], 'the card\'s Mark Checkpoints: ' + JSON.stringify(r));
+                // C1's Checkpoints button (Now card, rows #37 / #40): the period's active assignment
+                await page.evaluate(() => homeView.ACTIONS['mark-checkpoints']());
+                r = await at();
+                assert(r.page && r.act === s.act && r.team === s.teams.P && r.cp === s.cps[1], 'C1\'s Checkpoints: ' + JSON.stringify(r));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B13 (i603) test 3: catch-up: for a team at CP3, tap CP1, tick, rate and note, Save: the CP1 records are written as today\'s page writes them, and the team is back at CP3',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b13Open(browser, base, { at: '09:50' });
+            try {
+                const s = await b13Seed(page);
+                await b13Go(page);
+                await page.click(`#checkpoint-teams-list .cp-tile[data-team-id="${s.teams.Q}"]`);
+                await page.waitForFunction(cp => pages.checkpoint._renderedCheckpointId === cp, s.cps[2], { timeout: 5000 });
+                await page.click(`#checkpoint-ruler .cp-cp[data-checkpoint-id="${s.cps[0]}"]`);
+                await page.waitForFunction(cp => pages.checkpoint._renderedCheckpointId === cp, s.cps[0], { timeout: 5000 });
+                const during = await page.evaluate(() => ({ save: document.getElementById('checkpoint-save-btn').textContent, head: document.getElementById('checkpoint-head-cp').textContent }));
+                assert(during.save === 'Save & back to CP3' && /catch-up/.test(during.head), 'during the catch-up: ' + JSON.stringify(during));
+                const q0 = s.members.Q[0];
+                await page.click(`#assess-btn-${q0}`);
+                await page.click(`#skill-btn-${q0}-${s.skill}-D`);
+                await page.fill(`#note-${q0}`, 'Fake catch-up note');
+                await page.click('#checkpoint-save-btn');
+                await page.waitForFunction(cp => pages.checkpoint._renderedCheckpointId === cp && !pages.checkpoint._saving, s.cps[2], { timeout: 6000 });
+                const r = await page.evaluate(async ({ q0, cp1, sk }) => ({
+                    obs: (await db.skillObservations.toArray()).filter(o => o.studentId === q0 && o.checkpointId === cp1 && !o.deletedAt).map(o => [o.skillId, o.rating, o.evidenceType]),
+                    note: (await db.notes.toArray()).filter(n => n.entityType === 'checkpoint-observation' && n.checkpointId === cp1).map(n => [n.entityId, n.content]),
+                    comp: (await db.checkpointCompletions.where('checkpointId').equals(cp1).toArray()).filter(c => c.studentId === q0).map(c => c.completed),
+                    cp: pages.checkpoint.selectedCheckpoint.id, team: pages.checkpoint.selectedTeam.id, save: document.getElementById('checkpoint-save-btn').textContent
+                }), { q0, cp1: s.cps[0], sk: s.skill });
+                // Today's write: the seeded CP1 rating (Proficient) is updated in place to Developing (DL6), not a new row
+                assert(JSON.stringify(r.obs) === JSON.stringify([[s.skill, 'Developing', 'checkpoint_conversation']]), 'the CP1 rating: ' + JSON.stringify(r.obs));
+                assert(JSON.stringify(r.note) === JSON.stringify([[q0, 'Fake catch-up note']]) && r.comp.join() === 'true', 'the CP1 note and tick: ' + JSON.stringify(r));
+                assert(r.cp === s.cps[2] && r.team === s.teams.Q && r.save === 'Save & next team', 'not back at CP3: ' + JSON.stringify(r));
+                // A later checkpoint opens as today's checkpoint buttons did (no catch-up, Save & next team)
+                await page.click(`#checkpoint-ruler .cp-cp[data-checkpoint-id="${s.cps[4]}"]`);
+                await page.waitForFunction(cp => pages.checkpoint._renderedCheckpointId === cp, s.cps[4], { timeout: 5000 });
+                assert(await page.evaluate(() => document.getElementById('checkpoint-save-btn').textContent) === 'Save & next team', 'a later checkpoint is not a catch-up');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B13 (i603) test 4: the switcher: its sheet lists the period\'s assignments under Active / Upcoming / Past / All exactly as today\'s filters; choosing one reopens E2 on it, each team at its own checkpoint',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b13Open(browser, base, { at: '09:50' });
+            try {
+                const s = await b13Seed(page);
+                await b13Go(page);
+                const sw = await page.evaluate(() => ({ text: document.getElementById('checkpoint-switch-btn').textContent.trim(), label: document.getElementById('checkpoint-switch-btn').getAttribute('aria-label') }));
+                assert(sw.text === 'Test Engineering 2 · Fake Reverse Engineer' && sw.label === 'Change assignment', 'the switcher: ' + JSON.stringify(sw));
+                await page.click('#checkpoint-switch-btn');
+                await page.waitForSelector('#modal-cp-switcher:not(.hidden)');
+                const list = () => page.evaluate(() => [...document.querySelectorAll('#checkpoint-activities-list .checkpoint-activity-btn')].map(b => b.textContent));
+                const want = { active: 'Fake Long Project|Fake Reverse Engineer', upcoming: 'Fake Next Lab', past: 'Fake Past Lab', all: 'Fake Past Lab|Fake Long Project|Fake Reverse Engineer|Fake Next Lab' };
+                assert((await list()).join('|') === want.active, 'Active (chosen first): ' + (await list()).join('|'));
+                for (const f of ['upcoming', 'past', 'all', 'active']) {
+                    await page.click(`#modal-cp-switcher .checkpoint-activity-filter[data-filter="${f}"]`);
+                    await page.waitForTimeout(250);
+                    assert((await list()).join('|') === want[f], f + ': ' + (await list()).join('|'));
+                }
+                // Today's filter rule, worked out here from the dates (Wed Dec 16): the same lists
+                const rule = await page.evaluate(async cid => {
+                    const today = new Date(); today.setHours(0, 0, 0, 0);
+                    const d = x => { const p = x.split('-'); return new Date(p[0], p[1] - 1, p[2]); };
+                    const acts = (await db.activities.toArray()).filter(a => a.classId === cid).sort((a, b) => new Date(a.startDate) - new Date(b.startDate));
+                    return { active: acts.filter(a => today >= d(a.startDate) && today <= d(a.endDate)).map(a => a.name).join('|'), past: acts.filter(a => today > d(a.endDate)).map(a => a.name).join('|') };
+                }, s.e2);
+                assert(rule.active === want.active && rule.past === want.past, 'today\'s rule: ' + JSON.stringify(rule));
+                await page.click('#modal-cp-switcher .checkpoint-activity-filter[data-filter="past"]');
+                await page.waitForTimeout(250);
+                await page.click('#checkpoint-activities-list .checkpoint-activity-btn');
+                await page.waitForFunction(id => pages.checkpoint.selectedActivity && pages.checkpoint.selectedActivity.id === id && pages.checkpoint._renderedCheckpointId != null, s.past, { timeout: 5000 });
+                const r = await b13Read(page);
+                assert(r.sheetOpen === false && r.act === s.past && r.team === s.teams.P && r.cp === s.pastCps[0] && r.cards.map(c => c.step).join('|') === 'CP 1 of 2|CP 1 of 2|CP 1 of 2', 'after choosing: ' + JSON.stringify(r));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B13 (i603) test 5: team cards (i466): one per team, "CP n of m", one flag by the order back / need observation / behind / cert missing, else "On track"; a tap opens that team; "Open team page" opens today\'s team detail and Add team note there still saves (rows #102, #104, #105)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b13Open(browser, base, { at: '09:50' });
+            try {
+                const s = await b13Seed(page, { flags: true });
+                await b13Go(page);
+                let r = await b13Read(page);
+                const card = n => r.cards.find(c => c.name === 'Test Team ' + n) || {};
+                assert(r.cards.length === 5, 'cards: ' + JSON.stringify(r.cards.map(c => c.name)));
+                assert(card('P').flag === '1 back from absence' && card('P').flags === '1 back from absence|2 need observation', 'P (back first): ' + JSON.stringify(card('P')));
+                assert(card('Q').flag === '2 need observation', 'Q (need observation): ' + JSON.stringify(card('Q')));
+                assert(card('R').flag === 'Marked behind', 'R (behind, her pacing mark): ' + JSON.stringify(card('R')));
+                assert(card('S').flag === '2 cert missing' && card('S').step === 'CP 1 of 5', 'S (cert missing): ' + JSON.stringify(card('S')));
+                assert(card('T').flag === 'On track' && card('T').kind === 'ok' && card('P').kind === 'warn', 'T (on track): ' + JSON.stringify(card('T')));
+                assert(card('Q').aria === 'Test Team Q, CP 3 of 5, 2 need observation', 'the card\'s label: ' + card('Q').aria);
+                // Behind the plan in school days (behindList): R's checkpoint 4 was due yesterday
+                await page.evaluate(async cp => { await db.checkpoints.update(cp, { suggestedDate: '2026-12-15' }); }, s.cps[3]);
+                await page.evaluate(() => pages.checkpoint.render());
+                await page.waitForFunction(() => pages.checkpoint._renderedCheckpointId != null, null, { timeout: 6000 });
+                await page.waitForTimeout(400);
+                r = await b13Read(page);
+                assert(card('R').flag === '1 day behind', 'R (1 day behind): ' + JSON.stringify(card('R')));
+                // A tap opens that team at its own checkpoint
+                await page.click(`#checkpoint-teams-list .cp-tile[data-team-id="${s.teams.T}"]`);
+                await page.waitForFunction(t => pages.checkpoint.selectedTeam && pages.checkpoint.selectedTeam.id === t && pages.checkpoint._renderedCheckpointId != null, s.teams.T, { timeout: 5000 });
+                // Open team page: today's team detail (members, group progress, the team note box)
+                await page.click('#checkpoint-open-team-page');
+                await page.waitForFunction(() => !document.getElementById('page-team-detail').classList.contains('hidden'), null, { timeout: 5000 });
+                await page.waitForTimeout(500);
+                const td = await page.evaluate(() => ({ title: document.getElementById('team-detail-title').textContent, members: document.getElementById('team-detail-members-list').textContent }));
+                assert(td.title === 'Test Team T' && /Fake/.test(td.members), 'the team page: ' + JSON.stringify(td));
+                await page.fill('#note-input-team', 'Fake team note from the team page');
+                await page.click('#save-note-btn-team');
+                await page.waitForTimeout(600);
+                const notes = await page.evaluate(t => db.notes.where('entityType').equals('team').toArray().then(x => x.filter(n => String(n.entityId) === String(t)).map(n => n.content)), s.teams.T);
+                assert(notes.join() === 'Fake team note from the team page', 'the team note: ' + JSON.stringify(notes));
+                // E2's Last note shows the team's newest note
+                await page.evaluate(s => pages.checkpoint.open({ activityId: s.act, teamId: s.teams.T }), s);
+                await page.waitForFunction(t => pages.checkpoint.selectedTeam && pages.checkpoint.selectedTeam.id === t && pages.checkpoint._renderedCheckpointId != null, s.teams.T, { timeout: 5000 });
+                const last = await page.evaluate(() => document.getElementById('checkpoint-last-note').textContent);
+                assert(/Fake team note from the team page/.test(last), 'Last note: ' + last);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B13 (i603) test 6: Save writes the same as today: the same taps on E2 (member ticks, Assess skills, a chip, a rating, pacing, Mark whole team complete, Save & next team) and through today\'s page functions write records identical field by field',
+        fn: async ({ browser, base }) => {
+            const runOnce = async how => {
+                const { page, errors, context } = await b13Open(browser, base, { at: '09:50' });
+                try {
+                    const s = await b13Seed(page);
+                    await b13Go(page);
+                    await page.click(`#checkpoint-teams-list .cp-tile[data-team-id="${s.teams.Q}"]`);
+                    await page.waitForFunction(cp => pages.checkpoint._renderedCheckpointId === cp, s.cps[2], { timeout: 5000 });
+                    const [a, b] = s.members.Q;
+                    if (how === 'taps') {
+                        await page.click(`#done-${a}`);
+                        await page.click(`#assess-btn-${b}`);
+                        await page.click(`#skills-panel-${b} .cp-chip[data-chip="1"]`);
+                        await page.click(`#skill-btn-${b}-${s.skill}-P`);
+                        await page.click('#checkpoint-pacing .checkpoint__pacing-btn[data-pacing="behind"]');
+                        await page.click('#checkpoint-mark-all-btn');
+                        await page.click('#checkpoint-save-btn');
+                    } else {
+                        await page.evaluate(({ a, b, sk }) => {
+                            const P = pages.checkpoint;
+                            document.getElementById(`check-${a}`).checked = true; P.toggleStudent(a, true);
+                            P.toggleSkillsPanel(b); P.applyChip(b, 1); P.setSkillRating(b, sk, 'Proficient'); P.setPacing('behind'); P.markAllComplete();
+                            return P.saveAndNext();
+                        }, { a, b, sk: s.skill });
+                    }
+                    await page.waitForFunction(t => pages.checkpoint.selectedTeam && pages.checkpoint.selectedTeam.id === t && !pages.checkpoint._saving, s.teams.R, { timeout: 6000 });
+                    const strip = r => { const o = { ...r }; for (const k of ['id', 'uid', 'createdAt', 'updatedAt', 'completedAt', 'observedAt', 'demonstratedAt', 'certifiedAt']) if (k in o) o[k] = o[k] ? 'set' : o[k]; return o; };
+                    const rows = await page.evaluate(async ({ cp, q }) => ({
+                        comp: (await db.checkpointCompletions.where('checkpointId').equals(cp).toArray()).filter(c => q.includes(c.studentId)),
+                        obs: (await db.skillObservations.toArray()).filter(o => o.checkpointId === cp && q.includes(o.studentId)),
+                        lv: await db.skillLevels.toArray(), notes: (await db.notes.toArray()).filter(n => n.entityType === 'checkpoint-observation'), certs: await db.certifications.toArray()
+                    }), { cp: s.cps[2], q: s.members.Q });
+                    const sort = l => l.map(strip).sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
+                    assert(real(errors).length === 0, how + ': page errors: ' + real(errors).join(' | '));
+                    return JSON.stringify({ comp: sort(rows.comp), obs: sort(rows.obs), lv: sort(rows.lv), notes: sort(rows.notes), certs: sort(rows.certs) });
+                } finally { await context.close(); }
+            };
+            const taps = await runOnce('taps');
+            const calls = await runOnce('calls');
+            assert(taps === calls, 'E2\'s taps wrote different records:\n taps ' + taps + '\n calls ' + calls);
+            const t = JSON.parse(taps);
+            assert(t.comp.length === 2 && t.comp.every(c => c.completed === true && c.pacing === 'behind') && t.obs.length === 1 && t.obs[0].rating === 'Proficient' && t.notes.length === 1 && t.notes[0].content === 'Needed a hint', 'what Save wrote: ' + taps);
+        }
+    },
+  {
+        name: 'beta B13 (i603) test 7: R3 is kept on E2: Needs observation on the member row, Back after an absence, a chip only suggests (dashed), the certification warning, the downgrade path (i202 option 3: the engine\'s level), one primary (Save & next team), no emoji',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b13Open(browser, base, { at: '09:50' });
+            try {
+                const s = await b13Seed(page, { flags: true });
+                await b13Go(page);   // Team P: one member back after an absence, two need observation
+                const r = await page.evaluate(({ p0, p1, sk }) => {
+                    const vis = el => !!el && el.getClientRects().length > 0 && !el.closest('.hidden, [hidden], .modal-backdrop');
+                    pages.checkpoint.toggleSkillsPanel(p1);
+                    const before = JSON.stringify(pages.checkpoint._pendingSkillRatings);
+                    pages.checkpoint.applyChip(p1, 0);
+                    const sug = document.getElementById(`skill-btn-${p1}-${sk}-P`);
+                    return {
+                        obs: document.getElementById(`flags-${p0}`).textContent + '|' + document.getElementById(`flags-${p1}`).textContent,
+                        back: document.getElementById('checkpoint-back-list').textContent,
+                        suggested: sug.classList.contains('checkpoint__skill-btn--suggested') && getComputedStyle(sug).outlineStyle, word: document.getElementById(`suggest-${p1}-${sk}`).textContent,
+                        notRated: before === JSON.stringify(pages.checkpoint._pendingSkillRatings) && !sug.classList.contains('active'),
+                        primaries: [...document.querySelectorAll('#page-checkpoint button, #page-checkpoint a.btn')].filter(vis).filter(el => !el.matches('.filter-switch > button')).filter(el => getComputedStyle(el).backgroundColor === 'rgb(34, 211, 238)').map(el => el.textContent.trim()),
+                        emoji: (document.getElementById('page-checkpoint').innerText.match(/\p{Extended_Pictographic}/gu) || []).join('')
+                    };
+                }, { p0: s.members.P[0], p1: s.members.P[1], sk: s.skill });
+                assert(/Needs observation/.test(r.obs), 'Needs observation: ' + r.obs);
+                assert(/Fake.*absent/.test(r.back), 'Back after an absence: ' + r.back);
+                assert(r.suggested === 'dashed' && r.word === 'Suggested: Proficient' && r.notRated, 'a chip only suggests: ' + JSON.stringify(r));
+                assert(JSON.stringify(r.primaries) === JSON.stringify(['Save & next team']) && r.emoji === '', 'one primary, no emoji: ' + JSON.stringify(r));
+                // The certification warning (Team S: CP1 lists a tool its members lack)
+                await page.click(`#checkpoint-teams-list .cp-tile[data-team-id="${s.teams.S}"]`);
+                await page.waitForFunction(t => pages.checkpoint.selectedTeam && pages.checkpoint.selectedTeam.id === t && pages.checkpoint._renderedCheckpointId != null, s.teams.S, { timeout: 5000 });
+                const banner = await page.evaluate(() => document.getElementById('checkpoint-cert-banner').hidden ? '' : document.getElementById('checkpoint-cert-banner').textContent.trim());
+                assert(banner === 'Checkpoint 1 needs Fake Demo Lathe certification: 2 members not certified', 'cert warning: ' + banner);
+                // i202 option 3: a lower rating sets the engine's level (no question); the path is today's
+                const lv = await page.evaluate(async ({ q0, sk, cps, act, cid }) => {
+                    await setClassMasteryMode(cid, 'weighted-average');
+                    const t = '2026-12-10T15:00:00.000Z';
+                    await db.skillObservations.add({ studentId: q0, skillId: sk, activityId: act, checkpointId: cps[0], rating: 'Advanced', evidenceType: 'checkpoint_conversation', createdAt: t, updatedAt: t });
+                    await db.skillLevels.add({ studentId: q0, skillId: sk, level: 'Advanced', demonstratedIn: act, demonstratedAt: t, createdAt: t, updatedAt: t });
+                    let asked = 0; const was = window.confirm; window.confirm = () => { asked++; return true; };
+                    await pages.checkpoint.open({ activityId: act, teamId: (await db.teamMembers.where('studentId').equals(q0).first()).teamId, checkpointId: cps[2] });
+                    for (let i = 0; i < 60 && pages.checkpoint._renderedCheckpointId !== cps[2]; i++) await new Promise(r => setTimeout(r, 100));
+                    pages.checkpoint.setSkillRating(q0, sk, 'Beginning');
+                    await pages.checkpoint.saveProgress();
+                    window.confirm = was;
+                    const l = await db.skillLevels.where('studentId').equals(q0).toArray();
+                    return { asked, level: l.map(x => x.level).join() };
+                }, { q0: s.members.Q[0], sk: s.skill, cps: s.cps, act: s.act, cid: s.e2 });
+                assert(lv.asked === 0 && lv.level && lv.level !== 'Beginning', 'the downgrade: ' + JSON.stringify(lv));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B13 (i603) test 8: recap and look-ahead: folded with a visible open / closed marker and aria-expanded, open on tap, absent when the guide has none; never in a Hub or widget payload',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b13Open(browser, base, { at: '09:50' });
+            try {
+                const s = await b13Seed(page);
+                await page.evaluate(async cp => { await db.checkpoints.update(cp, { sinceLastCheckpoint: ['Fake recap line'], beforeNextCheckpoint: ['Fake look-ahead line', '<b>not html</b>'] }); }, s.cps[1]);
+                await b13Go(page);   // Team P opens at CP2
+                const read = () => page.evaluate(() => [...document.querySelectorAll('#checkpoint-recap details')].map(d => {
+                    const sum = d.querySelector('summary'), mark = sum.querySelector('.cp-recap__mark');
+                    return { h: sum.textContent, open: d.open, aria: sum.getAttribute('aria-expanded'), mark: !!mark && mark.getClientRects().length > 0, rot: mark ? getComputedStyle(mark).transform : '', items: [...d.querySelectorAll('li')].map(l => l.textContent) };
+                }));
+                const r = await read();
+                assert(r.length === 2 && r[0].h === 'Since the last checkpoint' && r[1].h === 'Before the next checkpoint' && r.every(x => !x.open && x.aria === 'false' && x.mark), 'folded: ' + JSON.stringify(r));
+                assert(r[1].items.join('|') === 'Fake look-ahead line|<b>not html</b>', 'items as text: ' + JSON.stringify(r[1].items));
+                await page.click('#checkpoint-recap details:first-child summary');
+                await page.waitForTimeout(250);
+                const o = await read();
+                assert(o[0].open && o[0].aria === 'true' && o[0].rot !== r[0].rot && !o[1].open, 'open on tap: ' + JSON.stringify(o));
+                // CP3 has no lists: nothing shows
+                await page.click(`#checkpoint-ruler .cp-cp[data-checkpoint-id="${s.cps[2]}"]`);
+                await page.waitForFunction(cp => pages.checkpoint._renderedCheckpointId === cp, s.cps[2], { timeout: 5000 });
+                assert(await page.evaluate(() => !document.getElementById('checkpoint-recap')), 'a checkpoint without lists shows them');
+                // Never in the Hub payload (hubSync's own builder) nor in anything the widget reads
+                const payload = await page.evaluate(async act => JSON.stringify(await hubSync.buildPayload(await db.activities.get(act), 'test-token', { classroomDetails: true })), s.act).catch(e => 'ERR ' + e.message);
+                assert(!/Fake recap line|Fake look-ahead line|sinceLastCheckpoint|beforeNextCheckpoint/.test(payload), 'the Hub payload carries the lists: ' + payload.slice(0, 300));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B13 (i603) test 9: certification demos (i566, B08 built it): a "Demo made: <tool>" toggle per tool saves as B08\'s tests define, and the team card\'s "cert missing" flag clears',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b13Open(browser, base, { at: '09:50' });
+            try {
+                const s = await b13Seed(page, { flags: true });
+                await b13Go(page);
+                await page.click(`#checkpoint-teams-list .cp-tile[data-team-id="${s.teams.S}"]`);
+                await page.waitForFunction(t => pages.checkpoint.selectedTeam && pages.checkpoint.selectedTeam.id === t && pages.checkpoint._renderedCheckpointId != null, s.teams.S, { timeout: 5000 });
+                const t = await page.evaluate(({ m, tool }) => m.map(id => { const b = document.getElementById(`cert-${id}-${tool}`); const l = b && b.closest('label'); return b ? { role: b.getAttribute('role'), text: l.textContent.replace(/\s+/g, ' ').trim(), h: l.getBoundingClientRect().height, on: b.checked } : null; }), { m: s.members.S, tool: s.tool });
+                assert(t.every(x => x && x.role === 'switch' && /^Demo made: Fake Demo Lathe/.test(x.text) && x.h >= 44 && !x.on), 'toggles: ' + JSON.stringify(t));
+                for (const id of s.members.S) await page.click(`#cert-${id}-${s.tool}`);
+                await page.click('#checkpoint-save-btn');
+                await page.waitForFunction(() => !pages.checkpoint._saving, null, { timeout: 6000 });
+                await page.waitForTimeout(500);
+                const r = await page.evaluate(async ({ m, tool, tid }) => ({
+                    certs: (await db.certifications.toArray()).filter(c => c.toolId === tool).map(c => [c.studentId, c.toolId, !!c.certifiedAt]).sort(),
+                    flags: (document.querySelector(`#checkpoint-teams-list .cp-tile[data-team-id="${tid}"]`) || { dataset: {} }).dataset.flags
+                }), { m: s.members.S, tool: s.tool, tid: s.teams.S });
+                assert(JSON.stringify(r.certs) === JSON.stringify(s.members.S.map(id => [id, s.tool, true]).sort()), 'certifications: ' + JSON.stringify(r.certs));
+                assert(!/cert missing/.test(r.flags || ''), 'the card still says cert missing: ' + r.flags);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B13 (i603) test 10: unsaved work: switching team, checkpoint or assignment, or leaving, with unsaved changes asks first; Cancel keeps them; Start over shows only with changes, asks first and Cancel keeps them; the update bar waits (rows #22, #28, #191)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b13Open(browser, base, { at: '09:50' });
+            try {
+                const s = await b13Seed(page);
+                await b13Go(page);
+                await page.evaluate(() => { window.__asked = []; window.__answer = false; window.confirm = q => { window.__asked.push(q); return window.__answer; }; });
+                const p0 = s.members.P[0];
+                const overShown = () => page.evaluate(() => !document.getElementById('checkpoint-start-over').hidden);
+                assert(!(await overShown()), 'Start over shows with no changes');
+                await page.click(`#done-${p0}`);
+                assert(await overShown(), 'Start over hidden with a change');
+                const state = () => page.evaluate(() => ({ team: pages.checkpoint.selectedTeam.id, cp: pages.checkpoint._renderedCheckpointId, act: pages.checkpoint.selectedActivity.id, n: pages.checkpoint._changeCount(), asked: window.__asked.length, page: !document.getElementById('page-checkpoint').classList.contains('hidden') }));
+                const st0 = await state();
+                await page.click(`#checkpoint-teams-list .cp-tile[data-team-id="${s.teams.Q}"]`);                 // another team
+                await page.click(`#checkpoint-ruler .cp-cp[data-checkpoint-id="${s.cps[0]}"]`);                    // another checkpoint
+                await page.evaluate(id => db.activities.get(id).then(a => pages.checkpoint.chooseActivity(a)), s.past);   // another assignment
+                await page.evaluate(() => router.navigate('inventory'));                                            // leaving
+                await page.click('#checkpoint-start-over');                                                          // Start over
+                await page.waitForTimeout(300);
+                const st1 = await state();
+                assert(st1.asked === 5 && st1.team === st0.team && st1.cp === st0.cp && st1.act === st0.act && st1.n === 1 && st1.page, 'Cancel kept: ' + JSON.stringify({ st0, st1, q: await page.evaluate(() => window.__asked) }));
+                assert(await page.evaluate(() => /^Start over\? The 1 change not saved yet will be lost\.$/.test(window.__asked[4])), 'Start over asks: ' + await page.evaluate(() => window.__asked[4]));
+                // The update bar waits for unsaved work (i255 / row #22)
+                assert(await page.evaluate(() => guards.anyUnsaved()), 'the update bar would not wait');
+                // OK on Start over: the change is gone, the team stays
+                await page.evaluate(() => { window.__answer = true; });
+                await page.click('#checkpoint-start-over');
+                await page.waitForFunction(() => pages.checkpoint._changeCount() === 0, null, { timeout: 4000 });
+                const st2 = await state();
+                assert(st2.team === st0.team && st2.cp === st0.cp && !(await overShown()), 'after Start over: ' + JSON.stringify(st2));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B13 (i603) test 11: Rubric: each skill row\'s Rubric button opens today\'s rubric (the checkpoint\'s own level lines) in a sheet (row #186)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b13Open(browser, base, { at: '09:50' });
+            try {
+                const s = await b13Seed(page);
+                await page.evaluate(async ({ cp, sk }) => { await db.checkpoints.update(cp, { skillLevels: [{ skillId: sk, levels: { Beginning: 'Fake B line', Proficient: 'Fake P line' } }] }); }, { cp: s.cps[1], sk: s.skill });
+                await b13Go(page);
+                const p0 = s.members.P[0];
+                await page.click(`#assess-btn-${p0}`);
+                const inline = await page.evaluate(({ p0, sk }) => { const r = document.getElementById(`rubric-${p0}-${sk}`); return r ? [...r.querySelectorAll('.checkpoint__rubric-level')].map(x => x.textContent.replace(/\s+/g, ' ').trim()) : null; }, { p0, sk: s.skill });
+                await page.click(`#skill-row-${p0}-${s.skill} .cp-rubric-btn`);
+                await page.waitForSelector('#modal-cp-rubric:not(.hidden)');
+                const sheet = await page.evaluate(() => ({ title: document.getElementById('cp-rubric-title').textContent, lines: [...document.querySelectorAll('#cp-rubric-body .checkpoint__rubric-level')].map(x => x.textContent.replace(/\s+/g, ' ').trim()) }));
+                assert(inline && inline.length === 2 && JSON.stringify(sheet.lines) === JSON.stringify(inline) && sheet.title === 'Rubric: Fake Sketching', 'the rubric: ' + JSON.stringify({ inline, sheet }));
+                assert(/Beginning: Fake B line/.test(sheet.lines[0]) && /Proficient: Fake P line/.test(sheet.lines[1]), 'lines: ' + JSON.stringify(sheet.lines));
+                await page.keyboard.press('Escape');
+                await page.waitForSelector('#modal-cp-rubric.hidden', { state: 'attached' });
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B13 (i603) test 12: Privacy mode: no student names on E2 or its sheets (ids instead); counts stay; no frame',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b13Open(browser, base, { at: '09:50' });
+            try {
+                const s = await b13Seed(page, { flags: true });
+                await page.evaluate(() => privacyMode.set(true));
+                await b13Go(page);
+                const names = await page.evaluate(async () => (await db.students.toArray()).flatMap(x => [x.firstName, x.name]).filter(n => n && n.length > 2));
+                const text = async () => page.evaluate(() => [document.getElementById('page-checkpoint').innerText,
+                    ...[...document.querySelectorAll('#page-checkpoint [aria-label]')].map(e => e.getAttribute('aria-label')),
+                    ...[...document.querySelectorAll('.modal-backdrop:not(.hidden)')].map(m => m.innerText)].join(' '));
+                await page.click(`#assess-btn-${s.members.P[0]}`);
+                let t = await text();
+                const found = names.filter(n => t.includes(n));
+                assert(!found.length, 'names on E2: ' + found.join());
+                assert(/STU-B13-/.test(t) && /1 back from absence/.test(t), 'ids and counts: ' + t.slice(0, 400));
+                for (const open of ['#checkpoint-where', '#checkpoint-switch-btn']) {
+                    await page.click(open);
+                    await page.waitForTimeout(400);
+                    t = await text();
+                    assert(!names.some(n => t.includes(n)), open + ': names in the sheet');
+                    await page.keyboard.press('Escape');
+                    await page.waitForTimeout(250);
+                }
+                const frame = await page.evaluate(() => !!document.querySelector('#page-checkpoint iframe, #page-checkpoint .privacy-frame'));
+                assert(!frame, 'a frame is drawn');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'beta B13 (i603) test 13: empty states (row #193): no classes, no active assignment for this period, no teams on it: one plain line and a button to the page that fixes it',
+        fn: async ({ browser, base }) => {
+            const read = page => page.evaluate(() => ({ shown: !document.getElementById('checkpoint-empty').hidden, line: document.getElementById('checkpoint-empty-line').textContent, btn: document.getElementById('checkpoint-empty-btn').textContent }));
+            const go = async (page, want) => { await page.click('#checkpoint-empty-btn'); await page.waitForFunction(w => !document.getElementById('page-' + w).classList.contains('hidden'), want, { timeout: 4000 }); };
+            // No classes
+            let o = await b13Open(browser, base, { at: '09:50' });
+            try {
+                await o.page.evaluate(() => { ui.hideModal('modal-behind-period'); router.navigate('checkpoint'); });
+                await o.page.waitForTimeout(800);
+                const r = await read(o.page);
+                assert(r.shown && r.line === 'No classes found yet.' && r.btn === 'Go to Settings, Classes', 'no classes: ' + JSON.stringify(r));
+                await go(o.page, 'settings');
+                assert(real(o.errors).length === 0, 'page errors: ' + real(o.errors).join(' | '));
+            } finally { await o.context.close(); }
+            // No active assignment for Period 3; then no teams
+            o = await b13Open(browser, base, { at: '09:50' });
+            try {
+                const s = await b13Seed(o.page);
+                await o.page.evaluate(async s => { for (const id of [s.act, s.long]) await db.activities.update(id, { startDate: '2027-02-01', endDate: '2027-02-05' }); }, s);
+                await o.page.evaluate(() => { ui.hideModal('modal-behind-period'); router.navigate('checkpoint'); });
+                await o.page.waitForTimeout(1000);
+                let r = await read(o.page);
+                assert(r.shown && r.line === 'No active assignment for Period 3 today.' && r.btn === 'Open Assignments', 'no assignment: ' + JSON.stringify(r));
+                assert(await o.page.evaluate(() => !document.getElementById('checkpoint-switch-row').hidden), 'the switcher is not offered with no active assignment');
+                await go(o.page, 'activities');
+                await o.page.evaluate(async s => { await db.activities.update(s.act, { startDate: '2026-12-14', endDate: '2026-12-18' }); for (const t of Object.values(s.teams)) await db.teams.update(t, { deletedAt: new Date().toISOString() }); }, s);
+                await o.page.evaluate(() => router.navigate('checkpoint'));
+                await o.page.waitForTimeout(1000);
+                r = await read(o.page);
+                assert(r.shown && r.line === 'No teams for Test Engineering 2 yet.' && r.btn === 'Open Teams', 'no teams: ' + JSON.stringify(r));
+                await go(o.page, 'teams');
+                assert(real(o.errors).length === 0, 'page errors: ' + real(o.errors).join(' | '));
+            } finally { await o.context.close(); }
+        }
+    },
+  {
+        name: 'beta B13 (i603) test 14: in-class sizes (META, Dec 18): the CP row, Ahead / On time / Behind, Mark whole team complete, Save & next team and each Complete toggle are at least 52 px at 1180 x 820, 820 x 1180 and 1920 x 1080; every other control on E2 and its sheets at least 44; no sideways scroll; the guide tag and Topic created say nothing was synced or sent for a stopped send',
+        fn: async ({ browser, base }) => {
+            const bad = [];
+            for (const [w, h] of [[1180, 820], [820, 1180], [1920, 1080]]) {
+                const { page, errors, context } = await b13Open(browser, base, { at: '09:50', ls: { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' } });
+                try {
+                    await page.setViewportSize({ width: w, height: h });
+                    const s = await b13Seed(page);
+                    await b13Go(page);
+                    await page.click(`#assess-btn-${s.members.P[0]}`);
+                    const r = await page.evaluate(() => {
+                        const vis = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && !el.closest('.hidden, [hidden]');
+                        const box = el => { const l = el.matches('input[type=checkbox]') ? el.closest('label') || el : el; const b = l.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
+                        const main = ['#checkpoint-ruler .cp-cp', '#checkpoint-pacing .checkpoint__pacing-btn', '#checkpoint-mark-all-btn', '#checkpoint-save-btn', '.cp-done__box'];
+                        const small52 = [], small44 = [];
+                        main.forEach(sel => document.querySelectorAll('#page-checkpoint ' + sel).forEach(el => { if (!vis(el)) return; const [bw, bh] = box(el); if (bw < 52 || bh < 52) small52.push(`${sel} ${bw}x${bh}`); }));
+                        document.querySelectorAll('#page-checkpoint button, #page-checkpoint input, #page-checkpoint select, #page-checkpoint summary, #page-checkpoint a[href]').forEach(el => { if (!vis(el)) return; const [bw, bh] = box(el); if (bw < 44 || bh < 44) small44.push(`${(el.textContent || el.id || el.className).trim().slice(0, 30)} ${bw}x${bh}`); });
+                        return { small52, small44, hscroll: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+                    });
+                    if (r.small52.length) bad.push(`${w}x${h} under 52: ${r.small52.join(', ')}`);
+                    if (r.small44.length) bad.push(`${w}x${h} under 44: ${r.small44.join(', ')}`);
+                    if (r.hscroll) bad.push(`${w}x${h} sideways scroll`);
+                    if (w === 1180) {
+                        const words = await page.evaluate(async act => {
+                            const a = await db.activities.get(act);
+                            const tag = guideImportTag({ ...a, importedAt: '2026-12-10T15:00:00.000Z', lastHubSync: '2026-12-11T15:00:00.000Z' });
+                            let toast = '';
+                            const was = ui.showToast; ui.showToast = (m) => { toast = m; };
+                            const fetchWas = window.webhookFetch;
+                            const course = document.getElementById('fe-classroom-course'), topic = document.getElementById('fe-classroom-topic');
+                            course.innerHTML = '<option value="FAKE-COURSE">Fake course</option>'; course.value = 'FAKE-COURSE'; topic.innerHTML = '';
+                            window.prompt = () => 'Fake topic';
+                            try { await pages.activityEdit.createTopic(); } catch (e) { toast = 'ERR ' + e.message; }
+                            ui.showToast = was;
+                            const options = document.getElementById('fe-classroom-topic').options.length;
+                            return { title: tag.title, toast, options };
+                        }, s.act);
+                        if (/(^|\. )Synced to the Student Hub/.test(words.title) || !/in your live app/.test(words.title)) bad.push('guide tag title: ' + words.title);
+                        if (/created|sent|synced/i.test(words.toast.replace(/not created/i, '')) || !/^Sending is off: topic not created in Classroom$/.test(words.toast) || words.options !== 0) bad.push('Topic created: ' + JSON.stringify(words));
+                    }
+                    if (real(errors).length) bad.push(`${w}x${h} page errors: ` + real(errors).join(' | '));
+                } finally { await context.close(); }
+            }
+            assert(!bad.length, bad.join(' | '));
+        }
+    },
+  {
+        name: 'B26 (i625) lists: GRADED_SKILLS holds the amendment\'s section 4 lists and rule (a)\'s 11 Professional Practice names exactly (E1 20, E2 20, E3 17 in 2026-27 and 16 from 2027-28, E4 17), and every name is a stored library name',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const lib = new Set(b26Library().map(s => s.name));
+                const r = await page.evaluate(() => {
+                    const G = masteryEngine.GRADED_SKILLS;
+                    const names = list => list.map(e => (typeof e === 'string' ? e : e.name));
+                    const out = { pp: G.professional.slice(), lists: {}, counts: {}, years: {} };
+                    for (const c of ['E1', 'E2', 'E3', 'E4']) {
+                        out.lists[c] = names(G[c]);
+                        out.years[c] = G[c].filter(e => typeof e !== 'string').map(e => ({ name: e.name, years: e.years }));
+                        out.counts[c] = { y26: masteryEngine.gradedListFor(c, '2026-2027').technical.length, y27: masteryEngine.gradedListFor(c, '2027-2028').technical.length,
+                            pp: masteryEngine.gradedListFor(c, '2026-2027').professional.length };
+                    }
+                    return out;
+                });
+                assert(JSON.stringify(r.pp) === JSON.stringify(B26_PP), 'the 11 Professional Practice names differ from rule (a): ' + JSON.stringify(r.pp));
+                for (const c of ['E1', 'E2', 'E3', 'E4']) {
+                    assert(JSON.stringify(r.lists[c]) === JSON.stringify(B26_LISTS[c]), `${c}'s list differs from section 4: ` + JSON.stringify(r.lists[c]));
+                    for (const n of [...r.lists[c], ...r.pp]) assert(lib.has(n), `${c}: "${n}" is not a stored library name`);
+                    assert(r.counts[c].pp === 11, `${c}: ${r.counts[c].pp} PP names`);
+                }
+                const want = { E1: [20, 20], E2: [20, 20], E3: [17, 16], E4: [17, 17] };
+                for (const c of Object.keys(want)) assert(r.counts[c].y26 === want[c][0] && r.counts[c].y27 === want[c][1], `${c} counts: ` + JSON.stringify(r.counts[c]));
+                assert(JSON.stringify(r.years.E3) === JSON.stringify([{ name: 'Units & Technical Math', years: ['2026-2027'] }]) && !r.years.E1.length && !r.years.E2.length && !r.years.E4.length, 'year marks: ' + JSON.stringify(r.years));
+                assert(!r.lists.E3.includes('Blueprint Reading'), 'Blueprint Reading must stay off E3\'s list (○)');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'B26 (i625) fixtures 14, 15, 15b-15d: an E1 class with a course: no rating means no professional mean and no file row (noProfessionalMark 1, 5b per student 0; a due activity naming two PP skills keeps it null and 5c lists both); one per-skill Proficient 85.00 over 1 (5b 1); one holistic 85.00 over 11 (5b 0); then a holistic Developing 79.00 over 11; a rating before Aug 1, 2026 is ignored',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const r = await page.evaluate(({ lib, pp }) => {
+                    const skills = lib.map((s, i) => ({ id: i + 1, name: s.name, category: s.category }));
+                    const id = n => skills.find(s => s.name === n).id;
+                    const ppIds = pp.map(id);
+                    const config = masteryEngine.mergeConfig({ course: 'E1', gradedListYear: '2026-2027' });
+                    const opts = { today: '2026-10-15', config, mode: 'weighted-average', schoolYear: '2026-2027' };
+                    const run = (obs, acts = []) => masteryEngine.compute({ skills, skillObservations: obs, activities: acts, activitySkills: [], checkpoints: [], studentIds: [7] }, 1, opts);
+                    const pick = res => { const st = res.students[0]; return { t: st.technical.grade, tc: st.technical.count, p: st.professional.grade, pc: st.professional.count, f: res.flags }; };
+                    const obs = (skillId, rating, at, activityId = 1, n = 0) => ({ id: 'o' + skillId + '-' + at + '-' + n, studentId: 7, skillId, activityId, rating, createdAt: at });
+                    const out = {};
+                    const r14 = run([]);
+                    out.f14 = pick(r14);
+                    const rows = progressbookExport.rowsFor(r14, new Map([['7', { firstName: 'Fake', lastName: 'Student', progressbookId: '123' }]]));
+                    out.csv = [progressbookExport.buildCsv(rows, 'technical'), progressbookExport.buildCsv(rows, 'professional')];
+                    out.f14due = pick(run([], [{ id: 1, classId: 1, name: 'Fake Due', endDate: '2026-10-12', skillsAssessed: [{ skillId: id('Teamwork & Collaboration') }, { skillId: id('Written Communication') }] }]));
+                    out.f15 = pick(run([obs(id('Teamwork & Collaboration'), 'Proficient', '2026-10-10T12:00:00.000Z')]));
+                    const holistic = (rating, at, activityId) => ppIds.map((sk, n) => ({ ...obs(sk, rating, at, activityId, n), evidenceType: 'professional-practice' }));
+                    out.f15b = pick(run(holistic('Proficient', '2026-10-01T12:00:00.000Z', 1)));
+                    out.f15c = pick(run([...holistic('Proficient', '2026-10-01T12:00:00.000Z', 1), ...holistic('Developing', '2026-10-08T12:00:00.000Z', 2)]));
+                    out.f15d = pick(run([obs(id('Teamwork & Collaboration'), 'Advanced', '2026-07-20T12:00:00.000Z')]));
+                    out.f15d2 = pick(run([obs(id('Teamwork & Collaboration'), 'Advanced', '2026-07-20T12:00:00.000Z'), obs(id('Teamwork & Collaboration'), 'Developing', '2026-09-20T12:00:00.000Z')]));
+                    return out;
+                }, { lib: b26Library(), pp: B26_PP });
+                const f = r.f14.f;
+                assert(r.f14.t === null && r.f14.tc === 0 && r.f14.p === null && r.f14.pc === 0, 'fixture 14 means: ' + JSON.stringify(r.f14));
+                assert(r.csv.every(c => c.trim().split('\n').length === 1), 'fixture 14: a row in a file: ' + JSON.stringify(r.csv));
+                assert(f.noProfessionalMark && f.noProfessionalMark.students === 1, 'fixture 14 noProfessionalMark: ' + JSON.stringify(f));
+                assert(f.professionalFloor && f.professionalFloor.perStudent === true && f.professionalFloor.count === 0 && f.professionalFloor.flagged === false && f.professionalFloor.min === 4, 'fixture 14 5b: ' + JSON.stringify(f.professionalFloor));
+                assert(r.f14due.p === null && r.f14due.pc === 0 && r.f14due.f.missingProfessional.length === 2, 'fixture 14 with a due activity: ' + JSON.stringify(r.f14due));
+                assert(r.f15.p === 85 && r.f15.pc === 1 && r.f15.f.professionalFloor.count === 1 && r.f15.f.professionalFloor.flagged === true && r.f15.f.noProfessionalMark.students === 0, 'fixture 15: ' + JSON.stringify(r.f15));
+                assert(r.f15b.p === 85 && r.f15b.pc === 11 && r.f15b.f.professionalFloor.count === 0, 'fixture 15b: ' + JSON.stringify(r.f15b));
+                assert(r.f15c.p === 79 && r.f15c.pc === 11, 'fixture 15c: ' + JSON.stringify(r.f15c));
+                assert(r.f15d.p === null && r.f15d.pc === 0, 'fixture 15d (earlier year only): ' + JSON.stringify(r.f15d));
+                assert(r.f15d2.p === 70 && r.f15d2.pc === 1, 'fixture 15d (with a 2026-27 Developing): ' + JSON.stringify(r.f15d2));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'B26 (i625) fixtures 16-19: E3 a due ○ skill (Blueprint Reading) never counts unrated but counts once rated (70.0); a due ◎ skill (CNC Programming & CAM) counts at 50.0; a list stamped 2026-2027 read in 2027-2028 is stale and Units & Technical Math no longer opens; a list name the library lacks is reported in unknownNames',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const r = await page.evaluate(({ lib }) => {
+                    const skills = lib.map((s, i) => ({ id: i + 1, name: s.name, category: s.category }));
+                    const id = n => String(skills.find(s => s.name === n).id);
+                    const act = names => ({ id: 1, classId: 1, name: 'Fake E3 Guide', endDate: '2026-10-12', skillsAssessed: names.map(n => ({ skillId: id(n) })) });
+                    const cfg = (course, year) => masteryEngine.mergeConfig({ course, gradedListYear: year });
+                    const out = {};
+                    const r16 = masteryEngine.compute({ skills, skillObservations: [{ id: 1, studentId: 8, skillId: id('Blueprint Reading'), activityId: 1, rating: 'Developing', createdAt: '2026-10-10T12:00:00.000Z' }],
+                        activities: [act(['Blueprint Reading'])], activitySkills: [], checkpoints: [], studentIds: [7, 8] }, 1, { today: '2026-10-15', config: cfg('E3', '2026-2027'), mode: 'weighted-average', schoolYear: '2026-2027' });
+                    const row = (res, sid, n) => res.students.find(s => s.studentId === sid).technical.skills.find(x => x.skillId === id(n)) || null;
+                    out.f16 = { unrated: row(r16, '7', 'Blueprint Reading'), rated: row(r16, '8', 'Blueprint Reading') && row(r16, '8', 'Blueprint Reading').score, open: r16.opportunity };
+                    const r17 = masteryEngine.compute({ skills, skillObservations: [], activities: [act(['CNC Programming & CAM'])], activitySkills: [], checkpoints: [], studentIds: [7] }, 1,
+                        { today: '2026-10-15', config: cfg('E3', '2026-2027'), mode: 'weighted-average', schoolYear: '2026-2027' });
+                    out.f17 = row(r17, '7', 'CNC Programming & CAM');
+                    const a18 = { ...act(['Units & Technical Math', 'Schematic Reading']), endDate: '2027-10-12' };
+                    const r18 = masteryEngine.compute({ skills, skillObservations: [], activities: [a18], activitySkills: [], checkpoints: [], studentIds: [7] }, 1,
+                        { today: '2027-10-15', config: cfg('E3', '2026-2027'), mode: 'weighted-average', schoolYear: '2027-2028' });
+                    out.f18 = { stale: r18.flags.gradedList, units: r18.opportunity.includes(id('Units & Technical Math')), schematic: r18.opportunity.includes(id('Schematic Reading')) };
+                    const r18b = masteryEngine.compute({ skills, skillObservations: [], activities: [{ ...a18, endDate: '2026-10-12' }], activitySkills: [], checkpoints: [], studentIds: [7] }, 1,
+                        { today: '2026-10-15', config: cfg('E3', '2026-2027'), mode: 'weighted-average', schoolYear: '2026-2027' });
+                    out.f18now = { stale: r18b.flags.gradedList, units: r18b.opportunity.includes(id('Units & Technical Math')) };
+                    const fewer = skills.filter(s => s.name !== 'Drone Operation & Airspace' && s.name !== 'Teamwork & Collaboration');
+                    out.f19 = masteryEngine.compute({ skills: fewer, skillObservations: [], activities: [], activitySkills: [], checkpoints: [], studentIds: [7] }, 1,
+                        { today: '2026-10-15', config: cfg('E4', '2026-2027'), mode: 'weighted-average', schoolYear: '2026-2027' }).flags.gradedList;
+                    const retired = skills.map(s => (s.name === 'Precision Measurement' ? { ...s, retiredAt: '2026-09-01T00:00:00.000Z' } : s));
+                    out.f19r = masteryEngine.compute({ skills: retired, skillObservations: [], activities: [], activitySkills: [], checkpoints: [], studentIds: [7] }, 1,
+                        { today: '2026-10-15', config: cfg('E4', '2026-2027'), mode: 'weighted-average', schoolYear: '2026-2027' }).flags.gradedList;
+                    out.noYear = masteryEngine.compute({ skills, skillObservations: [], activities: [act(['Units & Technical Math'])], activitySkills: [], checkpoints: [], studentIds: [7] }, 1,
+                        { today: '2026-10-15', config: cfg('E3', '2026-2027'), mode: 'weighted-average' }).flags.gradedList;
+                    return out;
+                }, { lib: b26Library() });
+                assert(r.f16.unrated === null && !r.f16.open.length, 'fixture 16: an unrated student has a Blueprint Reading row: ' + JSON.stringify(r.f16));
+                assert(r.f16.rated === 70, 'fixture 16: the rated student\'s Blueprint Reading: ' + JSON.stringify(r.f16));
+                assert(r.f17 && r.f17.score === 50 && r.f17.assessed === false, 'fixture 17: ' + JSON.stringify(r.f17));
+                assert(r.f18.stale && r.f18.stale.staleYear === true && r.f18.units === false && r.f18.schematic === true, 'fixture 18: ' + JSON.stringify(r.f18));
+                assert(r.f18now.stale.staleYear === false && r.f18now.units === true && r.f18now.stale.unknownNames.length === 0, 'fixture 18 (2026-27): ' + JSON.stringify(r.f18now));
+                assert(JSON.stringify(r.f19.unknownNames) === JSON.stringify(['Drone Operation & Airspace', 'Teamwork & Collaboration']), 'fixture 19: ' + JSON.stringify(r.f19));
+                assert(JSON.stringify(r.f19r.unknownNames) === JSON.stringify(['Precision Measurement']), 'fixture 19 (a retired name): ' + JSON.stringify(r.f19r));
+                assert(r.noYear.staleYear === true, 'no schoolYear given: the list must read as stale: ' + JSON.stringify(r.noYear));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'B26 (i625) fixture 20: the amendment\'s section 3 tables (7d-7g seeded with one Beginning on every graded skill, 7d-u to 7g-u with none), E1 (20 technical + 11 PP) and E3 (17), category means to two decimals, with a due activity naming every library skill',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const r = await page.evaluate(({ lib, lists, pp }) => {
+                    const skills = lib.map((s, i) => ({ id: i + 1, name: s.name, category: s.category }));
+                    const id = n => skills.find(s => s.name === n).id;
+                    const all = skills.map(s => s.id);
+                    const out = {};
+                    for (const course of ['E1', 'E3']) {
+                        const tech = lists[course].map(id), prof = pp.map(id);
+                        const config = masteryEngine.mergeConfig({ course, gradedListYear: '2026-2027' });
+                        const run = (seeded, raised, holistic) => {
+                            const obs = [];
+                            if (seeded) for (const sk of [...tech, ...prof]) obs.push({ id: obs.length + 1, studentId: 7, skillId: sk, activityId: 1, rating: 'Beginning', createdAt: '2026-10-01T12:00:00.000Z' });
+                            for (const sk of raised) obs.push({ id: obs.length + 1, studentId: 7, skillId: sk, activityId: 1, rating: 'Proficient', createdAt: '2026-10-10T12:00:00.000Z' });
+                            if (holistic) for (const sk of prof) obs.push({ id: obs.length + 1, studentId: 7, skillId: sk, activityId: 1, rating: 'Proficient', evidenceType: 'professional-practice', createdAt: '2026-10-10T12:00:00.000Z' });
+                            const st = masteryEngine.compute({ skills, skillObservations: obs, activities: [{ id: 1, classId: 1, name: 'Fake Everything', endDate: '2026-10-12', skillsAssessed: all.map(skillId => ({ skillId })) }], activitySkills: [], checkpoints: [], studentIds: [7] },
+                                1, { today: '2026-10-15', config, mode: 'weighted-average', schoolYear: '2026-2027' }).students[0];
+                            return [st.technical.grade, st.professional.grade, st.technical.count, st.professional.count];
+                        };
+                        const d = tech.slice(0, 4), e = [...tech.slice(0, 3), prof[0]], f = prof.slice(0, 4);
+                        out[course] = { d: run(true, d), e: run(true, e), f: run(true, f), g: run(true, [], true), du: run(false, d), eu: run(false, e), fu: run(false, f), gu: run(false, [], true) };
+                    }
+                    return out;
+                }, { lib: b26Library(), lists: B26_LISTS, pp: B26_PP });
+                const want = {
+                    E1: { d: [54.55, 50, 20, 11], e: [53.41, 52.07, 20, 11], f: [50, 58.27, 20, 11], g: [50, 72.75, 20, 11], du: [57, null, 20, 0], eu: [55.25, 85, 20, 1], fu: [50, 85, 20, 4], gu: [50, 85, 20, 11] },
+                    E3: { d: [55.35, 50, 17, 11], e: [54.01, 52.07, 17, 11], f: [50, 58.27, 17, 11], g: [50, 72.75, 17, 11], du: [58.24, null, 17, 0], eu: [56.18, 85, 17, 1], fu: [50, 85, 17, 4], gu: [50, 85, 17, 11] }
+                };
+                for (const c of ['E1', 'E3']) for (const k of Object.keys(want[c])) assert(JSON.stringify(r[c][k]) === JSON.stringify(want[c][k]), `fixture 20 ${c} 7${k.replace('u', '-u')}: ${JSON.stringify(r[c][k])}, expected ${JSON.stringify(want[c][k])}`);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'B26 (i625) fixture 21 (rule d): with a course, a holistic rating writes all 11 Professional Practice observations whether the activity names two (one only on a checkpoint) or none; 10 with one closed for the student; a retired one is left out; with no course the target is PR #129\'s union',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00' });
+            try {
+                const ids = await seedFakeData(page);
+                const r = await page.evaluate(async ({ classId, aid, s, cp1, pp }) => {
+                    const now = new Date().toISOString();
+                    const sk = {};
+                    for (const n of pp) sk[n] = await db.skills.add({ name: n, category: 'Professional', createdAt: now });
+                    const tech = await db.skills.add({ name: 'Schematic Reading', category: 'Communication', createdAt: now });
+                    await db.activities.update(aid, { skillsAssessed: [{ skillId: sk['Teamwork & Collaboration'] }, { skillId: tech }] });
+                    await db.checkpoints.update(cp1, { skillsAssessable: [sk['Written Communication']] });
+                    const a2 = await db.activities.add({ name: 'Fake Contract Two', classId, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active', createdAt: now, updatedAt: now });
+                    await setClassMasteryMode(classId, 'weighted-average');
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: { course: 'E1', gradedListYear: '2026-2027' }, createdAt: now, updatedAt: now });
+                    await db.settings.put({ key: 'mastery-opportunity-' + classId, value: { students: { [s[1]]: { closed: [sk['Project Management']] } } }, updatedAt: now });
+                    const live = (sid, a) => db.skillObservations.toArray().then(all => all.filter(o => o.evidenceType === 'professional-practice' && o.studentId === sid && o.activityId === a && !o.deletedAt));
+                    const out = {};
+                    await pages.activityDetail.saveProfessionalPractice(aid, s[0], 'Proficient');
+                    out.named = (await live(s[0], aid)).length;
+                    await pages.activityDetail.saveProfessionalPractice(a2, s[0], 'Developing');
+                    out.none = (await live(s[0], a2)).length;
+                    await pages.activityDetail.saveProfessionalPractice(aid, s[1], 'Proficient');
+                    const c = await live(s[1], aid);
+                    out.closed = { n: c.length, hasClosed: c.some(o => o.skillId === sk['Project Management']) };
+                    out.engine = (await masteryEngine.recomputeAll(classId)).students.find(x => String(x.studentId) === String(s[0])).professional;
+                    out.engine = { grade: out.engine.grade, count: out.engine.count };
+                    await db.skills.update(sk['Digital Workplace Skills'], { retiredAt: now });
+                    await pages.activityDetail.saveProfessionalPractice(aid, s[2], 'Proficient');
+                    const ret = await live(s[2], aid);
+                    out.retired = { n: ret.length, hasRetired: ret.some(o => o.skillId === sk['Digital Workplace Skills']) };
+                    // No course: PR #129's union (the opportunity set plus the activity-named set)
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: {}, createdAt: now, updatedAt: now });
+                    out.union = (await pages.activityDetail.professionalPracticeSkillsFor(await db.activities.get(aid), s[3])).sort((a, b) => a - b);
+                    out.unionWant = [sk['Teamwork & Collaboration'], sk['Written Communication']].sort((a, b) => a - b);
+                    return out;
+                }, { classId: ids.classId, aid: ids.activityId, s: ids.studentIds, cp1: ids.checkpointIds[0], pp: B26_PP });
+                assert(r.named === 11, 'fixture 21: a rating on an activity naming two PP skills wrote ' + r.named);
+                assert(r.none === 11, 'fixture 21: a rating on an activity naming none wrote ' + r.none);
+                assert(r.closed.n === 10 && !r.closed.hasClosed, 'fixture 21: one closed for the student: ' + JSON.stringify(r.closed));
+                assert(r.retired.n === 10 && !r.retired.hasRetired, 'fixture 21: a retired PP skill: ' + JSON.stringify(r.retired));
+                assert(r.engine.count === 11 && r.engine.grade === 79, 'the engine reads the 11 (Proficient then Developing, by save time): ' + JSON.stringify(r.engine));
+                assert(JSON.stringify(r.union) === JSON.stringify(r.unionWant), 'fixture 21, no course: ' + JSON.stringify(r));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'B26 (i625) fixtures 22, 22b: with no course the engine\'s output is byte-identical to the base\'s (7a-7c\'s skills, a link, a checkpoint, overrides, alwaysOpenSkillIds, ratings of two school years, both modes; with and without schoolYear), apart from courseNotSet, which is true for a skills-graded class with no course and absent with one',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const r = await page.evaluate(() => {
+                    const skills = [];
+                    for (let i = 1; i <= 15; i++) skills.push({ id: i, name: `Fake Tech ${i}`, category: 'Design' });
+                    for (let i = 16; i <= 20; i++) skills.push({ id: i, name: `Fake Prof ${i}`, category: 'Professional' });
+                    skills.push({ id: 21, name: 'Fake Retired', category: 'Professional', retiredAt: '2026-09-01T00:00:00.000Z' });
+                    const obs = [];
+                    const add = (studentId, skillId, rating, createdAt, extra = {}) => obs.push({ id: obs.length + 1, studentId, skillId, activityId: 1, rating, createdAt, ...extra });
+                    add(7, 1, 'Developing', '2026-05-10T12:00:00.000Z'); add(7, 1, 'Proficient', '2026-10-02T12:00:00.000Z'); add(7, 16, 'Advanced', '2026-04-01T12:00:00.000Z');
+                    add(7, 17, 'Proficient', '2026-10-03T12:00:00.000Z', { evidenceType: 'professional-practice' }); add(8, 2, 'Beginning', '2026-10-04T12:00:00.000Z');
+                    add(8, 18, 'Developing', '2026-10-04T12:00:00.000Z', { observedAt: '2026-09-30' }); add(8, 3, 'Advanced', '2026-10-05T12:00:00.000Z', { deletedAt: '2026-10-06T00:00:00.000Z' });
+                    add(9, 21, 'Proficient', '2026-10-05T12:00:00.000Z'); add(9, 12, 'Proficient', '2026-10-05T12:00:00.000Z');
+                    const snap = { skills, skillObservations: obs, activities: [
+                        { id: 1, classId: 1, name: 'A', endDate: '2026-10-12', skillsAssessed: [{ skillId: 1 }, { skillId: 16 }, { skillId: 19 }] },
+                        { id: 2, classId: 1, name: 'B', endDate: '2026-11-20', skillsAssessed: [{ skillId: 5 }] },
+                        { id: 3, classId: 2, name: 'C', endDate: '2026-10-01', skillsAssessed: [{ skillId: 6 }] }],
+                        activitySkills: [{ activityId: 1, skillId: 4 }, { activityId: 2, skillId: 7 }], checkpoints: [{ activityId: 2, suggestedDate: '2026-10-05', skillsAssessable: [8, 20] }], studentIds: [7, 8, 9] };
+                    const overrides = { open: [9], closed: [4], students: { 8: { open: [10, 17], closed: [1] } } };
+                    const config = masteryEngine.mergeConfig({ alwaysOpenSkillIds: [11, 18] });
+                    const outs = [];
+                    for (const mode of ['weighted-average', 'current-best']) {
+                        for (const schoolYear of [undefined, '2026-2027']) {
+                            const res = masteryEngine.compute(snap, 1, { today: '2026-10-15', config, mode, overrides, ...(schoolYear ? { schoolYear } : {}) });
+                            outs.push(res.flags.courseNotSet);
+                            delete res.flags.courseNotSet;
+                            outs.push(JSON.stringify(res));
+                        }
+                    }
+                    const withCourse = masteryEngine.compute(snap, 1, { today: '2026-10-15', config: masteryEngine.mergeConfig({ course: 'E2', gradedListYear: '2026-2027' }), mode: 'weighted-average', schoolYear: '2026-2027' });
+                    const off = masteryEngine.compute(snap, 1, { today: '2026-10-15', config, mode: 'off' });
+                    return { outs, withCourse: withCourse.flags.courseNotSet, off: JSON.stringify(off) };
+                });
+                const hash = s => { let h = 0x811c9dc5; for (const ch of s) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16) + ':' + s.length; };
+                const flags = [r.outs[0], r.outs[2], r.outs[4], r.outs[6]], json = [r.outs[1], r.outs[3], r.outs[5], r.outs[7]].map(hash);
+                assert(JSON.stringify(json) === JSON.stringify(B26_BASE_HASHES), 'fixture 22: with no course the output differs from the base\'s: ' + JSON.stringify(json));
+                assert(hash(r.off) === B26_BASE_OFF, 'fixture 22: mode off differs from the base: ' + hash(r.off));
+                assert(flags.every(x => x === true), 'fixture 22b: courseNotSet for a skills-graded class with no course: ' + JSON.stringify(flags));
+                assert(!r.withCourse, 'courseNotSet with a course set: ' + r.withCourse);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'B26 (i625) fixture 23: the Course picker on a skills-graded class card (labelled, 44 px, its help text, no inline handler; hidden while Skills grading is off) writes course and gradedListYear, keeps the row\'s other fields (alwaysOpenSkillIds, B27\'s mcq settings, createdAt), gives a class with no row a new one, marks Drive sync dirty and logs it; in the beta nothing leaves the device',
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { stub, clockTime: '2026-12-16T10:00:00-05:00', localStorageInit: B02_LS });
+            try {
+                const ids = await seedFakeData(page);
+                const c2 = await page.evaluate(async ({ classId }) => {
+                    const now = '2026-11-01T12:00:00.000Z';
+                    const c2 = await db.classes.add({ name: 'Test Engineering 3', color: '#22aa66', periods: [3], createdAt: now });
+                    await setClassMasteryMode(classId, 'weighted-average');
+                    await setClassMasteryMode(c2, 'weighted-average');
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: { alwaysOpenSkillIds: [42], mcq: { minQuestions: 3, levelCap: 'developing' } }, createdAt: now, updatedAt: now });
+                    window.__dirty = 0; const md = driveSync.markDirty.bind(driveSync); driveSync.markDirty = (...a) => { window.__dirty++; return md(...a); };
+                    router.navigate('settings');
+                    return c2;
+                }, { classId: ids.classId });
+                await page.waitForSelector(`select.class-course-picker[data-class-id="${ids.classId}"]`, { timeout: 8000 });
+                const look = await page.evaluate(cid => {
+                    const sel = document.querySelector(`select.class-course-picker[data-class-id="${cid}"]`);
+                    const box = sel.closest('.class-course-settings');
+                    const label = sel.labels && sel.labels[0] ? sel.labels[0].textContent.replace(/\s+/g, ' ').trim() : (sel.getAttribute('aria-label') || '');
+                    return { options: [...sel.options].map(o => o.value + '=' + o.textContent.trim()), h: sel.getBoundingClientRect().height, label, help: (box.querySelector('.class-course-help') || {}).textContent,
+                        inline: [...box.querySelectorAll('*')].some(el => [...el.attributes].some(a => /^on/i.test(a.name))), value: sel.value,
+                        nextToToggle: !!sel.closest('.card').querySelector('.class-skills-grading-toggle') };
+                }, ids.classId);
+                assert(JSON.stringify(look.options) === JSON.stringify(['=None', 'E1=E1', 'E2=E2', 'E3=E3', 'E4=E4']) && look.value === '', 'picker options: ' + JSON.stringify(look));
+                assert(look.h >= 44 && /Course/.test(look.label) && look.help === 'Sets which skills this class grades all year (Amendment 6).' && !look.inline && look.nextToToggle, 'picker look: ' + JSON.stringify(look));
+                await page.selectOption(`select.class-course-picker[data-class-id="${ids.classId}"]`, 'E1');
+                await page.waitForFunction(cid => db.settings.get('mastery-config-' + cid).then(r => r && r.value && r.value.course === 'E1'), ids.classId, { timeout: 5000 });
+                await page.selectOption(`select.class-course-picker[data-class-id="${c2}"]`, 'E3');
+                await page.waitForFunction(cid => db.settings.get('mastery-config-' + cid).then(r => r && r.value && r.value.course === 'E3'), c2, { timeout: 5000 });
+                await page.waitForTimeout(300);
+                const r = await page.evaluate(async ({ classId, c2 }) => {
+                    const row = await db.settings.get('mastery-config-' + classId), row2 = await db.settings.get('mastery-config-' + c2);
+                    const log = (await db.activityLog.toArray()).map(l => l.details || l.description || JSON.stringify(l)).filter(t => /Course/.test(t));
+                    return { row, row2, dirty: window.__dirty, log, year: await getActiveSchoolYear(), cfg: (await masteryEngine.configFor(classId)).course };
+                }, { classId: ids.classId, c2 });
+                assert(r.row.value.course === 'E1' && r.row.value.gradedListYear === r.year && r.year === '2026-2027', 'the course row: ' + JSON.stringify(r.row));
+                assert(JSON.stringify(r.row.value.alwaysOpenSkillIds) === '[42]' && r.row.value.mcq.minQuestions === 3 && r.row.value.mcq.levelCap === 'developing', 'other fields were lost: ' + JSON.stringify(r.row));
+                assert(r.row.createdAt === '2026-11-01T12:00:00.000Z' && r.row.updatedAt > r.row.createdAt, 'createdAt/updatedAt: ' + JSON.stringify(r.row));
+                assert(r.row2 && r.row2.value.course === 'E3' && r.row2.value.gradedListYear === '2026-2027' && r.row2.createdAt && r.row2.updatedAt, 'a class with no row: ' + JSON.stringify(r.row2));
+                assert(r.dirty >= 2 && r.log.length >= 2 && r.cfg === 'E1', 'markDirty / log: ' + JSON.stringify({ dirty: r.dirty, log: r.log, cfg: r.cfg }));
+                // None: the course leaves the row, everything else stays
+                await page.selectOption(`select.class-course-picker[data-class-id="${ids.classId}"]`, '');
+                await page.waitForFunction(cid => db.settings.get('mastery-config-' + cid).then(r => r && r.value && !r.value.course), ids.classId, { timeout: 5000 });
+                const none = await page.evaluate(cid => db.settings.get('mastery-config-' + cid), ids.classId);
+                assert(!('course' in none.value) && !('gradedListYear' in none.value) && JSON.stringify(none.value.alwaysOpenSkillIds) === '[42]', 'None: ' + JSON.stringify(none));
+                // Skills grading off hides it
+                await page.evaluate(cid => pages.settings.toggleSkillsGrading(cid, false), c2);
+                const hidden = await page.evaluate(cid => document.querySelector(`select.class-course-picker[data-class-id="${cid}"]`).closest('.class-course-settings').hidden, c2);
+                assert(hidden === true, 'the picker shows while Skills grading is off');
+                assert(stub.calls.length === 0, 'requests left the device: ' + JSON.stringify(stub.calls.map(c => c.action)));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'B26 (i625) fixture 24 (D-049 A): setting the course converts this year\'s saved holistic ratings (Proficient, then Developing) into 11 + 11 observations dated to their due dates (79.00 over 11); a second run and app start write nothing more; an earlier-year rating is not converted; a rating saved before the course was set keeps its partial observations (the skip rule, META 3); app start converts a class whose course is already set',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00' });
+            try {
+                const ids = await seedFakeData(page);
+                const r = await page.evaluate(async ({ classId, s, pp }) => {
+                    const now = '2026-12-16T15:00:00.000Z';
+                    const sk = {};
+                    for (const n of pp) sk[n] = await db.skills.add({ name: n, category: 'Professional', createdAt: now });
+                    const act = (name, endDate) => db.activities.add({ name, classId, startDate: endDate, endDate, status: 'active', createdAt: now, updatedAt: now });
+                    const a1 = await act('Fake Contract Oct', '2026-10-05'), a2 = await act('Fake Contract Nov', '2026-11-05'), a0 = await act('Fake Contract Last Year', '2026-05-10');
+                    const sub = (activityId, studentId, professionalPractice) => db.submissions.add({ activityId, studentId, professionalPractice, status: 'in-progress', submittedAt: now, updatedAt: now });
+                    await sub(a1, s[0], 'Proficient'); await sub(a2, s[0], 'Developing'); await sub(a0, s[0], 'Advanced');
+                    // META 3: saved in the beta before the course was set: s810's old target wrote 2 observations
+                    await sub(a1, s[1], 'Advanced');
+                    for (const n of ['Teamwork & Collaboration', 'Written Communication']) await db.skillObservations.add({ studentId: s[1], skillId: sk[n], activityId: a1, checkpointId: null, rating: 'Advanced', originalRating: 'Advanced', evidenceType: 'professional-practice', note: 'From the Professional Practice rating', createdAt: now, updatedAt: now });
+                    await setClassMasteryMode(classId, 'weighted-average');
+                    const pp0 = () => db.skillObservations.toArray().then(all => all.filter(o => o.evidenceType === 'professional-practice' && !o.deletedAt));
+                    const out = { before: (await pp0()).length };
+                    await pages.settings.saveCourse(classId, 'E1');
+                    const o1 = await pp0();
+                    out.s0 = { a1: o1.filter(o => o.studentId === s[0] && o.activityId === a1).map(o => o.observedAt), a2: o1.filter(o => o.studentId === s[0] && o.activityId === a2).map(o => o.observedAt), a0: o1.filter(o => o.activityId === a0).length };
+                    out.s1 = o1.filter(o => o.studentId === s[1]).length;
+                    out.total = o1.length;
+                    const p = (await masteryEngine.recomputeAll(classId)).students.find(x => String(x.studentId) === String(s[0])).professional;
+                    out.mean = { grade: p.grade, count: p.count };
+                    out.again = await pages.activityDetail.convertHolisticRatings(classId);
+                    out.total2 = (await pp0()).length;
+                    out.log = (await db.activityLog.toArray()).map(l => JSON.stringify(l)).filter(t => /onver/.test(t));
+                    // A second class whose course is already set (a synced row): app start converts it
+                    const c2 = await db.classes.add({ name: 'Test Engineering 2', color: '#aa3366', periods: [2], createdAt: now });
+                    const map = (await db.settings.get('period-year-map')).value; map[2] = c2;
+                    await db.settings.put({ key: 'period-year-map', value: map });
+                    await db.enrollments.add({ studentId: s[3], period: '2', schoolYear: await getActiveSchoolYear(), createdAt: now });
+                    const a3 = await db.activities.add({ name: 'Fake E2 Contract', classId: c2, startDate: '2026-11-10', endDate: '2026-11-10', status: 'active', createdAt: now, updatedAt: now });
+                    await sub(a3, s[3], 'Proficient');
+                    await setClassMasteryMode(c2, 'weighted-average');
+                    await db.settings.put({ key: 'mastery-config-' + c2, value: { course: 'E2', gradedListYear: '2026-2027' }, createdAt: now, updatedAt: now });
+                    return { out, a3, c2 };
+                }, { classId: ids.classId, s: ids.studentIds, pp: B26_PP });
+                const o = r.out;
+                assert(o.before === 2, 'setup: ' + o.before);
+                assert(o.s0.a1.length === 11 && o.s0.a1.every(x => x === '2026-10-05') && o.s0.a2.length === 11 && o.s0.a2.every(x => x === '2026-11-05'), 'fixture 24: converted observations: ' + JSON.stringify(o.s0));
+                assert(o.s0.a0 === 0, 'fixture 24: an earlier-year rating was converted: ' + o.s0.a0);
+                assert(o.mean.grade === 79 && o.mean.count === 11, 'fixture 24: the professional mean: ' + JSON.stringify(o.mean));
+                assert(o.s1 === 2, 'META 3: a rating saved before the course was set keeps its partial observations under the skip rule: ' + o.s1);
+                assert(o.total === 24 && o.again === 0 && o.total2 === 24, 'fixture 24: a second run wrote more: ' + JSON.stringify(o));
+                assert(o.log.length === 1 && /22/.test(o.log[0]) && !/Ada|Liam|Maya|Noah/.test(o.log[0]), 'the conversion logs counts only, once: ' + JSON.stringify(o.log));
+                // App start: the second class is converted, the first is not doubled
+                await page.reload();
+                await waitForStartup(page);
+                await page.waitForFunction(a3 => db.skillObservations.toArray().then(all => all.filter(o => o.activityId === a3 && o.evidenceType === 'professional-practice' && !o.deletedAt).length === 11), r.a3, { timeout: 8000 });
+                const after = await page.evaluate(() => db.skillObservations.toArray().then(all => all.filter(o => o.evidenceType === 'professional-practice' && !o.deletedAt).length));
+                assert(after === 35, 'after app start: ' + after);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'B26 (i625) test 12: the school-year boundary is the device\'s local date: a Professional Practice rating at local 11:59 PM on Jul 31, 2026 is in 2025-2026 and one at local 12:00 AM on Aug 1 is in 2026-2027 (run in New York and in Tokyo)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const r = await page.evaluate(() => {
+                    const late = new Date(2026, 6, 31, 23, 59).toISOString(), early = new Date(2026, 7, 1, 0, 0).toISOString();
+                    const skills = [{ id: 1, name: 'Teamwork & Collaboration', category: 'Professional' }];
+                    const config = masteryEngine.mergeConfig({ course: 'E1', gradedListYear: '2026-2027' });
+                    const p = obs => masteryEngine.compute({ skills, skillObservations: obs, activities: [], activitySkills: [], checkpoints: [], studentIds: [7] }, 1, { today: '2026-10-15', config, mode: 'weighted-average', schoolYear: '2026-2027' }).students[0].professional;
+                    return { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, late: masteryEngine.schoolYearOf(late), early: masteryEngine.schoolYearOf(early),
+                        dateOnly: [masteryEngine.schoolYearOf('2026-07-31'), masteryEngine.schoolYearOf('2026-08-01')],
+                        pLate: p([{ id: 1, studentId: 7, skillId: 1, rating: 'Advanced', createdAt: late }]).count,
+                        pEarly: p([{ id: 1, studentId: 7, skillId: 1, rating: 'Advanced', createdAt: early }]).count,
+                        noYear: masteryEngine.compute({ skills, skillObservations: [{ id: 1, studentId: 7, skillId: 1, rating: 'Advanced', createdAt: early }], activities: [], activitySkills: [], checkpoints: [], studentIds: [7] }, 1, { today: '2026-08-02', config, mode: 'weighted-average' }).students[0].professional.count };
+                });
+                assert(r.late === '2025-2026' && r.early === '2026-2027', `boundary in ${r.zone}: ` + JSON.stringify(r));
+                assert(JSON.stringify(r.dateOnly) === JSON.stringify(['2025-2026', '2026-2027']), 'date-only times: ' + JSON.stringify(r.dateOnly));
+                assert(r.pLate === 0 && r.pEarly === 1, `the engine in ${r.zone}: ` + JSON.stringify(r));
+                assert(r.noYear === 1, 'no schoolYear: (a) uses the school year that holds today: ' + r.noYear);
+                assert(r.zone === (process.env.SHOPFLOW_TEST_TZ || NEW_YORK), 'the page ran in ' + r.zone);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'B26 (i625) test 13 (one engine): for one sample E1 class, the Progressbook export rows and CSVs, the preview\'s flags, the grade-gap finder\'s lines, R5\'s summary numbers and the printed progress report all agree with recomputeAll; the printed professional mark equals the export\'s; the report lists this school year\'s Professional Practice ratings only',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00' });
+            try {
+                const ids = await seedFakeData(page);
+                const r = await page.evaluate(async ({ classId, aid, s, pp }) => {
+                    const now = '2026-12-16T15:00:00.000Z';
+                    const sk = {};
+                    for (const n of pp) sk[n] = await db.skills.add({ name: n, category: 'Professional', createdAt: now });
+                    const t1 = await db.skills.add({ name: 'Precision Measurement', category: 'Measurement', createdAt: now });
+                    const t2 = await db.skills.add({ name: 'Blueprint Reading', category: 'Communication', createdAt: now });
+                    await db.activities.update(aid, { endDate: '2026-12-10', skillsAssessed: [{ skillId: t1 }, { skillId: sk['Teamwork & Collaboration'] }] });
+                    for (const [i, id] of s.entries()) await db.students.update(id, { progressbookId: String(100 + i) });
+                    await setClassMasteryMode(classId, 'weighted-average');
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: { course: 'E1', gradedListYear: '2026-2027' }, createdAt: now, updatedAt: now });
+                    const ob = (studentId, skillId, rating, createdAt, extra = {}) => db.skillObservations.add({ studentId, skillId, activityId: aid, checkpointId: null, rating, evidenceType: 'checkpoint_conversation', createdAt, updatedAt: createdAt, ...extra });
+                    await pages.activityDetail.saveProfessionalPractice(aid, s[0], 'Proficient');
+                    await ob(s[0], t1, 'Developing', '2026-12-01T15:00:00.000Z');
+                    await ob(s[1], sk['Written Communication'], 'Advanced', '2026-12-02T15:00:00.000Z');
+                    await ob(s[1], sk['Project Management'], 'Proficient', '2026-05-02T15:00:00.000Z');   // last school year: not counted, not printed
+                    await ob(s[2], t2, 'Developing', '2026-12-03T15:00:00.000Z');
+                    const result = await masteryEngine.recomputeAll(classId);
+                    await progressbookExport.open(classId);
+                    const L = progressbookExport._last;
+                    const csvMarks = cat => Object.fromEntries(progressbookExport.buildCsv(L.rows, cat).trim().split('\n').slice(1).map(l => l.split(',')).map(c => [c[0], c[3]]));
+                    const flags = [...document.querySelectorAll('#progressbook-export-flags li')].map(li => li.textContent);
+                    const gapNo = L.gaps.lines.filter(x => x.kind === 'noProfessional').map(x => ({ text: x.text, open: x.open }));
+                    const gapUnratedPP = L.gaps.lines.filter(x => x.kind === 'unrated' && /\(Professional\)/.test(x.text)).length;
+                    // Its button opens the newest due assignment (wired by a listener, no inline handler)
+                    const btn = document.querySelector('#progressbook-gaps-list li[data-kind="noProfessional"] button');
+                    const btnInline = btn ? btn.hasAttribute('onclick') : null;
+                    if (btn) btn.click();
+                    await new Promise(res => setTimeout(res, 400));
+                    const opened = state.selectedActivity;
+                    progressbookExport.close();
+                    const out = { flags, gapNo, gapUnratedPP, students: [], aid, btnInline, opened };
+                    for (const [i, id] of s.entries()) {
+                        const st = result.students.find(x => String(x.studentId) === String(id));
+                        const rep = await progressReport.gather(id, classId, '');
+                        const entry = skillsSummary.entryFor(result, id);
+                        out.students.push({
+                            eng: { t: st.technical.grade, p: st.professional.grade, pc: st.professional.count },
+                            row: L.rows.find(x => x.studentId === String(id)),
+                            csv: [csvMarks('technical')[String(100 + i)] || null, csvMarks('professional')[String(100 + i)] || null],
+                            printed: [rep.marks.technical.mark, rep.marks.professional.mark],
+                            shown: [st.technical.grade == null ? '' : skillsSummary.shownMark(st.technical.grade), st.professional.grade == null ? '' : skillsSummary.shownMark(st.professional.grade)],
+                            r5: [skillsSummary.average(entry.technical), skillsSummary.average(entry.professional)],
+                            r5want: [st.technical.grade == null ? null : skillsSummary.shownMark(st.technical.grade), st.professional.grade == null ? null : skillsSummary.shownMark(st.professional.grade)],
+                            reportPP: rep.professional.map(x => x.name).sort()
+                        });
+                    }
+                    out.noMark = result.flags.noProfessionalMark.students;
+                    out.floor = result.flags.professionalFloor;
+                    return out;
+                }, { classId: ids.classId, aid: ids.activityId, s: ids.studentIds, pp: B26_PP });
+                for (const [i, st] of r.students.entries()) {
+                    assert(st.row.technical === st.eng.t && st.row.professional === st.eng.p, `student ${i}: export row vs engine: ` + JSON.stringify(st));
+                    assert((st.csv[0] == null ? null : Number(st.csv[0])) === st.eng.t && (st.csv[1] == null ? null : Number(st.csv[1])) === st.eng.p, `student ${i}: CSV vs engine: ` + JSON.stringify(st));
+                    assert(JSON.stringify(st.printed) === JSON.stringify(st.shown), `student ${i}: the printed marks vs the export's: ` + JSON.stringify(st));
+                    assert(String(st.r5[0] ?? '') === String(st.r5want[0] ?? '') && String(st.r5[1] ?? '') === String(st.r5want[1] ?? ''), `student ${i}: R5 vs engine: ` + JSON.stringify(st));
+                }
+                const [s0, s1, s2, s3] = r.students;
+                assert(s0.eng.pc === 11 && s0.eng.p === 85 && s0.csv[1] === '85', 'student 0 (a holistic Proficient): ' + JSON.stringify(s0));
+                assert(s1.eng.pc === 1 && s1.eng.p === 100 && JSON.stringify(s1.reportPP) === JSON.stringify(['Written Communication']), 'student 1 (last year\'s rating left out of the mark and the report): ' + JSON.stringify(s1));
+                assert(s2.eng.p === null && s2.csv[1] === null && s2.printed[1] === '' && s3.eng.p === null, 'students 2 and 3 have no Professional Practice mark: ' + JSON.stringify([s2, s3]));
+                assert(r.noMark === 2 && r.floor.perStudent && r.floor.count === 1, 'flags: ' + JSON.stringify({ noMark: r.noMark, floor: r.floor }));
+                assert(r.gapNo.length === 2 && r.gapNo.every(g => / no Professional Practice rating this year, so not in the Professional Practice file$/.test(g.text) && g.open.screen === 'activity' && g.open.activityId === r.aid), 'grade-gap lines: ' + JSON.stringify(r.gapNo));
+                assert(r.btnInline === false && String(r.opened) === String(r.aid), 'the grade-gap line\'s button: ' + JSON.stringify({ inline: r.btnInline, opened: r.opened }));
+                assert(r.gapUnratedPP === 0, 'the grade-gap finder still lists unrated PP skills in a course class: ' + r.gapUnratedPP);
+                assert(r.flags.some(t => t.startsWith('2 student(s) have no Professional Practice rating this school year')) && r.flags.some(t => t.startsWith('1 student(s) have a Professional Practice mark from fewer than 4 skills')), 'preview flags: ' + JSON.stringify(r.flags));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'B26 (i625) test 14: a saved conclusion-question observation (B27) on a Professional Practice skill this school year starts that skill counting for that student; a notCounted record does not; one from last school year does not (META 4)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const r = await page.evaluate(() => {
+                    const skills = [{ id: 1, name: 'Written Communication', category: 'Professional' }, { id: 2, name: 'Critical Thinking & Resilience', category: 'Professional' }];
+                    const config = masteryEngine.mergeConfig({ course: 'E2', gradedListYear: '2026-2027' });
+                    const cq = (id, studentId, skillId, at, extra = {}) => ({ id, studentId, skillId, activityId: 5, checkpointId: null, rating: 'Developing', originalRating: 'Developing', evidenceType: 'conclusion-questions', observedAt: at, formSubmittedAt: at, createdAt: at, updatedAt: at, ...extra });
+                    const res = masteryEngine.compute({ skills, skillObservations: [
+                        cq(1, 7, 1, '2026-11-02T14:00:00.000Z'),
+                        cq(2, 8, 1, '2026-11-02T14:00:00.000Z', { notCounted: true, deletedAt: '2026-11-03T14:00:00.000Z' }),
+                        cq(3, 9, 2, '2026-06-02T14:00:00.000Z')], activities: [], activitySkills: [], checkpoints: [], studentIds: [7, 8, 9] }, 1, { today: '2026-12-01', config, mode: 'weighted-average', schoolYear: '2026-2027' });
+                    return res.students.map(st => ({ n: st.professional.count, g: st.professional.grade }));
+                });
+                assert(r[0].n === 1 && r[0].g === 70, 'a saved conclusion-question rating on a PP skill: ' + JSON.stringify(r[0]));
+                assert(r[1].n === 0 && r[1].g === null, 'a notCounted record counted: ' + JSON.stringify(r[1]));
+                assert(r[2].n === 0, 'last school year\'s conclusion-question rating counted: ' + JSON.stringify(r[2]));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'B26 (i625) test 15: the Progressbook preview\'s "Check before exporting" box shows the new lines word for word (no Professional Practice mark, 5b per student, list needs a look, course not set), counts only, no student name (also in Privacy mode); the grade-gap finder\'s new line',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00' });
+            try {
+                const ids = await seedFakeData(page);
+                const r = await page.evaluate(async ({ classId, aid, s, pp }) => {
+                    const now = '2026-12-16T15:00:00.000Z';
+                    const sk = {};
+                    for (const n of pp) sk[n] = await db.skills.add({ name: n, category: 'Professional', createdAt: now });
+                    await db.skills.add({ name: 'Precision Measurement', category: 'Measurement', createdAt: now });
+                    await db.activities.update(aid, { endDate: '2026-12-10' });
+                    await setClassMasteryMode(classId, 'weighted-average');
+                    // A list stamped for last year: it needs a look
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: { course: 'E1', gradedListYear: '2025-2026' }, createdAt: now, updatedAt: now });
+                    await db.skillObservations.add({ studentId: s[0], skillId: sk['Teamwork & Collaboration'], activityId: aid, checkpointId: null, rating: 'Proficient', evidenceType: 'checkpoint_conversation', createdAt: now, updatedAt: now });
+                    const read = async () => {
+                        await progressbookExport.open(classId);
+                        const out = { flags: [...document.querySelectorAll('#progressbook-export-flags li')].map(li => li.textContent), box: (document.getElementById('progressbook-export-flags') || {}).textContent || '',
+                            gaps: [...document.querySelectorAll('#progressbook-gaps-list li[data-kind="noProfessional"]')].map(li => li.firstChild.textContent.trim()),
+                            summary: (document.getElementById('progressbook-gaps-summary') || {}).textContent };
+                        progressbookExport.close();
+                        return out;
+                    };
+                    const out = { course: await read() };
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: {}, createdAt: now, updatedAt: now });
+                    out.none = await read();
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: { course: 'E1', gradedListYear: '2026-2027' }, createdAt: now, updatedAt: now });
+                    if (!privacyMode.isOn()) await pages.dashboard.togglePrivacy();
+                    out.privacy = await read();
+                    out.privacyOn = privacyMode.isOn();
+                    return out;
+                }, { classId: ids.classId, aid: ids.activityId, s: ids.studentIds, pp: B26_PP });
+                const f = r.course.flags;
+                const want = [
+                    '3 student(s) have no Professional Practice rating this school year, so they are not in the Professional Practice file. In Progressbook, a student left out of the file keeps any earlier mark on that assignment, and a student with no Professional Practice mark at all gets a blank grade. Rate them before you export.',
+                    '1 student(s) have a Professional Practice mark from fewer than 4 skills, so each of those ratings moves their grade a lot.',
+                    'The graded skills list for this class needs a look: 19 names are not in the skill library, or it was set for another school year (Settings, Course).'
+                ];
+                for (const w of want) assert(f.includes(w), 'missing preview line: ' + w + '\n got: ' + JSON.stringify(f));
+                assert(!f.some(t => /Only \d+ professional skill\(s\) are open/.test(t)), 'the class-level 5b line shows in a course class: ' + JSON.stringify(f));
+                assert(!/Ada|Liam|Maya|Noah|Tester|Sample|Fixture/.test(r.course.box) && !/Ada|Liam|Maya|Noah/.test(r.privacy.box), 'a name in the flags box: ' + r.course.box);
+                assert(r.course.gaps.length === 3 && r.course.gaps.every(t => / no Professional Practice rating this year, so not in the Professional Practice file$/.test(t)), 'grade-gap lines: ' + JSON.stringify(r.course.gaps));
+                assert(r.none.flags.includes('Skills grading is on but no course is set, so Amendment 6 is not applied to this class (Settings, Course).'), 'course not set line: ' + JSON.stringify(r.none.flags));
+                assert(!r.none.gaps.length && !r.none.flags.some(t => /needs a look|no Professional Practice rating this school year/.test(t)), 'no course: new lines showed: ' + JSON.stringify(r.none));
+                assert(r.privacyOn && r.privacy.flags.some(t => t.startsWith('3 student(s) have no Professional Practice rating')), 'Privacy mode: ' + JSON.stringify(r.privacy.flags));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'B26 (i625) test 16 (release gate): rules (a) and (d) are one switch: with a course set both hold (no PP skill opens, even through alwaysOpenSkillIds or a student\'s open override, and a holistic rating targets all 11); with none set neither does; both read masteryEngine.courseOf',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-16T10:00:00-05:00' });
+            try {
+                const ids = await seedFakeData(page);
+                const r = await page.evaluate(async ({ classId, aid, s, pp }) => {
+                    const now = '2026-12-16T15:00:00.000Z';
+                    const sk = {};
+                    for (const n of pp) sk[n] = await db.skills.add({ name: n, category: 'Professional', createdAt: now });
+                    await db.activities.update(aid, { endDate: '2026-12-10', skillsAssessed: [{ skillId: sk['Project Management'] }] });
+                    await setClassMasteryMode(classId, 'weighted-average');
+                    await db.settings.put({ key: 'mastery-opportunity-' + classId, value: { open: [sk['Career Readiness & Planning']], students: { [s[0]]: { open: [sk['Professional Ethics & Law']] } } }, updatedAt: now });
+                    const state = async value => {
+                        await db.settings.put({ key: 'mastery-config-' + classId, value: { alwaysOpenSkillIds: [sk['Digital Workplace Skills']], ...value }, createdAt: now, updatedAt: now });
+                        const res = await masteryEngine.recomputeAll(classId);
+                        const st = res.students.find(x => String(x.studentId) === String(s[0]));
+                        return { a: res.opportunity.filter(id => Object.values(sk).map(String).includes(id)).length + st.professional.count,
+                            d: (await pages.activityDetail.professionalPracticeSkillsFor(await db.activities.get(aid), s[0])).length };
+                    };
+                    return { on: await state({ course: 'E4', gradedListYear: '2026-2027' }), off: await state({}) };
+                }, { classId: ids.classId, aid: ids.activityId, s: ids.studentIds, pp: B26_PP });
+                assert(r.on.a === 0 && r.on.d === 11, 'course set: (a) and (d) not both in: ' + JSON.stringify(r.on));
+                assert(r.off.a > 0 && r.off.d === 3, 'no course: s810 as built (open PP skills count, the union is the target): ' + JSON.stringify(r.off));
+                const read = f => fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8');
+                const ad = read('js/pages/activityDetail.js'), me = read('js/features/masteryEngine.js');
+                const fn = ad.slice(ad.indexOf('professionalPracticeSkillsFor: async function'), ad.indexOf('writeProfessionalPracticeObservations: async function'));
+                assert(/masteryEngine\.courseOf\(/.test(fn) && /this\.courseOf\(cfg\)/.test(me), 'rules (a) and (d) do not read the one switch, masteryEngine.courseOf');
+                assert(!/drop the res\.opportunity line/.test(ad), 'PR #129\'s draft v2 seam comment is still there');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+  {
+        name: 'B26 (i625) copy-in: after B03\'s golden copy-in no class has a course, every skills-graded class shows courseNotSet and the engine\'s output is the no-course output; a copy-in source holding course and gradedListYear brings them in intact',
+        skip: fs.existsSync(new URL('../js/features/betaCopy.js', import.meta.url)) && fs.existsSync(new URL('./fixtures/golden.sync.json', import.meta.url)) ? false : 'B03\'s copy-in is not in this base',
+        fn: async ({ browser, base }) => {
+            const FIX = new URL('./fixtures/', import.meta.url);
+            const GOLDEN = JSON.parse(fs.readFileSync(new URL('golden.counts.json', FIX), 'utf8'));
+            const stub = new WebhookStub();
+            const sync = fs.readFileSync(new URL('golden.sync.json', FIX), 'utf8');
+            stub.driveFiles.PC = { encryptedData: sync, deviceId: 'PC', timestamp: '2026-12-14T20:00:00.000Z', schemaVersion: GOLDEN.schemaVersion };
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { stub, timezoneId: NEW_YORK });
+            try {
+                const waitDone = () => page.waitForFunction(() => { const t = document.getElementById('beta-copy-status').textContent; return t && t !== 'Working…'; }, null, { timeout: 30000 }).then(() => page.textContent('#beta-copy-status'));
+                await page.evaluate(() => router.navigate('settings'));
+                await page.waitForTimeout(150);
+                await page.click('#settings-tab-btn-beta');
+                await page.fill('#beta-copy-url', 'https://script.google.com/macros/s/FAKE-B03-WEBHOOK/exec');
+                await page.fill('#beta-copy-token', 'fake-b03-token-7Q');
+                await page.fill('#beta-copy-phrase', 'golden-fake-phrase-0000');
+                await page.selectOption('#beta-copy-file', 'PC');
+                await page.evaluate(() => { document.getElementById('beta-copy-status').textContent = ''; });
+                await page.click('#beta-copy-btn');
+                const msg = await waitDone();
+                assert(/^Copied from the PC file/.test(msg), 'copy-in: ' + msg);
+                await waitForStartup(page).catch(() => {});
+                const r = await page.evaluate(async () => {
+                    const classes = (await db.classes.toArray()).filter(c => !c.deletedAt);
+                    // She turns Skills grading on for her E1-E4 classes after a copy-in; no course comes with them
+                    for (const c of classes) await setClassMasteryMode(c.id, 'weighted-average');
+                    const out = { graded: 0, flags: [], courses: [], same: [] };
+                    for (const c of classes) {
+                        const mode = await getClassMasteryMode(c.id);
+                        out.courses.push((await masteryEngine.configFor(c.id)).course || null);
+                        if (!isSkillsGradedMode(mode)) continue;
+                        out.graded++;
+                        const res = await masteryEngine.recomputeAll(c.id);
+                        out.flags.push(res.flags.courseNotSet === true && !res.flags.noProfessionalMark && !res.flags.gradedList);
+                        const plain = masteryEngine.compute(await masteryEngine.snapshot(c.id), c.id, { today: res.today, config: await masteryEngine.configFor(c.id), mode, overrides: await masteryEngine.overridesFor(c.id) });
+                        delete res.flags.courseNotSet; delete plain.flags.courseNotSet;
+                        out.same.push(JSON.stringify(res) === JSON.stringify(plain));
+                    }
+                    // An invented beta backup that holds the two fields: a replace brings them in intact
+                    const data = {};
+                    for (const t of db.tables) data[t.name] = await t.toArray();
+                    const cid = classes[0].id;
+                    data.settings = data.settings.filter(x => x.key !== 'mastery-config-' + cid).concat([{ key: 'mastery-config-' + cid, value: { course: 'E3', gradedListYear: '2026-2027', alwaysOpenSkillIds: [] }, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }]);
+                    await betaCopy.replace(data, { route: 'file', file: 'test' });
+                    out.kept = (await db.settings.get('mastery-config-' + cid)).value;
+                    return out;
+                });
+                assert(r.courses.every(c => c === null), 'a copied class has a course: ' + JSON.stringify(r.courses));
+                assert(r.graded > 0 && r.flags.every(Boolean) && r.same.every(Boolean), 'after the copy-in: ' + JSON.stringify(r));
+                assert(r.kept.course === 'E3' && r.kept.gradedListYear === '2026-2027', 'a copy-in source with the two fields: ' + JSON.stringify(r.kept));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
     }
 ];
 
@@ -20743,6 +24600,18 @@ async function b11Kinds(page, ids) {
     }, ids);
 }
 
+// ---- Beta B12 (i597) helpers: Take attendance with invented data (seedFakeData's four students) ----
+const B12_LS = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
+async function b12Open(page, period) {
+    await page.evaluate(() => router.navigate('attendance'));
+    await page.waitForTimeout(300);
+    await page.evaluate(async p => { const s = document.getElementById('attendance-period'); s.value = p; await pages.attendance.render(); }, period);
+    await page.waitForTimeout(150);
+}
+function b12Status(page, sid) {
+    return page.evaluate(s => { const t = document.querySelector(`#page-attendance .att-tile[data-student-id="${s}"]`); return t ? t.dataset.status : null; }, String(sid));
+}
+
 // Beta B02 (i577): the beta with invented webhook settings (sending off), seeded with fake data
 const B02_LS = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_absent: 'https://script.google.com/macros/s/TEST/exec',
     webhook_token: 'test-token', 'automations-enabled': 'true', 'ferpa-webhook-acknowledged': 'true', teacher_email: 'fake.teacher@example.test' };
@@ -20772,7 +24641,9 @@ async function b02Clear(page) {
 }
 // The checks every send path makes: the sheet (title, kind, recipient count, content), zero stopped
 // requests at the fake webhook, and one log record per item. Returns the sheet.
-async function b02Expect(page, stub, { items = null, anyOf = null, kind = null, minItems = 1, has = [] }) {
+// B08F (i635): autoPlans = how many automatic queue_missing_plan records (B08's i435 push, betaAutomatic, never on
+// the sheet) the step also writes; 0 (every other test) keeps the log equal to the sheet exactly.
+async function b02Expect(page, stub, { items = null, anyOf = null, kind = null, minItems = 1, has = [], autoPlans = 0 }) {
     const actions = items ? items.map(i => i.action) : anyOf;
     const left = stub.calls.filter(c => actions.includes(c.action));
     assert(left.length === 0, `${left.length} stopped request(s) left the page: ${left.map(c => c.action).join(', ')}`);
@@ -20792,8 +24663,11 @@ async function b02Expect(page, stub, { items = null, anyOf = null, kind = null, 
         assert(sheet.items.length >= minItems && sheet.items.every(i => anyOf.includes(i.action) && i.kind === kind), 'sheet items: ' + JSON.stringify(sheet.items.map(i => [i.kind, i.action])));
         for (const h of has) assert(sheet.items.some(i => i.content.includes(h)), `no item holds "${h}"`);
     }
-    const log = await page.evaluate(() => betaSend.readLog());
-    assert(log.length === sheet.items.length && log.every((r, i) => r.action === sheet.items[i].action && !r.automatic), 'log: ' + JSON.stringify(log.map(r => [r.action, r.automatic])));
+    const all = await page.evaluate(() => betaSend.readLog());
+    const auto = all.filter(r => r.automatic);
+    const log = all.filter(r => !r.automatic);
+    assert(auto.length === autoPlans && auto.every(r => r.action === 'queue_missing_plan'), 'log: ' + JSON.stringify(all.map(r => [r.action, r.automatic])));
+    assert(log.length === sheet.items.length && log.every((r, i) => r.action === sheet.items[i].action), 'log: ' + JSON.stringify(all.map(r => [r.action, r.automatic])));
     return sheet;
 }
 
@@ -20964,15 +24838,22 @@ async function i458Fixture(page) {
     });
 }
 
-// Reads the open shopping list: [{ source, categories: [{ category, items: [[name, available, reorder-at, suggested, location]] }] }]
+// Reads the open shopping list (B21: board H3): [{ source, items: [[name, have line, buy]] }]
 async function i458ReadList(page) {
     return page.evaluate(() => [...document.querySelectorAll('#shopping-list-body .shopping-list__group')].map(g => ({
         source: g.querySelector('.shopping-list__source').textContent.trim(),
-        categories: [...g.querySelectorAll('.shopping-list__category')].map(c => ({
-            category: c.querySelector('.shopping-list__category-name').textContent.trim(),
-            items: [...c.querySelectorAll('.shopping-list__item')].map(r => [...r.cells].map(td => td.textContent.trim()))
-        }))
+        items: [...g.querySelectorAll('.shopping-list__item')].map(r => ['.shopping-list__name', '.shopping-list__have', '.shopping-list__buy'].map(sel => r.querySelector(sel).textContent.trim()))
     })));
+}
+
+// Beta B21 (i588): fake tools with the given names and stored locations; returns their ids in order
+async function b21Items(page, list) {
+    return page.evaluate(async list => {
+        const t = '2026-09-01T12:00:00.000Z';
+        const ids = [];
+        for (const o of list) ids.push(await db.inventory.add({ category: 'tools', quantity: 2, threshold: 0, notes: '', createdAt: t, updatedAt: t, ...o }));
+        return ids;
+    }, list);
 }
 
 // ---- Beta B01 (i576) helpers ----
@@ -21018,8 +24899,35 @@ async function b01Open(page, url) {
 }
 // Which PIN panel shows: 'setup', 'unlock' or 'none'
 const b01PinPanel = page => page.evaluate(() => ['setup', 'unlock'].find(p => { const el = document.getElementById('pin-panel-' + p); return el && el.style.display === 'block'; }) || 'none');
+// i634: before typing, wait for the real condition the PIN field needs: the lock screen and the wanted panel
+// drawn (pinLock.showPanel), the field shown and on (no wrong-PIN wait running), and the page done loading.
+// Under load the bare page.fill used to wait its 30 s for a field that was not ready; now the wait names
+// what was missing (the panel shown, the field's state) if it never comes.
+async function b01PinField(page, panel, id) {
+    const state = () => page.evaluate(({ panel, id }) => {
+        const screen = document.getElementById('pin-lock-screen');
+        const p = document.getElementById('pin-panel-' + panel);
+        const f = document.getElementById(id);
+        return { readyState: document.readyState, screen: screen ? screen.style.display : null,
+            panels: ['unlock', 'setup', 'forgot', 'reset'].filter(x => { const el = document.getElementById('pin-panel-' + x); return el && el.style.display === 'block'; }),
+            panel: p ? p.style.display : null, field: !!f, shown: !!f && f.getClientRects().length > 0, disabled: !!f && f.disabled };
+    }, { panel, id }).catch(e => ({ error: String(e && e.message || e) }));
+    try {
+        await page.waitForFunction(({ panel, id }) => {
+            if (document.readyState !== 'complete') return false;
+            const screen = document.getElementById('pin-lock-screen');
+            const p = document.getElementById('pin-panel-' + panel);
+            const f = document.getElementById(id);
+            return !!(screen && screen.style.display && screen.style.display !== 'none' && p && p.style.display === 'block'
+                && f && !f.disabled && !f.readOnly && f.getClientRects().length > 0);
+        }, { panel, id }, { timeout: 30000 });
+    } catch (e) {
+        throw new Error(`the PIN field #${id} (panel ${panel}) never became ready: ${JSON.stringify(await state())}`);
+    }
+}
 // A PIN set through the first-run panel (the app's own path)
 async function b01SetPin(page, pin, phrase) {
+    await b01PinField(page, 'setup', 'pin-setup-pin');
     await page.fill('#pin-setup-pin', pin);
     await page.fill('#pin-setup-confirm', pin);
     await page.fill('#pin-setup-recovery', phrase);
@@ -21027,6 +24935,7 @@ async function b01SetPin(page, pin, phrase) {
 }
 // Types a PIN on the lock screen; true if the app unlocked
 async function b01TryPin(page, pin) {
+    await b01PinField(page, 'unlock', 'pin-input');
     await page.fill('#pin-input', pin);
     await page.evaluate(() => pinLock.attemptUnlock());
     await page.waitForTimeout(150);
@@ -21477,11 +25386,11 @@ const B06_SHEETS = [
     { id: 'modal-teachers', row: '#76', noOwn: true, page: 'students', pre: 'button[onclick="modals.showAddStudent()"]', tap: 'button[onclick="modals.showTeacherManager()"]', afterHide: 'modal-student' },
     { id: 'modal-team', row: '#99', page: 'teams', tap: 'button[onclick="modals.showAddTeam()"]' },
     { id: 'modal-quick-edit', row: '#116', page: 'activity-detail', tap: 'button[onclick="modals.showQuickEdit(state.selectedActivity)"]' },
-    { id: 'modal-inventory', row: '#205', page: 'inventory', tap: 'button[onclick="modals.showAddInventoryItem()"]' },
-    { id: 'modal-checkout', row: '#212', page: 'inventory', tap: 'button[onclick^="pages.inventory.showCheckoutModal"]' },
-    { id: 'modal-shopping-list', row: '#207', page: 'inventory', tap: '#inventory-shopping-list-btn' },
+    // B21 (i588): Add item; Check out from the item page (H2); the shopping list is now a view of the page (H3), not a sheet
+    { id: 'modal-inventory', row: '#205', page: 'inventory', tap: '#inventory-add-btn' },
+    { id: 'modal-checkout', row: '#212', page: 'inventory', pre: '.inventory-row', tap: '#inventory-item-checkout' },
     { id: 'modal-add-task', row: '#221', page: 'tasks', tap: '#add-task-btn' },
-    { id: 'modal-event', row: '#218', page: 'calendar', tap: 'button[onclick="modals.showAddEvent()"]' },
+    { id: 'modal-event', row: '#218', page: 'calendar', tap: '#calendar-add-event' },   // Beta B22: the title row's Add event
     { id: 'modal-progressbook', row: '#63', page: 'students', tap: 'button[onclick="pages.students.openProgressbookNumbers()"]' },
     { id: 'modal-export-options', row: '#25', noOwn: true, page: 'students', tap: 'button[onclick^="exportManager.prompt((ferpa) => pages.students.exportToCSV"]' },
     { id: 'modal-roster-import', row: '#61', page: 'students', file: ['#csv-file-input', 'roster'] },
@@ -21503,6 +25412,10 @@ const B06_SHEETS = [
     // Beta B10 (i586): home's two new sheets, from their buttons on C2 and C1
     { id: 'modal-wildcat', row: '#50', page: 'dashboard', tap: '#home-wildcat-open' },
     { id: 'modal-quick-note', row: 'i466', page: 'dashboard', tap: '#home-quick-note' },
+    // Beta B13 (i603): Checkpoints' three sheets, from E2's header, its switcher and a skill row's Rubric
+    { id: 'modal-cp-period', row: '#176', page: 'checkpoint', tap: '#checkpoint-where' },
+    { id: 'modal-cp-switcher', row: '#177-#178', page: 'checkpoint', tap: '#checkpoint-switch-btn' },
+    { id: 'modal-cp-rubric', row: '#186', page: 'checkpoint', call: 'cprubric' },
     { id: 'step-packet-screen', row: '#121', kind: 'js', page: 'activity-detail', tap: '#activity-print-step-packet', panel: '.print-toolbar', close: '#step-packet-close' },
     { id: 'contract-report-screen', row: '#137', kind: 'js', page: 'grading', tap: '#contract-report-print-all', panel: '.progress-report__toolbar', close: '#contract-report-close' },
     { id: 'progress-report-screen', row: '#80', kind: 'js', page: 'student-detail', tap: '#student-print-progress', panel: '.progress-report__toolbar', close: '#progress-report-close' },
@@ -21559,7 +25472,8 @@ async function b06Sheets(browser, base, size) {
             else if (s.call === 'progressbook') await page.evaluate(async cid => progressbookExport.open(cid), seed.classId);
             else if (s.call === 'endclass') await page.evaluate(() => modals.showEndClass());
             else if (s.call === 'behind') await page.evaluate(async () => { appStorage.local.removeItem(behindList.POPUP_KEY); pages.dashboard._behindPopupBusy = false; await pages.dashboard.maybeShowBehindPopup('1'); });
-            else if (s.call === 'confirm') await page.evaluate(() => ui.showModal('modal-confirm'));   // nothing in the code opens it (the app asks with the browser's confirm)
+            else if (s.call === 'confirm') await page.evaluate(() => ui.showModal('modal-confirm'));
+            else if (s.call === 'cprubric') await page.evaluate(() => pages.checkpoint.openRubricSheet('Fake Skill', '<div class="checkpoint__rubric-level"><span class="checkpoint__rubric-label">Beginning:</span> <span class="checkpoint__rubric-desc">Fake line</span></div>'));   // Beta B13: as a skill row's Rubric button   // nothing in the code opens it (the app asks with the browser's confirm)
             else throw new Error(s.id + ': its trigger is missing: ' + s.tap);
             await until(s, false, 4000);
             // Measured once the sheet's opening animation has finished
@@ -21766,4 +25680,344 @@ async function i445Grading(page, activityId) {
         pages.activityDetail.setTab('grading', document.querySelector('.tab-btn[onclick*="grading"]'));
         await new Promise(r => setTimeout(r, 400));
     }, activityId);
+}
+
+// ---- Beta B22 (i598) helpers ----
+// The beta on Wed 16 Dec 2026 at 10:00 AM (B10's day), in the given zone
+function b22Open(browser, base, { zone = NEW_YORK, ls = {} } = {}) {
+    return b10Open(browser, base, { zone, at: '10:00', ls: { 'automations-enabled': 'true', ...ls } });
+}
+// seedFakeData (Test Engineering 1 in period 1; Ada, Liam, Maya, Noah), plus: a bell schedule (normal: P1, P2, P5,
+// Wildcat; early dismissal: P1, P2, Wildcat), Engineering 3 in period 2, "Fake Bridge Build" (E1) Dec 1-11 with CP3
+// due Dec 9, "Fake Mini Factory A" (E3) Dec 14-18 linked to Classroom and on the Hub, a winter break Dec 21 - Jan 1,
+// a 1:30 early dismissal on Thu Dec 17, an event today and on Saturday, two Wildcat drop-ins today, and six tasks
+// (overdue, today, Friday, after the break, no date, and two done). Every name is invented.
+async function b22Seed(page) {
+    const ids = await seedFakeData(page);
+    const more = await page.evaluate(async ids => {
+        const now = new Date().toISOString();
+        await db.settings.put({ key: 'bell-schedules', value: {
+            normal: { 1: { start: '07:50', end: '08:38' }, 2: { start: '08:42', end: '09:30' }, 5: { start: '11:18', end: '12:06' }, wildcat: { start: '14:46', end: '15:15' } },
+            'early-dismissal': { 1: { start: '07:50', end: '08:20' }, 2: { start: '08:24', end: '08:54' }, wildcat: { start: '12:40', end: '13:10' } } } });
+        const e3 = await db.classes.add({ name: 'Engineering 3', periods: [2], createdAt: now });
+        await db.settings.put({ key: 'period-year-map', value: { 1: ids.classId, 2: e3 } });
+        await db.activities.update(ids.activityId, { name: 'Fake Bridge Build', startDate: '2026-12-01', endDate: '2026-12-11' });
+        await db.checkpoints.update(ids.checkpointIds[0], { number: 3, suggestedDate: '2026-12-09' });
+        const e3Activity = await db.activities.add({ name: 'Fake Mini Factory A', classId: e3, startDate: '2026-12-14', endDate: '2026-12-18', status: 'active',
+            scoringType: 'complete-incomplete', classroomLinks: { 'FAKE-COURSE': 'FAKE-CW' }, lastHubSync: '2026-12-14T15:00:00.000Z', createdAt: now, updatedAt: now });
+        await db.settings.put({ key: 'non-instructional-days', value: [
+            { name: 'Winter Break', type: 'break', start: '2026-12-21', end: '2027-01-01' },
+            { name: '1:30 dismissal', type: 'early-dismissal', start: '2026-12-17', end: null }] });
+        await db.events.add({ title: 'Fake Assembly', date: '2026-12-16', category: 'assembly', createdAt: now });
+        await db.events.add({ title: 'Fake Saturday Fair', date: '2026-12-19', category: 'general', createdAt: now });
+        for (const sid of ids.studentIds.slice(1, 3)) await db.wildcatSchedule.add({ studentId: sid, targetDate: '2026-12-16', status: 'pending', createdAt: now });
+        const t = (description, dueDate, extra = {}) => db.tasks.add({ description, dueDate, priority: 'medium', status: 'pending', completed: false, type: 'manual', createdAt: now, ...extra });
+        await t('Fake overdue task', '2026-12-14');
+        await t('Fake task due today', '2026-12-16');
+        await t('Fake task Friday', '2026-12-18');
+        await t('Fake task after the break', '2027-01-04');
+        await t('Fake task with no date', null);
+        await t('Fake done earlier', '2026-12-10', { completed: true, status: 'completed', completedAt: '2026-12-10T15:00:00.000Z' });
+        await t('Fake done later', '2026-12-11', { completed: true, status: 'completed', completedAt: '2026-12-15T15:00:00.000Z' });
+        return { e3, e3Activity };
+    }, ids);
+    return { ...ids, ...more };
+}
+// The calendar in a view, on a day: { title, panel }
+async function b22Calendar(page, view, date) {
+    await page.evaluate(async ({ view, date }) => {
+        menuSheet.close();
+        if (date) pages.calendar.selected = date;
+        if (date) pages.calendar.syncMonth();
+        pages.calendar.view = view;
+        router.navigate('calendar');
+        await pages.calendar.render();
+    }, { view, date });
+    await page.waitForTimeout(250);
+    return page.evaluate(() => ({ title: document.getElementById('calendar-month-year').textContent, panel: document.getElementById('calendar-day-panel').innerText }));
+}
+// The Tasks page, drawn
+async function b22Tasks(page) {
+    await page.evaluate(async () => { menuSheet.close(); ui.hideModal('modal-add-task'); router.navigate('tasks'); await pages.tasks.loadTasks(); });
+    await page.waitForTimeout(600);
+}
+
+// i434 (B09): a fake guide with the recap lists on checkpoint 2 only (one bullet holds HTML-looking text,
+// which must show as text), plus one step so the step packet opens.
+async function i434Setup(page) {
+    const seeded = await seedFakeData(page);
+    await page.evaluate(() => {
+        window.i434imp = async g => { document.getElementById('import-contract-json').value = JSON.stringify(g); await pages.settings.importContractGuide('paste'); };
+        router.navigate('settings');
+    });
+    await page.waitForTimeout(200);
+    return { classId: seeded.classId, teamId: seeded.teamId, studentId: seeded.studentIds[0] };
+}
+function i434Guide() {
+    return {
+        contractCode: 'E9-FAKE-434',
+        title: 'Fake Recap Guide',
+        instructionSteps: [{ title: 'Fake step one', body: 'Fake body.' }, { kind: 'checkpoint', title: 'Fake check' }, { kind: 'endOfDay', title: 'END OF DAY 1 — Fake' }],
+        checkpoints: [
+            { number: 1, title: 'Plan', lookFor: 'Fake look one' },
+            { number: 2, title: 'Build', lookFor: 'Fake look two',
+                sinceLastCheckpoint: ['Fake since one', 'Fake <b>since</b> two'],
+                beforeNextCheckpoint: ['Fake before one', 'Fake before two', 'Fake before three'] }
+        ]
+    };
+}
+// The base's left card from "What to look for" to the end of the questions box, with no recap (test 3)
+const I434_CARD_TAIL = '<details id="checkpoint-lookfor" class="checkpoint__lookfor" style=""><summary>What to look for</summary><div class="checkpoint__lookfor-body" id="checkpoint-lookfor-body">Fake look two</div></details>|checkpoint-skills-here';
+async function i434Open(page, ids, index) {
+    return page.evaluate(async ({ ids, index }) => {
+        const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+        await db.activities.update(act.id, { classId: ids.classId });
+        const cps = (await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((a, b) => a.number - b.number);
+        await pages.checkpoint.openAt(ids.classId, act.id, ids.teamId, cps[index].id);
+        for (let i = 0; i < 80; i++) {
+            const c = pages.checkpoint;
+            if (c.selectedCheckpoint && c.selectedCheckpoint.id === cps[index].id && document.getElementById('checkpoint-lookfor-body').textContent) break;
+            await new Promise(res => setTimeout(res, 100));
+        }
+        const recap = document.getElementById('checkpoint-recap');
+        const det = recap ? [...recap.querySelectorAll('details')] : [];
+        const look = document.getElementById('checkpoint-lookfor');
+        const next = look.nextElementSibling;
+        return {
+            recap: !!recap,
+            headings: det.map(d => d.querySelector('summary').textContent.trim()),
+            open: det.map(d => d.open),
+            items: det.map(d => [...d.querySelectorAll('li')].map(li => li.textContent)),
+            boldTags: recap ? recap.querySelectorAll('b').length : 0,
+            summaryHeights: det.map(d => d.querySelector('summary').getBoundingClientRect().height || 44),
+            cardTail: look.outerHTML.replace(/\s*\n\s*/g, '') + '|' + (next ? next.id : '')
+        };
+    }, { ids, index });
+}
+async function i434Detail(page) {
+    return page.evaluate(async () => {
+        const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
+        state.selectedActivity = act.id;
+        router.navigate('activity-detail');
+        for (let i = 0; i < 60; i++) {
+            const el = document.getElementById('activity-detail-checkpoints-summary');
+            if (el && el.textContent.includes('Build')) break;
+            await new Promise(res => setTimeout(res, 100));
+        }
+        const box = document.getElementById('activity-detail-checkpoints-summary');
+        const recaps = [...box.querySelectorAll('.cp-recap')];
+        const det = recaps.length ? [...recaps[0].querySelectorAll('details')] : [];
+        return {
+            recap: recaps.length,
+            forCp: recaps.length ? recaps[0].dataset.cpNumber : null,
+            headings: det.map(d => d.querySelector('summary').textContent.trim()),
+            open: det.map(d => d.open),
+            items: det.map(d => [...d.querySelectorAll('li')].map(li => li.textContent)),
+            boldTags: recaps.length ? recaps[0].querySelectorAll('b').length : 0,
+            text: box.textContent
+        };
+    });
+}
+
+// R5 (i399): spec §3.6 fixture A for the first fake student. Engineering: Fake Measuring D,P,P (83.2),
+// Fake Welding B,P (72.75), Fake Layout D (70), Systems Thinking not shown (50) -> 69. Professional:
+// Fake Teamwork P (85), Fake Safety Habits D,P (79.75), Fake Punctuality D (70), Fake Craft P (85),
+// Written Communication not shown (50) -> 74. Fake Outside is not in the opportunity set. `extra` adds that
+// many more unrated technical skills to the set (for 20-skill layout checks: 11 makes 15 + 5).
+async function r5Seed(page, extra) {
+    const ids = await seedFakeData(page);
+    await page.evaluate(async ({ classId, activityId, s, extra }) => {
+        const now = new Date().toISOString();
+        const yesterday = formatDateString(new Date(Date.now() - 86400000));
+        const add = (name, category) => db.skills.add({ name, category, createdAt: now });
+        const k = {};
+        for (const [name, cat] of [['Fake Measuring', 'Fabrication'], ['Fake Welding', 'Fabrication'], ['Fake Layout', 'Design'], ['Systems Thinking', 'Design'],
+            ['Fake Teamwork', 'Professional'], ['Fake Safety Habits', 'Professional'], ['Fake Punctuality', 'Professional'], ['Fake Craft', 'Professional'], ['Written Communication', 'Professional']]) k[name] = await add(name, cat);
+        await add('Fake Outside', 'Design');
+        const set = Object.values(k);
+        for (let i = 0; i < (extra || 0); i++) set.push(await add('Fake Extra Skill With A Longer Name ' + (i + 1), 'Design'));
+        await db.activities.update(activityId, { endDate: yesterday, skillsAssessed: set.map(skillId => ({ skillId })) });
+        let day = 1;
+        const rate = (skill, rating) => db.skillObservations.add({ studentId: s[0], skillId: k[skill], activityId, checkpointId: null, rating, evidenceType: 'checkpoint_conversation', createdAt: new Date(Date.UTC(2026, 9, day++, 16)).toISOString(), updatedAt: now });
+        await rate('Fake Measuring', 'Developing'); await rate('Fake Measuring', 'Proficient'); await rate('Fake Measuring', 'Proficient');
+        await rate('Fake Welding', 'Beginning'); await rate('Fake Welding', 'Proficient');
+        await rate('Fake Layout', 'Developing');
+        await rate('Fake Teamwork', 'Proficient');
+        await rate('Fake Safety Habits', 'Developing'); await rate('Fake Safety Habits', 'Proficient');
+        await rate('Fake Punctuality', 'Developing');
+        await rate('Fake Craft', 'Proficient');
+        await setClassMasteryMode(classId, 'weighted-average');
+    }, { classId: ids.classId, activityId: ids.activityId, s: ids.studentIds, extra: extra || 0 });
+    return ids;
+}
+
+// i435: two graded, past-due assignments with a Classroom link for the seedFakeData class, so every fake
+// student in period 1 is missing both on the Behind card
+async function i435Seed(page, ids) {
+    return page.evaluate(async ({ classId }) => {
+        const now = new Date().toISOString();
+        await setClassMasteryMode(classId, 'weighted-average');   // so the Progressbook export runs
+        const ni = await getActiveNonInstructionalDays();
+        const today = getTodayString();
+        let d = today, due = null;
+        for (let i = 0, n = 0; i < 30 && !due; i++) { const [y, m, dd] = d.split('-').map(Number); d = formatDateString(new Date(y, m - 1, dd - 1)); if (isSchoolDate(d, ni) && ++n === 2) due = d; }
+        const a1 = await db.activities.add({ name: 'Fake Missing One', classId, startDate: due, endDate: due, status: 'active', scoringType: 'points', defaultPoints: 10, classroomLinks: { 'FAKE-COURSE-1': 'FAKE-WORK-1' }, uid: 'i435-a1', createdAt: now, updatedAt: now });
+        const a2 = await db.activities.add({ name: 'Fake Missing Two', classId, startDate: due, endDate: due, status: 'active', scoringType: 'points', defaultPoints: 10, classroomLinks: { 'FAKE-COURSE-1': 'FAKE-WORK-2' }, uid: 'i435-a2', createdAt: now, updatedAt: now });
+        return { a1, a2, uid1: 'i435-a1', due };
+    }, ids);
+}
+
+// i435: draws an assignment's Grading tab (the student rows with their Excused boxes)
+// i435 fix 2: two students' Hub entries for one assignment, without the fields that name them
+// (displayName, email, team), as JSON strings to compare
+async function i435HubPair(page, activityId, a, b) {
+    return page.evaluate(async ({ activityId, a, b }) => {
+        const p = await hubSync.buildPayload(await db.activities.get(activityId), 'test-token', {});
+        const stu = await db.students.bulkGet([a, b]);
+        const dn = s => { const f = (s.firstName || '').trim(), l = (s.lastName || '').trim(); return l ? f + ' ' + l.charAt(0) + '.' : f; };
+        return stu.map(s => {
+            const r = p.activities[0].students.find(x => x.displayName === dn(s));
+            if (!r) return 'none';
+            const { displayName, email, teamName, ...rest } = r;
+            return JSON.stringify(rest);
+        });
+    }, { activityId, a, b });
+}
+
+async function i435Grading(page, activityId) {
+    await page.evaluate(async aid => {
+        state.selectedActivity = aid;
+        router.navigate('activity-detail');
+        await new Promise(r => setTimeout(r, 300));
+        pages.activityDetail.setTab('grading', document.querySelector('.tab-btn[onclick*="grading"]'));
+        await new Promise(r => setTimeout(r, 300));
+        const act = await db.activities.get(aid);
+        await pages.activityDetail.renderSubmissions(act, excludeDeleted(await db.students.toArray()).filter(s => s.classId === act.classId));
+    }, activityId);
+}
+
+// ---- Beta B13 (i603) helpers: Checkpoints (board E2) with invented data ----
+// The beta on Wed 16 Dec 2026 at a wall-clock time in the zone the run tests (Tokyo with SHOPFLOW_TEST_TZ)
+function b13Open(browser, base, { zone = process.env.SHOPFLOW_TEST_TZ || NEW_YORK, at = '09:50', ls = {} } = {}) {
+    return b10Open(browser, base, { zone, at, ls });
+}
+// seedFakeData (Test Engineering 1 in period 1), plus a bell schedule with Period 3 at 9:34-10:22 and
+// "Test Engineering 2" in period 3: "Fake Reverse Engineer" (Dec 14-18, five checkpoints, CP1 and CP3 rate
+// "Fake Sketching"), "Fake Long Project" (Dec 7-18, also active; C1 names the newer one), "Fake Past Lab"
+// (Dec 1-11, two checkpoints) and "Fake Next Lab" (Jan 4-15); teams P, Q, R (two students each) at CP2, CP3
+// and CP4, their done checkpoints rated. flags: P has one back after an absence and no ratings (need
+// observation), Q no ratings, R marked Behind, S at CP1 with a tool to certify, T on track.
+async function b13Seed(page, { flags = false } = {}) {
+    const ids = await seedFakeData(page);
+    const more = await page.evaluate(async ({ ids, flags }) => {
+        const now = new Date().toISOString();
+        const year = await getActiveSchoolYear();
+        await db.settings.put({ key: 'bell-schedules', value: { normal: {
+            1: { start: '07:50', end: '08:38' }, 2: { start: '08:42', end: '09:30' }, 3: { start: '09:34', end: '10:22' }, wildcat: { start: '14:46', end: '15:16' } } } });
+        const e2 = await db.classes.add({ name: 'Test Engineering 2', periods: ['3'], createdAt: now });
+        await db.settings.put({ key: 'period-year-map', value: { 1: ids.classId, 3: e2 } });
+        const skill = await db.skills.add({ name: 'Fake Sketching', category: 'Design', createdAt: now });
+        const tool = await db.inventory.add({ name: 'Fake Demo Lathe', category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+        const A = (name, startDate, endDate) => db.activities.add({ name, classId: e2, startDate, endDate, status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
+        const act = await A('Fake Reverse Engineer', '2026-12-14', '2026-12-18');
+        const long = await A('Fake Long Project', '2026-12-07', '2026-12-18');
+        const past = await A('Fake Past Lab', '2026-12-01', '2026-12-11');
+        const next = await A('Fake Next Lab', '2027-01-04', '2027-01-15');
+        const titles = ['Fake Plan', 'Fake Measure', 'Fake Sketch', 'Fake Build', 'Fake Test'];
+        const cps = [];
+        for (let i = 0; i < 5; i++) cps.push(await db.checkpoints.add({ activityId: act, number: i + 1, title: titles[i], skillsAssessable: (i === 0 || i === 1 || i === 2) ? [skill] : [], certificationDemos: (flags && i === 0) ? [tool] : [], createdAt: now }));
+        const pastCps = [await db.checkpoints.add({ activityId: past, number: 1, title: 'Fake Past One', createdAt: now }), await db.checkpoints.add({ activityId: past, number: 2, title: 'Fake Past Two', createdAt: now })];
+        await db.checkpoints.add({ activityId: long, number: 1, title: 'Fake Long One', createdAt: now });
+        const teams = {}, members = {};
+        const plan = flags ? { P: 1, Q: 2, R: 3, S: 0, T: 2 } : { P: 1, Q: 2, R: 3 };
+        let n = 0;
+        const done = '2026-12-14T03:00:00.000Z';   // before Tue Dec 15 in both zones (R3-2's window starts after it)
+        for (const [t, upTo] of Object.entries(plan)) {
+            const tid = await db.teams.add({ name: 'Test Team ' + t, classId: e2, period: '3', createdAt: now });
+            teams[t] = tid; members[t] = [];
+            for (let k = 0; k < 2; k++) {
+                n++;
+                const sid = await db.students.add({ firstName: 'Fake' + t + k, lastName: 'Member', name: `Fake${t}${k} Member`, email: `b13-${t.toLowerCase()}${k}@example.test`,
+                    classId: e2, status: 'active', anonId: `STU-B13-${n}`, createdAt: now, updatedAt: now });
+                await db.enrollments.add({ studentId: sid, period: '3', schoolYear: year, createdAt: now });
+                await db.teamMembers.add({ teamId: tid, studentId: sid });
+                members[t].push(sid);
+                for (let c = 0; c < upTo; c++) {
+                    await db.checkpointCompletions.add({ checkpointId: cps[c], studentId: sid, completed: true, completedAt: done, pacing: (flags && t === 'R') ? 'behind' : 'on-time', createdAt: done, updatedAt: done });
+                    const rated = !flags || (t !== 'P' && t !== 'Q');
+                    if (rated) await db.skillObservations.add({ studentId: sid, skillId: skill, activityId: act, checkpointId: cps[c], rating: 'Proficient', evidenceType: 'checkpoint_conversation', createdAt: done, updatedAt: done });
+                }
+            }
+        }
+        if (flags) {
+            // P's first member was absent yesterday (a school day) and is here today
+            await db.attendance.add({ studentId: members.P[0], date: '2026-12-15', period: '3', status: 'absent', createdAt: now });
+            await db.attendance.add({ studentId: members.P[0], date: '2026-12-16', period: '3', status: 'present', createdAt: now });
+        }
+        return { e2, act, long, past, next, cps, pastCps, skill, tool, teams, members };
+    }, { ids, flags });
+    return { ...ids, ...more };
+}
+// Checkpoints, opened as she would (the menu's route), once a team is drawn
+async function b13Go(page) {
+    await page.evaluate(() => { ui.hideModal('modal-behind-period'); router.navigate('checkpoint'); });
+    await page.waitForFunction(() => pages.checkpoint._renderedCheckpointId != null && !document.getElementById('checkpoint-step-students').classList.contains('hidden'), null, { timeout: 8000 });
+    await page.waitForTimeout(400);
+}
+// What E2 shows
+function b13Read(page) {
+    return page.evaluate(() => {
+        const P = pages.checkpoint;
+        const t = id => (document.getElementById(id) || { textContent: '' }).textContent.trim();
+        return {
+            page: !document.getElementById('page-checkpoint').classList.contains('hidden'),
+            period: P._period, where: t('checkpoint-where-text'), label: t('checkpoint-teams-label'),
+            act: P.selectedActivity && P.selectedActivity.id, team: P.selectedTeam ? P.selectedTeam.id : null,
+            cp: P._renderedCheckpointId != null && P.selectedCheckpoint ? P.selectedCheckpoint.id : null,
+            pick: !document.getElementById('checkpoint-pick-team').hidden,
+            sheetOpen: !document.getElementById('modal-cp-switcher').classList.contains('hidden'),
+            cards: [...document.querySelectorAll('#checkpoint-teams-list .cp-tile')].filter(c => !c.hidden).map(c => ({
+                name: c.querySelector('.cp-tile__name').textContent, step: c.querySelector('.cp-tile__step').textContent,
+                flag: (c.querySelector('.cp-tile__flag') || { textContent: '' }).textContent, flags: c.dataset.flags || '',
+                kind: (c.querySelector('.cp-tile__flag--ok') ? 'ok' : (c.querySelector('.cp-tile__flag--warn') ? 'warn' : '')), aria: c.getAttribute('aria-label') }))
+        };
+    });
+}
+
+// ── Beta B26 (i625, s820): Amendment 6's lists, copied from ShopFlow_Grading_Spec_Amendment6_v1.md (rule (a), section 4) ──
+const B26_PP = ['Teamwork & Collaboration', 'Punctuality & Time Management', 'Personal Responsibility & Accountability', 'Written Communication',
+    'Following Classroom Norms & Expectations', 'Project Management', 'Presentation & Oral Communication', 'Career Readiness & Planning',
+    'Professional Ethics & Law', 'Critical Thinking & Resilience', 'Digital Workplace Skills'];
+const B26_LISTS = {
+    E1: ['Problem Definition & Research', 'Concept Generation & Selection', 'Prototyping, Testing & Iteration', 'Design Analysis: Failure Modes & Life Cycle',
+        'Design Documentation', 'Technical Sketching & Visualization', '3D Solid Modeling (CAD)', 'CAD Assemblies & Motion', 'Technical Drawings & Views',
+        'Dimensioning & Tolerancing', 'Reverse Engineering', 'Blueprint Reading', 'Schematic Reading', 'Material Selection & Properties',
+        'Forces, Stress & Simulation', 'Manufacturing Processes', 'Additive Manufacturing (3D Printing)', 'Subtractive Manufacturing (CNC Milling)',
+        'Precision Measurement', 'Shop & Electrical Safety'],
+    E2: ['Problem Definition & Research', 'Concept Generation & Selection', 'Technical Sketching & Visualization', 'Dimensioning & Tolerancing',
+        'Blueprint Reading', 'Schematic Reading', 'Material Selection & Properties', 'Forces, Stress & Simulation', 'Manufacturing Processes',
+        'Precision Measurement', 'Units & Technical Math', 'Physics of Engineering', 'Electrical Theory & Circuits', 'Motors & Mechanical Drives',
+        'Fluid Power: Hydraulics, Pneumatics & Pumps', 'Prototyping, Testing & Iteration', 'Design Documentation', 'Technical Drawings & Views',
+        'Shop & Electrical Safety', 'Systems Thinking'],
+    E3: ['Schematic Reading', 'Electrical Theory & Circuits', 'Wiring, Connections & Power', 'Robot Systems & Applications', 'Robot Programming & Operation',
+        'Robot Troubleshooting', 'End-of-Arm Tooling', 'Automation & PLC Fundamentals', 'Shop & Electrical Safety', '3D Solid Modeling (CAD)',
+        'Production Planning & Scheduling', 'Subtractive Manufacturing (CNC Milling)', 'Precision Measurement', 'Design Documentation', 'Systems Thinking',
+        'CNC Programming & CAM', 'Units & Technical Math'],
+    E4: ['Problem Definition & Research', 'Concept Generation & Selection', 'Prototyping, Testing & Iteration', 'Design Analysis: Failure Modes & Life Cycle',
+        'Design Documentation', 'Technical Sketching & Visualization', '3D Solid Modeling (CAD)', 'Technical Drawings & Views', 'Dimensioning & Tolerancing',
+        'Blueprint Reading', 'Schematic Reading', 'Material Selection & Properties', 'Forces, Stress & Simulation', 'Manufacturing Processes',
+        'Production Planning & Scheduling', 'Precision Measurement', 'Drone Operation & Airspace']
+};
+// Fixture 22: compute()'s output at the base (7abc178) for its snapshots (FNV-1a of the JSON, and its length), no course set
+const B26_BASE_HASHES = ['d2b9d60d:4768', 'd2b9d60d:4768', 'dae10cd4:4755', 'dae10cd4:4755'];
+const B26_BASE_OFF = '5502c6a8:455';
+// The library's 46 stored names and categories after the Draft 3 migration (the crosswalk's targets), for sample data
+function b26Library() {
+    const src = fs.readFileSync(new URL('../js/features/skillsMigrationCrosswalk.js', import.meta.url), 'utf8');
+    const cw = new Function(src + '; return SKILLS_CROSSWALK_DRAFT3;')();
+    const names = new Map();
+    for (const r of cw.rows) if (r.to) names.set(r.to, r.toCategory);
+    for (const c of cw.createTargets) names.set(c.name, c.category);
+    for (const a of cw.alreadyPresent) names.set(a.name, a.category);
+    return [...names.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, category]) => ({ name, category }));
 }

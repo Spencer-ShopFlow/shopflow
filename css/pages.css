@@ -1492,31 +1492,107 @@
 }
 
 /* ============================================
-   SHOPPING LIST (q12, i458): low consumables in a modal, to copy or print. Read-only.
-   On paper only the list shows: the app, the other modals, toasts, the close button and
-   the footer (Close, Print, Copy) are hidden.
+   Beta B21 (i588): Inventory, boards H1 (list), H2 (one item), H3 (shopping list), with the
+   tokens and B06's blocks. Low and late in warn on warn-bg, due today in caution, certified and
+   "out" in accent-chip. Every tap target is at least 44 px; the main buttons 52 px.
    ============================================ */
-.shopping-list { max-width: 760px; }
-.shopping-list__note { color: var(--color-text-secondary); font-size: var(--font-size-body-small); margin: 0 0 var(--space-sm, 8px); }
-.shopping-list__empty { margin: 0; }
-.shopping-list__group { margin-top: var(--space-base, 16px); }
-.shopping-list__source { margin: 0 0 4px; font-size: var(--type-body-size); border-bottom: 1px solid var(--color-border); padding-bottom: 2px; }
-.shopping-list__category-name { margin: 8px 0 2px; font-size: var(--type-body-size); color: var(--color-text-secondary); }
-.shopping-list__table { width: 100%; border-collapse: collapse; font-size: var(--font-size-body-small); }
-.shopping-list__table th, .shopping-list__table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--color-border); vertical-align: top; }
-.shopping-list__table th { font-weight: 600; }
+#page-inventory .inventory-view { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+#page-inventory .inventory-view.hidden { display: none; }
+/* The main buttons (Add item, Check out, Check out n) are 52 px tall, as the in-class buttons */
+#inventory-add-btn, #inventory-item-checkout, #checkout-submit-btn { min-height: var(--touch-main); }
+.inventory-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); }
+.inventory-stations__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
+.inventory-station { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) 0; border-top: 1px solid var(--line); min-height: var(--touch-min); }
+.inventory-station:first-child { border-top: none; }
+.inventory-station__name { color: var(--ink); font-weight: var(--type-body-strong-weight); }
+.inventory-station__state { color: var(--ink-2); }
+#inventory-station-checks .card__label { margin-top: var(--space-3); }
+.inventory-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.inventory-section-filter { width: auto; min-width: 180px; min-height: var(--touch-min); }
+.inventory-search { position: relative; flex: 1 1 240px; min-width: 0; }
+.inventory-search__icon { position: absolute; left: var(--space-3); top: 50%; transform: translateY(-50%); color: var(--ink-3); pointer-events: none; }
+.inventory-search .form-input { width: 100%; min-height: var(--touch-min); padding-left: calc(var(--space-3) * 2 + 18px); }
+.inventory-groups { display: flex; flex-direction: column; gap: var(--space-3); }
+.inventory-section__title { margin: 0 0 var(--space-2); font-size: var(--type-section-size); line-height: var(--type-section-line); font-weight: var(--type-section-weight); color: var(--ink); }
+.inventory-section__rows { display: flex; flex-direction: column; }
+.inventory-row {
+    display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); width: 100%; min-height: 56px;
+    padding: var(--space-2) var(--space-1); background: transparent; border: none; border-top: 1px solid var(--line);
+    color: var(--ink); text-align: left; font: inherit; cursor: pointer;
+}
+.inventory-row:first-child { border-top: none; }
+.inventory-row:hover { background: var(--surface-2); }
+.inventory-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.inventory-row__main { display: flex; flex-direction: column; flex: 1 1 200px; min-width: 0; }
+.inventory-row__name { font-weight: var(--type-body-strong-weight); overflow-wrap: anywhere; }
+.inventory-row__where { color: var(--ink-2); font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.inventory-row__chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.inventory-row__count { font-weight: var(--type-body-strong-weight); color: var(--ink); white-space: nowrap; margin-left: auto; }
+.inventory-empty { margin: 0; color: var(--ink-2); }
+.inventory-back { align-self: flex-start; }
+.inventory-item__counts { margin: 0; color: var(--ink-2); }
+.inventory-holder { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--line); }
+.inventory-holder:first-child { border-top: none; }
+.inventory-holder__main { display: flex; flex-direction: column; flex: 1 1 200px; min-width: 0; }
+.inventory-holder__name { font-weight: var(--type-body-strong-weight); color: var(--ink); }
+.inventory-holder__since { color: var(--ink-2); font-size: var(--type-label-size); }
+.inventory-form__where { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.inventory-delete { margin-right: auto; }
+.inventory-delete[hidden] { display: none; }
+/* The check-out sheet */
+.checkout-item { margin-bottom: var(--space-3); color: var(--ink-2); }
+.checkout-item strong { color: var(--ink); }
+.checkout-roster { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; border: 1px solid var(--line-strong); border-radius: var(--radius-md); padding: var(--space-1) var(--space-2); }
+.checkout-row { display: flex; align-items: center; gap: var(--space-3); min-height: var(--touch-min); padding: var(--space-1) 0; border-top: 1px solid var(--line); cursor: pointer; }
+.checkout-row:first-child { border-top: none; }
+.checkout-row input { width: 22px; height: 22px; flex: none; }
+.checkout-row__name { flex: 1 1 auto; min-width: 0; color: var(--ink); }
+.checkout-cert { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--warn-bg); color: var(--warn); font-weight: var(--type-body-strong-weight); }
+.checkout-cert[hidden] { display: none; }
+.checkout-backby { border: none; margin: 0 0 var(--space-3); padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.checkout-backby[hidden] { display: none; }
+.checkout-backby legend { width: 100%; margin-bottom: var(--space-1); }
+.checkout-backby__choice { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch-min); padding: 0 var(--space-4); border: 1.5px solid var(--line-strong); border-radius: var(--radius-pill); cursor: pointer; color: var(--ink); }
+.checkout-backby__choice:has(input:checked) { background: var(--accent-chip); border-color: var(--accent); }
+.checkout-backby__choice.is-disabled { color: var(--ink-3); cursor: not-allowed; }
+.checkout-more > summary { min-height: var(--touch-min); display: flex; align-items: center; cursor: pointer; color: var(--ink); font-weight: var(--type-body-strong-weight); }
+@media (max-width: 999px) {
+    .inventory-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ============================================
+   SHOPPING LIST (q12, i458; board H3 in B21): low consumables, to copy or print. Read-only.
+   On paper only the list shows: the header, the menu, the other pages and views, toasts, the
+   back button and the Copy and Print buttons are hidden.
+   ============================================ */
+.shopping-list__note { color: var(--ink-2); margin: 0; }
+.shopping-list__empty { margin: 0; color: var(--ink-2); }
+.shopping-list__group { display: flex; flex-direction: column; }
+.shopping-list__source { margin: 0 0 var(--space-2); font-size: var(--type-section-size); line-height: var(--type-section-line); font-weight: var(--type-section-weight); color: var(--ink); }
+.shopping-list__item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--line); }
+.shopping-list__source + .shopping-list__item { border-top: none; }
+.shopping-list__main { display: flex; flex-direction: column; flex: 1 1 200px; min-width: 0; }
+.shopping-list__name { font-weight: var(--type-body-strong-weight); color: var(--ink); }
+.shopping-list__have { color: var(--ink-2); font-size: var(--type-label-size); }
+.shopping-list__buy { font-weight: var(--type-body-strong-weight); color: var(--ink); white-space: nowrap; margin-left: auto; }
+#shopping-list-body { display: flex; flex-direction: column; gap: var(--space-3); }
 
 /* Keyed to the list being open, not to a class set around window.print(): iPadOS Safari
    doesn't wait for print(), so a class removed after it would be gone before the page prints. */
 @media print {
-    body:has(#modal-shopping-list:not(.hidden)) { background: var(--print-paper); }
-    body:has(#modal-shopping-list:not(.hidden)) > :not(#modal-shopping-list) { display: none !important; }
-    body:has(#modal-shopping-list:not(.hidden)) #modal-shopping-list { position: static; display: block; background: var(--print-paper); animation: none; }
-    body:has(#modal-shopping-list:not(.hidden)) #modal-shopping-list .modal { max-width: none; width: auto; max-height: none; box-shadow: none; display: block; animation: none; color: var(--print-ink); background: var(--print-paper); }
-    body:has(#modal-shopping-list:not(.hidden)) #modal-shopping-list .modal__body { overflow: visible; padding: 0; }
-    body:has(#modal-shopping-list:not(.hidden)) #modal-shopping-list .modal__close,
-    body:has(#modal-shopping-list:not(.hidden)) #modal-shopping-list .modal__footer { display: none !important; }
-    body:has(#modal-shopping-list:not(.hidden)) .shopping-list__table tr { break-inside: avoid; }
+    body:has(#page-inventory:not(.hidden) #inventory-shopping:not(.hidden)) { background: var(--print-paper); }
+    body:has(#page-inventory:not(.hidden) #inventory-shopping:not(.hidden)) > :not(#app),
+    body:has(#page-inventory:not(.hidden) #inventory-shopping:not(.hidden)) #app > :not(.main-content),
+    body:has(#page-inventory:not(.hidden) #inventory-shopping:not(.hidden)) .main-content > :not(#page-inventory),
+    body:has(#page-inventory:not(.hidden) #inventory-shopping:not(.hidden)) #page-inventory > :not(#inventory-shopping),
+    body:has(#page-inventory:not(.hidden) #inventory-shopping:not(.hidden)) #shopping-list-back,
+    body:has(#page-inventory:not(.hidden) #inventory-shopping:not(.hidden)) .shopping-list__actions { display: none !important; }
+    body:has(#page-inventory:not(.hidden) #inventory-shopping:not(.hidden)) #app,
+    body:has(#page-inventory:not(.hidden) #inventory-shopping:not(.hidden)) .main-content,
+    body:has(#page-inventory:not(.hidden) #inventory-shopping:not(.hidden)) #page-inventory { display: block !important; margin: 0 !important; padding: 0 !important; background: var(--print-paper) !important; overflow: visible !important; }
+    body:has(#page-inventory:not(.hidden) #inventory-shopping:not(.hidden)) #inventory-shopping,
+    body:has(#page-inventory:not(.hidden) #inventory-shopping:not(.hidden)) #inventory-shopping * { color: var(--print-ink) !important; background: var(--print-paper) !important; border-color: var(--print-ink-2) !important; }
+    body:has(#page-inventory:not(.hidden) #inventory-shopping:not(.hidden)) .shopping-list__item { break-inside: avoid; }
 }
 
 /* ============================================
@@ -1730,6 +1806,47 @@
 .extension__form { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .extension__form[hidden] { display: none; }
 .extension__date { min-height: 44px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+
+/* i434 (B09): recap and look-ahead lists, folded (Mark Checkpoints and her assignment page) */
+#page-checkpoint .cp-recap .cp-recap__list { margin-top: var(--space-sm); margin-bottom: 0; }
+.cp-recap__list summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+#page-checkpoint .cp-recap__list summary { padding: 0 12px; color: var(--ink); }
+.cp-recap--detail .cp-recap__list summary { font-size: var(--font-size-body-small); color: var(--color-text-secondary); }
+.cp-recap__items { margin: 0; padding: var(--space-xs) var(--space-base) var(--space-sm) calc(var(--space-base) + 12px); font-size: var(--font-size-body-small); }
+.cp-recap__items li { margin: 2px 0; }
+
+/* R5 (i399, s950, spec §3.6): the teacher's Skills tab. Two category numbers, never one combined mark.
+   No shadows, no emoji. B08F (i635): B05's tokens only (css/tokens.css), the pairs of B05's own blocks:
+   ink and ink-3 on surface-1 (as .card and .stat-tile), warn for "Not shown yet" (B05's error colour),
+   accent-text on accent-soft for the Fastest way up card (as home's .now-card and its label). */
+#student-skills-portfolio .sk5 { margin-bottom: var(--space-lg); }
+#student-skills-portfolio .sk5__class { margin: 0 0 var(--space-sm); color: var(--accent-text); font-weight: 600; font-size: var(--font-size-body-small); text-transform: uppercase; letter-spacing: 0.04em; }
+#student-skills-portfolio .sk5__none { color: var(--ink-3); }
+#student-skills-portfolio .sk5__h3 { margin: var(--space-lg) 0 var(--space-sm); font-family: var(--font-family-display); font-weight: 700; font-size: 20px; }
+#student-skills-portfolio .sk5__cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-md); }
+#student-skills-portfolio .sk5-card { background: var(--surface-1); border: 1px solid var(--line-strong); border-radius: var(--radius-md); padding: var(--space-base); box-shadow: none; min-width: 0; }
+#student-skills-portfolio .sk5-card__label { font-size: var(--font-size-body-small); font-weight: 600; color: var(--ink-3); }
+#student-skills-portfolio .sk5-card__num { font-family: var(--font-family-display); font-weight: 700; font-size: 48px; line-height: 1.05; color: var(--ink); }
+#student-skills-portfolio .sk5-card__sub { font-size: var(--font-size-body-small); color: var(--ink-3); }
+#student-skills-portfolio .sk5-card--accent { background: var(--accent-soft); border-color: var(--line); color: var(--ink); }
+#student-skills-portfolio .sk5-card__label--accent { color: var(--accent-text); }
+#student-skills-portfolio .sk5-fast { margin: var(--space-sm) 0 0; padding-left: 1.2em; }
+#student-skills-portfolio .sk5-fast__item { margin-bottom: var(--space-xs); }
+#student-skills-portfolio .sk5-fast__nums { font-family: var(--font-family-display); font-weight: 700; font-size: 18px; white-space: nowrap; }
+#student-skills-portfolio .sk5-fast__none { margin: var(--space-sm) 0 0; }
+#student-skills-portfolio .sk5-table { width: 100%; border-collapse: collapse; table-layout: auto; font-size: var(--font-size-body); }
+#student-skills-portfolio .sk5-table th { text-align: left; font-size: var(--font-size-body-small); color: var(--ink-3); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line-strong); }
+#student-skills-portfolio .sk5-table td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+#student-skills-portfolio .sk5-table__score { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#student-skills-portfolio .sk5-row__unshown { color: var(--warn); font-weight: 600; }
+#student-skills-portfolio .sk5-row__history { color: var(--ink-3); }
+#student-skills-portfolio .sk5-summary__list { margin: 0; padding-left: 1.2em; }
+#student-skills-portfolio .sk5-summary__list li { margin-bottom: var(--space-xs); }
+.progress-report__summary-list { margin: 0 0 var(--space-sm); padding-left: 1.2em; }
+/* i435: the Excused mark on the Grading tab (teacher-only): a 44 px tap target, words first */
+.excused-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 8px; margin-left: var(--space-xs); font-size: var(--font-size-body-small); font-weight: 600; color: var(--color-text-secondary); cursor: pointer; vertical-align: middle; }
+.excused-toggle input { width: 22px; height: 22px; margin: 0; cursor: pointer; }
+.excused-toggle:has(input:checked) { color: var(--color-text-primary); }
 /* B28 (i446): the Accommodations card on the student page (her screen only; absent in Privacy mode). No colours of its own */
 .accommodations { margin-bottom: var(--space-lg); }
 .accommodations__where { margin: 4px 0 8px; }
@@ -1744,3 +1861,216 @@
 .accommodations__days[hidden] { display: none; }
 .accommodations__days-input { min-height: 44px; width: 6em; }
 .accommodations__status:empty { display: none; }
+
+/* ========================================== */
+/* Beta B12 (i597): board E1, Take attendance */
+/* B05's tokens and B06's blocks; no red: Absent in warn, Late in caution, Present in accent-chip */
+/* ========================================== */
+.att-where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
+.att-where__shade { align-self: center; min-height: 32px; }
+.att-where__period { font-size: var(--type-body-strong-size); }
+.att-where__now { margin-left: auto; }
+.att-date-chip {
+    min-height: var(--touch-min);
+    min-width: var(--touch-min);
+    padding: 0 var(--space-4);
+    border-radius: var(--radius-pill);
+    border: 1.5px solid var(--line-strong);
+    background: var(--surface-2);
+    color: var(--ink);
+    font-size: var(--type-chip-size);
+    line-height: var(--type-chip-line);
+    font-weight: var(--type-chip-weight);
+    cursor: pointer;
+}
+.att-date-chip--other { background: var(--caution-bg); color: var(--caution); border-color: var(--caution); }
+.att-head { margin-bottom: var(--space-3); }
+.att-head__sub { color: var(--ink-2); font-size: var(--type-body-size, 15px); margin: 0; }
+#page-attendance .att-main { min-height: var(--touch-main); }
+.att-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); }
+.att-count--absent .stat-tile__number { color: var(--warn); }
+.att-count--late .stat-tile__number { color: var(--caution); }
+.att-count--unmarked .stat-tile__number { color: var(--ink-3); }
+#page-attendance .attendance__student-list.att-list { background: transparent; border: none; border-radius: 0; overflow: visible; }
+.att-group__title { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); color: var(--ink-3); margin: var(--space-4) 0 var(--space-2); }
+.att-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--space-3); }
+@media (min-width: 1600px) { .att-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.att-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    min-height: 120px;
+    min-width: 0;
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    border: 1.5px solid var(--line-strong);
+    background: var(--surface-1);
+    color: var(--ink);
+    text-align: center;
+    cursor: pointer;
+    user-select: none;
+}
+.att-tile:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.att-tile > .swipe-wrapper { width: 100%; }
+.att-tile > .swipe-wrapper > .swipe-content { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); background: inherit; }
+.att-tile--other { min-height: var(--touch-main); }
+.att-tile__initial {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 40px; height: 40px; border-radius: 50%;
+    background: var(--surface-2); color: var(--ink-2);
+    font-weight: var(--type-body-strong-weight);
+}
+.att-tile__name { font-size: var(--type-body-strong-size); line-height: var(--type-body-strong-line); font-weight: var(--type-body-strong-weight); overflow-wrap: anywhere; }
+.att-tile__tag { font-size: var(--type-label-size); color: var(--ink-2); }
+.att-chip {
+    display: inline-flex; align-items: center;
+    border-radius: var(--radius-pill);
+    padding: var(--space-1) var(--space-3);
+    font-size: var(--type-chip-size); line-height: var(--type-chip-line); font-weight: var(--type-chip-weight);
+    border: 1.5px solid transparent;
+}
+.att-chip--present { background: var(--accent-chip); color: var(--level-a); }
+.att-chip--absent { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+.att-chip--late { background: var(--caution-bg); color: var(--caution); }
+.att-chip--unmarked { background: var(--surface-2); color: var(--ink-2); border: 1.5px dashed var(--line-strong); }
+.att-tile--absent { border-color: var(--warn); }
+.att-tile--late { border-color: var(--caution); }
+.att-others { margin-top: var(--space-4); }
+.att-others__summary { cursor: pointer; font-weight: var(--type-body-strong-weight); color: var(--ink-2); }
+.att-grid--others { margin-top: var(--space-3); }
+.att-empty { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-5); border: 1px dashed var(--line-strong); border-radius: var(--radius-md); }
+.att-empty__text { margin: 0; color: var(--ink-2); flex-basis: 100%; }
+.att-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-5); padding: var(--space-3) var(--space-4); border-top: 1px solid var(--line); color: var(--ink-2); font-size: var(--type-label-size); }
+.att-status__dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); flex-shrink: 0; }
+.att-status[data-kind="warn"] .att-status__dot { background: var(--warn); }
+.att-status[data-kind="warn"] .att-status__text { color: var(--warn); font-weight: var(--type-body-strong-weight); }
+.att-status__note { color: var(--ink-2); flex-basis: 100%; }
+.att-more { display: flex; flex-direction: column; gap: var(--space-2); }
+.att-more .btn { justify-content: flex-start; width: 100%; }
+.att-more__danger { color: var(--warn); border-color: var(--warn); }
+@media (max-width: 900px) { .att-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* C2's "were not sent" lines (B12-1) and the Wildcat sheet's remove buttons (row #96) */
+.home-offers { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-3); }
+.home-offers[hidden] { display: none; }
+.home-offer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1.5px solid var(--caution); background: var(--caution-bg); border-radius: var(--radius-md); }
+.home-offer__text { color: var(--ink); font-weight: var(--type-body-strong-weight); flex: 1 1 220px; }
+.wildcat-row { display: flex; align-items: center; gap: var(--space-2); }
+.wildcat-row > strong { flex: 1; }
+.wildcat-remove { min-width: var(--touch-min); min-height: var(--touch-min); border: 1.5px solid var(--warn); color: var(--warn); background: var(--surface-1); border-radius: var(--radius-md); font-size: 20px; line-height: 1; cursor: pointer; }
+/* A hidden control stays hidden even where a button style sets display */
+#page-attendance [hidden], #modal-attendance-more [hidden], #modal-attendance-clear [hidden], #modal-wildcat [hidden], .home-offers [hidden] { display: none !important; }
+
+/* ============================================
+   Beta B13 (i603): board E2, Checkpoints. Team cards on the left, one team on the right; the CP row;
+   the save bar. B05's tokens and B06's blocks only; no red (warn for flags); one primary (Save & next
+   team). The main in-class buttons are 52 px (META, Dec 18): the CP row, Ahead / On time / Behind,
+   Mark whole team complete, Save & next team and each member's Complete toggle. Scoped to this page
+   and its three sheets.
+   ============================================ */
+#page-checkpoint .cp-e2-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+#page-checkpoint .cp-e2-head__where { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-left: auto; }
+#page-checkpoint .cp-where { display: inline-flex; align-items: center; gap: var(--space-2); }
+#page-checkpoint .cp-where__shade { display: inline-block; width: 6px; height: 22px; border-radius: var(--radius-pill); }
+#page-checkpoint .cp-where__shade[hidden] { display: none; }
+#page-checkpoint .cp-class-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
+#page-checkpoint .cp-empty { margin: var(--space-4) 0; padding: var(--space-4) var(--space-5); background: var(--surface-1); border: 1px solid var(--line-strong); border-radius: var(--radius-md); display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; justify-content: space-between; }
+#page-checkpoint .cp-empty[hidden] { display: none; }
+#page-checkpoint .cp-empty__line { margin: 0; font-size: var(--type-body-size); font-weight: 600; color: var(--ink); }
+
+#page-checkpoint .cp-e2 { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: var(--space-5); align-items: start; margin-top: var(--space-4); }
+@media (max-width: 1000px) { #page-checkpoint .cp-e2 { grid-template-columns: minmax(0, 1fr); } }
+#page-checkpoint .cp-e2__teams.hidden + .cp-e2__main { grid-column: 1 / -1; }
+#page-checkpoint .cp-e2__main { min-width: 0; }
+#page-checkpoint .cp-e2__teams-label { margin: 0 0 var(--space-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); color: var(--ink-3); }
+#page-checkpoint .cp-e2__hint, #page-checkpoint .cp-cprow__hint, #page-checkpoint .cp-e2__pick { margin: var(--space-2) 0 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: 600; color: var(--ink-3); }
+#page-checkpoint .cp-e2__pick[hidden], #page-checkpoint .cp-e2__switch[hidden] { display: none; }
+#page-checkpoint .cp-e2__none { margin: 0; color: var(--ink-3); }
+#page-checkpoint .cp-e2__switch { margin-bottom: var(--space-3); }
+#page-checkpoint .cp-switch { max-width: 100%; text-align: left; white-space: normal; }
+
+/* The team cards (i466): name (body-strong), "CP n of m" (label), one flag in words (ok / warn) */
+#page-checkpoint .cp-e2__teams .cp-tiles { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); }
+#page-checkpoint .cp-e2__teams .cp-tile { min-height: 72px; width: 100%; padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--surface-1); border: 1.5px solid var(--line-strong); }
+#page-checkpoint .cp-e2__teams .cp-tile.active { background: var(--accent-soft); border-color: var(--accent); }
+#page-checkpoint .cp-e2__teams .cp-tile__name { font-family: var(--font-sans); font-size: var(--type-body-strong-size); line-height: var(--type-body-strong-line); font-weight: var(--type-body-strong-weight); color: var(--ink); }
+#page-checkpoint .cp-e2__teams .cp-tile__step { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); color: var(--ink-2); }
+#page-checkpoint .cp-tile__flag--ok { background: var(--ok-bg); color: var(--ok); }
+#page-checkpoint .cp-tile__flag--warn { background: var(--warn-bg); color: var(--warn); }
+#page-checkpoint .cp-e2__teams .cp-periods { margin: 0 0 var(--space-2); }
+
+/* One team: title, "Open team page", "Checkpoint 3 · Sketch the parts" */
+#page-checkpoint .cp-head__teamrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+#page-checkpoint .cp-head__team { font-family: var(--font-sans); font-size: var(--type-page-title-size); line-height: var(--type-page-title-line); font-weight: var(--type-page-title-weight); }
+#page-checkpoint .cp-head__cp { margin: var(--space-1) 0 0; font-size: var(--type-body-size); font-weight: 600; color: var(--ink-2); }
+
+/* Pacing as a filter switch: Ahead / On time in accent-chip when chosen, Behind in warn (no accent fill: one primary) */
+#page-checkpoint .cp-seg { border-radius: var(--radius-pill); border: 1px solid var(--line-strong); background: var(--surface-1); padding: var(--space-1); gap: var(--space-1); }
+#page-checkpoint .cp-seg .checkpoint__pacing-btn { min-height: var(--touch-main); border-radius: var(--radius-pill); background: transparent; color: var(--ink-2); padding: 0 var(--space-4); }
+#page-checkpoint .cp-seg .checkpoint__pacing-btn + .checkpoint__pacing-btn { border-left: none; }
+#page-checkpoint .cp-seg .checkpoint__pacing-btn.active,
+#page-checkpoint .cp-seg .checkpoint__pacing-btn[aria-pressed="true"] { background: var(--accent-chip); color: var(--ink); }
+#page-checkpoint .cp-seg .checkpoint__pacing-btn--behind.active,
+#page-checkpoint .cp-seg .checkpoint__pacing-btn--behind[aria-pressed="true"] { background: var(--warn-bg); color: var(--warn); }
+
+/* The CP row: done in accent-chip, the shown one filled accent, later ones outlined on surface-1; 52 px */
+#page-checkpoint .cp-cprow { margin: var(--space-4) 0 0; }
+#page-checkpoint .cp-ruler.filter-switch { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; }
+/* A choice row like B06's filter switch: the shown one is its accent pill (not a primary button) */
+#page-checkpoint .cp-cp { display: inline-flex; align-items: center; justify-content: center; font: inherit; cursor: pointer; }
+#page-checkpoint .cp-ruler.filter-switch > .cp-cp { min-width: 64px !important; min-height: var(--touch-main) !important; padding: 0 var(--space-3) !important; }
+#page-checkpoint .cp-ruler.filter-switch > .cp-cp.ruler__seg--done { background: var(--accent-chip) !important; border-color: var(--accent-chip) !important; color: var(--ink) !important; }
+#page-checkpoint .cp-ruler.filter-switch > .cp-cp.ruler__seg--ahead { background: var(--surface-1) !important; border-color: var(--line-strong) !important; color: var(--ink) !important; }
+#page-checkpoint .cp-cp .ruler__label, #page-checkpoint .ruler__seg--done .ruler__label, #page-checkpoint .ruler__seg--now .ruler__label { color: inherit; font-size: inherit; font-weight: inherit; }
+#page-checkpoint .cp-cp:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+/* The two context cards: Last note, Back after an absence */
+#page-checkpoint .cp-context { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-3); margin-top: var(--space-4); padding: 0; background: none; border: none; }
+#page-checkpoint .cp-context__card { padding: var(--space-3) var(--space-4); }
+#page-checkpoint .cp-context__card .cp-context__line { margin: 0; }
+
+/* Members: an initial in a circle, the name, the role (label), Needs observation (warn), the tick and Assess skills */
+#page-checkpoint .cp-member__initial { flex: 0 0 auto; width: 36px; height: 36px; border-radius: var(--radius-pill); display: inline-flex; align-items: center; justify-content: center; background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--ink); font-weight: 800; font-size: var(--type-label-size); }
+#page-checkpoint .cp-member__who { display: flex; flex-direction: column; flex: 1 1 140px; min-width: 0; }
+#page-checkpoint .cp-member__who .checkpoint__student-name { flex: none; font-weight: var(--type-body-strong-weight); }
+#page-checkpoint .cp-member__role { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); color: var(--ink-3); }
+#page-checkpoint .checkpoint__student-main .cp-flags { flex: 0 1 auto; }
+#page-checkpoint .cp-flag--obs, #page-checkpoint .cp-flag--cert { background: var(--warn-bg); color: var(--warn); }
+#page-checkpoint .cp-done { min-height: var(--touch-main); border-radius: var(--radius-md); }
+#page-checkpoint .checkpoint__assess-btn { min-height: var(--touch-min); border-radius: var(--radius-md); background: var(--surface-1); border: 1.5px solid var(--line-strong); }
+#page-checkpoint .checkpoint__assess-btn.active { background: var(--accent-soft); border-color: var(--accent); }
+#page-checkpoint .cp-panel__head { margin: 0 0 var(--space-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: 600; color: var(--ink-2); }
+#page-checkpoint .checkpoint__skills-panel .checkpoint__quick-note { margin: 0 0 var(--space-2); }
+#page-checkpoint .cp-chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+#page-checkpoint .cp-suggested { color: var(--accent-text); }
+#page-checkpoint .cp-rubric-btn { display: inline-flex; align-items: center; gap: var(--space-1); }
+#page-checkpoint .checkpoint__rubric-badge, #modal-cp-rubric .checkpoint__rubric-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; border-radius: var(--radius-sm); font-weight: 800; }
+.checkpoint__rubric-badge--B { background: var(--level-b); color: var(--ink); }
+.checkpoint__rubric-badge--D { background: var(--level-d); color: var(--ink); }
+.checkpoint__rubric-badge--P { background: var(--level-p); color: var(--accent-ink); }
+.checkpoint__rubric-badge--A { background: var(--level-a); color: var(--accent-ink); }
+#page-checkpoint .checkpoint__rubric-label, #modal-cp-rubric .checkpoint__rubric-label { color: var(--ink); font-weight: 600; }
+#modal-cp-rubric .checkpoint__rubric { display: block; }
+#modal-cp-rubric .checkpoint__rubric-level { display: flex; gap: var(--space-2); align-items: flex-start; margin: 0 0 var(--space-3); color: var(--ink-2); }
+
+/* The recap and look-ahead lists (i434): a visible open / closed marker */
+#page-checkpoint .cp-recap__list summary { list-style: none; gap: var(--space-2); }
+#page-checkpoint .cp-recap__list summary::-webkit-details-marker { display: none; }
+#page-checkpoint .cp-recap__mark { flex: 0 0 auto; transition: transform var(--transition-fast, .15s); }
+#page-checkpoint .cp-recap__list[open] .cp-recap__mark { transform: rotate(90deg); }
+
+/* The save bar */
+#page-checkpoint #checkpoint-mark-all-btn, #page-checkpoint #checkpoint-save-btn { min-height: var(--touch-main); }
+#page-checkpoint #checkpoint-start-over[hidden] { display: none; }
+
+/* The three sheets */
+.cp-sheet__label { margin: var(--space-3) 0 var(--space-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); color: var(--ink-3); }
+.cp-sheet__list { display: flex; flex-direction: column; gap: var(--space-2); }
+.cp-sheet__list .btn { justify-content: flex-start; text-align: left; white-space: normal; }
+.cp-sheet__list .btn[aria-pressed="true"], .cp-sheet__list .btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); }
+.cp-sheet__none { margin: 0; color: var(--ink-3); }
+#modal-cp-switcher .cp-switcher__filters { margin-bottom: var(--space-3); }
+/* E2: the checkpoint card above Members (one column), so a member's panel has the main column's width */
+#page-checkpoint .cp-e2 .cp-grid { grid-template-columns: minmax(0, 1fr); margin-top: var(--space-3); }

@@ -6244,7 +6244,8 @@ const tests = [
     // (each test adds the links it needs).
     ...(() => {
         const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
-        const setup = async (browser, base, { createDelay = 0 } = {}) => {
+        // Beta B19 (i623) fix 2: editor = true runs the same steps through the one editor's Classroom section (today's controls, hosted)
+        const setup = async (browser, base, { createDelay = 0, editor = false } = {}) => {
             const stub = new WebhookStub();
             stub.reply('list_classroom_courses', { status: 'success', courses: [{ id: 'FAKE-COURSE-1', name: 'Fake Course 1' }, { id: 'FAKE-COURSE-2', name: 'Fake Course 2' }] });
             stub.reply('list_classroom_coursework', { status: 'success', coursework: [{ id: 'FAKE-CW-A', title: 'Fake coursework A', maxPoints: 100 }, { id: 'FAKE-CW-OTHER', title: 'Fake coursework other', maxPoints: 50 }] });
@@ -6265,8 +6266,16 @@ const tests = [
                 ...app, stub, aId: ids.activityId, bId,
                 // Full Edit for one assignment, fully loaded
                 open: async id => {
-                    await page.evaluate(id => modals.openFullEdit(id), id);
-                    await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, id, { timeout: 5000 });
+                    if (editor) {
+                        // Leaving the editor with unsaved changes asks first (row #28); here she says OK, as she does when she moves on
+                        const t0 = await page.evaluate(id => { window.__b19c = window.confirm; window.confirm = () => true; const t = pages.assignmentEditor._token; pages.assignmentEditor.open(id, 'classroom'); return t; }, id);
+                        await page.waitForFunction(({ id, t0 }) => pages.assignmentEditor._id === id && pages.assignmentEditor._token > t0 && pages.assignmentEditor._ready === pages.assignmentEditor._token
+                            && pages.activityEdit._formFor && pages.activityEdit._formFor.id === id && !!document.querySelector('#ae-classroom-host #fe-classroom-course'), { id, t0 }, { timeout: 8000 });
+                        await page.evaluate(() => { window.confirm = window.__b19c; });
+                    } else {
+                        await page.evaluate(id => modals.openFullEdit(id), id);
+                        await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, id, { timeout: 5000 });
+                    }
                     await page.waitForTimeout(200);
                 },
                 // "Load Courses", then (optionally) a course picked from the dropdown, as she would
@@ -6283,15 +6292,17 @@ const tests = [
                     cw: document.getElementById('fe-classroom-cw').value
                 })),
                 links: id => page.evaluate(id => db.activities.get(id).then(a => a.classroomLinks || null), id),
-                save: async () => { await page.evaluate(() => pages.activityEdit.save()); await page.waitForTimeout(600); }
+                save: async () => { await page.evaluate(ed => ed ? pages.assignmentEditor.save() : pages.activityEdit.save(), editor); await page.waitForTimeout(600); },
+                // A Save started and not waited for (test 5's slow Classroom answer)
+                startSave: () => page.evaluate(ed => { window.__aSave = ed ? pages.assignmentEditor.save() : pages.activityEdit.save(); }, editor)
             };
             return h;
         };
-        return [
+        const tests = editor => [
             {
                 name: 'Full Edit Classroom (i302): after "+ Create in Classroom" and Save on one assignment, the next assignment still shows "+ Create in Classroom"',
                 fn: async ({ browser, base }) => {
-                    const h = await setup(browser, base);
+                    const h = await setup(browser, base, { editor });
                     await h.open(h.aId);
                     await h.loadCourses();
                     await h.pickCourse('FAKE-COURSE-1');
@@ -6317,7 +6328,7 @@ const tests = [
             {
                 name: 'Full Edit Classroom (i302): a linked assignment shows "↑ Update"; the next, unlinked one shows "+ Create", no Update, and no "Linked" line',
                 fn: async ({ browser, base }) => {
-                    const h = await setup(browser, base);
+                    const h = await setup(browser, base, { editor });
                     await h.page.evaluate(id => db.activities.update(id, { classroomLinks: { 'FAKE-COURSE-1': 'FAKE-CW-A' } }), h.aId);
                     await h.open(h.aId);
                     await h.loadCourses();
@@ -6341,7 +6352,7 @@ const tests = [
             {
                 name: 'Full Edit Classroom (i302): a saved link that is not in the course\'s Classroom list shows "+ Create" and says it wasn\'t found, not "Linked" and "↑ Update"',
                 fn: async ({ browser, base }) => {
-                    const h = await setup(browser, base);
+                    const h = await setup(browser, base, { editor });
                     await h.page.evaluate(id => db.activities.update(id, { classroomLinks: { 'FAKE-COURSE-1': 'FAKE-CW-GONE' } }), h.bId);
                     await h.open(h.bId);
                     await h.loadCourses();
@@ -6360,7 +6371,7 @@ const tests = [
             {
                 name: 'Full Edit Classroom (i302): "Not linked" + Save removes that course\'s link (a stale one too), keeps the others, and stamps updatedAt; a Save without Load Courses keeps links',
                 fn: async ({ browser, base }) => {
-                    const h = await setup(browser, base);
+                    const h = await setup(browser, base, { editor });
                     const before = '2026-01-01T00:00:00.000Z';
                     await h.page.evaluate(({ aId, bId, before }) => Promise.all([
                         db.activities.update(aId, { classroomLinks: { 'FAKE-COURSE-1': 'FAKE-CW-A', 'FAKE-COURSE-2': 'FAKE-CW-OTHER' }, updatedAt: before }),
@@ -6405,13 +6416,13 @@ const tests = [
             {
                 name: 'Full Edit Classroom (i302): a link is stored only on the assignment it was made for (a save still waiting on Classroom leaves the next form alone; a selection this form didn\'t load is never saved)',
                 fn: async ({ browser, base }) => {
-                    const h = await setup(browser, base, { createDelay: 1500 });
+                    const h = await setup(browser, base, { createDelay: 1500, editor });
                     // A: Create in Fake Course 1, then Save; Classroom takes a while to answer
                     await h.open(h.aId);
                     await h.loadCourses();
                     await h.pickCourse('FAKE-COURSE-1');
                     await h.page.evaluate(() => pages.activityEdit.createCoursework());
-                    await h.page.evaluate(() => { window.__aSave = pages.activityEdit.save(); });
+                    await h.startSave();
                     await h.page.waitForTimeout(300);
                     // Meanwhile she opens B, and chooses Create in Fake Course 2 there
                     await h.open(h.bId);
@@ -6446,6 +6457,11 @@ const tests = [
                 }
             }
         ];
+        // Beta B19 (i623) fix 2 (test 1's port list): each i302 test again through the one editor, every assertion kept.
+        // In a beta build the two whose originals fail there by design (a stopped create links nothing) are skipped by name.
+        const twins = tests(true).map(t => ({ ...t, name: 'beta B19 (i623) twin: ' + t.name.replace('Full Edit Classroom (i302)', 'the one editor\'s Classroom section (i302)'),
+            skip: process.env.SHOPFLOW_BUILD === 'beta' && /and Save on one assignment|stored only on the assignment/.test(t.name) ? 'its Full Edit original is one of e9f170a\'s settings-on failures in the beta build (Create is stopped, nothing is linked)' : undefined }));
+        return [...tests(false), ...twins];
     })(),
     {
         name: 'feedback-log notes (i226): a note about a student never shows as the notes or "sent" of the assignment that shares the student\'s id; an ordinary assignment note still shows',
@@ -22130,16 +22146,20 @@ const tests = [
             const ids = await seedFakeData(page);
             const x = await i435Seed(page, ids);
             stub.reply('queue_missing_plan', { status: 'success' });
-            const plans = () => stub.callsFor('queue_missing_plan').length;
+            // Beta B19 (i623) fix 1: in a beta build each push is stopped as one automatic would-send record (betaSend.stop,
+            // B08's betaAutomatic), never a request; the same paths are counted there
+            const isBeta = process.env.SHOPFLOW_BUILD === 'beta';
+            if (isBeta) await page.evaluate(() => { window.__plans3 = []; const o = betaSend.stop; betaSend.stop = function (action, options, opts) { if (action === 'queue_missing_plan' && opts && opts.automatic) window.__plans3.push(String((options && options.body) || '')); return o.apply(this, arguments); }; });
+            const plans = async () => isBeta ? page.evaluate(() => window.__plans3.length) : stub.callsFor('queue_missing_plan').length;
             const toasts = [];
             await page.exposeFunction('recordToast3', t => toasts.push(t));
             await page.evaluate(() => { const orig = ui.showToast; ui.showToast = function (m, ...rest) { window.recordToast3(String(m)); return orig.call(this, m, ...rest); }; });
             const step = async (label, fn, arg) => {
-                const n0 = plans();
+                const n0 = await plans();
                 await page.evaluate(fn, arg);
-                for (let i = 0; i < 40 && plans() < n0 + 1; i++) await page.waitForTimeout(100);
+                for (let i = 0; i < 40 && (await plans()) < n0 + 1; i++) await page.waitForTimeout(100);
                 await page.waitForTimeout(200);
-                return [label, plans() - n0];
+                return [label, (await plans()) - n0];
             };
             const got = [];
             // Add Assignment (the modal)
@@ -22174,10 +22194,11 @@ const tests = [
             }, { a1: x.a1, open: aeOpen.toString() }));
             // ... and a Save with nothing edited pushes nothing (i611)
             {
-                const n0 = plans();
+                const n0 = await plans();
                 await page.evaluate(async ({ a1, open }) => { await (0, eval)('(' + open + ')')(a1); await pages.assignmentEditor.save(); }, { a1: x.a1, open: aeOpen.toString() });
                 await page.waitForTimeout(1500);
-                assert(plans() === n0, 'a no-edit Save in the one editor pushed a plan: ' + (plans() - n0));
+                const n1 = await plans();
+                assert(n1 === n0, 'a no-edit Save in the one editor pushed a plan: ' + (n1 - n0));
                 await page.evaluate(() => router.navigate('activities'));
             }
             // Contract guide import (paste)
@@ -22205,7 +22226,8 @@ const tests = [
             assert(quietToasts.length === 0, 'toasts from the push: ' + JSON.stringify(quietToasts));
             const bannerText = await page.evaluate(() => { const el = document.getElementById('webhook-banner'); return el ? el.textContent.trim() : ''; });
             assert(bannerText === '', 'banner: ' + bannerText);
-            const last = stub.callsFor('queue_missing_plan').slice(-1)[0].body;
+            if (isBeta) assert(stub.callsFor('queue_missing_plan').length === 0, 'a plan request left the page in the beta: ' + stub.callsFor('queue_missing_plan').length);
+            const last = isBeta ? JSON.parse(await page.evaluate(() => window.__plans3.slice(-1)[0])) : stub.callsFor('queue_missing_plan').slice(-1)[0].body;
             assert(!/Ada|Tester|O'Brien|Liam/.test(JSON.stringify(last)), 'a name in the plan');
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
@@ -22573,7 +22595,7 @@ const tests = [
         }
     },
     // Beta B19 (i623): the one editor, part 1 (tests/b19-tests.mjs)
-    ...b19Tests({ real, p20Helpers, s620Helpers })
+    ...b19Tests({ real, p20Helpers, s620Helpers, b02: { open: (...a) => b02Open(...a), expect: (...a) => b02Expect(...a), clear: (...a) => b02Clear(...a), sheet: (...a) => b02Sheet(...a) } })
 ];
 
 // ---- Beta B12 (i597) helpers: Take attendance with invented data (seedFakeData's four students) ----

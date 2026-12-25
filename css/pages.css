@@ -1932,3 +1932,6 @@
 }
 /* The editor counts its own changes (pages.assignmentEditor.changeCount), so its line is not B06's counted .save-bar__status */
 .ae-status { margin-right: auto; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); color: var(--caution); }
+/* Fix 3 (Dec 24): the Classroom section's id-only student ticks (Privacy mode) take a class, not an inline style */
+.ae-assignee { display: flex; align-items: center; gap: var(--space-2); min-height: var(--touch-min); }
+.ae-note { color: var(--caution); }

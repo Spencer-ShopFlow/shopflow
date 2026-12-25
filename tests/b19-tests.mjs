@@ -71,7 +71,7 @@ const B19_KEPT = ['scoringType', 'contractCode', 'contractBrief', 'unit', 'lesso
     'conclusionQuestions', 'conclusionSubmissionMethod', 'assessmentQuestions', 'documentationChecklist', 'appendixItems', 'certificationsRequired',
     'certificationsAvailable', 'portfolioPrompts', 'guideVersion', 'materials', 'resourceLinks', 'status', 'classroomLinks', 'defaultPoints'];
 
-export function b19Tests({ real, p20Helpers, s620Helpers }) {
+export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
     return [
         {
             name: 'beta B19 (i623) 1 way in: Edit on the assignment page and on its card opens the one editor; seven sections in order, one at a time; Quick Edit and Full Edit still open; the Student guide link opens Full Edit at its guide',
@@ -308,12 +308,29 @@ export function b19Tests({ real, p20Helpers, s620Helpers }) {
                 let n = await gone(A);
                 assert(n.cps === 0 && n.comps === 0 && n.sk === 0 && n.std === 0, 'after Save on A: ' + JSON.stringify(n));
                 await D.settle(A.page);
-                await T.pull(A.page, await T.syncFile(B.page));   // B's stale copy first: nothing comes back
-                n = await gone(A);
-                assert(n.cps === 0 && n.comps === 0 && n.sk === 0 && n.std === 0, 'came back to A from B: ' + JSON.stringify(n));
-                await T.pull(B.page, await T.syncFile(A.page));
-                n = await gone(B);
-                assert(n.cps === 0 && n.comps === 0 && n.sk === 0 && n.std === 0, 'not removed on B: ' + JSON.stringify(n));
+                // The removals are on A's deletion list (what the other device applies), one entry per removed row
+                const listed = (await D.list(A.page)).filter(r => r.value && !r.value.revokedAt).map(r => r.value.table);
+                const per = t => listed.filter(x => x === t).length;
+                assert(per('checkpoints') === 2 && per('checkpointCompletions') >= 1 && per('activitySkills') === 1 && per('activityStandards') === 1, 'the deletion list on A: ' + JSON.stringify(listed));
+                if (process.env.SHOPFLOW_BUILD === 'beta') {
+                    // Fix 1 (Dec 24): in a beta build there is no device-to-device round trip (B03): the beta never pulls
+                    // (driveSync.checkOnLoad answers 'disabled'), and B's Replace All stamps its own beta sync epoch
+                    // (betaCopy.stampSettings), so applyPulledData refuses the other device's file ('refused', P16 N6):
+                    // B's stale copy changes nothing on A, and A's file changes nothing on B
+                    const r1 = await T.pull(A.page, await T.syncFile(B.page));
+                    n = await gone(A);
+                    assert(r1 === 'refused' && n.cps === 0 && n.comps === 0 && n.sk === 0 && n.std === 0, 'beta, B\'s stale copy on A: ' + JSON.stringify({ r1, n }));
+                    const r2 = await T.pull(B.page, await T.syncFile(A.page));
+                    n = await gone(B);
+                    assert(r2 === 'refused' && n.cps === 2 && n.comps === 1 && n.sk === 1 && n.std === 1, 'beta, A\'s file on B: ' + JSON.stringify({ r2, n }));
+                } else {
+                    await T.pull(A.page, await T.syncFile(B.page));   // B's stale copy first: nothing comes back
+                    n = await gone(A);
+                    assert(n.cps === 0 && n.comps === 0 && n.sk === 0 && n.std === 0, 'came back to A from B: ' + JSON.stringify(n));
+                    await T.pull(B.page, await T.syncFile(A.page));
+                    n = await gone(B);
+                    assert(n.cps === 0 && n.comps === 0 && n.sk === 0 && n.std === 0, 'not removed on B: ' + JSON.stringify(n));
+                }
                 for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
                 await A.context.close(); await B.context.close();
             }
@@ -570,6 +587,506 @@ export function b19Tests({ real, p20Helpers, s620Helpers }) {
                     assert(shown.length === 0, `names shown in ${sec}: ${shown.join(', ')}`);
                     assert(!/@example\.test/.test(text), `an email shown in ${sec}`);
                 }
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            name: 'beta B19 (i623) 13 (fix 6): "Specific students" lists the students of a class stored with number periods and of one stored with string periods, in the one editor and in Full Edit',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const ids = await seedFakeData(page);   // its class is stored with periods: [1] (numbers)
+                const made = await page.evaluate(async ids => {
+                    const now = new Date().toISOString(), t = getTodayString(), year = await getActiveSchoolYear();
+                    const numCls = await db.classes.get(ids.classId);
+                    const strCls = await db.classes.add({ name: 'Test Engineering 2', color: '#cc6633', periods: ['2'], createdAt: now });
+                    const sid = await db.students.add({ firstName: 'Test', lastName: 'Fifth', name: 'Test Fifth', email: 'fifth@example.test', classId: strCls, status: 'active', anonId: 'STU-TEST-5', createdAt: now, updatedAt: now });
+                    await db.enrollments.add({ studentId: sid, period: 2, schoolYear: year, createdAt: now });
+                    const strAct = await db.activities.add({ name: 'Test Activity S', classId: strCls, startDate: t, endDate: t, status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
+                    return { numPeriods: numCls.periods, strAct };
+                }, ids);
+                assert(JSON.stringify(made.numPeriods) === '[1]', 'the seeded class does not store number periods: ' + JSON.stringify(made.numPeriods));
+                const listed = () => page.evaluate(async () => {
+                    const r = document.querySelector('input[name="fe-assignee-mode"][value="INDIVIDUAL_STUDENTS"]');
+                    if (r) r.checked = true;
+                    document.getElementById('fe-assignees-group').style.display = '';
+                    document.getElementById('fe-student-checklist').style.display = '';
+                    await pages.activityEdit._loadStudentChecklist('FAKE-COURSE-1');
+                    return document.querySelectorAll('#fe-student-checklist .fe-assignee-cb').length;
+                });
+                const got = {};
+                for (const [label, id, want] of [['number periods', ids.activityId, 4], ['string periods', made.strAct, 1]]) {
+                    await b19Open(page, id, 'classroom');
+                    got['editor, ' + label] = [await listed(), want];
+                    await page.evaluate(id => modals.openFullEdit(id), id);
+                    await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id && document.querySelector('#edit-section-classroom #fe-student-checklist'), id, { timeout: 8000 });
+                    got['Full Edit, ' + label] = [await listed(), want];
+                    await page.evaluate(() => { guards.markClean('page-activity-edit'); });
+                }
+                const wrong = Object.entries(got).filter(([, [n, want]]) => n !== want);
+                assert(wrong.length === 0, 'students listed [got, want]: ' + JSON.stringify(got));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            name: 'beta B19 (i623) 14 (#160 through the editor): a Save that fails after Create in Classroom keeps the new link (keepClassroomLinksAfterFailedSave), saves nothing else, says so, and pushes one plan; in a beta build the create is stopped and nothing is linked',
+            fn: async ({ browser, base }) => {
+                const stub = new WebhookStub();
+                stub.reply('list_classroom_courses', { status: 'success', courses: [{ id: 'FAKE-COURSE-1', name: 'Fake Course 1' }] });
+                stub.reply('list_classroom_coursework', { status: 'success', coursework: [] });
+                stub.reply('list_classroom_topics', { status: 'success', topics: [] });
+                stub.reply('create_classroom_coursework', { status: 'success', courseworkId: 'FAKE-CW-KEPT', title: 'Test Activity 1', maxPoints: 100 });
+                stub.reply('queue_missing_plan', { status: 'success' });
+                const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' } });
+                const ids = await seedFakeData(page);
+                await b19Open(page, ids.activityId, 'classroom');
+                await page.click('#ae-classroom-host button[onclick="pages.activityEdit.loadCourses()"]');
+                await page.waitForTimeout(500);
+                await page.evaluate(() => { const s = document.getElementById('fe-classroom-course'); s.value = 'FAKE-COURSE-1'; s.dispatchEvent(new Event('change', { bubbles: true })); });
+                await page.waitForTimeout(500);
+                await page.click('#fe-create-cw-btn');
+                await page.waitForTimeout(300);
+                await b19Section(page, 'basics');
+                await b19Fill(page, '#ae-f-name', 'Fake Renamed B19');
+                await b19Spy(page);
+                // The save's own write fails once (a Dexie hook that throws on the first activities update), as the 3-16 test does
+                const r = await page.evaluate(async id => {
+                    window.__toasts14 = [];
+                    const t = ui.showToast;
+                    ui.showToast = function (m, ...a) { window.__toasts14.push(String(m)); return t.call(this, m, ...a); };
+                    let n = 0, hits = 0;
+                    const fn = function () { if (++n === 1) { hits++; throw new Error('Fake failure (B19 test 14)'); } };
+                    db.activities.hook('updating', fn);
+                    await pages.assignmentEditor.save();
+                    db.activities.hook('updating').unsubscribe(fn);
+                    ui.showToast = t;
+                    await new Promise(res => setTimeout(res, 600));
+                    const a = await db.activities.get(id);
+                    return { hits, name: a.name, links: a.classroomLinks || null, toasts: window.__toasts14 };
+                }, ids.activityId);
+                const spied = await b19Spied(page);
+                assert(r.hits === 1 && r.name === 'Test Activity 1', 'the failed save changed the name or never failed: ' + JSON.stringify(r));
+                assert(r.toasts.some(t => /Error saving: Fake failure/.test(t)), 'no error toast: ' + JSON.stringify(r.toasts));
+                if (process.env.SHOPFLOW_BUILD === 'beta') {
+                    const log = await page.evaluate(() => betaSend.readLog().map(x => x.action));
+                    assert(!r.links && stub.callsFor('create_classroom_coursework').length === 0 && log.filter(x => x === 'create_classroom_coursework').length === 1, 'beta: ' + JSON.stringify({ r, log }));
+                } else {
+                    assert(r.links && r.links['FAKE-COURSE-1'] === 'FAKE-CW-KEPT', 'the new link was not kept: ' + JSON.stringify(r));
+                    assert(r.toasts.some(t => /still linked here/.test(t)), 'no "still linked here" toast: ' + JSON.stringify(r.toasts));
+                    assert(stub.callsFor('create_classroom_coursework').length === 1 && spied.plans === 1, 'creates and plans: ' + JSON.stringify({ creates: stub.callsFor('create_classroom_coursework').length, spied }));
+                }
+                assert(await page.evaluate(() => guards.isDirty('page-assignment-editor')), 'the editor dropped her unsaved changes after the failure');
+                assert(real(errors).filter(e => !/Fake failure/.test(e)).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await page.evaluate(() => guards.markClean('page-assignment-editor'));
+                await context.close();
+            }
+        },
+        {
+            name: 'beta B19 (i623) 15 (fix 3, row #28): Save runs once at a time (two quick taps save once and push one plan; the button shows aria-busy while it runs); Enter in a field saves nothing and reloads nothing',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const ids = await seedFakeData(page);
+                await b19Open(page, ids.activityId, 'basics');
+                // Enter in a field: nothing is saved, the page is not reloaded, her change stays on screen and counted
+                await page.evaluate(() => { window.__b19alive = true; });
+                await b19Fill(page, '#ae-f-name', 'Fake Enter Name');
+                await page.focus('#ae-f-name');
+                await page.keyboard.press('Enter');
+                await page.waitForTimeout(600);
+                const afterEnter = await page.evaluate(async id => ({ alive: window.__b19alive === true, stored: (await db.activities.get(id)).name,
+                    shown: document.getElementById('ae-f-name').value, dirty: guards.isDirty('page-assignment-editor'), forms: document.querySelectorAll('#ae-root form').length }), ids.activityId);
+                assert(afterEnter.alive && afterEnter.stored === 'Test Activity 1' && afterEnter.shown === 'Fake Enter Name' && afterEnter.dirty, 'Enter: ' + JSON.stringify(afterEnter));
+                // Two quick taps on Save: one save
+                await b19Spy(page);
+                const r = await page.evaluate(async () => {
+                    const btn = document.getElementById('ae-save');
+                    const seen = [];
+                    const mo = new MutationObserver(() => seen.push(btn.getAttribute('aria-busy')));
+                    mo.observe(btn, { attributes: true, attributeFilter: ['aria-busy'] });
+                    window.__logs15 = 0;
+                    const l = window.logAction;
+                    window.logAction = function (...a) { if (a[0] === 'update' && a[1] === 'activity') window.__logs15++; return l.apply(this, a); };
+                    guards._userClick = true; guards._lastButton = btn; guards._lastButtonAt = Date.now();   // as a real tap records it
+                    const p1 = pages.assignmentEditor.save();
+                    const p2 = pages.assignmentEditor.save();
+                    const [a, b] = await Promise.all([p1, p2]);
+                    guards._userClick = false;
+                    window.logAction = l;
+                    await new Promise(res => setTimeout(res, 300));
+                    mo.disconnect();
+                    return { second: b === undefined, logs: window.__logs15, seen, busyKey: guards.isBusy('assignmentEditor.save') };
+                });
+                const spied = await b19Spied(page);
+                assert(r.second && r.logs === 1 && spied.plans === 1, 'two taps saved twice: ' + JSON.stringify({ r, spied }));
+                assert(r.seen.includes('true') && !r.busyKey, 'aria-busy while Save runs: ' + JSON.stringify(r));
+                assert(await page.evaluate(id => db.activities.get(id).then(a => a.name), ids.activityId) === 'Fake Enter Name', 'the name was not saved once');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            name: 'beta B19 (i623) 16 (test 1 twins: i123, i434 test 6, B27, ppClassroomLinks, i468, 1-12): a Save in the one editor keeps what it cannot show (object role tasks, an unlisted phase, a number, extra brief and pacing keys, status, scoring type, skill tags, ppClassroomLinks, the recap lists); an edited field still saves; an imported assignment with an odd title opens cleanly and keeps its title, links and Hub entry',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const ids = await seedFakeData(page);
+                const id = ids.activityId, cp = ids.checkpointIds[0];
+                const original = {
+                    getReadyRoleTasks: { leader: 'Fake: hand out the kit', recorder: 'Fake: open the notebook' },
+                    phase: 'Fake Phase 9', classPeriods: 3, status: 'archived', scoringType: 'points', contractCode: 'X9',
+                    contractBrief: { clientName: 'Fake Client', problemStatement: 'Fake problem', constraints: 'One fake constraint as text', deliverables: ['Fake deliverable'], context: 'Fake extra key' },
+                    pacingMilestones: { ahead: 'Fake ahead', onTime: '', behind: '', note: 'Fake extra pacing key' },
+                    getReadyTasks: [{ role: 'leader', task: 'Fake object task' }], unit: 'Fake Unit',
+                    assessmentQuestions: [{ question: 'Fake q', skillTag: 'Fake tag' }],
+                    ppClassroomLinks: { 'FAKE-COURSE-1': { 'FAKE-SKILL': 'FAKE-CW-PP' } }
+                };
+                const lists = { sinceLastCheckpoint: ['Fake since 1', 'Fake since 2'], beforeNextCheckpoint: ['Fake before 1'] };
+                await page.evaluate(({ id, o, cp, lists }) => Promise.all([db.activities.update(id, o), db.checkpoints.update(cp, lists)]), { id, o: original, cp, lists });
+                const pick = a => Object.fromEntries(Object.keys(original).map(k => [k, a[k]]));
+                const read = () => page.evaluate(async ({ id, cp }) => ({ a: await db.activities.get(id), c: await db.checkpoints.get(cp) }), { id, cp });
+                const cpLists = c => JSON.stringify([c.sinceLastCheckpoint, c.beforeNextCheckpoint]);
+                // A Save with no edits keeps everything (and writes nothing, i611)
+                await b19Open(page, id, 'basics');
+                await page.click('#ae-save');
+                await page.waitForTimeout(400);
+                let r = await read();
+                assert(JSON.stringify(pick(r.a)) === JSON.stringify(original) && cpLists(r.c) === JSON.stringify([lists.sinceLastCheckpoint, lists.beforeNextCheckpoint]), 'a no-edit Save changed a kept field: ' + JSON.stringify(pick(r.a)));
+                // An edited field still saves, and the rest stays
+                await b19Fill(page, '#ae-f-description', 'Fake edited description');
+                await b19Section(page, 'checkpoints');
+                await b19Fill(page, '#ae-f-pacingBehind', 'Fake behind');
+                await b19Save(page);
+                r = await read();
+                const sortKeys = o => JSON.stringify(Object.keys(o).sort().map(k => [k, o[k]]));
+                assert(r.a.description === 'Fake edited description' && sortKeys(r.a.pacingMilestones) === sortKeys({ ...original.pacingMilestones, behind: 'Fake behind' }), 'edited fields: ' + JSON.stringify({ d: r.a.description, p: r.a.pacingMilestones }));
+                const rest = Object.keys(original).filter(k => k !== 'pacingMilestones');
+                const changed = rest.filter(k => JSON.stringify(r.a[k]) !== JSON.stringify(original[k]));
+                assert(changed.length === 0 && cpLists(r.c) === JSON.stringify([lists.sinceLastCheckpoint, lists.beforeNextCheckpoint]), 'kept fields after an edit changed: ' + JSON.stringify(changed));
+                // i468 (D-047 A) and 1-12: an imported assignment with an odd stored title
+                const imp = await page.evaluate(async classId => {
+                    router.navigate('settings');
+                    await new Promise(res => setTimeout(res, 300));
+                    const go = async g => { document.getElementById('import-contract-json').value = JSON.stringify(g); await pages.settings.importContractGuide('paste'); };
+                    await go({ contractCode: 'E1-2627-C7', checkpoints: [{ number: 1, title: 'Fake CP 1' }] });
+                    const act = (await db.activities.toArray()).find(a => a.contractCode === 'E1-2627-C7');
+                    const odd = 'E1-2627-C7 - Fake odd old title (v2)';
+                    await db.activities.update(act.id, { name: odd, classId, startDate: '2026-12-01', endDate: '2026-12-11', classroomLinks: { '1': { url: 'https://example.test/c/1', id: 'fake-cw-1' } },
+                        formUrl: 'https://example.test/form', slidesUrl: 'https://example.test/slides', sitePageUrl: 'https://example.test/site' });
+                    await go({ contractCode: 'E1-2627-C7', title: 'Fake Real Title', checkpoints: [{ number: 1, title: 'Fake CP 1' }] });
+                    router.navigate('activities');
+                    return { id: act.id, odd };
+                }, ids.classId);
+                const snap = () => page.evaluate(async id => { const a = await db.activities.get(id); return JSON.stringify({ name: a.name, classroomLinks: a.classroomLinks, formUrl: a.formUrl, slidesUrl: a.slidesUrl, sitePageUrl: a.sitePageUrl }); }, imp.id);
+                const hubIds = () => page.evaluate(async id => JSON.stringify((((await hubSync.buildPayload(await db.activities.get(id), 'test-token', {})) || {}).activities || []).map(a => [a.name, a.title])), imp.id);
+                const s0 = await snap(), h0 = await hubIds();
+                assert(JSON.parse(s0).name === imp.odd, 'setup: ' + s0);
+                for (const sec of ['basics', 'checkpoints', 'guide', 'skills', 'grading', 'classroom', 'hub']) await b19Open(page, imp.id, sec);   // 1-12: every section opens cleanly
+                await b19Open(page, imp.id, 'basics');
+                const shown = await page.evaluate(() => document.getElementById('ae-f-name').value);
+                await page.click('#ae-save');
+                await page.waitForTimeout(400);
+                const s1 = await snap();
+                await b19Fill(page, '#ae-f-description', 'Fake imported description');
+                await b19Save(page);
+                const s2 = await snap(), h2 = await hubIds();
+                assert(shown === imp.odd, 'the editor shows another name: ' + shown);
+                assert(s1 === s0 && s2 === s0, 'opening it or a Save changed the name or a link: ' + s0 + ' -> ' + s1 + ' -> ' + s2);
+                assert(h2 === h0 && JSON.parse(h0).length === 1, 'the Hub (widget) name changed: ' + h0 + ' -> ' + h2);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            name: 'beta B19 (i623) 17 (test 1 twins: P16 C3, 3-02, s1010/i071): the one editor lists no retired or merged-away skill and its Save keeps their links; an old non-Forms link saves unchanged and a changed one is refused (sheet id too); a skill skillsAssessed lists without a link opens ticked with a note, a no-edit Save writes nothing, and the next Save that writes links it',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base);
+                const ids = await seedFakeData(page);
+                const id = ids.activityId;
+                await page.evaluate(() => { window.__t17 = []; const t = ui.showToast; ui.showToast = function (m, type, ...a) { window.__t17.push({ m: String(m), t: type }); return t.call(this, m, type, ...a); }; });
+                // P16 C3: hidden skills
+                const s = await page.evaluate(async aid => {
+                    const now = new Date().toISOString(), M = new Date(Date.now() - 86400000).toISOString();
+                    const keep = await db.skills.add({ name: 'Fake Kept Skill', category: 'Design', createdAt: now });
+                    const retired = await db.skills.add({ name: 'Fake Retired Skill', category: 'Design', createdAt: now, retiredAt: M, updatedAt: M });
+                    const target = await db.skills.add({ name: 'Fake Target Skill', category: 'Design', createdAt: M });
+                    const merged = await db.skills.add({ name: 'Fake Old Skill', category: 'Design', createdAt: now, deletedAt: M, mergedInto: target, updatedAt: M });
+                    await db.activitySkills.add({ activityId: aid, skillId: keep });
+                    await db.activitySkills.add({ activityId: aid, skillId: retired });
+                    await db.activitySkills.add({ activityId: aid, skillId: merged, deletedAt: M, mergedInto: target });
+                    return { keep, retired, merged };
+                }, id);
+                await b19Open(page, id, 'skills');
+                const ticks = await page.evaluate(() => [...document.querySelectorAll('#ae-root input[data-ae-tick="skills"]')].map(cb => ({ name: cb.closest('label').textContent.trim(), checked: cb.checked })));
+                assert(!ticks.some(x => /Retired|Old Skill/.test(x.name)) && (ticks.find(x => x.name === 'Fake Kept Skill') || {}).checked, 'skills shown: ' + JSON.stringify(ticks));
+                await b19Section(page, 'basics');
+                await b19Fill(page, '#ae-f-description', 'Fake description 17');
+                await b19Save(page);
+                const linksAfter = await page.evaluate(aid => db.activitySkills.where('activityId').equals(aid).toArray(), id);
+                assert(linksAfter.some(l => l.skillId === s.retired && !l.deletedAt) && linksAfter.some(l => l.skillId === s.merged && l.deletedAt) && linksAfter.some(l => l.skillId === s.keep && !l.deletedAt), 'the Save changed links on hidden skills: ' + JSON.stringify(linksAfter));
+                // 3-02: form link and sheet id (Grading setup)
+                const OLD_URL = 'https://example.test/old-student-link', OLD_SHEET = 'old-sheet-1';
+                await page.evaluate(({ id, u, s }) => db.activities.update(id, { formUrl: u, formSpreadsheetId: s }), { id, u: OLD_URL, s: OLD_SHEET });
+                const stored = () => page.evaluate(id => db.activities.get(id).then(a => ({ u: a.formUrl, s: a.formSpreadsheetId, d: a.description })), id);
+                await b19Open(page, id, 'basics');
+                await b19Fill(page, '#ae-f-description', 'Fake edited description');
+                await b19Save(page);
+                let r = await stored();
+                assert(r.d === 'Fake edited description' && r.u === OLD_URL && r.s === OLD_SHEET, 'an unchanged old link did not save as it was: ' + JSON.stringify(r));
+                await b19Section(page, 'grading');
+                await b19Fill(page, '#ae-f-formUrl', 'https://example.test/another-link');
+                await b19Section(page, 'basics');
+                await b19Fill(page, '#ae-f-description', 'Should not save');
+                await page.evaluate(() => { window.__t17 = []; });
+                await page.click('#ae-save');
+                await page.waitForTimeout(500);
+                let t = await page.evaluate(() => window.__t17);
+                r = await stored();
+                assert(t.some(x => x.t === 'error' && /^The Google Form URL must be a Google Forms link .*Nothing was saved\.$/.test(x.m)), 'no refusal for a changed non-Forms link: ' + JSON.stringify(t));
+                assert(r.u === OLD_URL && r.d === 'Fake edited description', 'a refused save changed the record: ' + JSON.stringify(r));
+                await page.evaluate(() => { window.__b19c = window.confirm; window.confirm = () => true; });
+                await b19Open(page, id, 'grading');
+                await page.evaluate(() => { window.confirm = window.__b19c; window.__t17 = []; });
+                await b19Fill(page, '#ae-f-formSpreadsheetId', 'short');
+                await page.click('#ae-save');
+                await page.waitForTimeout(500);
+                t = await page.evaluate(() => window.__t17);
+                assert(t.some(x => x.t === 'error' && /Spreadsheet ID should be the long id/.test(x.m)), 'a changed bad sheet id was not refused: ' + JSON.stringify(t));
+                // s1010 (i071): one home for an activity's skills
+                const k = await page.evaluate(async aid => {
+                    const now = new Date().toISOString();
+                    const s1 = await db.skills.add({ name: 'Fake Skill One', category: 'Fabrication', createdAt: now });
+                    const s2 = await db.skills.add({ name: 'Fake Skill Two', category: 'Design', createdAt: now });
+                    await db.activitySkills.add({ activityId: aid, skillId: s1 });
+                    const sa = [{ skillName: 'Fake Skill One', skillId: s1, checkpoints: [1], levels: { Proficient: 'Fake P text' } }, { skillName: 'Fake Skill Two', skillId: s2, checkpoints: [], levels: { Developing: 'Fake D text' } }];
+                    await db.activities.update(aid, { skillsAssessed: sa, formUrl: null, formSpreadsheetId: null });
+                    return { s1, s2, sa };
+                }, id);
+                await page.evaluate(() => { window.__b19c = window.confirm; window.confirm = () => true; });
+                await b19Open(page, id, 'skills');
+                await page.evaluate(() => { window.confirm = window.__b19c; });
+                const opened = await page.evaluate(({ s1, s2 }) => ({ one: document.querySelector(`#ae-root input[data-ae-tick="skills"][value="${s1}"]`).checked, two: document.querySelector(`#ae-root input[data-ae-tick="skills"][value="${s2}"]`).checked,
+                    note: (document.getElementById('ae-skills-unlinked-note') || {}).textContent || '', count: document.getElementById('ae-save-status').textContent }), k);
+                assert(opened.one && opened.two && /Fake Skill Two/.test(opened.note) && opened.count === '', 'the ticks do not show what grading counts: ' + JSON.stringify(opened));
+                const live = () => page.evaluate(aid => db.activitySkills.where('activityId').equals(aid).toArray().then(ls => ls.filter(l => !l.deletedAt).map(l => l.skillId).sort((x, y) => x - y)), id);
+                const before = await live();
+                await page.click('#ae-save');
+                await page.waitForTimeout(400);
+                assert(JSON.stringify(await live()) === JSON.stringify(before), 'a no-edit Save wrote a link (i611)');
+                await b19Section(page, 'basics');
+                await b19Fill(page, '#ae-f-description', 'Fake description links');
+                await b19Save(page);
+                const after = await live();
+                const sa = await page.evaluate(aid => db.activities.get(aid).then(a => a.skillsAssessed), id);
+                assert(after.includes(k.s1) && after.includes(k.s2), 'the next Save did not link Fake Skill Two: ' + JSON.stringify(after));
+                assert(JSON.stringify(sa) === JSON.stringify(k.sa), 'the descriptors changed: ' + JSON.stringify(sa));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            name: 'beta B19 (i623) 18 (test 1 twins: s370, R5 v2, s1070): a Drive pull while the editor is open is not overwritten without asking (No keeps her changes, Yes saves); a confirmed checkpoint removal never outlives its open; text typed in the editor is still there after the PIN lock',
+            fn: async ({ browser, base }) => {
+                const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-07T09:00:00-05:00' });
+                const ids = await seedFakeData(page);
+                const id = ids.activityId, cp1 = ids.checkpointIds[0];
+                // s370
+                await b19Open(page, id, 'basics');
+                await page.evaluate(async id => {
+                    const cur = await db.activities.get(id);
+                    const later = new Date(Date.parse(cur.updatedAt) + 1000).toISOString();
+                    await db.transaction('rw', db.activities, async () => { syncHooks.markBulk(); await db.activities.update(id, { unit: 'Fake Unit From PC', updatedAt: later }); });
+                }, id);
+                await b19Fill(page, '#ae-f-description', 'Fake description 2');
+                const save = answer => page.evaluate(async ({ id, answer }) => {
+                    const asked = [];
+                    const c = window.confirm;
+                    window.confirm = q => { asked.push(String(q)); return answer; };
+                    await pages.assignmentEditor.save();
+                    window.confirm = c;
+                    const rec = await db.activities.get(id);
+                    return { asked, desc: rec.description, unit: rec.unit, onScreen: (document.getElementById('ae-f-description') || {}).value, openId: pages.assignmentEditor._id };
+                }, { id, answer });
+                const r2 = await save(false);
+                assert(r2.asked.length === 1 && /changed after you opened it/.test(r2.asked[0]), 'the question: ' + JSON.stringify(r2.asked));
+                assert(r2.desc !== 'Fake description 2' && r2.unit === 'Fake Unit From PC' && r2.onScreen === 'Fake description 2' && r2.openId === id, 'No: ' + JSON.stringify(r2));
+                const r3 = await save(true);
+                assert(r3.asked.length === 1 && r3.desc === 'Fake description 2' && r3.unit === 'Fake Unit From PC', 'Yes: ' + JSON.stringify(r3));
+                // R5 v2 (B07 check)
+                await page.evaluate(async ({ cp1, sid }) => { const now = new Date().toISOString(); await db.checkpointCompletions.add({ checkpointId: cp1, studentId: sid, completed: true, completedAt: now, createdAt: now }); }, { cp1, sid: ids.studentIds[0] });
+                await b19Open(page, id, 'checkpoints');
+                await page.evaluate(() => { window.__b19c = window.confirm; window.confirm = () => true; });
+                await page.click(`#ae-root button[data-ae="cp-remove"][data-ae-cp-key="cp${cp1}"]`);
+                await page.waitForTimeout(200);
+                const confirmedThen = await page.evaluate(() => pages.activityEdit._cpRemovalConfirmed.size);
+                await b19Open(page, id, 'checkpoints');   // left without saving (OK at "leave without saving?"), opened again
+                await page.evaluate(() => { window.confirm = window.__b19c; });
+                const confirmedNow = await page.evaluate(() => pages.activityEdit._cpRemovalConfirmed.size);
+                const rows = await page.evaluate(() => document.querySelectorAll('#ae-root [data-ae-cp-row]').length);
+                // The row goes without the question (as any other path might), then Save
+                await page.evaluate(() => { const ae = pages.assignmentEditor; ae._draft.checkpoints = ae._draft.checkpoints.slice(1); ae._updateBar(); });
+                await page.evaluate(() => pages.assignmentEditor.save());
+                await page.waitForTimeout(500);
+                const left = await page.evaluate(async cp1 => ({ cp: (await db.checkpoints.get(cp1)) ? 1 : 0, done: await db.checkpointCompletions.where('checkpointId').equals(cp1).count() }), cp1);
+                assert(confirmedThen === 1, 'the OK was not recorded: ' + confirmedThen);
+                assert(confirmedNow === 0 && rows === 1, 'the confirmation outlived its open: ' + JSON.stringify({ confirmedNow, rows }));
+                assert(left.cp === 1 && left.done === 1, 'an old confirmation deleted the checkpoint or its record: ' + JSON.stringify(left));
+                // s1070 (i473): the PIN lock keeps what she typed
+                await page.evaluate(async () => {
+                    localStorage.setItem('pin-hash', await pinLock.hash('1357'));
+                    localStorage.setItem('pin-recovery-hash', await pinLock.hash('fake phrase one'));
+                    let vis = 'visible';
+                    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => vis });
+                    Object.defineProperty(document, 'hidden', { configurable: true, get: () => vis === 'hidden' });
+                    window.__setVis = v => { vis = v; document.dispatchEvent(new Event('visibilitychange')); };
+                });
+                await b19Open(page, id, 'basics');
+                await b19Fill(page, '#ae-f-description', 'Fake typed text, not saved yet');
+                await page.evaluate(() => window.__setVis('hidden'));
+                await page.clock.fastForward(61000);
+                await page.evaluate(() => window.__setVis('visible'));
+                const locked = await page.evaluate(() => document.getElementById('pin-lock-screen').style.display !== 'none');
+                await page.evaluate(async () => { document.getElementById('pin-input').value = '1357'; await pinLock.attemptUnlock(); });
+                const after = await page.evaluate(() => ({ locked: document.getElementById('pin-lock-screen').style.display !== 'none', text: (document.getElementById('ae-f-description') || {}).value,
+                    draft: pages.assignmentEditor._draft && pages.assignmentEditor._draft.description, count: document.getElementById('ae-save-status').textContent }));
+                assert(locked && !after.locked && after.text === 'Fake typed text, not saved yet' && after.draft === 'Fake typed text, not saved yet' && /1 change not saved yet/.test(after.count), 'after unlocking: ' + JSON.stringify({ locked, after }));
+                await page.evaluate(() => guards.markClean('page-assignment-editor'));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
+            name: 'beta B19 (i623) 19 (test 1 twins: B02 #166-#171 and #113/#174, B06 and B2W parts 1 and 3): at the beta address, through the one editor, Load Courses still reads; New Topic, Update and Create (on Save) are stopped and shown; Sync to Student Hub is stopped and shown, says sending is off, stores no sync time and never says synced; a sync time copied from her live app reads as Full Edit\'s',
+            fn: async ({ browser, base }) => {
+                const { page, errors, stub, context, ids } = await b02.open(browser, base);
+                try {
+                    const id = ids.activityId;
+                    stub.reply('list_classroom_courses', { status: 'success', courses: [{ id: 'FAKE-COURSE-1', name: 'Fake Course One', section: '' }] });
+                    stub.reply('list_classroom_coursework', { status: 'success', coursework: [] });
+                    stub.reply('list_classroom_topics', { status: 'success', topics: [] });
+                    await page.evaluate(() => { window.__t19 = []; const t = ui.showToast; ui.showToast = function (m, type, ...a) { window.__t19.push((type || '') + ': ' + String(m)); return t.call(this, m, type, ...a); }; });
+                    await b19Open(page, id, 'classroom');
+                    await page.click('#ae-classroom-host button[onclick="pages.activityEdit.loadCourses()"]');
+                    await page.waitForTimeout(400);
+                    const options = await page.evaluate(() => [...document.getElementById('fe-classroom-course').options].map(o => o.textContent));
+                    assert(stub.callsFor('list_classroom_courses').length === 1 && options.includes('Fake Course One'), 'Load Courses: ' + JSON.stringify(options));
+                    assert(!(await b02.sheet(page)), 'a read opened the sheet');
+                    await page.evaluate(() => { const c = document.getElementById('fe-classroom-course'); c.value = 'FAKE-COURSE-1'; c.dispatchEvent(new Event('change', { bubbles: true })); });
+                    await page.waitForTimeout(400);
+                    // New Topic, from the section's own button (the prompt answers with a made-up name)
+                    await b02.clear(page);
+                    await page.evaluate(() => { window.prompt = () => 'Fake Topic'; });
+                    await page.click('#ae-classroom-host button[onclick="pages.activityEdit.createTopic()"]');
+                    await page.waitForTimeout(400);
+                    await b02.expect(page, stub, { items: [{ action: 'create_classroom_topic', kind: 'Classroom', count: 1, has: ['FAKE-COURSE-1'] }] });
+                    // Update (today's function, as the section's Update button calls it)
+                    await b02.clear(page);
+                    await page.evaluate(() => { const cw = document.getElementById('fe-classroom-cw'); cw.innerHTML = '<option value="FAKE-CW-1">Fake CW</option>'; cw.value = 'FAKE-CW-1'; return pages.activityEdit.updateCoursework(); });
+                    await page.waitForTimeout(400);
+                    await b02.expect(page, stub, { items: [{ action: 'update_classroom_coursework', kind: 'Classroom', count: 1, has: ['FAKE-CW-1', 'Test Activity 1'] }] });
+                    // Create: chosen in the section, sent by the editor's Save; one automatic plan record too (the Save's missing-work push)
+                    await page.evaluate(() => ui.hideModal('modal-beta-would-send'));
+                    await b19Open(page, id, 'classroom');
+                    await page.click('#ae-classroom-host button[onclick="pages.activityEdit.loadCourses()"]');
+                    await page.waitForTimeout(400);
+                    await page.evaluate(() => { const c = document.getElementById('fe-classroom-course'); c.value = 'FAKE-COURSE-1'; c.dispatchEvent(new Event('change', { bubbles: true })); });
+                    await page.waitForTimeout(400);
+                    await b02.clear(page);
+                    await page.click('#fe-create-cw-btn');
+                    await page.waitForTimeout(200);
+                    await page.click('#ae-save');
+                    await page.waitForTimeout(1200);
+                    await b02.expect(page, stub, { items: [{ action: 'create_classroom_coursework', kind: 'Classroom', count: 1, has: ['Test Activity 1'] }], autoPlans: 1 });
+                    assert(!(await page.evaluate(id => db.activities.get(id).then(a => a.classroomLinks || null), id)), 'a stopped create stored a link');
+                    await page.evaluate(() => ui.hideModal('modal-beta-would-send'));
+                    // Student Hub: the editor's Sync to Student Hub
+                    await b02.clear(page);
+                    await page.evaluate(() => { window.__t19 = []; });
+                    await b19Open(page, id, 'hub');
+                    await page.click('#ae-root button[data-ae="hub-sync"]');
+                    await page.waitForTimeout(700);
+                    await b02.expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub', count: 1, has: ['Test Activity 1'] }] });
+                    const atTap = await page.evaluate(() => document.getElementById('ae-hub-status').textContent);
+                    const t = await page.evaluate(() => window.__t19.slice());
+                    const storedSync = await page.evaluate(id => db.activities.get(id).then(a => a.lastHubSync || null), id);
+                    await page.evaluate(() => ui.hideModal('modal-beta-would-send'));
+                    await b19Open(page, id, 'hub');
+                    const reopened = await page.evaluate(() => document.getElementById('ae-hub-status').textContent);
+                    assert(storedSync === null && atTap === 'Not synced yet' && reopened === 'Not synced yet', 'the stopped sync stored or showed a sync: ' + JSON.stringify({ storedSync, atTap, reopened }));
+                    assert(t.includes('info: Sending is off: the Student Hub not updated'), 'the sending-off toast: ' + JSON.stringify(t));
+                    assert(!t.some(x => /\bSent\b|✓|Synced to|synced\./.test(x)), 'a message says it went: ' + JSON.stringify(t));
+                    assert(stub.callsFor('sync_to_hub_sheet').length === 0, 'a Hub sync left the beta');
+                    // B2W part 3: a sync time copied from her live app reads exactly as Full Edit's line
+                    const copied = '2026-12-01T17:00:00.000Z';
+                    await page.evaluate(({ id, t }) => db.activities.update(id, { lastHubSync: t }), { id, t: copied });
+                    await page.evaluate(x => modals.openFullEdit(x), id);
+                    await page.waitForFunction(x => pages.activityEdit._formFor && pages.activityEdit._formFor.id === x, id, { timeout: 10000 });
+                    await page.waitForTimeout(400);
+                    const fe = await page.evaluate(() => document.getElementById('hub-sync-status').textContent);
+                    await page.evaluate(() => guards.markClean('page-activity-edit'));
+                    await b19Open(page, id, 'hub');
+                    const ed = await page.evaluate(() => document.getElementById('ae-hub-status').textContent);
+                    const when = await page.evaluate(t => new Date(t).toLocaleString(), copied);
+                    assert(fe === 'Last synced in your live app: ' + when && ed === fe, 'the copied sync time: ' + JSON.stringify({ fe, ed }));
+                    assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                } finally { await context.close(); }
+            }
+        },
+        {
+            name: 'beta B19 (i623) 20 (test 1 twins: s1010 Max Points and Grade Category): in the one editor\'s Classroom section Max Points saves as defaultPoints, left alone keeps it, a bad value saves nothing; the Grade Category list shows the course\'s categories and Create on Save sends the chosen one',
+            fn: async ({ browser, base }) => {
+                const stub = new WebhookStub();
+                stub.reply('list_classroom_courses', { status: 'success', courses: [{ id: 'FAKE-COURSE-1', name: 'Fake Course', gradeCategories: [{ id: 'FAKE-CAT-S', name: 'Fake Skills', weight: 700000 }, { id: 'FAKE-CAT-P', name: 'Fake Practice', weight: 300000 }] }] });
+                stub.reply('list_classroom_coursework', { status: 'success', coursework: [] });
+                stub.reply('list_classroom_topics', { status: 'success', topics: [] });
+                stub.reply('create_classroom_coursework', { status: 'success', courseworkId: 'FAKE-CW-NEW', title: 'Test Activity 1', maxPoints: 100 });
+                const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' } });
+                const ids = await seedFakeData(page);
+                const id = ids.activityId;
+                const points = () => page.evaluate(id => db.activities.get(id).then(a => a.defaultPoints), id);
+                // Nothing typed: no defaultPoints written by a Save of another field
+                await b19Open(page, id, 'basics');
+                await b19Fill(page, '#ae-f-description', 'Fake description');
+                await b19Save(page);
+                assert(await points() === undefined, 'an untouched Max Points wrote defaultPoints: ' + await points());
+                // Max Points 25: defaultPoints 25
+                await b19Section(page, 'classroom');
+                await page.evaluate(() => { const m = document.getElementById('fe-classroom-max-points'); m.value = '25'; m.dispatchEvent(new Event('input', { bubbles: true })); });
+                await b19Save(page);
+                assert(await points() === 25, 'Max Points 25 was not saved: ' + await points());
+                // It opens showing 25; an unrelated change keeps it
+                await b19Open(page, id, 'classroom');
+                assert(await page.evaluate(() => document.getElementById('fe-classroom-max-points').value) === '25', 'Max Points does not show 25');
+                await b19Section(page, 'basics');
+                await b19Fill(page, '#ae-f-description', 'Fake description 2');
+                await b19Save(page);
+                assert(await points() === 25, 'an unrelated save changed defaultPoints');
+                // 0 is refused: nothing saved
+                await b19Section(page, 'classroom');
+                const r = await page.evaluate(async id => {
+                    const before = await db.activities.get(id);
+                    const m = document.getElementById('fe-classroom-max-points'); m.value = '0'; m.dispatchEvent(new Event('input', { bubbles: true }));
+                    await pages.assignmentEditor.save();
+                    const after = await db.activities.get(id);
+                    return { same: before.updatedAt === after.updatedAt, points: after.defaultPoints, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };
+                }, id);
+                assert(r.same && r.points === 25 && /Max Points must be a number above 0/.test(r.toast), 'a Max Points of 0: ' + JSON.stringify(r));
+                // Grade Category
+                await page.evaluate(() => { window.__b19c = window.confirm; window.confirm = () => true; });
+                await b19Open(page, id, 'classroom');
+                await page.evaluate(() => { window.confirm = window.__b19c; });
+                await page.click('#ae-classroom-host button[onclick="pages.activityEdit.loadCourses()"]');
+                await page.waitForTimeout(400);
+                await page.evaluate(async () => { const c = document.getElementById('fe-classroom-course'); c.value = 'FAKE-COURSE-1'; c.dispatchEvent(new Event('change', { bubbles: true })); });
+                await page.waitForTimeout(500);
+                const options = await page.evaluate(() => [...document.getElementById('fe-grade-category').options].map(o => o.textContent));
+                assert(JSON.stringify(options) === JSON.stringify(['No category', 'Fake Skills', 'Fake Practice']), 'Grade Category options: ' + JSON.stringify(options));
+                await page.evaluate(() => { document.getElementById('fe-grade-category').value = 'FAKE-CAT-P'; });
+                await page.click('#fe-create-cw-btn');
+                await page.waitForTimeout(200);
+                await b19Save(page);
+                const sent = stub.callsFor('create_classroom_coursework').map(c => c.body.gradeCategory);
+                if (process.env.SHOPFLOW_BUILD === 'beta') assert(sent.length === 0, 'a create left the beta');
+                else assert(JSON.stringify(sent) === JSON.stringify([{ id: 'FAKE-CAT-P', name: 'Fake Practice' }]), 'grade category sent: ' + JSON.stringify(sent));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
                 await context.close();
             }

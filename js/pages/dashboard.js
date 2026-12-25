@@ -505,7 +505,7 @@ markWildcatDone: async function(id, taskType) {
         // Find and update the schedule record for this student today
         const today = new Date();
         const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-        // B30 (from B22's review; carried here from markWildcatComplete by B17's merge, since B22's Tasks rows
+        // B30 (from B22's review; carried here from markWildcatComplete at the Beta 5 merge, since B22's Tasks rows
         // call this function): compare ids as strings, and a drop-in who came without a sign-up has no schedule
         // row: write one marked noshow-emailed, so the ticked row stays gone
         const record = await db.wildcatSchedule

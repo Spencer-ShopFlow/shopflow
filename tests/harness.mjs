@@ -231,7 +231,7 @@ export function testTimeZone() { return process.env.SHOPFLOW_TEST_TZ || NEW_YORK
 // timezoneId (optional): the browser's zone; testTimeZone() when not given (i564)
 // holdSends (optional, B30 i600): true keeps undo-send's 30-second hold (heldSend.HOLD_SECONDS); by default a
 //   test page sends at the tap, as before B30, so tests that are not about the hold need no clock jumps
-export async function openApp(browser, base, { stub = new WebhookStub(), localStorageInit = {}, clockTime = null, initScript = null, timezoneId = null, holdSends = false, beforeGoto = null } = {}) {
+export async function openApp(browser, base, { stub = new WebhookStub(), localStorageInit = {}, clockTime = null, initScript = null, timezoneId = null, beforeGoto = null, holdSends = false } = {}) {
     const context = await browser.newContext({ serviceWorkers: 'block', timezoneId: timezoneId || testTimeZone() });
     await routeExternals(context, stub);
     // B01: a beta page keeps its settings under its namespace, so the seeded keys go there too

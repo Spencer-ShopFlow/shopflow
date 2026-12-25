@@ -76,10 +76,11 @@ pages.attendance = {
         this.dateInput().value = this.getToday();
         this._bellPeriod = await this.nowPeriod();
         if (this._bellPeriod) this.periodSelect().value = this._bellPeriod;
-        // Beta B30 (i453, i454): home's Start button and "Before you go" open this page for one period
+        // Beta B30 (i453, i454): home's Start button and "Before you go" open this page for one period, once;
+        // otherwise the bell (B12's nowPeriod) decides
         if (this._openPeriod) {
             const sel = this.periodSelect();
-            if ([...sel.options].some(o => o.value === this._openPeriod)) sel.value = this._openPeriod;
+            if (sel && [...sel.options].some(o => o.value === this._openPeriod)) sel.value = this._openPeriod;
             this._openPeriod = null;
         }
         await this.render();

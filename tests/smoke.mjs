@@ -23164,7 +23164,7 @@ const tests = [
                     for (const sid of [liam, maya]) await db.attendance.add({ studentId: String(sid), date: today, period: 'wildcat', status: 'absent', createdAt: now });
                     await db.wildcatSchedule.add({ studentId: maya, targetDate: today, status: 'attendance-created', createdAt: now, updatedAt: now });
                 }, { liam, maya });
-                // B17's merge of B30 onto Beta 5: B22 moved the Wildcat email to-dos to Tasks (I2), whose tick calls
+                // the merge of Beta 5 into B30: B22 moved the Wildcat email to-dos to Tasks (I2), whose tick calls
                 // pages.dashboard.markWildcatDone; the same assertions, on B22's rows
                 await b22Tasks(page);
                 const rows = () => page.evaluate(() => [...document.querySelectorAll('.task-row--wildcat[data-wildcat^="noshow-"]')].map(d => d.dataset.wildcat).sort());
@@ -23395,7 +23395,7 @@ const tests = [
                 await page.waitForTimeout(300);
                 const s = await b30State(page);
                 assert(s.bars.length === 0 && s.store === 0, 'an unwrapped send was held: ' + JSON.stringify(s));
-                // B17's merge of B30 onto Beta 5: B08F's End class also writes its automatic missing-work plan
+                // the merge of Beta 5 into B30: B08F's End class also writes its automatic missing-work plan
                 // (queue_missing_plan, the autoPlans: 1 rule of B12 test 7b), a third would-send record not on the sheet
                 const logActions = await page.evaluate(() => betaSend.readLog().map(r => r.action).sort());
                 assert(JSON.stringify(s.sheetActions) === JSON.stringify(['send_absence_summary', 'sync_to_hub_sheet']) && s.log === 3

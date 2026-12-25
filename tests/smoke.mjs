@@ -23439,7 +23439,8 @@ const tests = [
         name: 'beta B13 (i603) test 13: empty states (row #193): no classes, no active assignment for this period, no teams on it: one plain line and a button to the page that fixes it',
         fn: async ({ browser, base }) => {
             const read = page => page.evaluate(() => ({ shown: !document.getElementById('checkpoint-empty').hidden, line: document.getElementById('checkpoint-empty-line').textContent, btn: document.getElementById('checkpoint-empty-btn').textContent }));
-            const go = async (page, want) => { await page.click('#checkpoint-empty-btn'); await page.waitForFunction(w => !document.getElementById('page-' + w).classList.contains('hidden'), want, { timeout: 4000 }); };
+            // Beta 7 assemble (B15's route change): 'activities' and 'teams' now land on #page-course (600 ms wait)
+            const go = async (page, want) => { const course = ['activities', 'teams', 'progress'].includes(want); await page.click('#checkpoint-empty-btn'); if (course) await page.waitForTimeout(600); await page.waitForFunction(w => !document.getElementById('page-' + w).classList.contains('hidden'), course ? 'course' : want, { timeout: 4000 }); };
             // No classes
             let o = await b13Open(browser, base, { at: '09:50' });
             try {
@@ -24815,10 +24816,11 @@ const tests = [
                 assert(await page.evaluate(async () => { const b = await db.notes.count(); return b; }) === 2, 'the card wrote something');
                 await page.click('#quick-look-open-page');
                 await page.waitForFunction(() => !document.getElementById('page-student-detail').classList.contains('hidden'));
-                // The row's View still opens the page
+                // The row's View still opens the page (Beta 7 assemble, B15 meeting B33: B15's row has no View button;
+                // the row's own tap, .student-row__open, opens the student page)
                 await page.evaluate(() => router.navigate('students'));
                 await page.waitForSelector(`#students-grid [data-quick-look="${sid}"]`);
-                await page.evaluate(s => { const card = document.querySelector(`#students-grid [data-quick-look="${s}"]`).closest('.student-card'); [...card.querySelectorAll('button')].find(b => b.textContent.trim() === 'View').click(); }, sid);
+                await page.evaluate(s => { const card = document.querySelector(`#students-grid [data-quick-look="${s}"]`).closest('.student-card'); card.querySelector('.student-row__open').click(); }, sid);
                 await page.waitForFunction(() => !document.getElementById('page-student-detail').classList.contains('hidden'));
                 // From the team page's member names: the opener does not open the page; the badge still does
                 await page.evaluate(id => router.navigate('team-detail', id), ids.teamId);

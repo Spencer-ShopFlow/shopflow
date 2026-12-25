@@ -505,11 +505,17 @@ markWildcatDone: async function(id, taskType) {
         // Find and update the schedule record for this student today
         const today = new Date();
         const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+        // B30 (from B22's review; carried here from markWildcatComplete at the Beta 5 merge, since B22's Tasks rows
+        // call this function): compare ids as strings, and a drop-in who came without a sign-up has no schedule
+        // row: write one marked noshow-emailed, so the ticked row stays gone
         const record = await db.wildcatSchedule
-            .filter(r => r.studentId === id && r.targetDate === todayString)
+            .filter(r => String(r.studentId) === String(id) && r.targetDate === todayString)
             .first();
+        const at = new Date().toISOString();
         if (record) {
-            await db.wildcatSchedule.update(record.id, { status: 'noshow-emailed', updatedAt: new Date().toISOString() });
+            await db.wildcatSchedule.update(record.id, { status: 'noshow-emailed', updatedAt: at });
+        } else {
+            await db.wildcatSchedule.add({ studentId: Number(id), targetDate: todayString, status: 'noshow-emailed', createdAt: at, updatedAt: at });
         }
     }
 },
@@ -869,7 +875,10 @@ sendRosterNotifications: async function() {
         const sentIds = [];
         groups.forEach(g => g.students.forEach(s => { sentIds.push(s.id); delete s.id; }));
 
-        webhookFetch(webhookUrl, {
+        // B30 (i449): the emails wait heldSend.HOLD_SECONDS with Undo; then today's request goes unchanged.
+        // Undo (null) puts the button back; a second tap while held (false) changes nothing.
+        heldSend.hold({ key: 'roster-' + todayString, what: 'the Wildcat roster emails', urlKeys: ['webhook_wildcat'],
+            after: { type: 'roster', date: todayString, sentIds } }, webhookUrl, {
             method: 'POST',
             body: JSON.stringify({
                 action: 'send_roster_notifications',
@@ -877,7 +886,12 @@ sendRosterNotifications: async function() {
                 date: todayString,
                 token: appStorage.local.getItem('webhook_token') || ''
             })
-        }).then(response => response.json()).then(async result => {
+        }).then(response => {
+            if (response) return response.json();
+            if (response === null) { btn.disabled = false; btn.textContent = 'Notify teachers'; }
+            return undefined;
+        }).then(async result => {
+            if (result === undefined) return;   // B30: undone or already held; nothing was sent
             // 1-19 / i236: the script's reply says what was sent; a lost reply or a script error is
             // not reported as success (webhookFetch turns a lost reply into an error reply)
             if (!result || result.status !== 'success') throw new Error((result && result.message) || 'no reply from the script');
@@ -1849,6 +1863,8 @@ renderPrivacyState: function() {
 togglePrivacy: async function() {
     privacyMode.set(!privacyMode.isOn());
     this.renderPrivacyState();
+    if (privacyMode.isOn() && typeof quickLook !== 'undefined') quickLook.close();   // Beta B33 (i467): an open card closes
+    if (privacyMode.isOn()) { const slot = document.getElementById('dashboard-for-you-slot'); if (slot) slot.innerHTML = ''; }
     // Hide the open pop-up's names at once, then draw everything again
     if (this._behindPopup) this.renderBehindPopup();
     await this.render();

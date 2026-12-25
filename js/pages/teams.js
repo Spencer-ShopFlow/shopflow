@@ -160,6 +160,10 @@ pages.teamDetail = {
                 };
             }
 
+            // Beta B33 (i608, i464): Email the team
+            const emailBtn = document.getElementById('team-email-btn');
+            if (emailBtn) emailBtn.onclick = () => teamEmail.open(team.id);
+
             // Fetch and Draw the Team Members
             const memberships = await db.teamMembers.where('teamId').equals(id).toArray();
             const studentIds = memberships.map(m => m.studentId);
@@ -188,8 +192,10 @@ pages.teamDetail = {
                             <strong style="display: block; color: var(--color-text-primary); font-size: var(--type-label-size);">${escapeHtml(displayName(student))}</strong>
                             <span style="font-size: var(--type-label-size); color: var(--color-text-tertiary);" id="team-student-class-${student.id}">Loading...</span>
                         </div>
+                        ${typeof quickLook !== 'undefined' ? quickLook.buttonHtml(student) : ''}
                     </div>
                 `).join('');
+                if (typeof quickLook !== 'undefined') quickLook.wire(membersListEl);   // Beta B33 (i467): its own button; the badge's tap still opens the page
 
                 // Load class names for each student badge
                 validStudents.forEach(student => {

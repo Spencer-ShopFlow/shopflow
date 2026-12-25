@@ -19,6 +19,10 @@ const router = {
         // Apply any pending Drive sync if app is now idle (Sprint 8)
         driveSync.applyPendingIfIdle();
 
+        // Beta B17 (row #77): the page she leaves, so the student page's Back returns there
+        const shownPage = document.querySelector('.page:not(.hidden)');
+        if (shownPage && shownPage.id && shownPage.id !== `page-${page}`) state.lastPage = shownPage.id.replace(/^page-/, '');
+
         // Hide all pages
         document.querySelectorAll('.page').forEach(p => {
             p.classList.add('hidden');

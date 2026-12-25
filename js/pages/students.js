@@ -189,11 +189,14 @@ pages.students = {
             </div>
             <div class="card__footer">
                 <button class="btn btn--secondary" onclick="window.viewStudent(${student.id})">View</button>
+                ${typeof quickLook !== 'undefined' ? quickLook.buttonHtml(student) : ''}
                 <button class="btn btn--secondary" onclick="modals.showEditStudent(${student.id})">Edit</button>
                 <button class="btn btn--secondary" onclick="pages.students.toggleArchiveStatus(${student.id}, '${escapeHtml(student.status) || 'active'}')">${escapeHtml(archiveBtnText)}</button>
                 <button class="btn btn--danger" onclick="pages.students.deleteStudent(${student.id})">Delete</button>
             </div>
         `;
+
+        if (typeof quickLook !== 'undefined') quickLook.wire(card);   // Beta B33 (i467)
 
         // Load class color asynchronously
         if (student.classId && !isArchived) {
@@ -902,7 +905,15 @@ pages.studentDetail = {
         if (this._data && tabId === 'alerts') studentAlertsTab.render(this._data.student);
     },
 
+    // Beta B17 (row #77): Back returns to the page she came from (router.navigate records it as state.lastPage)
+    _from: 'students',
+    goBack: function() {
+        const to = this._from || 'students';
+        router.navigate(to);
+    },
+
     render: async function(studentId) {
+        if (state.lastPage && state.lastPage !== 'student-detail') this._from = state.lastPage;
         this._tabsRendered = { overview: true };
         this._data = null;
         const startTab = this._startTab || 'overview';
@@ -1006,35 +1017,13 @@ pages.studentDetail = {
             allTeamMembers, allTeams, team, allNotes,
             allSkillObservations,
             activeYear, isNonInstructionalDay, periodYearMap,
-            attendanceStats: { total, absent, late, present, pct }
+            attendanceStats: { total, absent, late, present, pct },
+            // Beta B17 (i621): the school calendar and the roster, for D2-D7 (js/features/studentPage.js)
+            niDays, allStudents: excludeDeleted(await db.students.toArray())
         };
 
-        // Render student header
-        const headerEl = document.getElementById('student-detail-header');
-        if (headerEl) {
-            const cls = student.classId ? classMap.get(student.classId) : null;
-            const statusColors = { active: 'var(--color-success)', inactive: 'var(--color-text-tertiary)', archived: 'var(--color-warning)' };
-            headerEl.innerHTML = `
-                <div class="card__body" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-sm);">
-                    <div>
-                        <h3 style="margin: 0 0 var(--space-xs) 0; font-size: var(--font-size-heading);">
-                            ${privacyMode.isOn() ? escapeHtml(student.anonId || `Student ${student.id}`) : `${escapeHtml(student.firstName || '')} ${escapeHtml(student.lastName || '')}`}
-                        </h3>
-                        <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap; align-items: center;">
-                            <span style="background: ${statusColors[student.status] || 'var(--color-text-tertiary)'}22; color: ${statusColors[student.status] || 'var(--color-text-tertiary)'}; padding: 2px 8px; border-radius: var(--radius-md); font-size: var(--font-size-body-small); font-weight: 600;">
-                                ${student.status || 'active'}
-                            </span>
-                            ${cls ? `<span style="background: var(--color-surface-raised); padding: 2px 8px; border-radius: var(--radius-md); font-size: var(--font-size-body-small);">${escapeHtml(cls.name)}</span>` : ''}
-                            ${student.anonId ? `<span style="color: var(--color-text-tertiary); font-size: var(--font-size-body-small);">ID: ${escapeHtml(student.anonId)}</span>` : ''}
-                        </div>
-                    </div>
-                    <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap;">
-                        <button class="btn btn--secondary" id="student-print-progress" onclick="progressReport.open(${student.id})">${icon('printer')}Print progress report</button>
-                        <button class="btn btn--secondary" onclick="modals.showEditStudent(${student.id})">Edit</button>
-                    </div>
-                </div>
-            `;
-        }
+        // Beta B17 (i621): the student block (board D2-D7), one block for every tab (B11's review)
+        studentPage.renderHeader(this._data);
 
         // Render Overview tab immediately
         await this.renderOverviewTab();
@@ -1044,124 +1033,9 @@ pages.studentDetail = {
         }
     },
 
+    // Beta B17 (i621): D2, drawn by studentPage.renderOverview (B28's card at the top of the right-hand column, as before)
     renderOverviewTab: async function() {
-        const { student, enrollments, classMap, attendanceStats, team } = this._data;
-        const { total, absent, late, present, pct } = attendanceStats;
-        const container = document.getElementById('student-detail-content');
-        if (!container) return;
-
-        // Past Enrollments: this student's rows from other school years, newest year first (i429 H2)
-        const pastEnrollments = (this._data.allEnrollments || []).filter(e =>
-            e.studentId === student.id && !e.deletedAt &&
-            e.schoolYear && e.schoolYear !== this._data.activeYear
-        ).sort((a, b) => String(b.schoolYear).localeCompare(String(a.schoolYear)));
-
-        let html = `
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--space-lg);">
-                <div>
-                    <h4 style="margin-bottom: var(--space-sm);">Attendance Summary</h4>
-                    <div class="card" style="padding: var(--space-base);">
-                        <div style="display: grid; grid-template-columns: repeat(4, 1fr); text-align: center; gap: var(--space-sm);">
-                            <div><div style="font-size: 1.5em; font-weight: 700; color: var(--color-success);">${present}</div><div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Present</div></div>
-                            <div><div style="font-size: 1.5em; font-weight: 700; color: var(--color-danger);">${absent}</div><div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Absent</div></div>
-                            <div><div style="font-size: 1.5em; font-weight: 700; color: var(--color-warning);">${late}</div><div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Late</div></div>
-                            <div><div style="font-size: 1.5em; font-weight: 700;">${pct}%</div><div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Rate</div></div>
-                        </div>
-                    </div>
-
-                    <h4 style="margin: var(--space-lg) 0 var(--space-sm) 0;">Current Enrollments</h4>
-                    ${(() => {
-                        // i430: each current enrollment has End enrollment (a date, default today, then
-                        // confirm); an ended one stays here as "ended <date>" with Undo end
-                        const periodMap = this._data.periodYearMap || {};
-                        const clsOf = e => {
-                            const classIdFromPeriod = periodMap[String(e.period)];
-                            return classMap.get(Number(classIdFromPeriod)) || classMap.get(classIdFromPeriod) || classMap.get(e.classId) || classMap.get(student.classId);
-                        };
-                        const nameOf = e => { const cls = clsOf(e); return `${cls ? escapeHtml(cls.name) : 'Unknown Class'} — Period ${escapeHtml(e.period || '?')}`; };
-                        const current = enrollments.filter(e => !enrollmentEnded(e));
-                        const ended = enrollments.filter(e => enrollmentEnded(e));
-                        const today = getTodayString();
-                        const btn = 'min-height: 44px; padding: var(--space-xs) var(--space-sm);';
-                        let out = current.length ? current.map(e => `<div class="card" id="enrollment-card-${e.id}" style="padding: var(--space-sm) var(--space-base); margin-bottom: var(--space-sm);">
-                                <div style="display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); flex-wrap: wrap;">
-                                    <span>${nameOf(e)}${e.endedOn ? ` <span style="color: var(--color-warning);">· ends ${escapeHtml(formatEndedOn(e.endedOn))}</span>` : ''}</span>
-                                    ${e.endedOn
-                                        ? `<button type="button" class="btn btn--secondary" style="${btn}" id="undo-end-enrollment-${e.id}" onclick="pages.studentDetail.undoEndEnrollment(${e.id})">Undo end</button>`
-                                        : `<button type="button" class="btn btn--secondary" style="${btn}" id="end-enrollment-btn-${e.id}" onclick="pages.studentDetail.showEndEnrollment(${e.id})">End enrollment</button>`}
-                                </div>
-                                <div id="end-enrollment-form-${e.id}" style="display: none; margin-top: var(--space-sm);">
-                                    <label for="end-enrollment-date-${e.id}" style="display: block; font-size: var(--font-size-body-small); color: var(--color-text-secondary);">From this date on, the student is off this period's attendance, End Class and Wildcat lists. Earlier days stay as they are, and nothing is deleted.</label>
-                                    <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap; align-items: center; margin-top: var(--space-xs);">
-                                        <input type="date" class="form-input" id="end-enrollment-date-${e.id}" value="${today}" style="min-height: 44px; max-width: 12em;">
-                                        <button type="button" class="btn btn--danger" style="${btn}" id="end-enrollment-confirm-${e.id}" onclick="pages.studentDetail.confirmEndEnrollment(${e.id})">End on this date</button>
-                                        <button type="button" class="btn btn--secondary" style="${btn}" onclick="pages.studentDetail.hideEndEnrollment(${e.id})">Cancel</button>
-                                    </div>
-                                </div>
-                            </div>`).join('') : '<p style="color: var(--color-text-tertiary);">No current enrollments.</p>';
-                        if (ended.length) {
-                            out += `<p style="margin: var(--space-sm) 0 var(--space-xs); font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Ended this year</p>` +
-                                ended.map(e => `<div class="card" id="enrollment-card-${e.id}" style="padding: var(--space-sm) var(--space-base); margin-bottom: var(--space-sm); display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); flex-wrap: wrap;">
-                                    <span>${nameOf(e)} <span style="color: var(--color-text-secondary);">· ended ${escapeHtml(formatEndedOn(e.endedOn))}</span></span>
-                                    <button type="button" class="btn btn--secondary" style="${btn}" id="undo-end-enrollment-${e.id}" onclick="pages.studentDetail.undoEndEnrollment(${e.id})">Undo end</button>
-                                </div>`).join('');
-                        }
-                        return out;
-                    })()}
-
-                    ${team ? `
-                    <h4 style="margin: var(--space-lg) 0 var(--space-sm) 0;">Team</h4>
-                    <div class="card" style="padding: var(--space-sm) var(--space-base);">${escapeHtml(team.name)}</div>
-                    ` : ''}
-                    <div id="student-team-history-container"></div>
-                </div>
-
-                <div>
-                    ${this.accommodationsHtml(student)}
-                    ${pastEnrollments.length > 0 ? `
-                    <details>
-                        <summary style="cursor: pointer; font-weight: 600; margin-bottom: var(--space-sm);">Past Enrollments (${pastEnrollments.length})</summary>
-                        ${pastEnrollments.map(e => {
-                            const cls = classMap.get(e.classId);
-                            return `<div class="card" style="padding: var(--space-sm) var(--space-base); margin-bottom: var(--space-sm);">
-                                ${cls ? escapeHtml(cls.name) : 'Unknown'} — Period ${e.period || '?'} (${e.schoolYear || 'Unknown Year'})${e.endedOn ? ' · ended ' + escapeHtml(formatEndedOn(e.endedOn)) : ''}
-                            </div>`;
-                        }).join('')}
-                    </details>
-                    ` : ''}
-                </div>
-            </div>
-        `;
-
-        container.innerHTML = html;
-        this.wireAccommodations(student);
-
-        // Sprint 13.1: Load student team history
-        try {
-            const teamHistoryRecords = await db.teamHistory.where('studentId').equals(student.id).toArray();
-            if (teamHistoryRecords.length > 0) {
-                teamHistoryRecords.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
-                const allTeamsForHistory = await db.teams.toArray();
-                const teamMapForHistory = new Map(allTeamsForHistory.map(t => [t.id, t]));
-                const historyHtml = teamHistoryRecords.map(record => {
-                    const histTeam = teamMapForHistory.get(record.teamId);
-                    const teamName = histTeam ? escapeHtml(histTeam.name) : 'Unknown Group';
-                    const verb = record.action === 'joined' ? 'Joined' : 'Left';
-                    const dateStr = record.timestamp ? new Date(record.timestamp).toLocaleDateString() : '';
-                    return `<div style="padding: 2px 0; font-size: var(--font-size-body-small);">${verb} <strong>${teamName}</strong> — ${dateStr}</div>`;
-                }).join('');
-
-                const histContainer = document.getElementById('student-team-history-container');
-                if (histContainer) {
-                    histContainer.innerHTML = `
-                        <h4 style="margin: var(--space-lg) 0 var(--space-sm) 0;">Team History</h4>
-                        <div class="card" style="padding: var(--space-sm) var(--space-base);">${historyHtml}</div>
-                    `;
-                }
-            }
-        } catch (err) {
-            console.error('Error loading student team history:', err);
-        }
+        if (this._data) await studentPage.renderOverview(this._data);
     },
 
     // ── B28 (i446): the Accommodations card, on this device only ──
@@ -1290,42 +1164,9 @@ pages.studentDetail = {
         if (this._data && this._data.student) await this.render(this._data.student.id);
     },
 
+    // Beta B17 (i621): D4
     renderAttendanceTab: function() {
-        const { student, allAttendance, isNonInstructionalDay } = this._data;
-        const container = document.getElementById('student-attendance-content');
-        if (!container) return;
-
-        const records = allAttendance
-            .filter(r => String(r.studentId) === String(student.id) && !isNonInstructionalDay(r.date))
-            .sort((a, b) => b.date.localeCompare(a.date));
-
-        if (records.length === 0) {
-            container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No attendance records found.</p>';
-            return;
-        }
-
-        const statusColors = { present: 'var(--color-success)', absent: 'var(--color-danger)', late: 'var(--color-warning)' };
-
-        let html = '<div style="overflow-x: auto;"><table style="width: 100%; border-collapse: collapse;">';
-        html += '<thead><tr style="border-bottom: 2px solid var(--color-border);">';
-        html += '<th style="text-align: left; padding: var(--space-sm);">Date</th>';
-        html += '<th style="text-align: left; padding: var(--space-sm);">Period</th>';
-        html += '<th style="text-align: left; padding: var(--space-sm);">Status</th>';
-        html += '<th style="text-align: left; padding: var(--space-sm);">Notes</th>';
-        html += '</tr></thead><tbody>';
-
-        records.forEach(r => {
-            const color = statusColors[(r.status||'').toLowerCase()] || 'var(--color-text-tertiary)';
-            html += `<tr style="border-bottom: 1px solid var(--color-border);">
-                <td style="padding: var(--space-sm);">${r.date}</td>
-                <td style="padding: var(--space-sm);">${r.period || '—'}</td>
-                <td style="padding: var(--space-sm); color: ${color}; font-weight: 600; text-transform: capitalize;">${r.status || '—'}</td>
-                <td style="padding: var(--space-sm); color: var(--color-text-secondary);">${escapeHtml(r.notes || '')}</td>
-            </tr>`;
-        });
-
-        html += '</tbody></table></div>';
-        container.innerHTML = html;
+        if (this._data) studentPage.renderAttendance(this._data);
     },
 
     renderNotesTab: function() {
@@ -1334,6 +1175,9 @@ pages.studentDetail = {
         if (saveBtn) {
             saveBtn.onclick = () => this.saveNote(student.id);
         }
+        // Beta B33 (i608, i461): Log a contact; the filters are drawn by studentPage.renderNotes (B17, D7)
+        const logBtn = document.getElementById('log-contact-btn-student');
+        if (logBtn) logBtn.onclick = () => contactLog.openSheet(student.id, null);
         this.loadNotes(student.id);
     },
 
@@ -1341,158 +1185,31 @@ pages.studentDetail = {
         const input = document.getElementById('note-input-student');
         const text = input ? input.value.trim() : '';
         if (!text) return;
-        await db.notes.add({
+        // Beta B17 (D7): "Bring this up at the next check-in" adds atNextCheckIn: true (the one new field, for META)
+        const tick = document.getElementById('note-next-checkin-student');
+        const note = {
             entityType: 'student',
             entityId: studentId,
             content: text,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
-        });
+        };
+        if (tick && tick.checked) note.atNextCheckIn = true;
+        await db.notes.add(note);
         driveSync.markDirty();
         if (input) input.value = '';
+        if (tick) tick.checked = false;
         this.loadNotes(studentId);
         ui.showToast('Note saved.', 'success');
     },
 
     loadNotes: async function(studentId) {
-        const container = document.getElementById('notes-list-student');
-        if (!container) return;
-        const notes = await db.notes
-            .where('entityType').equals('student')
-            .filter(n => n.entityId === studentId)
-            .toArray();
-        notes.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-        if (notes.length === 0) {
-            container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No notes yet.</p>';
-            return;
-        }
-        container.innerHTML = notes.map(n => `
-            <div class="card" style="padding: var(--space-sm) var(--space-base); margin-bottom: var(--space-sm);">
-                <div style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-bottom: 4px;">${new Date(n.createdAt).toLocaleDateString()}</div>
-                <div>${escapeHtml(n.content)}</div>
-            </div>
-        `).join('');
+        await studentPage.renderNotes(studentId);
     },
 
+    // Beta B17 (i621): D3
     renderAssignmentsTab: async function() {
-        const { student, allActivities, allSubmissions, allCheckpoints, allCompletions, allSkills, allActivitySkills } = this._data;
-        const container = document.getElementById('student-assignments-content');
-        if (!container) return;
-
-        container.innerHTML = '<p style="color: var(--color-text-tertiary);">Loading assignments...</p>';
-
-        const studentClassId = student.classId;
-        const activities = excludeDeleted(allActivities)
-            .filter(a => a.classId === studentClassId)
-            .sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
-
-        if (activities.length === 0) {
-            container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No assignments found for this student\'s class.</p>';
-            return;
-        }
-
-        const studentSubs = allSubmissions.filter(s => s.studentId === student.id);
-        const subMap = new Map(studentSubs.map(s => [s.activityId, s]));
-
-        const today = getTodayString();
-        let totalCount = 0, submittedCount = 0, missingCount = 0, gradedCount = 0;
-
-        const rows = activities.map(activity => {
-            const sub = subMap.get(activity.id);
-            const status = sub ? sub.status : 'not-started';
-            const actCheckpoints = allCheckpoints.filter(cp => cp.activityId === activity.id);
-            const cpDone = actCheckpoints.length > 0 ? allCompletions.filter(c =>
-                String(c.studentId) === String(student.id) &&
-                c.completed &&
-                actCheckpoints.some(cp => cp.id === c.checkpointId)
-            ).length : 0;
-
-            const maxPoints = activity.defaultPoints || 100;
-            let scoreDisplay = '—';
-            if (sub) {
-                const scoringType = activity.scoringType || 'complete-incomplete';
-                if ((activity.checkpointGradeWeight || 0) > 0 && actCheckpoints.length > 0) {
-                    const result = calculateFinalGrade(activity, student.id, sub, actCheckpoints, allCompletions);
-                    scoreDisplay = `${Math.round(result.finalScore * maxPoints * 10) / 10} / ${maxPoints}`;
-                } else if (scoringType === 'points' && sub.score != null) {
-                    scoreDisplay = `${sub.score} / ${maxPoints}`;
-                } else if (scoringType === 'complete-incomplete') {
-                    scoreDisplay = (status === 'graded' || status === 'submitted') ? `${maxPoints} / ${maxPoints}` : `0 / ${maxPoints}`;
-                } else if (scoringType === 'rubric') {
-                    scoreDisplay = status === 'graded' ? 'Graded' : '—';
-                }
-            }
-
-            const isPastDue = activity.dueDate && activity.dueDate < today;
-            const isMissing = isPastDue && (!sub || sub.status === 'not-started');
-            if (isMissing) missingCount++;
-            if (status === 'graded') gradedCount++;
-            if (status === 'submitted' || status === 'graded') submittedCount++;
-            totalCount++;
-
-            const feedbackLogs = this._data.allNotes ? this._data.allNotes.filter(n =>
-                n.entityType === 'feedback-log' &&
-                n.entityId === student.id &&
-                formImport.feedbackLogIsFor(n, activity)
-            ) : [];
-            const feedbackStatus = feedbackLogs.length > 0 ? 'Sent' : (sub?.feedback ? 'Draft' : '—');
-
-            const statusColors = { graded: 'var(--color-success)', submitted: 'var(--accent-text)', 'in-progress': 'var(--color-warning)', 'not-started': 'var(--color-text-tertiary)' };
-            const statusColor = isMissing ? 'var(--color-danger)' : (statusColors[status] || 'var(--color-text-tertiary)');
-            const statusLabel = isMissing ? 'Missing' : status;
-
-            return { activity, sub, status, statusColor, statusLabel, scoreDisplay, actCheckpoints, cpDone, feedbackStatus };
-        });
-
-        // Summary cards
-        let html = `
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--space-sm); margin-bottom: var(--space-lg);">
-                <div class="card" style="padding: var(--space-sm); text-align: center;">
-                    <div style="font-size: 1.4em; font-weight: 700;">${totalCount}</div>
-                    <div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Total</div>
-                </div>
-                <div class="card" style="padding: var(--space-sm); text-align: center;">
-                    <div style="font-size: 1.4em; font-weight: 700; color: var(--color-success);">${gradedCount}</div>
-                    <div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Graded</div>
-                </div>
-                <div class="card" style="padding: var(--space-sm); text-align: center;">
-                    <div style="font-size: 1.4em; font-weight: 700; color: var(--color-danger);">${missingCount}</div>
-                    <div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">Missing</div>
-                </div>
-            </div>
-            <div style="overflow-x: auto;">
-            <table style="width: 100%; border-collapse: collapse;">
-                <thead><tr style="border-bottom: 2px solid var(--color-border);">
-                    <th style="text-align: left; padding: var(--space-sm);">Assignment</th>
-                    <th style="text-align: left; padding: var(--space-sm);">Status</th>
-                    <th style="text-align: left; padding: var(--space-sm);">Score</th>
-                    <th style="text-align: left; padding: var(--space-sm);">Checkpoints</th>
-                    <th style="text-align: left; padding: var(--space-sm);">Feedback</th>
-                </tr></thead>
-                <tbody>
-        `;
-
-        rows.forEach(({ activity, sub, status, statusColor, statusLabel, scoreDisplay, actCheckpoints, cpDone, feedbackStatus }) => {
-            const cpDisplay = actCheckpoints.length > 0
-                ? `<div style="display: flex; align-items: center; gap: var(--space-xs);">
-                    <div style="flex: 1; background: var(--color-border); border-radius: var(--radius-sm); height: 6px; min-width: 60px;">
-                        <div style="width: ${Math.round((cpDone/actCheckpoints.length)*100)}%; background: var(--color-success); height: 6px; border-radius: var(--radius-sm);"></div>
-                    </div>
-                    <span style="font-size: var(--font-size-body-small); white-space: nowrap;">${cpDone}/${actCheckpoints.length}</span>
-                  </div>`
-                : '—';
-
-            html += `<tr style="border-bottom: 1px solid var(--color-border); cursor: pointer;" onclick="state.selectedActivity = ${activity.id}; router.navigate('activity-detail');">
-                <td style="padding: var(--space-sm); font-weight: 500;">${escapeHtml(activity.name || '')}</td>
-                <td style="padding: var(--space-sm); color: ${statusColor}; font-weight: 600; text-transform: capitalize;">${statusLabel}${status === 'graded' && sub?.gradedAt ? `<div style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); font-weight: 400; text-transform: none;">Graded: ${new Date(sub.gradedAt).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'})}</div>` : ''}</td>
-                <td style="padding: var(--space-sm);">${scoreDisplay}</td>
-                <td style="padding: var(--space-sm); min-width: 120px;">${cpDisplay}</td>
-                <td style="padding: var(--space-sm); color: var(--color-text-secondary);">${feedbackStatus}</td>
-            </tr>`;
-        });
-
-        html += '</tbody></table></div>';
-        container.innerHTML = html;
+        if (this._data) studentPage.renderAssignments(this._data);
     },
 
     renderStandardsTab: async function() {
@@ -1571,206 +1288,22 @@ pages.studentDetail = {
 
         standardData.sort((a, b) => (a.standard.code || a.standard.name || '').localeCompare(b.standard.code || b.standard.name || ''));
 
-        let html = `
-            <div style="overflow-x: auto;">
-            <table style="width: 100%; border-collapse: collapse;">
-                <thead><tr style="border-bottom: 2px solid var(--color-border);">
-                    <th style="text-align: left; padding: var(--space-sm); cursor: pointer;" onclick="pages.studentDetail.sortStandards('code')">Standard</th>
-                    <th style="text-align: left; padding: var(--space-sm);">Assignments</th>
-                    <th style="text-align: left; padding: var(--space-sm); cursor: pointer;" onclick="pages.studentDetail.sortStandards('avg')">Average</th>
-                    <th style="text-align: left; padding: var(--space-sm);">Last Activity</th>
-                </tr></thead>
-                <tbody>
-        `;
-
-        standardData.forEach(sd => {
-            const avgDisplay = sd.avgPercent != null ? `${sd.avgPercent}%` : '—';
-            const avgColor = sd.avgPercent == null ? 'var(--color-text-tertiary)'
-                : sd.avgPercent >= 80 ? 'var(--color-success)'
-                : sd.avgPercent >= 60 ? 'var(--color-warning)'
-                : 'var(--color-error)';
-            // s730: lastDate can be an assignment's end date ('YYYY-MM-DD'), which new Date() reads as the evening before
-            const dateDisplay = sd.lastDate ? parseDateString(sd.lastDate).toLocaleDateString('en-US', {month: 'short', day: 'numeric'}) : '—';
-
-            html += `<tr style="border-bottom: 1px solid var(--color-border);">
-                <td style="padding: var(--space-sm);">
-                    <strong>${escapeHtml(sd.standard.code || '')}</strong>
-                    <div style="font-size: var(--font-size-body-small); color: var(--color-text-secondary);">${escapeHtml(sd.standard.name || '')}</div>
-                </td>
-                <td style="padding: var(--space-sm);">${sd.gradedCount} / ${sd.linkedCount}</td>
-                <td style="padding: var(--space-sm); color: ${avgColor}; font-weight: 600;">${avgDisplay}</td>
-                <td style="padding: var(--space-sm); color: var(--color-text-tertiary);">${dateDisplay}</td>
-            </tr>`;
-        });
-
-        html += '</tbody></table></div>';
-        container.innerHTML = html;
+        // Beta B17 (i621): D6 draws today's values (Average, Last Activity, graded of linked) beside the evidence
+        studentPage.renderStandards(this._data, standardData);
 
         this._standardsData = standardData;
     },
 
+    // Fix round (fix 6): the sort now holds (D6's Standard code / Average switch); same two rules as before
     sortStandards: function(field) {
-        if (!this._standardsData) return;
-        if (field === 'avg') {
-            this._standardsData.sort((a, b) => (b.avgPercent || 0) - (a.avgPercent || 0));
-        } else {
-            this._standardsData.sort((a, b) => (a.standard.code || a.standard.name || '').localeCompare(b.standard.code || b.standard.name || ''));
-        }
-        this._tabsRendered['standards'] = false;
-        this._tabsRendered['standards'] = true;
-        this.renderStandardsTab();
+        if (!this._standardsData || !this._data) return;
+        studentPage._stdSort = field === 'avg' ? 'avg' : 'code';
+        studentPage.renderStandards(this._data, this._standardsData);
     },
     
+    // Beta B17 (i621): D5, R5's reader restyled (studentPage.renderSkills); levels only from the engine
     renderSkillsPortfolio: async function(studentId) {
-        const container = document.getElementById('student-skills-portfolio');
-        if (!container) return;
-        const { allSkills, allSkillLevels, allCertifications, allInventory,
-                allActivities, allSubmissions, allCheckpoints,
-                allSkillObservations } = this._data;
-
-        // --- Helpers ---
-        const levelValues = { 'Beginning': 1, 'Developing': 2, 'Proficient': 3, 'Advanced': 4 };
-        const levelPct = { 'Beginning': 25, 'Developing': 50, 'Proficient': 75, 'Advanced': 100 };
-        // Beta B05: level shades, with the guide's text on each (LEVEL_TEXT)
-        const levelColors = LEVEL_FILL;
-
-        function getTrajectory(observations) {
-            if (!observations || observations.length < 2) return null;
-            const sorted = [...observations].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-            const latest = levelValues[sorted[0].rating] || 0;
-            const prior = levelValues[sorted[1].rating] || 0;
-            if (latest > prior) return 'improving';
-            if (latest < prior) return 'declining';
-            return 'stable';
-        }
-
-        function trajectoryIcon(t) {
-            if (t === 'improving') return '<span class="sp-trajectory sp-trajectory--up">↑</span>';
-            if (t === 'declining') return '<span class="sp-trajectory sp-trajectory--down">↓</span>';
-            if (t === 'stable') return '<span class="sp-trajectory sp-trajectory--stable">→</span>';
-            return '<span class="sp-trajectory sp-trajectory--none">—</span>';
-        }
-
-        function ratingBadge(level) {
-            if (!level) return '';
-            const color = levelColors[level] || 'var(--color-text-tertiary)';
-            return `<span class="sp-rating-badge" style="background: ${color}; color: ${LEVEL_TEXT[level] || 'var(--ink)'};">${escapeHtml(level)}</span>`;
-        }
-
-        function formatDate(dateStr) {
-            if (!dateStr) return '—';
-            const d = new Date(dateStr);
-            return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-        }
-
-        // --- Data lookups ---
-        const studentLevels = allSkillLevels.filter(sl => sl.studentId === studentId);
-        const levelMap = new Map(studentLevels.map(sl => [sl.skillId, sl]));
-        const studentObs = allSkillObservations.filter(o => o.studentId === studentId);
-        const obsBySkill = new Map();
-        studentObs.forEach(o => {
-            if (!obsBySkill.has(o.skillId)) obsBySkill.set(o.skillId, []);
-            obsBySkill.get(o.skillId).push(o);
-        });
-        const activityMap = new Map(allActivities.map(a => [a.id, a]));
-        const checkpointMap = new Map(allCheckpoints.map(cp => [cp.id, cp]));
-
-        // --- Assessed vs unassessed skills ---
-        const assessedSkills = allSkills.filter(s => levelMap.has(s.id));
-
-        // --- R5 (i399, s950): the grading engine's numbers, three cards and the skills table ---
-        // Replaces the old summary bar (its "Skill Mastery" percent mixed every skill's marked level into one
-        // number, and its Professional Practice percent came from submissions, not the engine).
-        let html = await this.renderSkillsR5(studentId);
-
-        // --- Ratings history: each rated skill, tap to open its ratings (unchanged) ---
-        if (assessedSkills.length > 0) html += '<h3 class="sk5__h3" id="sk5-history-heading">Ratings history</h3>';
-
-        // --- Skills grouped by category ---
-        if (assessedSkills.length > 0) {
-            const categories = new Map();
-            assessedSkills.forEach(skill => {
-                const cat = skill.category || 'Uncategorized';
-                if (!categories.has(cat)) categories.set(cat, []);
-                categories.get(cat).push(skill);
-            });
-
-            categories.forEach((skills, catName) => {
-                html += `<div class="sp-category-group">
-                    <h4 class="sp-category-header">${escapeHtml(catName)}</h4>`;
-
-                skills.forEach(skill => {
-                    const lvl = levelMap.get(skill.id);
-                    const obs = obsBySkill.get(skill.id) || [];
-                    const trajectory = getTrajectory(obs);
-                    const sortedObs = [...obs].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-                    const lastObs = sortedObs[0];
-                    const lastActivity = lastObs ? activityMap.get(lastObs.activityId) : null;
-                    const skillRowId = `sp-obs-${skill.id}`;
-
-                    html += `<div class="sp-skill-row">
-                        <div class="sp-skill-main" onclick="document.getElementById('${skillRowId}').classList.toggle('hidden')">
-                            <span class="sp-skill-name">${escapeHtml(skill.name || '')}</span>
-                            ${ratingBadge(lvl ? lvl.level : null)}
-                            ${trajectoryIcon(trajectory)}
-                            ${lastObs ? `<span class="sp-last-observed">${formatDate(lastObs.createdAt)}${lastActivity ? ' · ' + escapeHtml(lastActivity.title || '') : ''}</span>` : ''}
-                            <span class="sp-expand-toggle">${obs.length > 0 ? '▸ History (' + obs.length + ')' : ''}</span>
-                        </div>`;
-
-                    // Expandable observation history
-                    if (obs.length > 0) {
-                        html += `<div id="${skillRowId}" class="sp-obs-history hidden">`;
-
-                        // Progression dots
-                        html += '<div class="sp-progression-dots">';
-                        [...obs].sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '')).forEach(o => {
-                            const color = levelColors[o.rating] || 'var(--color-text-tertiary)';
-                            html += `<span class="sp-dot" style="background: ${color};" title="${escapeHtml(o.rating || '')}"></span>`;
-                        });
-                        html += '</div>';
-
-                        sortedObs.forEach(o => {
-                            const act = activityMap.get(o.activityId);
-                            const cp = o.checkpointId ? checkpointMap.get(o.checkpointId) : null;
-                            html += `<div class="sp-obs-entry">
-                                <span class="sp-obs-date">${formatDate(o.createdAt)}</span>
-                                <span class="sp-obs-activity">${escapeHtml(act ? (act.title || '') : '—')}</span>
-                                ${cp ? `<span class="sp-obs-checkpoint">CP: ${escapeHtml(cp.title || '')}</span>` : ''}
-                                ${ratingBadge(o.rating)}
-                                ${o.evidenceType ? `<span class="sp-obs-evidence">${escapeHtml(o.evidenceType === 'migrated' ? 'Migrated' : o.evidenceType)}</span>` : ''}
-                                ${o.note ? `<span class="sp-obs-note">${escapeHtml(o.note)}</span>` : ''}
-                            </div>`;
-                        });
-                        html += '</div>';
-                    }
-                    html += '</div>';
-                });
-                html += '</div>';
-            });
-        }
-
-        // --- Certifications (preserved from existing code) ---
-        const studentCerts = allCertifications.filter(c => c.studentId === studentId);
-        if (studentCerts.length > 0) {
-            const inventoryMap = new Map(allInventory.map(i => [i.id, i]));
-            html += '<div class="sp-certs-section">';
-            html += '<h4 class="sp-category-header">Certifications</h4>';
-            html += '<div style="display: flex; flex-wrap: wrap; gap: var(--space-sm);">';
-            studentCerts.forEach(cert => {
-                const item = inventoryMap.get(cert.toolId);
-                html += `<div style="padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-md); background: var(--color-success)22; color: var(--color-success); font-size: var(--font-size-body-small); font-weight: 600;">
-                    ✓ ${escapeHtml(item ? item.name : 'Unknown Tool')}
-                </div>`;
-            });
-            html += '</div></div>';
-        }
-
-        // --- Empty state ---
-        if (!html) {
-            html = '<p style="color: var(--color-text-tertiary); font-style: italic;">No skills or certifications recorded yet.</p>';
-        }
-
-        container.innerHTML = html;
+        if (this._data && String(this._data.student.id) === String(studentId)) await studentPage.renderSkills(this._data);
     },
 
     // R5 (i399, s950, spec §3.6 "Student skills"): the engine's two category numbers (never one combined

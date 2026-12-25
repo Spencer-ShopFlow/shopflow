@@ -1862,6 +1862,7 @@ renderPrivacyState: function() {
 togglePrivacy: async function() {
     privacyMode.set(!privacyMode.isOn());
     this.renderPrivacyState();
+    if (privacyMode.isOn() && typeof quickLook !== 'undefined') quickLook.close();   // Beta B33 (i467): an open card closes
     if (privacyMode.isOn()) { const slot = document.getElementById('dashboard-for-you-slot'); if (slot) slot.innerHTML = ''; }
     // Hide the open pop-up's names at once, then draw everything again
     if (this._behindPopup) this.renderBehindPopup();

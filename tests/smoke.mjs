@@ -7557,6 +7557,9 @@ const tests = [
                     await add('tasks', { description: 'Fake RT ' + type, linkedEntityType: type, linkedEntityId: id });
                 for (const k of ['absence-followup-' + st, 'low-inv-' + inv, 'overdue-co-' + co, 'grading-needed-' + act])
                     await add('tasks', { description: 'Fake RT key', type: 'auto', autoKey: k });
+                // Beta B33 (i461): a contact and its follow-up task, linked back by contactNoteId
+                const cn = await add('notes', { entityType: 'student', entityId: st, noteType: 'contact', contactWho: 'Family', contactHow: 'Phone', contactOn: '2026-11-25', content: 'Fake RT contact', followUpOn: '2026-11-27', followUpDoneAt: null });
+                await add('tasks', { description: 'Fake RT contact follow-up', linkedEntityType: 'student', linkedEntityId: st, subtype: 'contact-followup', dueDate: '2026-11-27', contactNoteId: cn });
                 return { cls };
             });
             // The fields each row's references resolve to, as uids, by row uid (the same on both devices if translation is right)
@@ -8747,7 +8750,8 @@ const tests = [
                 send_queued_now: 'email', send_absence_summary: 'email', send_roster_notifications: 'email', send_feedback: 'email',
                 // Beta B12 (i597): W-2's planned absence-email timing (js/features/attendanceEmails.js; only with
                 // ATTENDANCE_TIMED_EMAILS on): the same absence emails, to the same people, at another time
-                queue_period_absence: 'email', cancel_period_absence: 'email', cancel_absences_today: 'email'
+                queue_period_absence: 'email', cancel_period_absence: 'email', cancel_absences_today: 'email',
+                send_team_email: 'email'   // Beta B33 (i464): the team email
             };
             const NOT_WEBHOOK = { joined: 'teamHistory rows', left: 'teamHistory rows' };
             const unmapped = [...found.keys()].filter(a => !(a in DEST) && !(a in NOT_WEBHOOK));
@@ -14167,8 +14171,8 @@ const tests = [
                     return { id: m.id, save: !!save, bar: !!(f && f.classList.contains('save-bar') && f.querySelector('.save-bar__status')) };
                 }));
                 const missing = sheets.filter(s => s.save && !s.bar).map(s => s.id);
-                // Beta B10: 12 with Quick note (#modal-quick-note), the one new sheet with Save
-                assert(sheets.filter(s => s.save).length === 13 && sheets.some(s => s.id === 'modal-quick-note' && s.bar) && !missing.length, 'sheets with Save but no save bar: ' + missing.join(', ') + ' (with Save: ' + sheets.filter(s => s.save).length + ')');
+                // Beta B10: 12 with Quick note (#modal-quick-note), the one new sheet with Save; Beta B33: 14 with Log a contact (#modal-contact-log)
+                assert(sheets.filter(s => s.save).length === 14 && sheets.some(s => s.id === 'modal-quick-note' && s.bar) && sheets.some(s => s.id === 'modal-contact-log' && s.bar) && !missing.length, 'sheets with Save but no save bar: ' + missing.join(', ') + ' (with Save: ' + sheets.filter(s => s.save).length + ')');
                 await b06Go(page, 'students', ids);
                 await page.click('button[onclick="modals.showAddStudent()"]');
                 await page.waitForTimeout(300);
@@ -24517,6 +24521,387 @@ const tests = [
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
+    },
+    {
+        name: 'beta B33 (i608) contact log: Log a contact saves who, how, when, what was said; it shows with the Contact chip and under the Contact filter; edit and delete work; stored in the named fields; it survives a backup restore, Export and Import JSON and the sync file; a copy-in source brings it in intact and Refresh drops one made in the beta; it is in no Hub payload, CSV export, would-send record or request',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b30Open(browser, base, { at: '11:20' });
+            try {
+                const ids = await seedFakeData(page);
+                const sid = ids.studentIds[0];
+                await b33Notes(page, sid);
+                await b33Log(page, { who: 'Family', how: 'Phone', date: '2026-12-15', text: 'Fake call about the bridge lab\nSecond line' });
+                await page.fill('#note-input-student', 'Fake plain note');
+                await page.click('#save-note-btn-student');
+                await page.waitForTimeout(300);
+                let v = await b33View(page);
+                assert(v.entries.length === 2 && v.contacts.length === 1, 'the list: ' + JSON.stringify(v));
+                assert(v.contacts[0].chip === 'Contact' && v.contacts[0].meta === 'Family · Phone · Dec 15, 2026' && /Fake call about the bridge lab/.test(v.contacts[0].text), 'the entry: ' + JSON.stringify(v.contacts[0]));
+                await page.click('[data-notes-filter="contact"]');
+                await page.waitForTimeout(200);
+                v = await b33View(page);
+                assert(v.entries.length === 1 && v.contacts.length === 1 && v.filter === 'contact', 'the Contact filter: ' + JSON.stringify(v));
+                await page.click('[data-notes-filter="all"]');
+                await page.waitForTimeout(200);
+                assert((await b33View(page)).entries.length === 2, 'All notes after the filter');
+                // Stored as named, in today's notes store
+                const rows = await b33Contacts(page);
+                assert(rows.length === 1, 'contacts stored: ' + rows.length);
+                const c = rows[0];
+                const keys = ['entityType', 'entityId', 'noteType', 'contactWho', 'contactHow', 'contactOn', 'content', 'followUpOn', 'followUpDoneAt'];
+                assert(c.entityType === 'student' && c.entityId === sid && c.noteType === 'contact' && c.contactWho === 'Family' && c.contactHow === 'Phone'
+                    && c.contactOn === '2026-12-15' && c.content === 'Fake call about the bridge lab\nSecond line' && c.followUpOn === null && c.followUpDoneAt === null && c.createdAt && c.updatedAt,
+                    'stored fields: ' + JSON.stringify(c));
+                // Edit
+                await page.click(`[data-contact-edit="${c.id}"]`);
+                await page.waitForFunction(() => !document.getElementById('modal-contact-log').classList.contains('hidden'));
+                assert(await page.inputValue('#contact-log-text') === c.content && await page.inputValue('#contact-log-who') === 'Family', 'the edit sheet is not filled');
+                await page.selectOption('#contact-log-how', 'Email');
+                await page.fill('#contact-log-text', 'Fake email about the bridge lab');
+                await page.click('#contact-log-save');
+                await page.waitForTimeout(300);
+                let after = await b33Contacts(page);
+                assert(after.length === 1 && after[0].id === c.id && after[0].contactHow === 'Email' && after[0].content === 'Fake email about the bridge lab', 'edit: ' + JSON.stringify(after));
+                // Backup snapshot and restore; Export and Import JSON (Replace All); the sync file
+                const want = JSON.stringify(keys.map(k => after[0][k]));
+                const backupId = await page.evaluate(() => autoBackup.saveSafety('Fake B33 snapshot'));
+                const exported = await page.evaluate(async () => JSON.parse(JSON.stringify(await pages.settings.buildExportData())));
+                const inSync = await page.evaluate(async () => JSON.parse(JSON.stringify(await driveSync.buildSyncFile())));
+                const pick = data => { const t = data.tables || data.data || data; const notes = (t.notes || []); return notes.filter(n => n.noteType === 'contact'); };
+                assert(JSON.stringify(pick(exported).map(n => keys.map(k => n[k]))) === '[' + want + ']', 'Export JSON: ' + JSON.stringify(pick(exported)));
+                assert(JSON.stringify(pick(inSync).map(n => keys.map(k => n[k]))) === '[' + want + ']', 'the sync file: ' + JSON.stringify(pick(inSync)).slice(0, 300));
+                await page.evaluate(async id => { await db.notes.delete(id); }, c.id);
+                await page.evaluate(async id => autoBackup.restoreData(await backupDb.backups.get(id)), backupId);
+                after = await b33Contacts(page);
+                assert(after.length === 1 && JSON.stringify(keys.map(k => after[0][k])) === want, 'after the backup restore: ' + JSON.stringify(after));
+                await page.evaluate(async () => { for (const n of await db.notes.toArray()) if (n.noteType === 'contact') await db.notes.delete(n.id); });
+                await page.evaluate(async f => {
+                    const st = window.setTimeout;
+                    window.setTimeout = (fn, ms, ...a) => (ms === 1200 && /reload/.test(String(fn))) ? 0 : st(fn, ms, ...a);
+                    pages.settings._importStaged = f;
+                    await pages.settings.executeImport('replace');
+                    window.setTimeout = st;
+                }, exported);
+                after = await b33Contacts(page);
+                assert(after.length === 1 && JSON.stringify(keys.map(k => after[0][k])) === want, 'after Import JSON (Replace All): ' + JSON.stringify(after));
+                // The copy-in (B03's replace): a source that holds the contact brings it in intact; one made in the beta goes
+                await page.evaluate(async s => { await contactLog.save(s, null, { contactWho: 'Staff', contactHow: 'In person', contactOn: '2026-12-16', content: 'Fake beta-only contact', followUpOn: null }); }, sid);
+                assert((await b33Contacts(page)).length === 2, 'the beta-entered contact was not saved');
+                await page.evaluate(async f => betaCopy.replace(f, { route: 'file', file: 'backup', fileTime: f.exportDate || null }), exported);
+                after = await b33Contacts(page);
+                assert(after.length === 1 && JSON.stringify(keys.map(k => after[0][k])) === want, 'after the copy-in: ' + JSON.stringify(after));
+                // Never sent: no Hub payload, no CSV (Full and FERPA-Safe), no would-send record, no request
+                const leaks = await page.evaluate(async aid => {
+                    const blobs = [];
+                    const orig = URL.createObjectURL;
+                    URL.createObjectURL = b => { blobs.push(b); return orig.call(URL, b); };
+                    const clicks = HTMLAnchorElement.prototype.click;
+                    HTMLAnchorElement.prototype.click = function() {};
+                    try {
+                        for (const ferpa of [false, true]) {
+                            await pages.students.exportToCSV(ferpa);
+                            await pages.attendance.exportAttendanceCSV('daily', ferpa);
+                            await pages.attendance.exportAttendanceCSV('summary', ferpa);
+                        }
+                        await pages.settings.exportStudentAnalytics();
+                    } catch (e) { blobs.push(new Blob(['EXPORT FAILED ' + e.message])); }
+                    URL.createObjectURL = orig;
+                    HTMLAnchorElement.prototype.click = clicks;
+                    const texts = await Promise.all(blobs.map(b => b.text()));
+                    const hub = JSON.stringify(await hubSync.buildPayload(await db.activities.get(aid), 'test-token', {}));
+                    return { csvCount: texts.length, csv: texts.filter(t => /bridge lab|EXPORT FAILED/.test(t)).map(t => t.slice(0, 120)), hub: /bridge lab/.test(hub),
+                        log: JSON.stringify(betaSend.readLog()).includes('bridge lab'), calls: (window.__b30calls || []).filter(x => /bridge lab/.test(String(x.body))).length };
+                }, ids.activityId);
+                assert(leaks.csvCount >= 5 && leaks.csv.length === 0 && !leaks.hub && !leaks.log && leaks.calls === 0, 'the contact left her notes: ' + JSON.stringify(leaks));
+                // Delete
+                page.once('dialog', d => d.accept());
+                await b33Notes(page, sid);
+                await page.click(`[data-contact-delete="${after[0].id}"]`);
+                await page.waitForTimeout(400);
+                assert((await b33Contacts(page)).length === 0 && (await b33View(page)).contacts.length === 0, 'delete did not remove the contact');
+                assert((await b33View(page)).entries.length === 1, 'delete removed the plain note too');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B33 (i608) follow-up: a contact with a follow-up date makes exactly one task on that date, linked to the student and to its contact (contactNoteId); it is under Today on that date and Overdue after (New York and Tokyo); ticking it marks the follow-up done (followUpDoneAt); editing the date moves it; clearing the date or deleting the contact removes it',
+        fn: async ({ browser, base }) => {
+            for (const zone of [NEW_YORK, 'Asia/Tokyo']) {
+                const { page, errors, context } = await b30Open(browser, base, { at: '11:20', zone });
+                try {
+                    const ids = await seedFakeData(page);
+                    const sid = ids.studentIds[0];
+                    await b33Notes(page, sid);
+                    await b33Log(page, { who: 'Staff', how: 'In person', date: '2026-12-16', text: 'Fake talk with the counselor', follow: '2026-12-18' });
+                    const c = (await b33Contacts(page))[0];
+                    let tasks = await b33Tasks(page);
+                    assert(tasks.length === 1, zone + ': tasks made: ' + JSON.stringify(tasks));
+                    let t = tasks[0];
+                    assert(t.dueDate === '2026-12-18' && t.linkedEntityType === 'student' && t.linkedEntityId === sid && t.contactNoteId === c.id && !t.completed
+                        && t.description === 'Follow up: Ada Tester · contact of Dec 16, 2026', zone + ': the task: ' + JSON.stringify(t));
+                    assert((await b33Filter(page, 'today')).length === 0 && (await b33Filter(page, 'all')).includes(t.id), zone + ': under Today before its day');
+                    // Its day, and the day after (clock moved)
+                    await page.clock.setSystemTime(b10Time(zone, '11:20').getTime() + 2 * 86400000);
+                    assert(JSON.stringify(await b33Filter(page, 'today')) === JSON.stringify([t.id]) && (await b33Filter(page, 'overdue')).length === 0, zone + ': not under Today on its day');
+                    await page.clock.setSystemTime(b10Time(zone, '11:20').getTime() + 3 * 86400000);
+                    assert(JSON.stringify(await b33Filter(page, 'overdue')) === JSON.stringify([t.id]) && (await b33Filter(page, 'today')).length === 0, zone + ': not Overdue the day after');
+                    await page.clock.setSystemTime(b10Time(zone, '11:20').getTime());
+                    // Tick it on the Tasks page: the follow-up is done on the contact
+                    await page.evaluate(id => pages.tasks.toggleComplete(id), t.id);
+                    await page.waitForTimeout(400);
+                    let n = (await b33Contacts(page))[0];
+                    assert(n.followUpDoneAt && (await b33Tasks(page))[0].completed, zone + ': ticking did not mark the follow-up done: ' + JSON.stringify(n));
+                    // Untick it: not done again; tick by the dashboard's row: done
+                    await page.evaluate(id => pages.tasks.toggleComplete(id), t.id);
+                    await page.waitForTimeout(400);
+                    assert((await b33Contacts(page))[0].followUpDoneAt === null, zone + ': unticking left it done');
+                    await page.evaluate(id => pages.dashboard.completeTask(id), t.id);
+                    await page.waitForTimeout(400);
+                    assert((await b33Contacts(page))[0].followUpDoneAt, zone + ': the dashboard tick did not mark it done');
+                    await b33Notes(page, sid);
+                    assert(/Follow-up done/.test((await b33View(page)).contacts[0].meta), zone + ': the entry does not say done');
+                    // Edit the date: the same task moves (and is open again); still one task
+                    await page.click(`[data-contact-edit="${c.id}"]`);
+                    await page.waitForFunction(() => !document.getElementById('modal-contact-log').classList.contains('hidden'));
+                    await page.fill('#contact-log-followup', '2026-12-21');
+                    await page.click('#contact-log-save');
+                    await page.waitForTimeout(400);
+                    tasks = await b33Tasks(page);
+                    assert(tasks.length === 1 && tasks[0].id === t.id && tasks[0].dueDate === '2026-12-21' && !tasks[0].completed && (await b33Contacts(page))[0].followUpDoneAt === null, zone + ': editing the date: ' + JSON.stringify(tasks));
+                    // Saving it again without a change keeps one task
+                    await page.evaluate(async id => { const x = await db.notes.get(id); await contactLog.save(x.entityId, id, x); }, c.id);
+                    assert((await b33Tasks(page)).length === 1, zone + ': two tasks for one contact');
+                    // Clear the date: the task goes
+                    await page.click(`[data-contact-edit="${c.id}"]`);
+                    await page.waitForFunction(() => !document.getElementById('modal-contact-log').classList.contains('hidden'));
+                    await page.fill('#contact-log-followup', '');
+                    await page.click('#contact-log-save');
+                    await page.waitForTimeout(400);
+                    assert((await b33Tasks(page)).length === 0, zone + ': clearing the date left the task');
+                    // A date again, then delete the contact: the task goes
+                    await page.evaluate(async id => { const x = await db.notes.get(id); await contactLog.save(x.entityId, id, { ...x, followUpOn: '2026-12-22' }); }, c.id);
+                    assert((await b33Tasks(page)).length === 1, zone + ': no task for the new date');
+                    page.once('dialog', d => d.accept());
+                    await b33Notes(page, sid);
+                    await page.click(`[data-contact-delete="${c.id}"]`);
+                    await page.waitForTimeout(400);
+                    assert((await b33Tasks(page)).length === 0 && (await b33Contacts(page)).length === 0, zone + ': deleting the contact left its task');
+                    // An orphan task (its contact gone, as after a delete on the old app): ticking it changes nothing else
+                    const orphan = await page.evaluate(async s => db.tasks.add({ description: 'Follow up: fake orphan', dueDate: '2026-12-18', priority: 'medium', status: 'pending', completed: false, type: 'manual',
+                        subtype: 'contact-followup', linkedEntityType: 'student', linkedEntityId: s, contactNoteId: 99999, createdAt: new Date().toISOString() }), sid);
+                    await page.evaluate(id => pages.tasks.toggleComplete(id), orphan);
+                    await page.waitForTimeout(300);
+                    assert((await page.evaluate(id => db.tasks.get(id), orphan)).completed && (await page.evaluate(() => db.notes.count())) === 0, zone + ': the orphan task');
+                    assert(real(errors).length === 0, zone + ': page errors: ' + real(errors).join(' | '));
+                } finally { await context.close(); }
+            }
+        }
+    },
+    {
+        name: 'beta B33 (i608) email the team: the sheet counts the members and those without an address; Send shows the hold bar; Undo makes no request, no would-send record and no team note; after 30 s one would-send record holds one message to every member with an address and one team note "Emailed the team" is written; a second tap sends once',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b30Open(browser, base, { at: '11:20' });
+            try {
+                const ids = await seedFakeData(page);
+                await page.evaluate(async ({ teamId, s }) => { await db.teamMembers.add({ teamId, studentId: s }); await db.students.update(s, { email: '' }); }, { teamId: ids.teamId, s: ids.studentIds[2] });
+                await page.evaluate(id => router.navigate('team-detail', id), ids.teamId);
+                await page.waitForFunction(() => document.querySelectorAll('#team-detail-members-list .student-badge').length === 3);
+                await page.click('#team-email-btn');
+                await page.waitForFunction(() => !document.getElementById('modal-team-email').classList.contains('hidden'));
+                const sheet = await page.evaluate(() => ({ count: document.getElementById('team-email-count').textContent, names: document.getElementById('team-email-names').textContent,
+                    missing: document.getElementById('team-email-missing').textContent, hidden: document.getElementById('team-email-missing').hidden }));
+                assert(sheet.count === '2 members' && sheet.names === 'Liam O\'Brien, Ada Tester' || sheet.names === 'Ada Tester, Liam O\'Brien', 'recipients: ' + JSON.stringify(sheet));
+                assert(sheet.count === '2 members' && /^1 without an address \(skipped\): Maya Sample$/.test(sheet.missing) && !sheet.hidden, 'without an address: ' + JSON.stringify(sheet));
+                await page.fill('#team-email-subject', 'Fake subject');
+                await page.fill('#team-email-message', 'Fake message for the team.');
+                await page.click('#team-email-send');
+                await page.waitForTimeout(200);
+                let s = await b33Email(page, ids.teamId);
+                assert(s.bars.length === 1 && s.bars[0] === 'Sending the team email in 30 seconds Undo' && s.calls === 0 && s.log === 0 && s.notes === 0 && s.store === 1, 'at the tap: ' + JSON.stringify(s));
+                await page.click('.held-send-bar__undo');
+                await page.clock.runFor(31000);
+                s = await b33Email(page, ids.teamId);
+                assert(s.bars.length === 0 && s.calls === 0 && s.log === 0 && s.notes === 0 && s.store === 0, 'Undo still sent or logged: ' + JSON.stringify(s));
+                // Send, then a second tap during the hold
+                await page.evaluate(() => { teamEmail.open(teamEmail._team.team.id); });
+                await page.waitForFunction(() => !document.getElementById('modal-team-email').classList.contains('hidden'));
+                await page.fill('#team-email-subject', 'Fake subject');
+                await page.fill('#team-email-message', 'Fake message for the team.');
+                await page.click('#team-email-send');
+                await page.evaluate(() => teamEmail.send());
+                await page.clock.runFor(29000);
+                assert((await b33Email(page, ids.teamId)).calls === 0, 'sent before 30 s');
+                await page.clock.runFor(1500);
+                await page.waitForTimeout(500);
+                s = await b33Email(page, ids.teamId);
+                assert(s.calls === 1 && s.log === 1 && s.sheet === 'send_team_email' && s.store === 0 && s.bars.length === 0 && s.notes === 1, 'after the hold: ' + JSON.stringify(s));
+                const body = JSON.parse(s.body);
+                assert(JSON.stringify(Object.keys(body)) === JSON.stringify(['action', 'teamName', 'subject', 'message', 'recipients', 'token']) && body.action === 'send_team_email'
+                    && body.teamName === 'Test Team A' && body.subject === 'Fake subject' && body.message === 'Fake message for the team.' && body.token === 'test-token'
+                    && JSON.stringify(body.recipients.map(r => r.email).sort()) === JSON.stringify(['ada@example.test', 'liam@example.test'])
+                    && body.recipients.every(r => JSON.stringify(Object.keys(r)) === JSON.stringify(['studentId', 'email'])), 'the request: ' + s.body);
+                const rec = await page.evaluate(() => betaSend.readLog()[0]);
+                assert(rec.action === 'send_team_email' && rec.kind === 'email' && rec.recipients === 2, 'the would-send record: ' + JSON.stringify(rec));
+                assert(/^Emailed the team: Fake subject · Dec 16, 2026 · not sent: beta$/.test(s.note), 'the team note: ' + s.note);
+                await page.waitForFunction(() => /Emailed the team: Fake subject/.test(document.getElementById('notes-list-team').textContent), null, { timeout: 3000 });
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+            // Closed during the hold: the waiting sheet offers it; Send sends it once and writes the team note
+            const r = await b30Open(browser, base, { at: '11:20' });
+            try {
+                const ids = await seedFakeData(r.page);
+                await r.page.evaluate(id => router.navigate('team-detail', id), ids.teamId);
+                await r.page.waitForFunction(() => document.querySelectorAll('#team-detail-members-list .student-badge').length === 2);
+                await r.page.evaluate(id => teamEmail.open(id), ids.teamId);
+                await r.page.fill('#team-email-subject', 'Fake held subject');
+                await r.page.fill('#team-email-message', 'Fake held message.');
+                await r.page.click('#team-email-send');
+                await r.page.waitForTimeout(200);
+                const pg = await b30Reopen(r.context, r.page, base, '11:25');
+                const w = await b30Waiting(pg);
+                assert(w.open && w.rows.length === 1 && w.rows[0] === 'The team email · 2 recipients', 'waiting sheet: ' + JSON.stringify(w));
+                await pg.click('.held-sends__send');
+                await pg.waitForTimeout(600);
+                const s = await b33Email(pg, ids.teamId);
+                assert(s.calls === 1 && s.log === 1 && s.store === 0 && s.notes === 1 && /not sent: beta$/.test(s.note), 'Send from the waiting sheet: ' + JSON.stringify(s));
+            } finally { await r.context.close(); }
+        }
+    },
+    {
+        name: 'beta B33 (i608) quick look: openQuickLook(studentId) from a Students row and from a member on the team page shows the team, the current checkpoint, the last rating, the last note (a contact included) and the accommodation flags; the row\'s View and the badge\'s own tap still open the student page; each opener is labelled and at least 44 px; opening it makes no request',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b30Open(browser, base, { at: '11:20' });
+            try {
+                const ids = await seedFakeData(page);
+                const sid = ids.studentIds[0];
+                await page.evaluate(async ({ s, aid, cp1 }) => {
+                    const now = new Date().toISOString();
+                    const cp2 = await db.checkpoints.add({ activityId: aid, number: 2, title: 'Test CP 2', createdAt: now });
+                    await db.checkpointCompletions.add({ checkpointId: cp1, studentId: s, completed: true, createdAt: now });
+                    const sk = await db.skills.add({ name: 'Fake Measuring', category: 'Design', createdAt: now });
+                    await db.skillLevels.add({ studentId: s, skillId: sk, level: 'Beginning', createdAt: '2026-12-10T15:00:00.000Z' });
+                    await db.skillLevels.add({ studentId: s, skillId: sk, level: 'Proficient', createdAt: '2026-12-15T15:00:00.000Z' });
+                    await db.notes.add({ entityType: 'student', entityId: s, content: 'Fake older note', createdAt: '2026-12-14T15:00:00.000Z' });
+                    await contactLog.save(s, null, { contactWho: 'Family', contactHow: 'Phone', contactOn: '2026-12-16', content: 'Fake newest contact\nmore', followUpOn: null });
+                    accommodations.set({ id: s, uid: (await db.students.get(s)).uid }, ACCOMMODATION_FLAGS[0].id, true, 2);
+                    return cp2;
+                }, { s: sid, aid: ids.activityId, cp1: ids.checkpointIds[0] });
+                const flagLabel = await page.evaluate(() => ACCOMMODATION_FLAGS[0].label);
+                // From the Students list
+                await page.evaluate(() => { router.navigate('students'); });
+                await page.waitForSelector(`#students-grid [data-quick-look="${sid}"]`);
+                const btn = await page.evaluate(s => { const b = document.querySelector(`#students-grid [data-quick-look="${s}"]`); const r = b.getBoundingClientRect(); return { label: b.getAttribute('aria-label'), h: r.height, w: r.width, inline: b.getAttribute('onclick') }; }, sid);
+                assert(btn.label === 'Quick look: Ada Tester' && btn.h >= 44 && btn.w >= 44 && btn.inline === null, 'the Students opener: ' + JSON.stringify(btn));
+                await page.evaluate(() => { window.__b30calls = []; });
+                await page.click(`#students-grid [data-quick-look="${sid}"]`);
+                await page.waitForFunction(() => !document.getElementById('modal-quick-look').classList.contains('hidden'));
+                let card = await b33Card(page);
+                assert(card.title === 'Ada Tester' && card.page === 'students', 'the card over Students: ' + JSON.stringify(card));
+                const want = { 'Team': 'Test Team A · 2 members', 'Current checkpoint': 'Test Activity 1 · CP 2: Test CP 2', 'Last rating': 'Fake Measuring · Proficient · Dec 15, 2026',
+                    'Last note': 'Contact · Fake newest contact · ' + await page.evaluate(() => new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })), 'Accommodations': flagLabel + ' (2 school days)' };
+                for (const [k, v] of Object.entries(want)) assert(card.rows[k] === v || (k === 'Accommodations' && card.rows[k] && card.rows[k].startsWith(flagLabel)), `card row ${k}: ${card.rows[k]} (want ${v})`);
+                assert(await page.evaluate(() => (window.__b30calls || []).length) === 0, 'opening the card made a request');
+                assert(await page.evaluate(async () => { const b = await db.notes.count(); return b; }) === 2, 'the card wrote something');
+                await page.click('#quick-look-open-page');
+                await page.waitForFunction(() => !document.getElementById('page-student-detail').classList.contains('hidden'));
+                // The row's View still opens the page
+                await page.evaluate(() => router.navigate('students'));
+                await page.waitForSelector(`#students-grid [data-quick-look="${sid}"]`);
+                await page.evaluate(s => { const card = document.querySelector(`#students-grid [data-quick-look="${s}"]`).closest('.student-card'); [...card.querySelectorAll('button')].find(b => b.textContent.trim() === 'View').click(); }, sid);
+                await page.waitForFunction(() => !document.getElementById('page-student-detail').classList.contains('hidden'));
+                // From the team page's member names: the opener does not open the page; the badge still does
+                await page.evaluate(id => router.navigate('team-detail', id), ids.teamId);
+                await page.waitForSelector(`#team-detail-members-list [data-quick-look="${sid}"]`);
+                const tb = await page.evaluate(s => { const b = document.querySelector(`#team-detail-members-list [data-quick-look="${s}"]`); const r = b.getBoundingClientRect(); return { label: b.getAttribute('aria-label'), h: r.height, w: r.width }; }, sid);
+                assert(tb.label === 'Quick look: Ada Tester' && tb.h >= 44 && tb.w >= 44, 'the team page opener: ' + JSON.stringify(tb));
+                await page.click(`#team-detail-members-list [data-quick-look="${sid}"]`);
+                await page.waitForFunction(() => !document.getElementById('modal-quick-look').classList.contains('hidden'));
+                card = await b33Card(page);
+                assert(card.title === 'Ada Tester' && card.page === 'team-detail' && card.rows['Team'] === 'Test Team A · 2 members', 'the card over the team page: ' + JSON.stringify(card));
+                await page.click('#quick-look-done');
+                await page.evaluate(s => document.querySelector(`#team-detail-members-list [data-quick-look="${s}"]`).closest('.student-badge').querySelector('strong').click(), sid);
+                await page.waitForFunction(() => !document.getElementById('page-student-detail').classList.contains('hidden'));
+                assert(await page.evaluate(() => document.getElementById('modal-quick-look').classList.contains('hidden')), 'the badge tap opened the card');
+                // No team, no ratings, no notes
+                await page.evaluate(s => openQuickLook(s), ids.studentIds[3]);
+                await page.waitForFunction(() => !document.getElementById('modal-quick-look').classList.contains('hidden'));
+                card = await b33Card(page);
+                assert(card.rows['Team'] === 'No team' && card.rows['Current checkpoint'] === 'Test Activity 1 · CP 1: Test CP 1' && card.rows['Last rating'] === 'No ratings yet'
+                    && card.rows['Last note'] === 'No notes yet' && card.rows['Accommodations'] === 'None on this device', 'an empty card: ' + JSON.stringify(card));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B33 (i608) Privacy mode: no quick-look opener is drawn (Students list, team page) and openQuickLook opens nothing; turning Privacy on closes an open card; the follow-up task, the email sheet and the contact entry show no student names',
+        fn: async ({ browser, base }) => {
+            const names = /Ada|Liam|Maya|Noah|Tester|O'Brien|Sample|Fixture/;
+            const { page, errors, context } = await b30Open(browser, base, { at: '11:20' });
+            try {
+                const ids = await seedFakeData(page);
+                const sid = ids.studentIds[0];
+                await page.evaluate(s => openQuickLook(s), sid);
+                await page.waitForFunction(() => !document.getElementById('modal-quick-look').classList.contains('hidden'));
+                await page.evaluate(async () => { router.navigate('dashboard'); await new Promise(r => setTimeout(r, 300)); await pages.dashboard.togglePrivacy(); });
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => privacyMode.isOn() && document.getElementById('modal-quick-look').classList.contains('hidden') && document.getElementById('quick-look-body').innerHTML === ''), 'Privacy on left the card open');
+                await page.evaluate(() => router.navigate('students'));
+                await page.waitForSelector('#students-grid .student-card');
+                assert(await page.evaluate(() => document.querySelectorAll('[data-quick-look]').length) === 0, 'an opener is drawn on Students in Privacy mode');
+                await page.evaluate(id => router.navigate('team-detail', id), ids.teamId);
+                await page.waitForFunction(() => document.querySelectorAll('#team-detail-members-list .student-badge').length === 2);
+                assert(await page.evaluate(() => document.querySelectorAll('[data-quick-look]').length) === 0, 'an opener is drawn on the team page in Privacy mode');
+                assert(await page.evaluate(async s => { const r = await openQuickLook(s); return r === false && document.getElementById('modal-quick-look').classList.contains('hidden'); }, sid), 'openQuickLook opened in Privacy mode');
+                // The email sheet: ids, not names
+                await page.click('#team-email-btn');
+                await page.waitForFunction(() => !document.getElementById('modal-team-email').classList.contains('hidden'));
+                const sheet = await page.evaluate(() => document.querySelector('#modal-team-email .modal').innerText);
+                assert(!names.test(sheet) && /2 members/.test(sheet) && /STU-TEST-1/.test(sheet), 'the email sheet: ' + sheet);
+                await page.evaluate(() => teamEmail.close(true));
+                // The contact entry and its follow-up task
+                await b33Notes(page, sid);
+                await b33Log(page, { who: 'Family', how: 'Note home', date: '2026-12-16', text: 'Fake note home', follow: '2026-12-18' });
+                const entry = (await b33View(page)).contacts[0];
+                const task = (await b33Tasks(page))[0];
+                assert(!names.test(entry.meta + entry.text) && task.description === 'Follow up: STU-TEST-1 · contact of Dec 16, 2026', 'names in Privacy mode: ' + JSON.stringify({ entry, task: task.description }));
+                const sheetText = await page.evaluate(async () => { await contactLog.openSheet(pages.studentDetail._data.student.id, null); return document.querySelector('#modal-contact-log .modal').innerText; });
+                assert(!names.test(sheetText), 'the contact sheet: ' + sheetText);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B33 (i608) nothing else changed: a plain student note saves and lists as before (no chip, no Edit), a team note saves, a task added by hand ticks and deletes',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b30Open(browser, base, { at: '11:20' });
+            try {
+                const ids = await seedFakeData(page);
+                const sid = ids.studentIds[1];
+                await b33Notes(page, sid);
+                await page.fill('#note-input-student', 'Fake plain note only');
+                await page.click('#save-note-btn-student');
+                await page.waitForTimeout(300);
+                const v = await b33View(page);
+                const stored = await page.evaluate(async s => (await db.notes.toArray()).filter(n => n.entityId === s), sid);
+                assert(v.entries.length === 1 && v.contacts.length === 0 && stored.length === 1 && !('noteType' in stored[0]) && JSON.stringify(Object.keys(stored[0]).filter(k => k !== 'uid').sort()) === JSON.stringify(['content', 'createdAt', 'entityId', 'entityType', 'id', 'updatedAt']), 'a plain note changed: ' + JSON.stringify(stored));
+                await page.evaluate(id => router.navigate('team-detail', id), ids.teamId);
+                await page.waitForFunction(() => document.querySelectorAll('#team-detail-members-list .student-badge').length === 2);
+                await page.fill('#note-input-team', 'Fake team note');
+                await page.click('#save-note-btn-team');
+                await page.waitForFunction(() => /Fake team note/.test(document.getElementById('notes-list-team').textContent));
+                const tid = await page.evaluate(() => db.tasks.add({ description: 'Fake hand task', dueDate: getTodayString(), priority: 'low', status: 'pending', completed: false, type: 'manual', createdAt: new Date().toISOString() }));
+                await page.evaluate(id => pages.tasks.toggleComplete(id), tid);
+                await page.waitForTimeout(300);
+                const t = await page.evaluate(id => db.tasks.get(id), tid);
+                assert(t.completed && t.status === 'completed' && !('contactNoteId' in t) && (await page.evaluate(() => db.notes.where('entityType').equals('student').count())) === 1, 'a hand task changed: ' + JSON.stringify(t));
+                page.once('dialog', d => d.accept());
+                await page.evaluate(id => pages.tasks.deleteTask(id), tid);
+                await page.waitForTimeout(300);
+                assert(!(await page.evaluate(id => db.tasks.get(id), tid)), 'delete a task');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
     }
 ];
 
@@ -24895,6 +25280,79 @@ function b01Origin(page) {
         dbs: (await indexedDB.databases()).map(d => d.name).sort(),
         caches: (await caches.keys()).sort()
     }));
+}
+
+// ── Beta B33 (i608) helpers ──
+// The student page's Notes tab for one student
+async function b33Notes(page, sid) {
+    await page.evaluate(id => router.navigate('student-detail', id), sid);
+    await page.waitForFunction(id => pages.studentDetail._data && pages.studentDetail._data.student && pages.studentDetail._data.student.id === id, sid, { timeout: 10000 });
+    await page.evaluate(() => pages.studentDetail.setTab('notes', [...document.querySelectorAll('#page-student-detail .tab-btn')].find(b => b.textContent.trim() === 'Notes')));
+    await page.waitForSelector('#log-contact-btn-student', { state: 'visible' });
+    await page.evaluate(id => pages.studentDetail.loadNotes(id), sid);
+    await page.waitForTimeout(150);
+}
+// Log a contact through the sheet, as she would
+async function b33Log(page, { who, how, date, text, follow = '' }) {
+    await page.click('#log-contact-btn-student');
+    await page.waitForFunction(() => !document.getElementById('modal-contact-log').classList.contains('hidden'));
+    await page.selectOption('#contact-log-who', who);
+    await page.selectOption('#contact-log-how', how);
+    await page.fill('#contact-log-date', date);
+    await page.fill('#contact-log-text', text);
+    await page.fill('#contact-log-followup', follow);
+    await page.click('#contact-log-save');
+    await page.waitForFunction(() => document.getElementById('modal-contact-log').classList.contains('hidden'));
+    await page.waitForTimeout(300);
+}
+// The Notes list as shown
+function b33View(page) {
+    return page.evaluate(() => {
+        const list = document.getElementById('notes-list-student');
+        const active = document.querySelector('[data-notes-filter].active');
+        return {
+            filter: active ? active.dataset.notesFilter : null,
+            entries: [...list.querySelectorAll(':scope > .card')].map(c => c.innerText.trim()),
+            contacts: [...list.querySelectorAll('.contact-log__entry')].map(c => ({ chip: c.querySelector('.contact-log__chip').textContent.trim(),
+                meta: c.querySelector('.contact-log__meta').textContent.trim(), text: c.innerText }))
+        };
+    });
+}
+function b33Contacts(page) {
+    return page.evaluate(async () => (await db.notes.toArray()).filter(n => n.noteType === 'contact'));
+}
+function b33Tasks(page) {
+    return page.evaluate(async () => (await db.tasks.toArray()).filter(t => t.subtype === 'contact-followup'));
+}
+// The Tasks page's list under one filter: the task ids shown
+async function b33Filter(page, filter) {
+    return page.evaluate(async f => {
+        router.navigate('tasks');
+        pages.tasks.currentFilter = f;
+        await pages.tasks.loadTasks();
+        return [...document.querySelectorAll('.tasks-list [data-task-id]')].map(el => Number(el.dataset.taskId));
+    }, filter);
+}
+// The team email's state: hold bars, requests, would-send log and sheet, device record, team notes
+function b33Email(page, teamId) {
+    return page.evaluate(async tid => {
+        const m = document.getElementById('modal-beta-would-send');
+        const items = m && !m.classList.contains('hidden') ? [...m.querySelectorAll('.beta-send__item')].map(el => el.dataset.action) : [];
+        const calls = (window.__b30calls || []).filter(x => /send_team_email/.test(String(x.body)));
+        const notes = (await db.notes.where('entityType').equals('team').toArray()).filter(n => n.entityId === tid && /^Emailed the team/.test(n.content));
+        return { bars: [...document.querySelectorAll('#toast-container .held-send-bar')].map(b => b.innerText.replace(/\s+/g, ' ').trim()),
+            calls: calls.length, body: calls[0] ? calls[0].body : null, log: betaSend.readLog().filter(r => r.action === 'send_team_email').length,
+            sheet: items[0] || null, store: heldSend.readStore().length, notes: notes.length, note: notes[0] ? notes[0].content : null };
+    }, teamId);
+}
+// The quick-look card as shown
+function b33Card(page) {
+    return page.evaluate(() => {
+        const rows = {};
+        document.querySelectorAll('#quick-look-body .quick-look__row').forEach(r => { rows[r.querySelector('.card__label').textContent.trim()] = r.querySelector('.quick-look__value').textContent.trim(); });
+        const visible = document.querySelector('.page:not(.hidden)');
+        return { title: document.getElementById('quick-look-title').textContent, rows, page: visible ? visible.id.replace(/^page-/, '') : null };
+    });
 }
 
 run(tests);

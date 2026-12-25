@@ -200,7 +200,7 @@ const heldSend = {
     // Sends one waiting record with today's send function's request: its body as held, the token read now
     sendRecord: async function(r) {
         // Only the emails this file holds are ever sent from a stored record (never any other stored action)
-        const known = r.action === 'send_roster_notifications' || r.action === 'send_feedback';
+        const known = r.action === 'send_roster_notifications' || r.action === 'send_feedback' || r.action === 'send_team_email';   // B33: the team email
         if (!known) { this.dropRecord(r.id); ui.showToast('A waiting item this app does not know was discarded. Nothing was sent.', 'warning', 8000); return; }
         const url = (r.urlKeys || []).map(k => appStorage.local.getItem(k)).find(Boolean);
         const what = r.what.charAt(0).toUpperCase() + r.what.slice(1);
@@ -220,13 +220,15 @@ const heldSend = {
 
     // What today's send functions record after a real send (never for a stopped one, B2W)
     recordAfter: async function(r, result) {
+        const a0 = r.after || {};
+        if (a0.type === 'team-email' && typeof teamEmail !== 'undefined' && typeof betaSend !== 'undefined' && betaSend.stopped(result)) { await teamEmail.logSent(a0.teamId, a0.subject || '', true); return; }
         if (typeof betaSend !== 'undefined' && betaSend.stopped(result)) return;
         const a = r.after || {};
         if (a.type === 'roster') await rosterNotified.add(a.date, a.sentIds || []);
         else if (a.type === 'feedback') {
             const activity = await db.activities.get(a.activityId);
             if (activity) for (const sid of a.studentIds || []) await db.notes.add(formImport.feedbackLog(activity, sid));
-        }
+        } else if (a.type === 'team-email' && typeof teamEmail !== 'undefined') await teamEmail.logSent(a.teamId, a.subject || '', false);
     },
 
     init: function() {

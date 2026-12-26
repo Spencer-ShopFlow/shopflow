@@ -25176,6 +25176,44 @@ const tests = [
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
+    },
+    {
+        name: 'beta I636 (i636) Save mappings keeps the Wildcat choice: a course picked in the Wildcat picker is saved in the period map as wildcat and still shows after a reload; None saves too; the P1-P8 choices save as before',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await b23Seed(page);
+                const P = (o) => JSON.stringify(Object.keys(o).sort().reduce((a, k) => { a[k] = o[k]; return a; }, {}));
+                await b23Section(page, 'courses');
+                assert(await page.evaluate(() => document.getElementById('period-wildcat-mapping').value) === '', 'Wildcat picker not None at the start');
+                // Pick a course for Wildcat and change P2, then Save mappings
+                await page.selectOption('#period-wildcat-mapping', String(ids.e3));
+                await page.selectOption('#period-2-mapping', String(ids.e3));
+                assert(await page.evaluate(() => !document.getElementById('settings-periods-save').hidden), 'save bar did not show for the Wildcat picker');
+                await page.click('#settings-periods-save');
+                await page.waitForTimeout(400);
+                const want = { 1: String(ids.classId), 2: String(ids.e3), 3: String(ids.e3), 4: String(ids.e3), wildcat: String(ids.e3) };
+                const map1 = (await page.evaluate(() => db.settings.get('period-year-map'))).value;
+                assert(P(map1) === P(want), 'map after Save: ' + JSON.stringify(map1));
+                assert(await page.evaluate(() => document.getElementById('settings-periods-save').hidden), 'save bar stays after Save');
+                // Reload: the picker still shows that course
+                await page.reload(); await waitForStartup(page);
+                await b23Section(page, 'courses');
+                const after = await page.evaluate(() => ({ w: document.getElementById('period-wildcat-mapping').value, p2: document.getElementById('period-2-mapping').value }));
+                assert(after.w === String(ids.e3) && after.p2 === String(ids.e3), 'after reload: ' + JSON.stringify(after));
+                // Back to None: saves, and stays None after a reload
+                await page.selectOption('#period-wildcat-mapping', '');
+                await page.click('#settings-periods-save');
+                await page.waitForTimeout(400);
+                const map2 = (await page.evaluate(() => db.settings.get('period-year-map'))).value;
+                const want2 = { ...want }; delete want2.wildcat;
+                assert(P(map2) === P(want2), 'map after None: ' + JSON.stringify(map2));
+                await page.reload(); await waitForStartup(page);
+                await b23Section(page, 'courses');
+                assert(await page.evaluate(() => document.getElementById('period-wildcat-mapping').value) === '', 'Wildcat picker not None after reload');
+                assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
+            } finally { await context.close(); }
+        }
     }
 ];
 

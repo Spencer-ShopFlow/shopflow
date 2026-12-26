@@ -1,23 +1,81 @@
 // ----------------------------------------
-// Beta B20 (i624): what the one editor shares with today's Full Edit (META's decision 1, Dec 25):
-// Full Edit's Classroom part (its controls' wiring: courses, coursework, topics, publishing, grade
-// category, students, attachments, Create on Save and Update) and the helpers the editor's Save, create,
-// checkpoint removal and skills use. Moved here from js/pages/activities.js word for word: no behaviour
-// change. pages.activityEdit is this same object (activities.js adds Full Edit's own part to it), so
-// every caller and every guard wrapper sees one set of state (_formFor, _renderToken, _materials).
+// Beta B20 (i624): the one editor's Google Classroom part and the helpers its Save, create, checkpoint
+// removal and skills use (META's decision 1, Dec 25). Moved here from Full Edit (js/pages/activities.js,
+// retired by B20): the Classroom controls' wiring (courses, coursework, topics, publishing, grade category,
+// students, attachments, Create on Save and Update), and loadClassroom, the Classroom part of Full Edit's
+// render, which the editor runs on every open, Undo and create. The controls live in index.html
+// (#ae-classroom-home); the editor shows them in its Google Classroom section.
 // ----------------------------------------
 const assignmentShared = {
     _materials: [],
+    _formFor: null,      // EP24: the record the Classroom part was loaded for (set by loadClassroom)
+    _renderToken: 0,     // EP24: lets an older, slower load know it was replaced
+    _data: null,         // { activity }: the stored row it was loaded from
+    _resourceLinks: [],  // the stored row's resource links (Classroom attachments add them, as Full Edit's did)
+    _unlinkCourses: [],
 
-    _formFor: null,      // EP24: the record this form was opened for (set by render),
+    // Full Edit's render, its Classroom part only: the controls start over from the stored row (activity = null:
+    // create mode), and _formFor remembers which record they show and Max Points as it opened (s1010)
+    loadClassroom: async function(activity) {
+        const renderToken = ++this._renderToken;
+        this._formFor = null;
+        this._cpRemovalConfirmed.clear();   // s620 (R5 v2): a confirmation never outlives its form
+        this._data = { activity: activity || null };
+        this._materials = [];
+        this._resourceLinks = [];
+        this._resetClassroom();
+        if (activity) {
+            const maxEl = document.getElementById('fe-classroom-max-points');
+            if (maxEl) maxEl.value = activity.defaultPoints || 100;
+            state._classroomLinksTemp = activity.classroomLinks || {};
+            state._classroomPendingCreate = {};
+            this._materials = activity.materials || [];
+            this.renderMaterialsList();
+            this._resourceLinks = activity.resourceLinks || [];
+        } else {
+            state._classroomLinksTemp = {};
+            state._classroomPendingCreate = {};
+        }
+        if (renderToken !== this._renderToken) { this._formFor = null; return; }
+        const maxPtsEl = document.getElementById('fe-classroom-max-points');
+        const openedMaxPoints = maxPtsEl ? maxPtsEl.value : null;
+        this._formFor = activity
+            ? { mode: 'edit', id: activity.id, name: activity.name, contractCode: activity.contractCode || null, updatedAt: activity.updatedAt || null, maxPoints: openedMaxPoints }
+            : { mode: 'create', maxPoints: openedMaxPoints };
+    },
 
-    _renderToken: 0,     // EP24: lets an older, slower render know it was replaced,
+    // Clears the Classroom part back to "Not linked" (Full Edit's resetClassroomSection, plan row 1-11, FF11)
+    _resetClassroom: function() {
+        const set = (id, prop, val) => { const el = document.getElementById(id); if (el) el[prop] = val; };
+        const hide = id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; };
+        set('fe-classroom-course', 'innerHTML', '<option value="">Not linked</option>');
+        hide('fe-cw-group');
+        hide('fe-topic-group');
+        hide('fe-publish-group');
+        hide('fe-grade-cat-group');
+        hide('fe-assignees-group');
+        hide('fe-materials-group');
+        set('fe-classroom-cw', 'innerHTML', '<option value="">Select assignment...</option>');
+        set('fe-classroom-topic', 'innerHTML', '<option value="">No topic</option>');
+        set('fe-student-checklist', 'innerHTML', '');
+        set('fe-materials-list', 'innerHTML', '');
+        set('fe-classroom-max-points', 'value', '100');
+        // s1010: the Grade Category list is filled per course when a course is chosen
+        set('fe-grade-category', 'innerHTML', '<option value="">No category</option>');
+        const publishRadio = document.querySelector('input[name="fe-publish-mode"][value="PUBLISHED"]');
+        if (publishRadio) publishRadio.checked = true;
+        const assigneeRadio = document.querySelector('input[name="fe-assignee-mode"][value="ALL_STUDENTS"]');
+        if (assigneeRadio) assigneeRadio.checked = true;
+        this._resetCwState();   // i302: Create/Update buttons and the helper line too
+    },
 
-    // Max Points (in the Classroom section) is the assignment's defaultPoints: Save writes it when she
-    // changes it (s1010; before, it went to a Total Points box the form no longer has, and was lost).
-    // Kept as a method so the unsaved-changes guard marks the form changed when she types here.
-    syncMaxPointsToPoints: function() {
-        this.updateAllSummaries();
+    // The editor's name and dates, which Full Edit's own boxes held (the editor copied them there when its
+    // Classroom section opened, edit mode only; in create mode those boxes were empty, and still read empty)
+    _basicsNow: function() {
+        const ed = typeof pages !== 'undefined' ? pages.assignmentEditor : null;
+        const d = ed && ed._draft;
+        if (!d || ed._create || !this._formFor || this._formFor.id !== ed._id) return { name: '', startDate: '', endDate: '' };
+        return { name: d.name, startDate: d.startDate, endDate: d.endDate };
     },
 
     // s1010: Max Points → defaultPoints. { value } to write, {} to leave the stored value, { error }.
@@ -28,40 +86,6 @@ const assignmentShared = {
         const n = Number(raw);
         if (raw === '' || !Number.isFinite(n) || n <= 0) return { error: 'Max Points must be a number above 0.' };
         return { value: Math.round(n * 100) / 100 };
-    },
-
-    // ── i123 (plan row 1-18): Full Edit keeps fields it can't show as plain text ──
-    // Text boxes and dropdowns: [stored path, element id]
-    KEEP_PLAIN: [
-        ['studentGuideText', 'fe-student-guide-text'], ['sitePageUrl', 'fe-site-page-url'],
-        ['unit', 'fe-unit'], ['lesson', 'fe-lesson'], ['activityType', 'fe-activity-type'], ['phase', 'fe-phase'],
-        ['scaffoldingLevel', 'fe-scaffolding'], ['classPeriods', 'fe-class-periods'], ['slidesUrl', 'fe-slides-url'],
-        ['getReadyTime', 'fe-get-ready-time'], ['getReadyRoleTasks', 'fe-get-ready-role-tasks'],
-        ['conclusionSubmissionMethod', 'fe-conclusion-method'],
-        ['contractBrief.clientName', 'fe-contract-client'], ['contractBrief.problemStatement', 'fe-contract-problem'],
-        ['pacingMilestones.ahead', 'fe-pacing-ahead'], ['pacingMilestones.onTime', 'fe-pacing-on-time'], ['pacingMilestones.behind', 'fe-pacing-behind']
-    ],
-
-    // Lists edited in memory: [stored path, property on this]
-    KEEP_LISTS: [
-        ['materials', '_materials'], ['resourceLinks', '_resourceLinks'], ['learningGoals', '_learningGoals'], ['fusionGoals', '_fusionGoals'],
-        ['requiredTools', '_requiredTools'], ['requiredMaterials', '_requiredMaterials'], ['instructionSteps', '_instructionSteps'],
-        ['getReadyTasks', '_getReadyTasks'], ['conclusionQuestions', '_conclusionQuestions'], ['assessmentQuestions', '_assessmentQuestions'],
-        ['documentationChecklist', '_documentationChecklist'], ['appendixItems', '_appendixItems'],
-        ['contractBrief.constraints', '_contractConstraints'], ['contractBrief.deliverables', '_contractDeliverables'],
-        ['certificationsRequired', '_certsRequired'], ['certificationsAvailable', '_certsAvailable'],
-        ['portfolioPrompts', '_portfolioPrompts'], ['webxamCoverage', '_webxamCoverage']
-    ],
-
-    _getPath: function(obj, path) {
-        return path.split('.').reduce((o, k) => (o != null && typeof o === 'object' ? o[k] : undefined), obj);
-    },
-
-    _setPath: function(obj, path, value) {
-        const keys = path.split('.');
-        let o = obj;
-        for (const k of keys.slice(0, -1)) { if (o[k] == null || typeof o[k] !== 'object') o[k] = {}; o = o[k]; }
-        o[keys[keys.length - 1]] = value;
     },
 
     // Readable text for a value a text box can't hold (was "[object Object]")
@@ -89,7 +113,7 @@ const assignmentShared = {
     // when the ticks didn't change.
     _skillsAssessedFor: async function(stored, openedIds, repair, tickedIds) {
         // B19: the one editor passes its ticked ids; Full Edit reads its own boxes, as before
-        const ticked = Array.isArray(tickedIds) ? tickedIds.map(id => parseInt(id)) : Array.from(document.querySelectorAll('.fe-skill-cb:checked')).map(cb => parseInt(cb.value));
+        const ticked = (Array.isArray(tickedIds) ? tickedIds : []).map(id => parseInt(id));
         const before = new Set((openedIds || []).map(String));
         const after = new Set(ticked.map(String));
         const removed = new Set([...before].filter(id => !after.has(id)));
@@ -188,7 +212,7 @@ const assignmentShared = {
         this._fillGradeCategories(courseId);   // s1010
 
         // Set smart default for publish mode
-        const startDate = document.getElementById('fe-start-date').value;
+        const startDate = this._basicsNow().startDate;
         const today = getTodayString();   // s730: not UTC (after 7 PM that was tomorrow)
         const publishMode = startDate && startDate > today ? 'ON_START_DATE' : 'PUBLISHED';
         const publishRadio = document.querySelector(`input[name="fe-publish-mode"][value="${publishMode}"]`);
@@ -333,7 +357,7 @@ const assignmentShared = {
         const checklist = document.getElementById('fe-student-checklist');
         checklist.innerHTML = '<p class="cr-muted">Loading students...</p>';
 
-        const classId = parseInt(document.getElementById('fe-class-id').value);
+        const classId = parseInt(this._data && this._data.activity ? this._data.activity.classId : '');   // Full Edit's class box showed the stored class (empty in create mode)
         if (!classId) {
             checklist.innerHTML = '<p class="form-helper">Select a class first to see students</p>';
             return;
@@ -413,7 +437,6 @@ const assignmentShared = {
         const item = this._materials.splice(index, 1)[0];
         this._materials.splice(newIndex, 0, item);
         this.renderMaterialsList();
-        this.updateAllSummaries();
     },
 
     removeMaterial: function(index) {
@@ -516,7 +539,7 @@ const assignmentShared = {
         let finalPublishState = publishMode;
         let finalScheduledTime = scheduledTime;
         if (publishMode === 'ON_START_DATE') {
-            const startDate = document.getElementById('fe-start-date').value;
+            const startDate = this._basicsNow().startDate;
             const now = new Date();
             // s730: 6:00 AM on the start date on her clock, in standard or daylight time (the hard-coded
             // -05:00 made it 7:00 AM after the Mar 14 clock change)
@@ -550,7 +573,6 @@ const assignmentShared = {
         this._showCwButtons('pending');
 
         ui.showToast('Assignment will be created in Classroom when you save', 'info');
-        this.updateAllSummaries();
     },
 
     updateCoursework: async function() {
@@ -561,9 +583,9 @@ const assignmentShared = {
             return;
         }
 
-        const title = document.getElementById('fe-name').value.trim();
+        const title = this._basicsNow().name.trim();
         const maxPoints = parseInt(document.getElementById('fe-classroom-max-points').value) || 100;
-        const endDate = document.getElementById('fe-end-date').value;
+        const endDate = this._basicsNow().endDate;
         const webhook = appStorage.local.getItem('webhook_wildcat');
         const token = appStorage.local.getItem('webhook_token') || '';
 
@@ -687,7 +709,7 @@ const assignmentShared = {
         // s620 (i233): a link still ticked stays the same record; only unticked links are deleted
         // (each deletion goes on the synced list), and only newly ticked ones are added
         // B19: the one editor passes its ticked ids; Full Edit reads its own boxes, as before
-        const tickedList = Array.isArray(tickedIds) ? tickedIds.map(id => parseInt(id)) : Array.from(document.querySelectorAll('.fe-standard-cb:checked')).map(cb => parseInt(cb.value));
+        const tickedList = (Array.isArray(tickedIds) ? tickedIds : []).map(id => parseInt(id));
         const existing = await db.activityStandards.where('activityId').equals(activityId).toArray();
         const ticked = new Set(tickedList.map(String));
         const have = new Set();
@@ -713,7 +735,7 @@ const assignmentShared = {
         // s620 (i233): a link still ticked stays the same record; only unticked links are deleted
         // (each deletion goes on the synced list), and only newly ticked ones are added.
         // B19: the one editor passes its ticked ids; Full Edit reads its own boxes, as before
-        const tickedList = Array.isArray(tickedIds) ? tickedIds.map(id => parseInt(id)) : Array.from(document.querySelectorAll('.fe-skill-cb:checked')).map(cb => parseInt(cb.value));
+        const tickedList = (Array.isArray(tickedIds) ? tickedIds : []).map(id => parseInt(id));
         const hidden = await getHiddenSkillIds();
         const existing = await db.activitySkills.where('activityId').equals(activityId).toArray();
         const ticked = new Set(tickedList.map(String));

@@ -797,56 +797,6 @@ const modals = {
         this.addCheckpointField();
     },
 
-    showQuickEdit: async function(activityId) {
-        if (!activityId) return;
-        state._quickEditActivityId = activityId;
-        const activity = await db.activities.get(activityId);
-        if (!activity) return;
-
-        document.getElementById('quick-edit-name').textContent = activity.name;
-        document.getElementById('qe-start-date').value = activity.startDate || '';
-        document.getElementById('qe-end-date').value = activity.endDate || '';
-
-        ui.showModal('modal-quick-edit');
-    },
-
-    hideQuickEdit: function() {
-        ui.hideModal('modal-quick-edit');
-        state._quickEditActivityId = null;
-    },
-
-    saveQuickEdit: async function() {
-        const activityId = state._quickEditActivityId;
-        if (!activityId) return;
-
-        const activity = await db.activities.get(activityId);
-        if (!activity) return;
-
-        const updates = {
-            startDate: document.getElementById('qe-start-date').value,
-            endDate: document.getElementById('qe-end-date').value,
-            updatedAt: new Date().toISOString()
-        };
-
-        await db.activities.update(activityId, updates);
-        logAction('update', 'activity', activityId, 'Quick edit: assignment ' + activityId);
-        if (typeof driveSync !== 'undefined') driveSync.markDirty();
-        behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
-
-        modals.hideQuickEdit();
-        ui.showToast('Assignment updated', 'success');
-
-        // Re-render the Activity Detail page if we're on it
-        if (state.selectedActivity === activityId) {
-            pages.activityDetail.render(activityId);
-        }
-    },
-
-    openFullEdit: function(activityId) {
-        state.editingActivityId = activityId || null;
-        router.navigate('activity-edit');
-    },
-
     showEditActivity: async function(activityId) {
         state.editingActivityId = activityId;
         this._activityFormFor = null; // EP24: set below once the record is loaded

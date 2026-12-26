@@ -5,7 +5,7 @@
 //   pages.assignmentEditor.mount(assignmentId, sectionId)  draws it into #ae-root (B18's Edit tab mounts it the same way)
 // Sections: Basics and dates, Checkpoints, Student guide (B20: its folding parts, below),
 // Skills and standards, Grading setup, Google Classroom, Student Hub.
-// Today's Quick Edit and Full Edit stay as they are until B20 retires them.
+// B20 (i624) retired today's Quick Edit and Full Edit: this is the one way to edit an assignment.
 // Save writes only what she changed (i611: a Save with no edits writes nothing and sends nothing).
 // Fields the editor does not show (the guide fields, scoringType, contractBrief, ...) are never written.
 // No inline handlers: every control is wired by the delegated listeners at the end of this file.
@@ -65,7 +65,7 @@ pages.assignmentEditor = {
         const activity = {};
         this._ctx = { activity, classes, skills, standards, checkpoints: [], counts: {}, subs: [], repair: false, create: true };
         this.returnClassroom();
-        await pages.activityEdit.render(null);   // today's Classroom controls, in today's create state
+        await assignmentShared.loadClassroom(null);   // today's Classroom controls, in today's create state
         if (token !== this._token) return;
         this._crOpened = this._classroomNow();
         this._openedAt = null;
@@ -125,9 +125,9 @@ pages.assignmentEditor = {
         }
         this._ctx = { activity, classes, skills, standards, checkpoints, counts, subs, repair: repairIds.length > 0, repairIds };
         // Google Classroom: today's controls (Full Edit's Classroom part, rows #166-#171, with #70's i302 fixes) are
-        // shown in this section, loaded for this assignment by today's Full Edit render; Save writes what they hold
+        // shown in this section, loaded for this assignment by assignmentShared.loadClassroom; Save writes what they hold
         this.returnClassroom();
-        await pages.activityEdit.render(this._id);
+        await assignmentShared.loadClassroom(activity);
         if (token !== this._token) return;
         this._crOpened = this._classroomNow();
         this._openedAt = activity.updatedAt || null;
@@ -440,19 +440,12 @@ pages.assignmentEditor = {
             <div id="ae-classroom-host"></div>`;
     },
 
-    // Moves today's Classroom controls (with their ids, wiring and state) into this section, and back
+    // Moves today's Classroom controls (with their ids, wiring and state) from their home (#ae-classroom-home,
+    // outside #ae-root, which is redrawn) into this section, and back
     _hostClassroom: function() {
         const host = document.getElementById('ae-classroom-host');
-        const body = document.querySelector('#edit-section-classroom > .edit-section__body');
+        const body = document.getElementById('ae-classroom-body');
         if (!host || !body) return;
-        if (!this._crMark) { this._crMark = document.createComment('B19: Full Edit\'s Classroom part'); }
-        if (!this._crMark.parentNode) body.parentNode.insertBefore(this._crMark, body);
-        this._syncFullEditBasics();
-        body.style.display = '';
-        // The form link and responses sheet sit in this part of Full Edit; in the editor they are in Grading setup
-        const form = document.getElementById('fe-form-url');
-        const formBlock = form ? form.closest('.form-group') && form.closest('.form-group').parentElement : null;
-        if (formBlock && body.contains(formBlock)) { formBlock.hidden = true; formBlock.dataset.aeHidden = '1'; }
         host.appendChild(body);
         this._crHosted = body;
     },
@@ -461,22 +454,8 @@ pages.assignmentEditor = {
         const body = this._crHosted;
         if (!body) return;
         this._crHosted = null;
-        body.querySelectorAll('[data-ae-hidden]').forEach(el => { el.hidden = false; delete el.dataset.aeHidden; });
-        if (this._crMark && this._crMark.parentNode) {
-            this._crMark.parentNode.insertBefore(body, this._crMark);
-            this._crMark.remove();
-        }
-        body.style.display = 'none';
-    },
-
-    // Create and Update read the name, description and dates from Full Edit's own boxes: give them the editor's
-    _syncFullEditBasics: function() {
-        if (!this._draft || !assignmentShared._formFor || assignmentShared._formFor.id !== this._id) return;
-        const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
-        set('fe-name', this._draft.name);
-        set('fe-description', this._draft.description);
-        set('fe-start-date', this._draft.startDate);
-        set('fe-end-date', this._draft.endDate);
+        const home = document.getElementById('ae-classroom-home');
+        if (home) home.appendChild(body);
     },
 
     // What today's Classroom controls would save (Full Edit's own rule, activities.js save: links, attachments,
@@ -537,7 +516,7 @@ pages.assignmentEditor = {
         const d = el.dataset;
         if (el.closest && el.closest('#ae-classroom-host')) { this._updateBar(); return; }
         if (d.aeG !== undefined) { if (this.onGuideInput(el)) { this._refreshSums(); this._updateBar(); } return; }
-        if (d.aeField) { this._draft[d.aeField] = el.value; if (['name', 'description', 'startDate', 'endDate'].includes(d.aeField)) this._syncFullEditBasics(); }
+        if (d.aeField) this._draft[d.aeField] = el.value;
         else if (d.aeTick) {
             const set = new Set(this._draft[d.aeTick]);
             if (el.checked) set.add(String(el.value)); else set.delete(String(el.value));
@@ -618,7 +597,7 @@ pages.assignmentEditor = {
         if (classroom) {
             // Today's Classroom controls start over from what is saved (Full Edit's own open)
             this.returnClassroom();
-            await pages.activityEdit.render(this._id);
+            await assignmentShared.loadClassroom(await db.activities.get(this._id));
             this._crOpened = this._classroomNow();
         }
         this._drawSection();
@@ -668,7 +647,7 @@ pages.assignmentEditor = {
     save: async function() {
         if (!this._ctx || !this._draft) return;
         const id = this._id;
-        const formToken = assignmentShared._renderToken;   // this open's Full Edit render (each editor open renders it again)
+        const formToken = assignmentShared._renderToken;   // this open's Classroom load (each editor open loads it again)
         const fields = this._changedFields();
         const cpc = this._cpChanges();
         const n = this.changeCount();

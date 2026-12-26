@@ -3,6 +3,9 @@
 // "Fake ..." values, STU-TEST style ids). Spread into smoke.mjs's list: ...b19Tests({ real, p20Helpers, s620Helpers })
 // ============================================
 import { openApp, seedFakeData, assert, WebhookStub } from './harness.mjs';
+import fs from 'node:fs';
+// META item 8 (B20): today's Full Edit's results, recorded at B19's approved head 15b698c
+const B20_RECORDED = JSON.parse(fs.readFileSync(new URL('./fixtures/b20-fulledit-15b698c.json', import.meta.url), 'utf8'));
 
 // Opens the one editor on an assignment, at a section, and waits until it has drawn
 async function b19Open(page, activityId, section = 'basics') {
@@ -532,16 +535,15 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                     delete a.name; delete a.title; delete a.activityName; delete a.id; delete a.activityId;
                     return JSON.stringify(a);
                 }, id);
-                // The same edit (the description) through Full Edit on one twin and through the one editor on the other
-                await page.evaluate(id => modals.openFullEdit(id), twin[0]);
-                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, twin[0], { timeout: 8000 });
-                await page.waitForTimeout(300);
-                await page.evaluate(async () => { document.getElementById('fe-description').value = 'Fake edited description'; await pages.activityEdit.save(); });
-                await page.waitForTimeout(600);
+                // The same edit (the description) through the one editor; today's Full Edit's payload for it is the one
+                // recorded at B19's approved head 15b698c (tests/fixtures/b20-fulledit-15b698c.json, META item 8, B20)
                 await b19Open(page, twin[1]);
                 await b19Fill(page, '#ae-f-description', 'Fake edited description');
                 await b19Save(page);
-                const [p1, p2] = [await payload(twin[0]), await payload(twin[1])];
+                const p1 = B20_RECORDED.b19_9_payload;
+                const p2 = await page.evaluate(async id => { const row = await db.activities.get(id); const p = await hubSync.buildPayload(row, 'test-token', { classroomDetails: true }); const a = p.activities[0];
+                    delete a.name; delete a.title; delete a.activityName; delete a.id; delete a.activityId;
+                    let t = JSON.stringify(a); for (const [v, k] of [[row.startDate, '<start>'], [row.endDate, '<end>'], [getTodayString(), '<today>']]) if (v) t = t.split(v).join(k); return t; }, twin[1]);
                 assert(p1 === p2, 'payloads differ:\n' + p1 + '\n' + p2);
                 for (const k of ['guideVersion', 'pacingMilestones', 'webxamCoverage', 'skillsAssessed']) assert(!(k in JSON.parse(p2)), 'teacher-only field in the payload: ' + k);
                 // The i611 fixture

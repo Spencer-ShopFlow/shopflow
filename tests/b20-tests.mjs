@@ -4,6 +4,9 @@
 // ...b20Tests({ real, p20Helpers })
 // ============================================
 import { openApp, seedFakeData, assert } from './harness.mjs';
+import fs from 'node:fs';
+// META item 8: today's Full Edit's results, recorded at B19's approved head 15b698c (tests/fixtures)
+const B20_RECORDED = JSON.parse(fs.readFileSync(new URL('./fixtures/b20-fulledit-15b698c.json', import.meta.url), 'utf8'));
 
 async function b20Open(page, activityId, section = 'guide') {
     const t0 = await page.evaluate(({ id, s }) => { const t = pages.assignmentEditor._token; pages.assignmentEditor.open(id, s); return t; }, { id: activityId, s: section });
@@ -70,10 +73,12 @@ export function b20Tests({ real, p20Helpers }) {
                 assert(await page.evaluate(() => !document.querySelector('[data-ae="full-edit-guide"]') && !/Full Edit for now/.test(document.getElementById('ae-root').textContent)), 'B19\'s link is still there');
                 // Every stored path Full Edit's Activity Guide edits (its own keep lists) has a home here or in B19's sections
                 const homes = await page.evaluate(() => {
-                    const ae = pages.assignmentEditor, fe = pages.activityEdit;
+                    const ae = pages.assignmentEditor;
                     const mine = new Set(ae.GUIDE_PLAIN.map(p => p[1]).concat(ae.GUIDE_LISTS.map(l => l[1])));
-                    return { full: fe.KEEP_PLAIN.map(p => p[0]).concat(fe.KEEP_LISTS.map(l => l[0])), mine: [...mine] };
+                    return { mine: [...mine] };
                 });
+                homes.full = B20_RECORDED.b20_1_fullEditPaths;   // Full Edit's keep lists, recorded at 15b698c
+                assert(homes.full.length === 35, 'the recorded Full Edit paths: ' + homes.full.length);
                 for (const path of homes.full) assert(homes.mine.includes(path) || B19_HOMES.includes(path), 'no home for Full Edit field ' + path);
                 // Template v6.10 section 12's keys (the fixture carries each): each in the guide parts, B19's sections or the re-import note
                 const NOT_PARTS = { guideVersion: 'the re-import note (B20 part 2)', pacingMilestones: 'Checkpoints (B19)', webxamCoverage: 'Skills and standards (B19)', formUrl: 'Questions and submission', formSpreadsheetId: 'Questions and submission', scoringType: 'Grading setup (B19)', importedAt: 'the re-import note' };
@@ -305,21 +310,14 @@ export function b20Tests({ real, p20Helpers }) {
                 await page.waitForFunction(() => !document.getElementById('page-activity-detail').classList.contains('hidden'), null, { timeout: 8000 }).catch(async e => { throw new Error('create did not finish: ' + JSON.stringify(await page.evaluate(() => window.__t5)) + ' ' + real(errors).join(' | ')); });
                 await page.waitForTimeout(300);
                 const plansA = await page.evaluate(() => window.__plans);
-                await page.evaluate(() => modals.openFullEdit(null));
-                await page.waitForFunction(() => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'create', null, { timeout: 8000 });
-                await page.evaluate(({ f, cls }) => {
-                    const set = (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
-                    set('fe-name', f.name + ' B'); set('fe-description', f.description); set('fe-class-id', String(cls)); set('fe-start-date', f.start); set('fe-end-date', f.end);
-                }, { f: fill, cls: ids.classId });
-                await page.evaluate(() => pages.activityEdit.save());
-                await page.waitForTimeout(800);
-                const plansB = await page.evaluate(() => window.__plans) - plansA;
+                // Today's Full Edit create for the same values (name "Fake Created B"), recorded at 15b698c
                 const rows = await page.evaluate(async () => (await db.activities.toArray()).filter(a => /^Fake Created /.test(a.name)));
-                assert(rows.length === 2, 'created: ' + rows.length);
-                const [A, B] = ['Fake Created A', 'Fake Created B'].map(n => rows.find(r => r.name === n));
+                assert(rows.length === 1, 'created: ' + rows.length);
+                const A = rows[0], B = B20_RECORDED.b20_5_created, plansB = B20_RECORDED.b20_5_plans;
                 const skip = new Set(['id', 'name', 'createdAt', 'updatedAt', 'uid']);
+                const val = (k, v) => k === 'classId' ? (v === ids.classId ? '<classId>' : v) : v;
                 const keys = [...new Set([...Object.keys(A), ...Object.keys(B)])].filter(k => !skip.has(k)).sort();
-                const diff = keys.filter(k => JSON.stringify(A[k]) !== JSON.stringify(B[k]));
+                const diff = keys.filter(k => JSON.stringify(val(k, A[k])) !== JSON.stringify(B[k]));
                 assert(diff.length === 0, 'the records differ in ' + diff.map(k => `${k}: ${JSON.stringify(A[k])} vs ${JSON.stringify(B[k])}`).join('; '));
                 assert(plansA === 1 && plansB === 1, `missing-work pushes: editor ${plansA}, Full Edit ${plansB}`);
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
@@ -405,28 +403,16 @@ export function b20Tests({ real, p20Helpers }) {
             fn: async ({ browser, base }) => {
                 const { page, errors, context } = await openApp(browser, base);
                 const ids = await seedFakeData(page);
-                const twin = await page.evaluate(async ({ id, f }) => {
-                    await db.activities.update(id, f);
-                    const a = await db.activities.get(id);
-                    const now = new Date().toISOString();
-                    const t = { ...a, name: 'Test Activity Twin' };
-                    delete t.id;
-                    const tid = await db.activities.add({ ...t, createdAt: now, updatedAt: now });
-                    for (const cp of await db.checkpoints.where('activityId').equals(id).toArray()) { const c = { ...cp, activityId: tid }; delete c.id; delete c.uid; await db.checkpoints.add(c); }
-                    return tid;
-                }, { id: ids.activityId, f: B20_GUIDE });
+                await page.evaluate(async ({ id, f }) => db.activities.update(id, f), { id: ids.activityId, f: B20_GUIDE });
                 const payload = id => page.evaluate(async id => { const p = (await hubSync.buildPayload(await db.activities.get(id), '', {})).activities[0]; delete p.name; delete p.title; delete p.students; return JSON.stringify(p); }, id);
-                // (a) the editor on one twin, today's Full Edit on the other: the second learning goal
+                // (a) the editor: the second learning goal; today's Full Edit's payload for the same edit was recorded at 15b698c
                 await b20Open(page, ids.activityId);
                 await b20Part(page, 'goals');
                 await page.fill('#ae-g-learningGoals-1', 'Fake goal edited');
                 await b20Save(page);
-                await page.evaluate(id => modals.openFullEdit(id), twin);
-                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, twin, { timeout: 8000 });
-                await page.evaluate(() => { pages.activityEdit._learningGoals[1] = 'Fake goal edited'; });
-                await page.evaluate(() => pages.activityEdit.save());
-                await page.waitForTimeout(800);
-                const [pa, pb] = [await payload(ids.activityId), await payload(twin)];
+                const pa = await page.evaluate(async id => { const row = await db.activities.get(id); const p = (await hubSync.buildPayload(row, '', {})).activities[0]; delete p.name; delete p.title; delete p.students;
+                    let t = JSON.stringify(p); for (const [v, k] of [[row.startDate, '<start>'], [row.endDate, '<end>'], [getTodayString(), '<today>']]) if (v) t = t.split(v).join(k); return t; }, ids.activityId);
+                const pb = B20_RECORDED.b20_9_payload;
                 { const A = JSON.parse(pa), B = JSON.parse(pb); const d = Object.keys({ ...A, ...B }).filter(k => JSON.stringify(A[k]) !== JSON.stringify(B[k])); assert(d.length === 0, 'payloads differ in ' + d.map(k => k + ': ' + JSON.stringify(A[k]).slice(0, 200) + ' vs ' + JSON.stringify(B[k]).slice(0, 200)).join('; ')); }
                 // (b) the i611 fixture: no scoringType, no brief; an edit to the unit in Guide details
                 const i611 = await page.evaluate(async cls => {

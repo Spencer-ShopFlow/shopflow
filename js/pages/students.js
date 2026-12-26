@@ -1678,48 +1678,14 @@ pages.studentDetail = {
 
         // --- Assessed vs unassessed skills ---
         const assessedSkills = allSkills.filter(s => levelMap.has(s.id));
-        const unassessedSkills = allSkills.filter(s => !levelMap.has(s.id));
 
-        // --- Summary bar ---
-        let html = '';
-        const counts = { 'Beginning': 0, 'Developing': 0, 'Proficient': 0, 'Advanced': 0 };
-        let masterySum = 0;
-        assessedSkills.forEach(s => {
-            const lvl = levelMap.get(s.id);
-            if (lvl && counts.hasOwnProperty(lvl.level)) {
-                counts[lvl.level]++;
-                masterySum += (levelPct[lvl.level] || 0);
-            }
-        });
-        const masteryPct = assessedSkills.length > 0 ? Math.round(masterySum / assessedSkills.length) : 0;
+        // --- R5 (i399, s950): the grading engine's numbers, three cards and the skills table ---
+        // Replaces the old summary bar (its "Skill Mastery" percent mixed every skill's marked level into one
+        // number, and its Professional Practice percent came from submissions, not the engine).
+        let html = await this.renderSkillsR5(studentId);
 
-        // Professional Practice average
-        const studentSubs = allSubmissions.filter(sub => sub.studentId === studentId && sub.professionalPractice);
-        let ppHtml = '';
-        if (studentSubs.length > 0) {
-            let ppSum = 0;
-            studentSubs.forEach(sub => {
-                ppSum += (levelPct[sub.professionalPractice] || 0);
-            });
-            const ppPct = Math.round(ppSum / studentSubs.length);
-            ppHtml = `<div class="sp-summary-item">Professional Practice: <strong>${ppPct}%</strong></div>`;
-        }
-
-        if (assessedSkills.length > 0 || studentSubs.length > 0) {
-            html += `<div class="sp-summary-bar">
-                <div class="sp-summary-mastery">
-                    <span class="sp-summary-pct">${masteryPct}%</span>
-                    <span class="sp-summary-label">Skill Mastery</span>
-                </div>
-                <div class="sp-summary-counts">
-                    ${counts['Advanced'] ? `<span class="sp-count-chip" style="background: ${levelColors['Advanced']}; color: ${LEVEL_TEXT['Advanced']};">${counts['Advanced']} Advanced</span>` : ''}
-                    ${counts['Proficient'] ? `<span class="sp-count-chip" style="background: ${levelColors['Proficient']}; color: ${LEVEL_TEXT['Proficient']};">${counts['Proficient']} Proficient</span>` : ''}
-                    ${counts['Developing'] ? `<span class="sp-count-chip" style="background: ${levelColors['Developing']}; color: ${LEVEL_TEXT['Developing']};">${counts['Developing']} Developing</span>` : ''}
-                    ${counts['Beginning'] ? `<span class="sp-count-chip" style="background: ${levelColors['Beginning']}; color: ${LEVEL_TEXT['Beginning']};">${counts['Beginning']} Beginning</span>` : ''}
-                </div>
-                ${ppHtml}
-            </div>`;
-        }
+        // --- Ratings history: each rated skill, tap to open its ratings (unchanged) ---
+        if (assessedSkills.length > 0) html += '<h3 class="sk5__h3" id="sk5-history-heading">Ratings history</h3>';
 
         // --- Skills grouped by category ---
         if (assessedSkills.length > 0) {
@@ -1784,17 +1750,6 @@ pages.studentDetail = {
             });
         }
 
-        // --- Not Yet Assessed ---
-        if (unassessedSkills.length > 0) {
-            html += `<div class="sp-not-assessed">
-                <h4 class="sp-category-header">Not Yet Assessed (${unassessedSkills.length})</h4>
-                <div class="sp-unassessed-list">`;
-            unassessedSkills.forEach(skill => {
-                html += `<span class="sp-unassessed-chip">${escapeHtml(skill.name || '')}</span>`;
-            });
-            html += '</div></div>';
-        }
-
         // --- Certifications (preserved from existing code) ---
         const studentCerts = allCertifications.filter(c => c.studentId === studentId);
         if (studentCerts.length > 0) {
@@ -1817,5 +1772,63 @@ pages.studentDetail = {
         }
 
         container.innerHTML = html;
+    },
+
+    // R5 (i399, s950, spec §3.6 "Student skills"): the engine's two category numbers (never one combined
+    // mark: Amendment 4), the Fastest way up card (skillsSummary.fastestWayUp, R5-2) and the skills table
+    // for the student's first class graded by skills (the class the progress report opens with). Reads only.
+    renderSkillsR5: async function(studentId) {
+        const E = escapeHtml;
+        const student = this._data && this._data.student;
+        if (!student) return '';
+        const options = await progressReport.classOptions(student);
+        const opt = options.find(o => o.graded);
+        if (!opt) return '<section class="sk5" id="sk5"><p class="sk5__none" id="sk5-not-graded">No class of this student is graded by skills, so there are no category numbers.</p></section>';
+        const result = await masteryEngine.recomputeAll(opt.classId);
+        const entry = skillsSummary.entryFor(result, studentId);
+        if (!entry || (!entry.technical.count && !entry.professional.count)) {
+            return `<section class="sk5" id="sk5"><p class="sk5__class">${E(opt.name)}</p><p class="sk5__none" id="sk5-empty">No skills in the opportunity set yet.</p></section>`;
+        }
+        const card = key => {
+            const cat = entry[key];
+            const avg = skillsSummary.average(cat);
+            const n = cat.count;
+            return `<div class="sk5-card" id="sk5-card-${key}">
+                <div class="sk5-card__label">${E(skillsSummary.CATEGORY_LABELS[key])}</div>
+                <div class="sk5-card__num" id="sk5-num-${key}">${avg == null ? '—' : avg}</div>
+                <div class="sk5-card__sub">${n} skill${n === 1 ? '' : 's'} open so far · ${E(skillsSummary.CATEGORY_SHARE[key])} in Progressbook</div>
+            </div>`;
+        };
+        const fast = skillsSummary.fastestWayUp(entry, result.config, result.mode, 2);
+        const fastHtml = fast.length
+            ? `<ol class="sk5-fast">${fast.map(f => `<li class="sk5-fast__item" data-skill-id="${E(f.skillId)}"><strong>${E(f.name)}</strong>: a ${f.first ? 'first' : 'next'} Proficient moves ${E(f.categoryLabel)} <span class="sk5-fast__nums">${f.from} → ${f.to}</span></li>`).join('')}</ol>`
+            : '<p class="sk5-fast__none" id="sk5-fast-none">No skill would move a category right now.</p>';
+        const table = key => {
+            const rows = skillsSummary.rows(entry[key]);
+            if (!rows.length) return '';
+            return `<h3 class="sk5__h3">${E(skillsSummary.CATEGORY_LABELS[key])}</h3>
+            <table class="sk5-table" id="sk5-table-${key}"><thead><tr><th>Skill</th><th>Level</th><th class="sk5-table__score">Score</th><th>History</th></tr></thead><tbody>
+            ${rows.map(r => r.assessed
+                ? `<tr class="sk5-row" data-skill-id="${E(r.skillId)}"><td>${E(r.name)}</td><td>${E(r.level)}</td><td class="sk5-table__score" title="Score after each rating: ${E(r.stepScores.map(x => x.toFixed(1)).join(', '))}">${r.score}</td><td class="sk5-row__history">${E(r.history)}</td></tr>`
+                : `<tr class="sk5-row sk5-row--unshown" data-skill-id="${E(r.skillId)}"><td>${E(r.name)}</td><td class="sk5-row__unshown">Not shown yet</td><td class="sk5-table__score">${r.score}</td><td class="sk5-row__history">Counts as Beginning until shown</td></tr>`).join('')}
+            </tbody></table>`;
+        };
+        return `<section class="sk5" id="sk5" data-class-id="${E(String(opt.classId))}">
+            <p class="sk5__class">${E(opt.name)}</p>
+            <div class="sk5__cards">
+                ${card('technical')}
+                ${card('professional')}
+                <div class="sk5-card sk5-card--accent" id="sk5-card-fastest">
+                    <div class="sk5-card__label sk5-card__label--accent">Fastest way up</div>
+                    ${fastHtml}
+                </div>
+            </div>
+            <section class="sk5-summary" id="sk5-summary" aria-label="Summary">
+                <h3 class="sk5__h3">Summary</h3>
+                <ul class="sk5-summary__list">${skillsSummary.summaryFor(result, studentId).map(t => `<li>${E(t)}</li>`).join('')}</ul>
+            </section>
+            ${table('technical')}
+            ${table('professional')}
+        </section>`;
     },
 };

@@ -43,6 +43,8 @@ async function keepClassroomLinksAfterFailedSave(activityId, links, before) {
                 for (const c of created) merged[c] = links[c];
                 await db.activities.update(activityId, { classroomLinks: merged });
                 kept = true;
+                // i435 fix 2 (META, Dec 15): the kept link changes the missing-work plan's Classroom field: push it at once (quiet)
+                if (typeof behindList !== 'undefined') behindList.pushMissingPlan('assignment-save');
             }
         } catch (e) { console.error('Keeping the Classroom link failed:', e); }
     }
@@ -416,7 +418,8 @@ function guideImportTag(activity, now) {
     const label = (version ? version + ' · ' : '') + 'imported ' + day;
     const title = (version ? 'Guide ' + version : 'Guide (no version in the file)') + ' imported ' + at.toLocaleString() + '. '
         + (notSynced ? 'Not synced to the Student Hub since this import, so students don\'t have it yet.'
-            : 'Synced to the Student Hub ' + new Date(synced).toLocaleString() + '.');
+            // Beta B13 (B2W's rule, i615): in the beta no send happens, so a stored time came with the copy of her live app
+            : ((typeof betaCopy !== 'undefined' && betaCopy.isBeta()) ? 'Last synced to the Student Hub in your live app ' : 'Synced to the Student Hub ') + new Date(synced).toLocaleString() + '.');
     return { label, notSynced, text: label + (notSynced ? ' · not synced yet' : ''), title };
 }
 

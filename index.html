@@ -160,6 +160,7 @@
     <script src="js/features/dashKeepers.js"></script>
     <script src="js/features/endClassKeepers.js"></script>
     <script src="js/features/attendanceEmails.js"></script>
+    <script src="js/features/assignmentShared.js"></script>
 
     <!-- Pages -->
     <script src="js/pages/dashboard.js"></script>
@@ -1256,72 +1257,72 @@
                         <div class="edit-section__body" style="display: none;">
                             <!-- Course selector -->
                             <div class="form-group">
-                                <label class="form-label">Course</label>
-                                <div style="display: flex; gap: var(--space-sm); align-items: center;">
-                                    <select id="fe-classroom-course" class="form-input" style="flex: 1;" onchange="pages.activityEdit.loadCoursework()">
+                                <label for="fe-classroom-course" class="form-label">Course</label>
+                                <div class="cr-row">
+                                    <select id="fe-classroom-course" class="form-input cr-grow" data-cr="loadCoursework" data-cr-on="change">
                                         <option value="">Not linked</option>
                                     </select>
-                                    <button type="button" class="btn btn--secondary" onclick="pages.activityEdit.loadCourses()" style="white-space: nowrap;">Load Courses</button>
+                                    <button type="button" class="btn btn--secondary cr-nowrap" data-cr="loadCourses">Load Courses</button>
                                 </div>
                             </div>
 
                             <!-- Assignment selector + create (legacy — for manual linking) -->
                             <div class="form-group" id="fe-cw-group" style="display: none;">
-                                <label class="form-label">Assignment</label>
+                                <label for="fe-classroom-cw" class="form-label">Assignment</label>
                                 <select id="fe-classroom-cw" class="form-input">
                                     <option value="">Select assignment...</option>
                                 </select>
                                 <p class="form-helper" id="fe-cw-helper"></p>
-                                <div style="display: flex; gap: var(--space-sm); align-items: center; margin-top: var(--space-xs);">
-                                    <label class="form-label" style="margin: 0; white-space: nowrap;">Max Points:</label>
-                                    <input type="number" id="fe-classroom-max-points" class="form-input" value="100" min="1" style="width: 80px;"
-                                        oninput="pages.activityEdit.syncMaxPointsToPoints()">
-                                    <button type="button" id="fe-create-cw-btn" class="btn btn--secondary" onclick="pages.activityEdit.createCoursework()" style="white-space: nowrap;">+ Create in Classroom</button>
-                                    <button type="button" id="fe-update-cw-btn" class="btn btn--secondary" onclick="pages.activityEdit.updateCoursework()" style="white-space: nowrap; display: none;">↑ Update</button>
+                                <div class="cr-row cr-row--top">
+                                    <label for="fe-classroom-max-points" class="form-label cr-inline-label">Max Points:</label>
+                                    <input type="number" id="fe-classroom-max-points" class="form-input cr-points" value="100" min="1"
+                                        data-cr="syncMaxPointsToPoints" data-cr-on="input">
+                                    <button type="button" id="fe-create-cw-btn" class="btn btn--secondary cr-nowrap" data-cr="createCoursework">+ Create in Classroom</button>
+                                    <button type="button" id="fe-update-cw-btn" class="btn btn--secondary cr-nowrap" data-cr="updateCoursework" style="display: none;">↑ Update</button>
                                 </div>
                             </div>
 
                             <!-- 11.1: Topic -->
                             <div class="form-group" id="fe-topic-group" style="display: none;">
-                                <label class="form-label">Topic</label>
-                                <div style="display: flex; gap: var(--space-sm); align-items: center;">
-                                    <select id="fe-classroom-topic" class="form-input" style="flex: 1;">
+                                <label for="fe-classroom-topic" class="form-label">Topic</label>
+                                <div class="cr-row">
+                                    <select id="fe-classroom-topic" class="form-input cr-grow">
                                         <option value="">No topic</option>
                                     </select>
-                                    <button type="button" class="btn btn--secondary" onclick="pages.activityEdit.createTopic()" style="white-space: nowrap;">+ New Topic</button>
+                                    <button type="button" class="btn btn--secondary cr-nowrap" data-cr="createTopic">+ New Topic</button>
                                 </div>
                             </div>
 
                             <!-- 11.4: Publish mode (with Opus "On Start Date" addition) -->
                             <div class="form-group" id="fe-publish-group" style="display: none;">
                                 <label class="form-label">Publish Mode</label>
-                                <div style="display: flex; gap: var(--space-base); flex-wrap: wrap;">
-                                    <label style="display: flex; align-items: center; gap: var(--space-xs); cursor: pointer;">
-                                        <input type="radio" name="fe-publish-mode" value="PUBLISHED" onchange="pages.activityEdit.toggleScheduleField()">
+                                <div class="cr-choices">
+                                    <label class="cr-choice">
+                                        <input type="radio" name="fe-publish-mode" value="PUBLISHED" data-cr="toggleScheduleField" data-cr-on="change">
                                         <span>Immediately</span>
                                     </label>
-                                    <label style="display: flex; align-items: center; gap: var(--space-xs); cursor: pointer;">
-                                        <input type="radio" name="fe-publish-mode" value="DRAFT" onchange="pages.activityEdit.toggleScheduleField()">
+                                    <label class="cr-choice">
+                                        <input type="radio" name="fe-publish-mode" value="DRAFT" data-cr="toggleScheduleField" data-cr-on="change">
                                         <span>Save as Draft</span>
                                     </label>
-                                    <label style="display: flex; align-items: center; gap: var(--space-xs); cursor: pointer;">
-                                        <input type="radio" name="fe-publish-mode" value="SCHEDULED" onchange="pages.activityEdit.toggleScheduleField()">
+                                    <label class="cr-choice">
+                                        <input type="radio" name="fe-publish-mode" value="SCHEDULED" data-cr="toggleScheduleField" data-cr-on="change">
                                         <span>Schedule</span>
                                     </label>
-                                    <label style="display: flex; align-items: center; gap: var(--space-xs); cursor: pointer;">
-                                        <input type="radio" name="fe-publish-mode" value="ON_START_DATE" onchange="pages.activityEdit.toggleScheduleField()">
+                                    <label class="cr-choice">
+                                        <input type="radio" name="fe-publish-mode" value="ON_START_DATE" data-cr="toggleScheduleField" data-cr-on="change">
                                         <span>On Start Date</span>
                                     </label>
                                 </div>
-                                <div id="fe-schedule-datetime" style="display: none; margin-top: var(--space-sm);">
-                                    <input type="datetime-local" id="fe-scheduled-time" class="form-input">
+                                <div class="cr-gap-top" id="fe-schedule-datetime" style="display: none;">
+                                    <input type="datetime-local" id="fe-scheduled-time" class="form-input" aria-label="Publish date and time">
                                     <p class="form-helper">The assignment will auto-publish at this date and time</p>
                                 </div>
                             </div>
 
                             <!-- 11.5: Grade category -->
                             <div class="form-group" id="fe-grade-cat-group" style="display: none;">
-                                <label class="form-label">Grade Category</label>
+                                <label for="fe-grade-category" class="form-label">Grade Category</label>
                                 <select id="fe-grade-category" class="form-input">
                                     <option value="">No category</option>
                                 </select>
@@ -1331,32 +1332,32 @@
                             <!-- 11.3: Assign to specific students -->
                             <div class="form-group" id="fe-assignees-group" style="display: none;">
                                 <label class="form-label">Assign To</label>
-                                <div style="display: flex; gap: var(--space-base); margin-bottom: var(--space-sm);">
-                                    <label style="display: flex; align-items: center; gap: var(--space-xs); cursor: pointer;">
-                                        <input type="radio" name="fe-assignee-mode" value="ALL_STUDENTS" checked onchange="pages.activityEdit.toggleAssigneeList()">
+                                <div class="cr-choices cr-choices--gap">
+                                    <label class="cr-choice">
+                                        <input type="radio" name="fe-assignee-mode" value="ALL_STUDENTS" checked data-cr="toggleAssigneeList" data-cr-on="change">
                                         <span>All Students</span>
                                     </label>
-                                    <label style="display: flex; align-items: center; gap: var(--space-xs); cursor: pointer;">
-                                        <input type="radio" name="fe-assignee-mode" value="INDIVIDUAL_STUDENTS" onchange="pages.activityEdit.toggleAssigneeList()">
+                                    <label class="cr-choice">
+                                        <input type="radio" name="fe-assignee-mode" value="INDIVIDUAL_STUDENTS" data-cr="toggleAssigneeList" data-cr-on="change">
                                         <span>Specific Students</span>
                                     </label>
                                 </div>
-                                <div id="fe-student-checklist" style="display: none; max-height: 200px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm);"></div>
+                                <div class="cr-checklist" id="fe-student-checklist" style="display: none;"></div>
                             </div>
 
                             <!-- 11.2: Materials / Attachments -->
                             <div class="form-group" id="fe-materials-group" style="display: none;">
                                 <label class="form-label">Attachments</label>
-                                <div id="fe-materials-list" style="margin-bottom: var(--space-sm);"></div>
-                                <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap;">
-                                    <button type="button" class="btn btn--secondary" onclick="pages.activityEdit.addMaterial('link')">+ Add Link</button>
-                                    <button type="button" class="btn btn--secondary" onclick="pages.activityEdit.addMaterial('driveFile')">+ Add Drive File</button>
-                                    <button type="button" class="btn btn--secondary" onclick="pages.activityEdit.addMaterial('youtubeVideo')">+ Add YouTube</button>
+                                <div class="cr-mb" id="fe-materials-list"></div>
+                                <div class="cr-row cr-row--wrap">
+                                    <button type="button" class="btn btn--secondary" data-cr="addMaterial" data-cr-arg="link">+ Add Link</button>
+                                    <button type="button" class="btn btn--secondary" data-cr="addMaterial" data-cr-arg="driveFile">+ Add Drive File</button>
+                                    <button type="button" class="btn btn--secondary" data-cr="addMaterial" data-cr-arg="youtubeVideo">+ Add YouTube</button>
                                 </div>
                             </div>
 
                             <!-- Google Form URL (existing, moved from modal) -->
-                            <div style="border-top: 1px solid var(--color-border); margin-top: var(--space-base); padding-top: var(--space-base);">
+                            <div class="cr-formblock">
                                 <div class="form-group">
                                     <label class="form-label">Google Form URL (optional)</label>
                                     <input type="url" id="fe-form-url" class="form-input" placeholder="https://docs.google.com/forms/d/e/...">
@@ -1400,14 +1401,14 @@
                                     <label class="form-label"><span data-icon="chart"></span>Progress Widget:</label>
                                     <div style="display: flex; gap: var(--space-sm);">
                                         <input type="text" id="hub-progress-url" class="form-input" readonly style="flex: 1; font-size: var(--font-sm);">
-                                        <button type="button" class="btn btn--secondary btn--sm" onclick="pages.activityEdit.copyWidgetUrl('hub-progress-url')">Copy</button>
+                                        <button type="button" class="btn btn--secondary btn--sm" onclick="assignmentShared.copyWidgetUrl('hub-progress-url')">Copy</button>
                                     </div>
                                 </div>
                                 <div class="form-group">
                                     <label class="form-label"><span data-icon="file"></span>Assignment Page Widget:</label>
                                     <div style="display: flex; gap: var(--space-sm);">
                                         <input type="text" id="hub-assignment-url" class="form-input" readonly style="flex: 1; font-size: var(--font-sm);">
-                                        <button type="button" class="btn btn--secondary btn--sm" onclick="pages.activityEdit.copyWidgetUrl('hub-assignment-url')">Copy</button>
+                                        <button type="button" class="btn btn--secondary btn--sm" onclick="assignmentShared.copyWidgetUrl('hub-assignment-url')">Copy</button>
                                     </div>
                                 </div>
                             </div>

@@ -1970,3 +1970,22 @@
 /* Fix 3 (Dec 24): the Classroom section's id-only student ticks (Privacy mode) take a class, not an inline style */
 .ae-assignee { display: flex; align-items: center; gap: var(--space-2); min-height: var(--touch-min); }
 .ae-note { color: var(--caution); }
+/* Beta B20 (i624): Full Edit's Classroom part (shared with the one editor), its inline styles as classes (same values) */
+.cr-row { display: flex; gap: var(--space-sm); align-items: center; }
+.cr-row--top { margin-top: var(--space-xs); }
+.cr-row--wrap { flex-wrap: wrap; }
+.cr-grow { flex: 1; }
+.cr-nowrap { white-space: nowrap; }
+.cr-inline-label { margin: 0; white-space: nowrap; }
+.cr-points { width: 80px; }
+.cr-gap-top { margin-top: var(--space-sm); }
+.cr-choices { display: flex; gap: var(--space-base); flex-wrap: wrap; }
+.cr-choices--gap { flex-wrap: nowrap; margin-bottom: var(--space-sm); }
+.cr-choice { display: flex; align-items: center; gap: var(--space-xs); cursor: pointer; }
+.cr-checklist { max-height: 200px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm); }
+.cr-mb { margin-bottom: var(--space-sm); }
+.cr-formblock { border-top: 1px solid var(--color-border); margin-top: var(--space-base); padding-top: var(--space-base); }
+.cr-flush { margin: 0; }
+.cr-muted { color: var(--color-text-secondary); }
+.cr-assignee { display: block; padding: 4px 0; }
+.cr-assignee__email { color: var(--color-text-secondary); font-size: var(--font-size-body-small); }

@@ -353,7 +353,7 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                     cw: document.getElementById('fe-classroom-cw').value,
                     formHidden: document.getElementById('fe-form-url').closest('[data-ae-hidden]') !== null,
                 }));
-                const load = async () => { await page.click('#ae-classroom-host button[onclick="pages.activityEdit.loadCourses()"]'); await page.waitForTimeout(500); };
+                const load = async () => { await page.click('#ae-classroom-host button[data-cr="loadCourses"]'); await page.waitForTimeout(500); };
                 const pick = async c => { await page.evaluate(c => { const s = document.getElementById('fe-classroom-course'); s.value = c; s.dispatchEvent(new Event('change', { bubbles: true })); }, c); await page.waitForTimeout(500); await page.evaluate(() => pages.assignmentEditor._updateBar()); };
                 const links = id => page.evaluate(id => db.activities.get(id).then(a => a.classroomLinks || null), id);
                 await b19Open(page, ids.activityId, 'classroom');
@@ -640,7 +640,7 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                 const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' } });
                 const ids = await seedFakeData(page);
                 await b19Open(page, ids.activityId, 'classroom');
-                await page.click('#ae-classroom-host button[onclick="pages.activityEdit.loadCourses()"]');
+                await page.click('#ae-classroom-host button[data-cr="loadCourses"]');
                 await page.waitForTimeout(500);
                 await page.evaluate(() => { const s = document.getElementById('fe-classroom-course'); s.value = 'FAKE-COURSE-1'; s.dispatchEvent(new Event('change', { bubbles: true })); });
                 await page.waitForTimeout(500);
@@ -965,7 +965,7 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                     stub.reply('list_classroom_topics', { status: 'success', topics: [] });
                     await page.evaluate(() => { window.__t19 = []; const t = ui.showToast; ui.showToast = function (m, type, ...a) { window.__t19.push((type || '') + ': ' + String(m)); return t.call(this, m, type, ...a); }; });
                     await b19Open(page, id, 'classroom');
-                    await page.click('#ae-classroom-host button[onclick="pages.activityEdit.loadCourses()"]');
+                    await page.click('#ae-classroom-host button[data-cr="loadCourses"]');
                     await page.waitForTimeout(400);
                     const options = await page.evaluate(() => [...document.getElementById('fe-classroom-course').options].map(o => o.textContent));
                     assert(stub.callsFor('list_classroom_courses').length === 1 && options.includes('Fake Course One'), 'Load Courses: ' + JSON.stringify(options));
@@ -975,7 +975,7 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                     // New Topic, from the section's own button (the prompt answers with a made-up name)
                     await b02.clear(page);
                     await page.evaluate(() => { window.prompt = () => 'Fake Topic'; });
-                    await page.click('#ae-classroom-host button[onclick="pages.activityEdit.createTopic()"]');
+                    await page.click('#ae-classroom-host button[data-cr="createTopic"]');
                     await page.waitForTimeout(400);
                     await b02.expect(page, stub, { items: [{ action: 'create_classroom_topic', kind: 'Classroom', count: 1, has: ['FAKE-COURSE-1'] }] });
                     // Update (today's function, as the section's Update button calls it)
@@ -986,7 +986,7 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                     // Create: chosen in the section, sent by the editor's Save; one automatic plan record too (the Save's missing-work push)
                     await page.evaluate(() => ui.hideModal('modal-beta-would-send'));
                     await b19Open(page, id, 'classroom');
-                    await page.click('#ae-classroom-host button[onclick="pages.activityEdit.loadCourses()"]');
+                    await page.click('#ae-classroom-host button[data-cr="loadCourses"]');
                     await page.waitForTimeout(400);
                     await page.evaluate(() => { const c = document.getElementById('fe-classroom-course'); c.value = 'FAKE-COURSE-1'; c.dispatchEvent(new Event('change', { bubbles: true })); });
                     await page.waitForTimeout(400);
@@ -1074,7 +1074,7 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                 await page.evaluate(() => { window.__b19c = window.confirm; window.confirm = () => true; });
                 await b19Open(page, id, 'classroom');
                 await page.evaluate(() => { window.confirm = window.__b19c; });
-                await page.click('#ae-classroom-host button[onclick="pages.activityEdit.loadCourses()"]');
+                await page.click('#ae-classroom-host button[data-cr="loadCourses"]');
                 await page.waitForTimeout(400);
                 await page.evaluate(async () => { const c = document.getElementById('fe-classroom-course'); c.value = 'FAKE-COURSE-1'; c.dispatchEvent(new Event('change', { bubbles: true })); });
                 await page.waitForTimeout(500);

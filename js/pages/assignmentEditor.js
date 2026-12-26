@@ -59,7 +59,7 @@ pages.assignmentEditor = {
         this._create = true;
         this._id = null;
         this._section = 'basics';
-        pages.activityEdit._cpRemovalConfirmed.clear();
+        assignmentShared._cpRemovalConfirmed.clear();
         const [classes, skills, standards] = await Promise.all([db.classes.toArray(), getVisibleSkills(), db.standards.toArray()]);
         if (token !== this._token) return;
         const activity = {};
@@ -88,7 +88,7 @@ pages.assignmentEditor = {
         this._id = assignmentId != null ? Number(assignmentId) : null;
         this._section = this.SECTIONS.some(s => s[0] === sectionId) ? sectionId : 'basics';
         // #135/#136 (i233): a checkpoint-removal confirmation never outlives the form it was given in
-        pages.activityEdit._cpRemovalConfirmed.clear();
+        assignmentShared._cpRemovalConfirmed.clear();
         const activity = this._id ? await db.activities.get(this._id) : null;
         if (token !== this._token) return;
         if (!activity || activity.deletedAt) {
@@ -471,7 +471,7 @@ pages.assignmentEditor = {
 
     // Create and Update read the name, description and dates from Full Edit's own boxes: give them the editor's
     _syncFullEditBasics: function() {
-        if (!this._draft || !pages.activityEdit._formFor || pages.activityEdit._formFor.id !== this._id) return;
+        if (!this._draft || !assignmentShared._formFor || assignmentShared._formFor.id !== this._id) return;
         const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
         set('fe-name', this._draft.name);
         set('fe-description', this._draft.description);
@@ -482,7 +482,7 @@ pages.assignmentEditor = {
     // What today's Classroom controls would save (Full Edit's own rule, activities.js save: links, attachments,
     // Max Points as defaultPoints, and the creates waiting for Save)
     _classroomNow: function() {
-        const ae = pages.activityEdit;
+        const ae = assignmentShared;
         if (!ae._formFor || (this._create ? ae._formFor.mode !== 'create' : ae._formFor.id !== this._id)) return null;
         const links = { ...(state._classroomLinksTemp || {}) };
         for (const c of ae._unlinkCourses || []) delete links[c];
@@ -574,7 +574,7 @@ pages.assignmentEditor = {
             case 'hub-sync': return this.syncToHub(btn);
             case 'preview': return this.openPreview();
             case 'reimport': return this.openReimport();
-            case 'copy': return pages.activityEdit.copyWidgetUrl(btn.dataset.aeCopy);
+            case 'copy': return assignmentShared.copyWidgetUrl(btn.dataset.aeCopy);
             case 'cp-add':
                 list.push({ key: 'new' + (++this._newCpKey), id: null, title: '', description: '', suggestedDate: '', milestone: '', lookFor: '', questions: [], levels: {} });
                 break;
@@ -588,7 +588,7 @@ pages.assignmentEditor = {
                         : `Removing this checkpoint deletes its ${n} completion record${n === 1 ? '' : 's'} on both devices. This can't be undone.`;
                     const title = (cp.title || '').trim();
                     if (!confirm(`Remove checkpoint ${idx + 1}${title ? ` ("${title}")` : ''}?\n\n${records}\n\nOK takes it off this form; it's deleted when you Save. Cancel keeps it.`)) return;
-                    if (n > 0) pages.activityEdit.noteCheckpointRemovalConfirmed(cp.id);
+                    if (n > 0) assignmentShared.noteCheckpointRemovalConfirmed(cp.id);
                 }
                 list.splice(idx, 1);
                 break;
@@ -641,7 +641,7 @@ pages.assignmentEditor = {
         const want = sectionName;
         const t0 = Date.now();
         const tick = () => {
-            if (pages.activityEdit._formFor && pages.activityEdit._formFor.id === id) { pages.activityEdit.expandSection(want); return; }
+            if (assignmentShared._formFor && assignmentShared._formFor.id === id) { pages.activityEdit.expandSection(want); return; }
             if (Date.now() - t0 < 5000) setTimeout(tick, 50);
         };
         tick();
@@ -680,7 +680,7 @@ pages.assignmentEditor = {
     save: async function() {
         if (!this._ctx || !this._draft) return;
         const id = this._id;
-        const formToken = pages.activityEdit._renderToken;   // this open's Full Edit render (each editor open renders it again)
+        const formToken = assignmentShared._renderToken;   // this open's Full Edit render (each editor open renders it again)
         const fields = this._changedFields();
         const cpc = this._cpChanges();
         const n = this.changeCount();
@@ -696,7 +696,7 @@ pages.assignmentEditor = {
         const stored = await db.activities.get(id);
         if (!stored || stored.deletedAt) { ui.showToast('Save blocked: nothing was saved. This assignment is no longer on this device.', 'error', 10000); return; }
         // s370: a sync (or another screen) changed it after the editor opened: ask first
-        if (pages.activityEdit._newerThanOpened(stored.updatedAt, this._openedAt)
+        if (assignmentShared._newerThanOpened(stored.updatedAt, this._openedAt)
             && !confirm('This assignment was changed after you opened it (a sync from your other device, or another screen). Save your changes over it?\n\nOK saves. Cancel saves nothing and keeps this form open.')) {
             ui.showToast('Not saved. Your changes are still on screen.', 'info', 8000);
             return;
@@ -740,7 +740,7 @@ pages.assignmentEditor = {
             patch.rubric = rubric;
         }
         // Google Classroom (rows #166-#171): today's save rule for links, attachments and Max Points; creates run here, as Full Edit's Save runs them
-        const ae = pages.activityEdit;
+        const ae = assignmentShared;
         const crChanged = this._classroomChanged();
         let linksBeforeCreate = null, crData = null;
         if (crChanged) {
@@ -756,7 +756,7 @@ pages.assignmentEditor = {
             if (now.materials !== JSON.stringify(stored.materials || [])) patch.materials = ae._materials || [];
         }
         if (has('skills')) {
-            const sa = await pages.activityEdit._skillsAssessedFor(stored, this._orig.skills.map(Number), false, d.skills.map(Number));
+            const sa = await assignmentShared._skillsAssessedFor(stored, this._orig.skills.map(Number), false, d.skills.map(Number));
             if (sa) patch.skillsAssessed = sa;
         }
         try {
@@ -767,8 +767,8 @@ pages.assignmentEditor = {
                     await db.activities.update(id, patch);
                 }
                 await this._saveCheckpoints(id, cpc, now);
-                if (has('standards')) await pages.activityEdit._saveLinkedStandards(id, d.standards.map(Number));
-                if (has('skills')) await pages.activityEdit._saveLinkedSkills(id, d.skills.map(Number));
+                if (has('standards')) await assignmentShared._saveLinkedStandards(id, d.standards.map(Number));
+                if (has('skills')) await assignmentShared._saveLinkedSkills(id, d.skills.map(Number));
                 // A change to checkpoints or links only still marks the assignment changed (Full Edit always did)
                 if (!Object.keys(patch).length) await db.activities.update(id, { updatedAt: now });
             });
@@ -794,7 +794,7 @@ pages.assignmentEditor = {
     // B20 4.4: Save in create mode writes the record today's Full Edit create writes for the same values
     // (activities.js saveActivity, create branch): every field, in its create shape, then checkpoints and links.
     _saveCreate: async function() {
-        const d = this._draft, g = d.g, ae = pages.activityEdit;
+        const d = this._draft, g = d.g, ae = assignmentShared;
         const ff = formImport.cleanFormFields(d.formUrl, d.formSpreadsheetId, null);
         if (ff.error) { ui.showToast(ff.error + ' Nothing was saved.', 'error', 8000); return; }
         const maxPts = ae._maxPointsToSave(ae._formFor);
@@ -882,7 +882,7 @@ pages.assignmentEditor = {
             if (Object.keys(upd).length) { upd.updatedAt = now; await db.checkpoints.update(c.id, upd); }
         }
         if (!cpc.removed.length) return;
-        const confirmed = pages.activityEdit._cpRemovalConfirmed;
+        const confirmed = assignmentShared._cpRemovalConfirmed;
         const go = [], keptBack = [];
         for (const c of cpc.removed) {
             const n = await db.checkpointCompletions.where('checkpointId').anyOf(deletionLog.idKeys(c.id)).count();
@@ -1012,7 +1012,7 @@ pages.assignmentEditor = {
         for (const [key, path] of this.GUIDE_PLAIN) {
             const v = this._gPath(activity, path);
             if (v != null && typeof v === 'object') this._structured.add(key);
-            g[key] = v == null ? '' : (typeof v === 'object' ? pages.activityEdit._readable(v) : String(v));
+            g[key] = v == null ? '' : (typeof v === 'object' ? assignmentShared._readable(v) : String(v));
         }
         for (const [key, path] of this.GUIDE_LISTS) {
             const v = this._gPath(activity, path);
@@ -1052,7 +1052,7 @@ pages.assignmentEditor = {
         const id = `ae-g-${key}-${i}${prop ? '-' + prop.replace('.', '-') : ''}`;
         const attrs = `id="${id}" data-ae-g="${key}" data-ae-gi="${i}"${prop ? ` data-ae-gp="${prop}"` : ''}`;
         const lab = `<label class="form-label" for="${id}">${escapeHtml(label)}${opts.teacherOnly ? this._teacherOnly() : ''}</label>`;
-        const v = value == null ? '' : (typeof value === 'object' ? pages.activityEdit._readable(value) : String(value));
+        const v = value == null ? '' : (typeof value === 'object' ? assignmentShared._readable(value) : String(value));
         if (opts.textarea) return `<div class="form-group">${lab}<textarea class="form-input" rows="${opts.rows || 3}" ${attrs}>${escapeHtml(v)}</textarea></div>`;
         if (opts.options) return `<div class="form-group">${lab}<select class="form-select" ${attrs}>${opts.options.map(([o, t]) => `<option value="${escapeHtml(o)}"${o === v ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></div>`;
         return `<div class="form-group">${lab}<input type="${opts.type || 'text'}" class="form-input" value="${escapeHtml(v)}" ${attrs}${opts.list ? ` list="${opts.list}"` : ''}></div>`;
@@ -1072,7 +1072,7 @@ pages.assignmentEditor = {
             const N = i + 1;
             const head = `<div class="ae-cp__head"><span class="ae-cp__num">${escapeHtml(this._itemHead(key, item, i))}</span>${this._rowButtons(key, i, list.length, word, kind === 'step')}</div>`;
             if (kind === 'text') return `<div class="ae-row ae-g-row">${this._in(key, i, '', `${Word} ${N}`, item)}<div class="ae-g-actions">${this._rowButtons(key, i, list.length, word, false)}</div></div>`;
-            if (kind === 'cert') return `<div class="ae-row ae-g-row">${this._in(key, i, 'name', `${Word} ${N}`, pages.activityEdit._certName(item), { teacherOnly: opts.teacherOnly })}<div class="ae-g-actions">${this._rowButtons(key, i, list.length, word, false)}</div></div>`;
+            if (kind === 'cert') return `<div class="ae-row ae-g-row">${this._in(key, i, 'name', `${Word} ${N}`, assignmentShared._certName(item), { teacherOnly: opts.teacherOnly })}<div class="ae-g-actions">${this._rowButtons(key, i, list.length, word, false)}</div></div>`;
             let body = '';
             if (kind === 'qty') body = `<div class="ae-two">${this._in(key, i, 'name', `${Word} ${N} name`, item.name)}${this._in(key, i, 'quantity', `${Word} ${N} quantity`, item.quantity)}</div>`;
             else if (kind === 'link') body = `<div class="ae-two">${this._in(key, i, 'title', `Link ${N} title`, item.title)}${this._in(key, i, 'url', `Link ${N} address`, item.url, { type: 'url' })}</div>`;
@@ -1278,7 +1278,7 @@ pages.assignmentEditor = {
         const act = await this.previewPayload();
         const n = this.changeCount();
         const E = escapeHtml;
-        const list = (title, items, fmt) => items && items.length ? `<h4 class="ae-sub">${E(title)}</h4><ul class="ae-pv-list">${items.map(i => `<li>${fmt ? fmt(i) : E(typeof i === 'string' ? i : pages.activityEdit._readable(i))}</li>`).join('')}</ul>` : '';
+        const list = (title, items, fmt) => items && items.length ? `<h4 class="ae-sub">${E(title)}</h4><ul class="ae-pv-list">${items.map(i => `<li>${fmt ? fmt(i) : E(typeof i === 'string' ? i : assignmentShared._readable(i))}</li>`).join('')}</ul>` : '';
         const line = (label, v) => v ? `<p class="ae-pv-line"><span class="ae-pv-k">${E(label)}:</span> ${E(String(v))}</p>` : '';
         const brief = act.contractBrief || {};
         const asList = v => this._asList(v);
@@ -1304,7 +1304,7 @@ pages.assignmentEditor = {
             ${list('Tools', act.requiredTools, t => E(`${t.name}${t.quantity ? ' (' + t.quantity + ')' : ''}`))}${list('Materials', act.requiredMaterials, t => E(`${t.name}${t.quantity ? ' (' + t.quantity + ')' : ''}`))}
             ${list('Links and videos', act.resourceLinks, l => E(`${l.title || l.name || ''}${(l.url) ? ' · ' + l.url : ''}`))}
             ${line('Student instructions (Google Slides)', act.slidesUrl)}
-            ${list('Certifications required', act.certificationsRequired, c => E(pages.activityEdit._certName(c)))}
+            ${list('Certifications required', act.certificationsRequired, c => E(assignmentShared._certName(c)))}
             ${act.getReadyTime || (act.getReadyTasks || []).length ? `<h4 class="ae-sub">Get ready</h4>${line('Time', act.getReadyTime)}` : ''}${list('Get ready tasks', act.getReadyTasks)}
             ${steps ? `<h4 class="ae-sub">Step-by-step instructions</h4>${steps}` : ''}
             ${list('Checkpoints', act.checkpoints, c => E(`CP ${c.number}: ${c.title}${c.suggestedDate ? ' · target ' + c.suggestedDate : ''}${c.description ? ' · ' + c.description : ''}`))}

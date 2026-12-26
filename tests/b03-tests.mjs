@@ -31,7 +31,7 @@ function goldenStub() {
     return stub;
 }
 
-async function openBeta(browser, base, opts = {}) {
+export async function openBeta(browser, base, opts = {}) {
     const o = { stub: opts.stub || goldenStub(), timezoneId: NEW_YORK };
     if (opts.clockTime) o.clockTime = opts.clockTime;
     // the iPad profile: an iPad's navigator.userAgent (syncThisDevice reads it)
@@ -59,7 +59,7 @@ async function waitDone(page) {
 }
 
 // Copy in my data, by the screen, typing the secrets when asked
-async function copyIn(page, file, { secrets = true } = {}) {
+export async function copyIn(page, file, { secrets = true } = {}) {
     await openBetaTab(page);
     if (secrets) {
         await page.fill('#beta-copy-url', URL_FAKE);
@@ -322,7 +322,7 @@ export function b03Tests({ real }) {
                         levels: [...new Set((await db.skillLevels.toArray()).map(x => x.level))].sort().join(',')
                     }));
                     assert(cover.colors === 4 && cover.levels === 'Advanced,Beginning,Developing,Proficient', 'coverage: ' + JSON.stringify(cover));
-                    const ALL = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'activity-edit', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
+                    const ALL = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'assignment-editor', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
                     const notShown = [];
                     for (const p of ALL) {
                         await page.evaluate(p => {

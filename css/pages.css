@@ -1932,6 +1932,60 @@
 }
 /* The editor counts its own changes (pages.assignmentEditor.changeCount), so its line is not B06's counted .save-bar__status */
 .ae-status { margin-right: auto; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); color: var(--caution); }
+/* ---- Beta B20 (i624): the Student guide's folding parts (board G4), tokens only ---- */
+.ae-g-lead { margin: 0 0 var(--space-3); color: var(--ink-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); }
+.ae-g-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.ae-parts { border-top: 1px solid var(--line); }
+.ae-part { border-bottom: 1px solid var(--line); }
+.ae-part__toggle { width: 100%; min-height: var(--touch-min); display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-2); background: transparent; border: 0; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.ae-part__name { font-weight: 700; flex: 1 1 auto; min-width: 0; }
+.ae-part__sum { color: var(--ink-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); text-align: right; }
+.ae-part__mark { width: 1.5em; text-align: center; font-weight: 800; color: var(--ink-2); }
+.ae-part__body { padding: 0 var(--space-2) var(--space-4); }
+.ae-g-list { margin: var(--space-3) 0; }
+.ae-g-list__title { margin: var(--space-3) 0 var(--space-2); font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: 800; color: var(--ink); }
+.ae-g-row { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.ae-g-actions { display: flex; gap: var(--space-2); padding-bottom: var(--space-3); }
+.ae-teacher-only { display: inline-block; margin-left: var(--space-2); padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); }
+.ae-page textarea.form-input { max-width: 100%; }
+.ae-reimport { border: 1px dashed var(--line-strong); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); margin: 0 0 var(--space-4); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.ae-reimport__text { margin: 0; color: var(--ink); flex: 1 1 320px; }
+.ae-reimport__tag { margin: 0; color: var(--ink-2); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); }
+.ae-reimport__unsynced { color: var(--caution); }
+.ae-sheet__panel { width: min(760px, 100%); max-height: 90vh; overflow-y: auto; }
+.ae-sheet__panel .btn { width: auto; }
+.ae-sheet__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.ae-sheet__body { overflow-wrap: anywhere; }
+.ae-sheet__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.ae-sheet .btn, .ae-sheet .form-input { min-height: var(--touch-min); }
+.ae-file-btn { display: inline-flex; align-items: center; cursor: pointer; }
+.ae-file-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.ae-file-input:focus-visible + * { outline: 2px solid var(--accent); }
+.ae-pv-list { margin: 0 0 var(--space-3); padding-left: 1.2em; color: var(--ink); }
+.ae-pv-line { margin: 0 0 var(--space-1); color: var(--ink); }
+.ae-pv-k { color: var(--ink-2); font-weight: 700; }
+.ae-pv-step { border-top: 1px solid var(--line); padding: var(--space-2) 0; }
+.ae-pv-step__head { margin: 0 0 var(--space-1); color: var(--ink); }
+.ae-pv-step--banner .ae-pv-step__head strong { color: var(--accent-text); }
 /* Fix 3 (Dec 24): the Classroom section's id-only student ticks (Privacy mode) take a class, not an inline style */
 .ae-assignee { display: flex; align-items: center; gap: var(--space-2); min-height: var(--touch-min); }
 .ae-note { color: var(--caution); }
+/* Beta B20 (i624): Full Edit's Classroom part (shared with the one editor), its inline styles as classes (same values) */
+.cr-row { display: flex; gap: var(--space-sm); align-items: center; }
+.cr-row--top { margin-top: var(--space-xs); }
+.cr-row--wrap { flex-wrap: wrap; }
+.cr-grow { flex: 1; }
+.cr-nowrap { white-space: nowrap; }
+.cr-inline-label { margin: 0; white-space: nowrap; }
+.cr-points { width: 80px; }
+.cr-gap-top { margin-top: var(--space-sm); }
+.cr-choices { display: flex; gap: var(--space-base); flex-wrap: wrap; }
+.cr-choices--gap { flex-wrap: nowrap; margin-bottom: var(--space-sm); }
+.cr-choice { display: flex; align-items: center; gap: var(--space-xs); cursor: pointer; }
+.cr-checklist { max-height: 200px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm); }
+.cr-mb { margin-bottom: var(--space-sm); }
+.cr-formblock { border-top: 1px solid var(--color-border); margin-top: var(--space-base); padding-top: var(--space-base); }
+.cr-flush { margin: 0; }
+.cr-muted { color: var(--color-text-secondary); }
+.cr-assignee { display: block; padding: 4px 0; }
+.cr-assignee__email { color: var(--color-text-secondary); font-size: var(--font-size-body-small); }

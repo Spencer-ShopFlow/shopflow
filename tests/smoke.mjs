@@ -21331,11 +21331,12 @@ const tests = [
                     await new Promise(r => setTimeout(r, 300));
                     await pages.inventory.showShoppingList();
                     out.shopping = document.getElementById('shopping-list-body').innerText.replace(/Shopping list \(draft\)[^\n]*/, '');
-                    ui.hideModal('modal-shopping-list');
+                    // B21 (Beta 6) made the Shopping list a view of Inventory: close it the way its own Back does (js/pages/misc.js:86, :481)
+                    await pages.inventory.hideShoppingList();
                     const h = s => { let x = 0x811c9dc5; for (const ch of s) { x ^= ch.codePointAt(0); x = Math.imul(x, 0x01000193) >>> 0; } return x.toString(16) + ':' + s.length; };
                     return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, h(v.replace(/\s+/g, ' ').trim())]));
                 }, ids);
-                // Captured from the base (B31's head f146709, before this job's change), clock and data as here
+                // Captured from the base (B31's head f146709 merged with B11's d60aef5, before this job's change), clock and data as here
                 const BASE = B32_BASE_PRINTS_BY_ZONE[b31Zone()];
                 assert(Object.keys(BASE).length === 4 && Object.keys(BASE).every(k => texts[k] === BASE[k]), 'a print changed: ' + JSON.stringify(texts) + ' (base ' + JSON.stringify(BASE) + ')');
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
@@ -26446,9 +26447,12 @@ function b32Open(browser, base) {
 }
 // test 7's base fingerprints (FNV-1a of the text and its length), read on the base code in each zone
 // (one set per zone: the progress and contract reports print dates in the device's own zone)
+// B32 fix round v3: the shopping value was re-captured on B32's new base (B31's f146709 merged with B11's d60aef5,
+// which carries B21's Inventory view of the Shopping list, Beta 6), without B32's change: was '6afd8709:298' (the old
+// modal's table), now 'a80d577e:101' (B21's grouped rows; same item, counts and location) in both zones. The other three unchanged.
 const B32_BASE_PRINTS_BY_ZONE = {
-    'America/New_York': { progress: '544e283b:495', steps: '75729caf:1129', contract: '3bbd26:337', shopping: '6afd8709:298' },
-    'Asia/Tokyo': { progress: '7b4b56e6:495', steps: '75729caf:1129', contract: 'aea95943:337', shopping: '6afd8709:298' }
+    'America/New_York': { progress: '544e283b:495', steps: '75729caf:1129', contract: '3bbd26:337', shopping: 'a80d577e:101' },
+    'Asia/Tokyo': { progress: '7b4b56e6:495', steps: '75729caf:1129', contract: 'aea95943:337', shopping: 'a80d577e:101' }
 };
 // The B32 day: seedFakeData (period 1: Ada, Liam, Maya, Noah; Test Team A = Ada + Liam) plus Test Team B (Maya + Noah),
 // class 2 in period 3 (Iris, Omar; Test Team C), a bell schedule with Wildcat and an early dismissal without it (Tue

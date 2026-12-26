@@ -142,32 +142,12 @@ export class WebhookStub {
 // --- Browser + page helpers ---
 export async function launch() {
     const executablePath = process.env.CHROMIUM_PATH || undefined;
-    return chromium.launch({ executablePath });
-}
-
-// Dexie comes from unpkg in production. Locally (no internet) set DEXIE_LOCAL to a
-// Dexie 4.x dist/dexie.js; in CI the real unpkg file is used.
-// i562: in CI every test's page used to fetch Dexie from unpkg itself, about 260 fetches a run. When
-// one failed, js/core/db.js threw at `const db = new Dexie(...)`, and the page's `db` stayed dead:
-// V8 then reports even `typeof db` as "db is not defined", so the start-up wait threw. Now the
-// harness fetches each Dexie file once per run (3 tries) and serves it from memory; if all 3 fail,
-// the page fetches it itself as before.
-const dexieCache = new Map();
-async function dexieBody(url) {
-    if (process.env.DEXIE_LOCAL) return fs.readFileSync(process.env.DEXIE_LOCAL, 'utf8');
-    if (!dexieCache.has(url)) dexieCache.set(url, (async () => {
-        for (let attempt = 1; attempt <= 3; attempt++) {
-            try {
-                const res = await fetch(url);
-                if (res.ok) return await res.text();
-            } catch { /* network error: try again */ }
-            await new Promise(r => setTimeout(r, 1000 * attempt));
-        }
-        return null;
-    })());
-    const body = await dexieCache.get(url);
-    if (body === null) dexieCache.delete(url);   // a later test tries again
-    return body;
+    const browser = await chromium.launch({ executablePath });
+    // I638: every context this browser makes (browser.newContext, and browser.newPage, which makes its own
+    // context through newContext) gets the unpkg guard before any page can open in it
+    const newContext = browser.newContext.bind(browser);
+    browser.newContext = async (...args) => { const context = await newContext(...args); guardContext(context); return context; };
+    return browser;
 }
 
 // --- Beta B02 (i577): the network watch, over every test ---
@@ -187,7 +167,7 @@ const WEBHOOK_HOST = /^script\.google(usercontent)?\.com$/;
 const GOOGLE_SEND_HOST = /(^|\.)(google\.com|googleapis\.com|googleusercontent\.com|forms\.gle)$/;
 const GOOGLE_READ_ONLY_HOST = /^(fonts\.googleapis\.com|fonts\.gstatic\.com)$/;
 // For a test that builds its own context without routeExternals
-export function watchContext(context) { context.on('request', watchRequest); }
+export function watchContext(context) { guardContext(context); context.on('request', watchRequest); }
 function watchRequest(req) {
     let host = '';
     try { host = new URL(req.url()).hostname; } catch { return; }
@@ -204,15 +184,49 @@ function watchRequest(req) {
     }
 }
 
-export async function routeExternals(context, stub) {
-    context.on('request', watchRequest);
-    await context.route('https://unpkg.com/dexie@*/**', async route => {
-        const body = await dexieBody(route.request().url());
-        if (body === null) return route.continue();
-        return route.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body });
+// --- Beta I638 (i638): the unpkg guard, over every test ---
+// The app carries Dexie inside itself since I609 (vendor/dexie-4.0.8.js) and asks nothing of unpkg.com. Any request
+// to unpkg.com (any path), from a page, a popup, a frame or a service worker of any context launch()'s browser makes,
+// is recorded here, and run() fails that test with the URL and where it came from. It listens for the request
+// itself, so it sees one even when a route answers or aborts it. A request the page's Content Security Policy
+// blocks never reaches the network: Chromium's console line for that refusal is counted the same way.
+export const unpkgGuard = { hits: [], reset() { this.hits = []; } };
+const UNPKG_HOST = /(^|\.)unpkg\.com$/i;
+// One context may exempt the pages of an old build it stages on purpose (B01's isolation test): isOldBuild(url)
+// gets the page's or the service worker's address and answers true only for that old build's own pages.
+const unpkgExempt = new WeakMap();
+export function exemptOldBuildFromUnpkgGuard(context, isOldBuild) { unpkgExempt.set(context, isOldBuild); }
+function requestSource(req) {
+    try { const w = req.serviceWorker && req.serviceWorker(); if (w) return { kind: 'service worker', url: w.url() }; } catch { /* not a worker request */ }
+    try { return { kind: 'page', url: req.frame().url() }; } catch { return { kind: 'no page', url: '' }; }
+}
+function unpkgHit(context, url, source) {
+    const exempt = unpkgExempt.get(context);
+    if (exempt && source.url && exempt(source.url)) return;
+    unpkgGuard.hits.push(`${url} (from ${source.kind}${source.url ? ' ' + source.url : ''})`);
+}
+export function guardContext(context) {
+    if (context.__i638Guarded) return;
+    context.__i638Guarded = true;
+    context.on('request', req => {
+        let host = '';
+        try { host = new URL(req.url()).hostname; } catch { return; }
+        if (UNPKG_HOST.test(host)) unpkgHit(context, req.url(), requestSource(req));
     });
-    await context.route('https://unpkg.com/@phosphor-icons/**', route =>
-        route.fulfill({ status: 200, contentType: 'text/javascript', body: '/* icons stubbed in tests */' }));
+    context.on('console', msg => {
+        const text = msg.text();
+        if (!/Content Security Policy/i.test(text)) return;
+        const m = /(https?:\/\/(?:[a-z0-9-]+\.)*unpkg\.com[^\s'"]*)/i.exec(text);
+        if (!m) return;
+        let pageUrl = '';
+        try { pageUrl = msg.page() ? msg.page().url() : ''; } catch { pageUrl = ''; }
+        unpkgHit(context, 'blocked by the page\'s CSP: ' + m[1].replace(/[.,;:]+$/, ''), { kind: 'page', url: pageUrl });
+    });
+}
+
+export async function routeExternals(context, stub) {
+    guardContext(context);
+    context.on('request', watchRequest);
     await context.route('https://fonts.googleapis.com/**', route => route.abort());
     await context.route('https://fonts.gstatic.com/**', route => route.abort());
     await context.route('https://script.google.com/**', route => stub.handle(route));
@@ -328,12 +342,18 @@ export async function run(tests) {
         if (t.skip) { skipped++; console.log(`SKIP  ${t.name} — ${t.skip}`); continue; }
         const started = Date.now();
         networkWatch.reset();
+        unpkgGuard.reset();
+        // I638: a request to unpkg.com fails the test whatever else happened; it is never a flake
+        const unpkgFailure = () => unpkgGuard.hits.length ? 'unpkg guard (I638): this test asked unpkg.com: ' + [...new Set(unpkgGuard.hits)].slice(0, 5).join('; ') : '';
         try {
             await t.fn({ browser, base });
+            if (unpkgFailure()) throw new Error(unpkgFailure());
             if (networkWatch.violations.length) throw new Error('network watch (B02): ' + [...new Set(networkWatch.violations)].slice(0, 5).join('; '));
             passed++; console.log(`PASS  ${t.name} (${Date.now() - started} ms)`);
         } catch (e) {
-            failed++; console.log(`FAIL  ${t.name}\n      ${String(e && e.stack || e).split('\n').slice(0, 4).join('\n      ')}`);
+            const guard = unpkgFailure();
+            const msg = String(e && e.stack || e);
+            failed++; console.log(`FAIL  ${t.name}\n      ${(guard && !msg.includes(guard) ? guard + '\n' + msg : msg).split('\n').slice(0, 4).join('\n      ')}`);
         }
     }
     await browser.close(); server.close();

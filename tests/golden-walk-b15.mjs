@@ -5,7 +5,7 @@
 // students, teams and assignments) through every course tab, every period, the shop-wide Students page and the
 // team page, saves a team note and a team edit there (Change members: one member added), and gives the counts
 // before and after. Auto-Sync must stay off. Prints one JSON summary; exits 1 on any failed check.
-// Run: DEXIE_LOCAL=<dexie.js> node tests/golden-walk-b15.mjs
+// Run: node tests/golden-walk-b15.mjs
 // ============================================
 import fs from 'node:fs';
 import path from 'node:path';

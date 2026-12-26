@@ -208,7 +208,8 @@ guards.BUSY = [
     [() => pages.settings, 'settings', ['saveClass', 'saveNonInstructionalDay', 'importContractGuide', 'importData', 'importEquipment', 'importSkillsLibrary', 'importStandards', 'archiveSchoolYear', 'updateEquipmentPreview', 'applyEquipmentUpdate']],
     [() => pages.skills, 'skills', ['saveSkill', 'saveStandard', 'saveBulkUpdate', 'saveCertifications', 'updateClassroomTitle']],
     [() => (typeof notesManager !== 'undefined' ? notesManager : null), 'notes', ['addNote']],
-    [() => (typeof hubSync !== 'undefined' ? hubSync : null), 'hubSync', ['syncFromCard']]
+    [() => (typeof hubSync !== 'undefined' ? hubSync : null), 'hubSync', ['syncFromCard']],
+    [() => (pages && pages.assignmentEditor) || null, 'assignmentEditor', ['save']]   // Beta B19 (i623) fix 3: the one editor's Save runs once at a time (a double tap saved twice)
 ];
 for (const [get, label, names] of guards.BUSY) guards.wrapBusy(get(), label, names);
 

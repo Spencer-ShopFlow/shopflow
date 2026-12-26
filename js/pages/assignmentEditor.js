@@ -117,15 +117,13 @@ pages.assignmentEditor = {
         // s1010 (i071): the skills ticked are its live links plus any skill skillsAssessed lists without a link
         const visibleIds = new Set(skills.map(s => String(s.id)));
         const ticked = new Set(skillLinks.map(l => String(l.skillId)).filter(id => visibleIds.has(id)));
-        let repair = false;
         const repairIds = [];
         for (const e of (Array.isArray(activity.skillsAssessed) ? activity.skillsAssessed : [])) {
             if (!e || e.skillId == null || ticked.has(String(e.skillId)) || !visibleIds.has(String(e.skillId))) continue;
             ticked.add(String(e.skillId));
             repairIds.push(String(e.skillId));
-            repair = true;
         }
-        this._ctx = { activity, classes, skills, standards, checkpoints, counts, subs, repair, repairIds };
+        this._ctx = { activity, classes, skills, standards, checkpoints, counts, subs, repair: repairIds.length > 0, repairIds };
         // Google Classroom: today's controls (Full Edit's Classroom part, rows #166-#171, with #70's i302 fixes) are
         // shown in this section, loaded for this assignment by today's Full Edit render; Save writes what they hold
         this.returnClassroom();
@@ -135,9 +133,6 @@ pages.assignmentEditor = {
         this._openedAt = activity.updatedAt || null;
         this._orig = this._valuesFrom(activity, checkpoints, stdLinks, [...ticked]);
         this._draft = this._clone(this._orig);
-        // s1010 (i071, Full Edit's rule): a skill skillsAssessed lists without a link opens ticked, and Save links it;
-        // so the stored side has only its live links, and the tick counts as one change until saved
-        if (repairIds.length) this._orig.skills = this._orig.skills.filter(id => !repairIds.includes(id));
         this._draw();
         guards.markClean(this.SCOPE);
         this._ready = token;   // drawn for this open
@@ -389,6 +384,15 @@ pages.assignmentEditor = {
             </div>`;
     },
 
+    // s1010 (i071): Full Edit's note for skills ticked from skillsAssessed without a link, in the editor's words
+    _unlinkedNote: function() {
+        const ids = (this._ctx.repairIds || []).filter(id => this._draft.skills.includes(id));
+        if (!ids.length) return '';
+        const names = ids.map(id => (this._ctx.skills.find(s => String(s.id) === id) || {}).name || ('Skill ' + id)).join(', ');
+        const one = ids.length === 1;
+        return `<p class="form-helper ae-note" id="ae-skills-unlinked-note">Ticked because the contract guide lists ${one ? 'it' : 'them'}, though ${one ? 'it wasn\'t' : 'they weren\'t'} linked: ${escapeHtml(names)}. Grading already counts ${one ? 'it' : 'them'}. Your next Save links ${one ? 'it' : 'them'}; untick to remove.</p>`;
+    },
+
     _section_skills: function() {
         const std = new Set(this._draft.standards);
         const sk = new Set(this._draft.skills);
@@ -399,19 +403,10 @@ pages.assignmentEditor = {
         const wx = this._draft.webxamCoverage.map((code, i) => `<div class="ae-row"><input type="text" class="form-input" aria-label="WebXam code ${i + 1}" value="${escapeHtml(code)}" data-ae-list="webxamCoverage" data-ae-index="${i}"><button type="button" class="btn btn--secondary" aria-label="Remove WebXam code ${i + 1}" data-ae="list-remove" data-ae-list-name="webxamCoverage" data-ae-index="${i}">Remove</button></div>`).join('');
         return `
             <div class="ae-card"><h4 class="ae-sub">Standards (${std.size} linked)</h4><div class="ae-ticks">${stdHtml}</div></div>
-            <div class="ae-card"><h4 class="ae-sub">Skills (${sk.size} linked)</h4><div class="ae-ticks">${skHtml}</div>${this._unlinkedNote(sk)}
-                <p class="form-helper">The skills this assignment assesses. Once its due date passes, each ticked skill counts in skills grading. The contract guide's level lines for each skill are kept.</p></div>
+            <div class="ae-card"><h4 class="ae-sub">Skills (${sk.size} linked)</h4><div class="ae-ticks">${skHtml}</div>
+                <p class="form-helper">The skills this assignment assesses. Once its due date passes, each ticked skill counts in skills grading. The contract guide's level lines for each skill are kept.</p>${this._unlinkedNote()}</div>
             <div class="ae-card"><h4 class="ae-sub">WebXam competency codes (teacher only)</h4>${wx || '<p class="ae-empty">No codes yet.</p>'}
                 <button type="button" class="btn btn--secondary" data-ae="list-add" data-ae-list-name="webxamCoverage">+ Add code</button></div>`;
-    },
-
-    // Full Edit's note (activities.js _showUnlinkedSkillsNote), word for word, for the skills still ticked that Save will link
-    _unlinkedNote: function(ticked) {
-        const ids = (this._ctx.repairIds || []).filter(id => ticked.has(id));
-        if (!ids.length) return '';
-        const names = ids.map(id => (this._ctx.skills.find(s => String(s.id) === id) || {}).name).filter(Boolean).join(', ');
-        const one = ids.length === 1;
-        return `<p class="form-helper" id="ae-skills-unlinked-note">${escapeHtml(`Ticked because the contract guide lists ${one ? 'it' : 'them'}, though ${one ? 'it wasn\'t' : 'they weren\'t'} linked: ${names}. Grading already counts ${one ? 'it' : 'them'}. Save links ${one ? 'it' : 'them'}; untick to remove.`)}</p>`;
     },
 
     _section_grading: function() {
@@ -685,10 +680,14 @@ pages.assignmentEditor = {
     save: async function() {
         if (!this._ctx || !this._draft) return;
         const id = this._id;
+        const formToken = pages.activityEdit._renderToken;   // this open's Full Edit render (each editor open renders it again)
         const fields = this._changedFields();
         const cpc = this._cpChanges();
         const n = this.changeCount();
         if (n === 0) { ui.showToast('Nothing to save: no changes.', 'info'); return; }
+        // s1010 (i071), as Full Edit's Save: a skill skillsAssessed lists without a link opens ticked, and a Save that
+        // writes anything links it too (fix 2, Dec 24). A Save with no edits still writes nothing (i611).
+        if (this._ctx.repair && !fields.includes('skills')) fields.push('skills');
         const d = this._draft;
         if (!d.name.trim()) { ui.showToast('Assignment name is required', 'error'); return; }
         if (!d.classId) { ui.showToast('Please select a class', 'error'); return; }
@@ -751,7 +750,7 @@ pages.assignmentEditor = {
             crData = { classroomLinks: now.links };
             if (maxPts.value !== undefined) crData.defaultPoints = maxPts.value;
             linksBeforeCreate = { ...(crData.classroomLinks || {}) };
-            await ae._processPendingClassroomCreates(crData, d.name.trim(), d.description.trim(), d.endDate, ae._renderToken);
+            await ae._processPendingClassroomCreates(crData, d.name.trim(), d.description.trim(), d.endDate, formToken);
             if (!this._same(crData.classroomLinks || null, stored.classroomLinks || null)) patch.classroomLinks = crData.classroomLinks;
             if (crData.defaultPoints !== undefined && crData.defaultPoints !== stored.defaultPoints) patch.defaultPoints = crData.defaultPoints;
             if (now.materials !== JSON.stringify(stored.materials || [])) patch.materials = ae._materials || [];
@@ -782,8 +781,12 @@ pages.assignmentEditor = {
         await logAction('update', 'activity', id, 'Edit: assignment ' + id + ' (' + n + ' change' + (n === 1 ? '' : 's') + ')');
         if (typeof driveSync !== 'undefined') driveSync.markDirty();
         behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
-        if (crData) { state._classroomPendingCreate = {}; state._classroomLinksTemp = {}; }
+        // i302 (#70), as Full Edit's Save: a save still waiting on Classroom when another assignment was opened in the
+        // editor leaves that other assignment alone (its links, its "create on Save" choice, its unsaved changes, the screen)
+        const stillOpen = ae._renderToken === formToken || this._id === id;
+        if (stillOpen && crData) { state._classroomPendingCreate = {}; state._classroomLinksTemp = {}; }
         ui.showToast('Assignment updated', 'success');
+        if (!stillOpen) return;
         guards.markClean(this.SCOPE);
         await this.mount(id, this._section);
     },

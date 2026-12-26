@@ -1967,3 +1967,6 @@
 .ae-pv-step { border-top: 1px solid var(--line); padding: var(--space-2) 0; }
 .ae-pv-step__head { margin: 0 0 var(--space-1); color: var(--ink); }
 .ae-pv-step--banner .ae-pv-step__head strong { color: var(--accent-text); }
+/* Fix 3 (Dec 24): the Classroom section's id-only student ticks (Privacy mode) take a class, not an inline style */
+.ae-assignee { display: flex; align-items: center; gap: var(--space-2); min-height: var(--touch-min); }
+.ae-note { color: var(--caution); }

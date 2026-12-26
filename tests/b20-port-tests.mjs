@@ -713,7 +713,11 @@ export function b20PortTests({ real, i422Setup, i422Guide, b02 }) {
                 }), ids);
                 assert(opened.one && opened.two, 'the boxes don\'t show what grading counts: ' + JSON.stringify(opened));
                 assert(/Fake Skill Two/.test(opened.note) && /Save links it/.test(opened.note), 'no note naming the unlinked skill: ' + JSON.stringify(opened.note));
-                assert(opened.n === 1, 'the link Save will make is not counted as a change: ' + opened.n);
+                // B19's approved head (15b698c, fix 2): the tick is not counted as a change (a no-edit Save writes nothing, i611);
+                // the next Save that writes anything links it, as Full Edit's Save did
+                assert(opened.n === 0, 'an unchanged open counts changes: ' + opened.n);
+                await pSection(page, 'basics');
+                await page.fill('#ae-f-description', 'Fake description links');
                 await pSave(page);
                 const a1 = await page.evaluate(async id => {
                     const a = await db.activities.get(id);

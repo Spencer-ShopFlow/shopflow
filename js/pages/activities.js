@@ -2482,8 +2482,10 @@ pages.activityEdit = {
 
         const activeYear = await getActiveSchoolYear();
         const allEnrollments = await db.enrollments.toArray();
+        // Beta B19 (i623) fix 6: compare both sides as strings, so a class stored with number periods ([1]) finds its students
+        const classPeriods = cls.periods.map(p => String(p));
         const matchingEnrollments = allEnrollments.filter(e => 
-            cls.periods.includes(String(e.period)) && (e.schoolYear || '') === activeYear
+            classPeriods.includes(String(e.period)) && (e.schoolYear || '') === activeYear
         );
         const studentIds = [...new Set(matchingEnrollments.map(e => e.studentId))];
 
@@ -2504,7 +2506,7 @@ pages.activityEdit = {
         // Beta B19 (i623): in the one editor, Privacy mode shows each student's id (no name, no email); Full Edit as before
         const ids = !!checklist.closest('#ae-classroom-host') && privacyMode.isOn();
         checklist.innerHTML = students.map(s => ids ? `
-            <label style="display: block; padding: 4px 0;">
+            <label class="ae-assignee">
                 <input type="checkbox" class="fe-assignee-cb" value="${escapeHtml(s.email)}" checked>
                 ${escapeHtml(s.anonId ? String(s.anonId) : 'Student ' + s.id)}
             </label>

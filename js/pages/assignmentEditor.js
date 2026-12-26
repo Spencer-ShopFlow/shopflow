@@ -570,7 +570,6 @@ pages.assignmentEditor = {
             case 'save': return this.save();
             case 'undo': return this.undo();
             case 'delete': return this.deleteAssignment();
-            case 'full-edit-classroom': return this.openFullEdit('classroom');
             case 'hub-sync': return this.syncToHub(btn);
             case 'preview': return this.openPreview();
             case 'reimport': return this.openReimport();
@@ -631,20 +630,6 @@ pages.assignmentEditor = {
         if (this._create) { router.navigate('activities'); return; }
         if (this._id && this._ctx) { state.selectedActivity = this._id; router.navigate('activity-detail'); }
         else router.navigate('activities');
-    },
-
-    openFullEdit: function(sectionName) {
-        if (!guards.confirmLeave()) return;
-        const id = this._id;
-        modals.openFullEdit(id);
-        // Today's Full Edit opens with Basic info; this opens the part asked for once it has drawn
-        const want = sectionName;
-        const t0 = Date.now();
-        const tick = () => {
-            if (assignmentShared._formFor && assignmentShared._formFor.id === id) { pages.activityEdit.expandSection(want); return; }
-            if (Date.now() - t0 < 5000) setTimeout(tick, 50);
-        };
-        tick();
     },
 
     deleteAssignment: async function() {

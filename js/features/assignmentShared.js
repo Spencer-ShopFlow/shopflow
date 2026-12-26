@@ -756,6 +756,61 @@ const assignmentShared = {
             });
         }
     },
+
+    // Moved from Full Edit with it (B20): no caller today (it was Full Edit's rubric push; item i594 is about the
+    // action it asks for). Kept, word for word, so the consent screen's destination table still matches the code (s390).
+    _pushRubricToClassroom: async function(activityId, activityData, rubric) {
+      if (!activityData.classroomLinks) return;
+
+      const webhook = appStorage.local.getItem('webhook_wildcat');
+      const token = appStorage.local.getItem('webhook_token') || '';
+      if (!webhook) return;
+
+      const links = activityData.classroomLinks;
+      const levels = rubric.levels || [];
+      const pointsPerLevel = levels.map((_, i) => levels.length - i);
+
+      const criteria = (rubric.criteria || []).map(c => ({
+          title: c.name,
+          description: '',
+          levels: levels.map((levelName, i) => ({
+              title: levelName,
+              description: c.descriptions?.[i] || '',
+              points: pointsPerLevel[i]
+          }))
+      }));
+
+      for (const courseId of Object.keys(links)) {
+          const courseWorkId = links[courseId];
+          if (!courseWorkId || courseWorkId === 'PENDING_CREATE') continue;
+
+          try {
+              const resp = await webhookFetch(webhook, {
+                  method: 'POST',
+                  body: JSON.stringify({
+                      token, action: 'create_classroom_rubric',
+                      courseId, courseWorkId, criteria
+                  })
+              });
+              const result = await resp.json();
+
+              if (result.status === 'success') {
+                  sendWords.toast('Rubric synced to Classroom', 'success', 'the rubric not sent to Classroom');
+              } else {
+                  console.warn('Rubric push failed:', result.message);
+                  if (result.message && result.message.includes('UserIneligibleToModifyRubrics')) {
+                      ui.showToast('Rubric sync requires a premium Google Workspace for Education license', 'warning');
+                  } else if (result.message && result.message.includes('not found')) {
+                      ui.showToast('Rubric push not available — may require Google Developer Preview enrollment', 'warning');
+                  } else {
+                      ui.showToast('Rubric sync error: ' + result.message, 'error');
+                  }
+              }
+          } catch (err) {
+              console.error('Rubric push error:', err);
+          }
+      }
+  },
 };
 
 // The Classroom part's controls call the shared code through one delegated listener (no inline handlers,

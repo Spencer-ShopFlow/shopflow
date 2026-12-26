@@ -7,7 +7,7 @@ const headerBlocks = {
     PLACES: {
         'dashboard': 'Home', 'students': 'Students', 'student-detail': 'Students · Student',
         'attendance': 'Attendance', 'teams': 'Teams', 'team-detail': 'Teams · Team',
-        'activities': 'Assignments', 'activity-detail': 'Assignments · Assignment',
+        'activities': 'Assignments', 'activity-detail': 'Assignments · Assignment', 'assignment-editor': 'Assignments · Edit',
         'checkpoint': 'Checkpoints', 'inventory': 'Inventory', 'calendar': 'Calendar', 'tasks': 'Tasks',
         'progress': 'Progress', 'skills': 'Skills', 'settings': 'Settings'
     },

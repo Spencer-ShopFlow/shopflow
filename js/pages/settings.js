@@ -570,6 +570,7 @@ pages.settings = {
             }
             await db[table].update(id, updates);
             driveSync.markDirty(); await logAction('restore', table, id, `Restored ${table.slice(0, -1)} from Deleted Items`);
+            if (table === 'activities') behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
             ui.showToast('Item restored successfully', 'success');
             this.renderDeletedItems();
         } catch (err) {
@@ -685,8 +686,9 @@ pages.settings = {
             for (const cls of active) modes[cls.id] = await getClassMasteryMode(cls.id);
             // B27 (i589): each class's two Form-question settings (spec §3: mcq.minQuestions, mcq.levelCap)
             const mcq = {};
-            for (const cls of active) mcq[cls.id] = (await masteryEngine.configFor(cls.id)).mcq;
-            active.forEach(cls => this.renderClassCard(cls, container, false, modes[cls.id], mcq[cls.id]));
+            const course = {};   // B26 (Amendment 6): each class's course
+            for (const cls of active) { const cfg = await masteryEngine.configFor(cls.id); mcq[cls.id] = cfg.mcq; course[cls.id] = masteryEngine.courseOf(cfg); }
+            active.forEach(cls => this.renderClassCard(cls, container, false, modes[cls.id], mcq[cls.id], course[cls.id]));
 
             if (archived.length > 0) {
                 const archivedHeader = document.createElement('div');
@@ -701,7 +703,7 @@ pages.settings = {
         }
     },
 
-    renderClassCard: function(cls, container, isArchived, masteryMode, mcq) {
+    renderClassCard: function(cls, container, isArchived, masteryMode, mcq, course) {
         const periods = (cls.periods || []).map(p =>
             `<span class="badge" style="background-color: var(--surface-2); color: var(--ink); border-left: 4px solid ${isArchived ? 'var(--ink-3)' : courseShade(cls)};">
                 ${p === 'wildcat' ? 'Wildcat' : 'P' + p}
@@ -724,6 +726,7 @@ pages.settings = {
                         onchange="pages.settings.toggleSkillsGrading(${cls.id}, this.checked)">
                     Skills grading <span style="color: var(--color-text-tertiary);">(grading tab shows skill observations and Professional Practice)</span>
                 </label>` : ''}
+                ${!isArchived ? this.courseSettingsHtml(cls, masteryMode, course) : ''}
                 ${!isArchived ? this.mcqSettingsHtml(cls, masteryMode, mcq) : ''}
             </div>
             <div style="display: flex; gap: var(--space-xs);">
@@ -740,6 +743,54 @@ pages.settings = {
             if (e.target.matches('input.class-mcq-min')) this.saveMcqSetting(cls.id, { minQuestions: e.target.value });
             else if (e.target.matches('select.class-mcq-cap')) this.saveMcqSetting(cls.id, { levelCap: e.target.value });
         });
+        // B26: the Course picker is wired here too (no inline handlers)
+        const courseBox = card.querySelector('.class-course-settings');
+        if (courseBox) courseBox.addEventListener('change', e => {
+            if (e.target.matches('select.class-course-picker')) this.saveCourse(cls.id, e.target.value);
+        });
+    },
+
+    // B26 (i625, Amendment 6 step 3, row #241): a skills-graded class's Course (none, E1-E4), next to its Skills
+    // grading switch. Teacher-only. Hidden while the class isn't graded by skills, like the Form-question settings.
+    courseSettingsHtml: function(cls, masteryMode, course) {
+        const id = escapeHtml(String(cls.id));
+        const pickId = 'class-course-' + id;
+        return `<div class="class-course-settings" data-class-id="${id}" ${isSkillsGradedMode(masteryMode) ? '' : 'hidden'}>
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-sm); margin-top: var(--space-xs); font-size: var(--font-size-body-small);">
+                        <label for="${pickId}">Course</label>
+                        <select id="${pickId}" class="form-input class-course-picker" data-class-id="${id}" aria-describedby="${pickId}-help" style="width: auto; min-height: 44px;">
+                            <option value="" ${course ? '' : 'selected'}>None</option>
+                            ${masteryEngine.COURSES.map(c => `<option value="${c}" ${course === c ? 'selected' : ''}>${c}</option>`).join('')}
+                        </select>
+                        <span class="class-course-help" id="${pickId}-help" style="color: var(--color-text-tertiary);">Sets which skills this class grades all year (Amendment 6).</span>
+                    </div>
+                </div>`;
+    },
+
+    // B26 (Amendment 6 step 3): saves the class's course into its mastery-config row, keeping every other field
+    // (alwaysOpenSkillIds, B27's mcq settings, anything else) and createdAt; stamps gradedListYear with the active
+    // school year and updatedAt; marks Drive sync dirty (the beta never uploads) and logs it. None takes both
+    // fields out. Then this year's holistic ratings are converted (step 10, D-049 A).
+    saveCourse: async function(classId, course) {
+        try {
+            const chosen = masteryEngine.COURSES.includes(course) ? course : null;
+            const key = 'mastery-config-' + classId;
+            const now = new Date().toISOString();
+            const existing = await db.settings.get(key);
+            const value = (existing && existing.value && typeof existing.value === 'object') ? { ...existing.value } : {};
+            if (chosen) { value.course = chosen; value.gradedListYear = await getActiveSchoolYear(); }
+            else { delete value.course; delete value.gradedListYear; }
+            await db.settings.put({ key, value, createdAt: (existing && existing.createdAt) || now, updatedAt: now });
+            driveSync.markDirty();
+            logAction('update', 'settings', classId, `Course ${chosen || 'none'} for class ${classId}` + (chosen ? ` (graded skills list for ${value.gradedListYear})` : ''));
+            const cls = await db.classes.get(classId);
+            ui.showToast(chosen ? `Course ${chosen} set for ${cls ? cls.name : 'this class'}` : `No course set for ${cls ? cls.name : 'this class'}`, 'success');
+            if (chosen) await pages.activityDetail.convertHolisticRatings(classId);
+        } catch (err) {
+            console.error('Could not save the course:', err);
+            ui.showToast('Could not save the course', 'error');
+            this.renderClasses();
+        }
     },
 
     // B27 (i589, spec §3 and §7): a skills-graded class's two Form-question settings, under its Skills grading switch.
@@ -803,6 +854,9 @@ pages.settings = {
             // B27: the class's Form-question settings show only while it is graded by skills
             const mcqBox = [...document.querySelectorAll('.class-mcq-settings')].find(el => el.dataset.classId === String(classId));
             if (mcqBox) mcqBox.hidden = !isSkillsGradedMode(mode);
+            // B26: so does its Course picker
+            const courseBox = [...document.querySelectorAll('.class-course-settings')].find(el => el.dataset.classId === String(classId));
+            if (courseBox) courseBox.hidden = !isSkillsGradedMode(mode);
             const cls = await db.classes.get(classId);
             logAction('update', 'settings', classId, `Skills grading ${on ? 'on' : 'off'} for class ${classId}`);
             ui.showToast(`Skills grading ${on ? 'on' : 'off'} for ${cls ? cls.name : 'this class'}`, 'success');
@@ -1027,6 +1081,8 @@ pages.settings = {
             this.setAutomationsUI(false);
             // 1-16 (s390): automatic Drive sync stops too (driveSync.autoSyncAllowed); Sync Now still works
             if (typeof driveSync !== 'undefined') driveSync.updateSyncStatusUI();
+            // Beta B12 (i438 App item 5): the day's timed absence emails are cancelled (only with ATTENDANCE_TIMED_EMAILS on)
+            if (typeof attendanceEmails !== 'undefined') attendanceEmails.automationsOff();
             ui.showToast('Email automations disabled, and automatic Drive sync with them. No student data will be transmitted unless you press a button such as Sync Now.', 'info');
         }
     },
@@ -2649,6 +2705,7 @@ pages.settings = {
             const summary = `${n(chosen.length, 'assignment')}: ${n(due, 'due date')}, ${n(cps, 'checkpoint target')}, ${n(starts, 'start date')} moved forward ${n(r.plan.removed, 'school day')}`;
             driveSync.markDirty();
             await logAction('update', 'activities', null, 'Snow-day shift: ' + summary);
+            behindList.pushMissingPlan('assignment-save');   // i570: the shift moved due dates; quiet; Approve never waits for it
             r.summary = summary;
             r.classroom = chosen.filter(x => x.endDate && x.links.length);
             r.hub = chosen.filter(x => x.onHub);   // only assignments students already see on the Hub
@@ -3679,6 +3736,55 @@ pages.settings = {
         return levels;
     },
 
+    // i434 (B09): a checkpoint's recap lists, sinceLastCheckpoint and beforeNextCheckpoint (teacher-only).
+    // Each is a list of plain-text lines: at most 6 lines of at most 160 characters. Never refused: a 7th
+    // and later line is dropped, a long line is cut, a plain string becomes one line, empty lines and lines
+    // that aren't text are dropped, and any other value is dropped; each case adds one warning line.
+    // Returns the cleaned list, or null when there is nothing to store (absent, null or empty).
+    RECAP_FIELDS: { sinceLastCheckpoint: 'Since the last checkpoint', beforeNextCheckpoint: 'Before the next checkpoint' },
+    RECAP_MAX_LINES: 6,
+    RECAP_MAX_CHARS: 160,
+    contractRecapLines: function(value, cpLabel, field, warnings) {
+        if (value === undefined || value === null) return null;
+        const name = `${cpLabel}: '${this.RECAP_FIELDS[field]}'`;
+        const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+        let lines;
+        if (typeof value === 'string') {
+            warnings.push(`${name} was one piece of text, not a list; it was kept as one line.`);
+            lines = [value];
+        } else if (Array.isArray(value)) {
+            lines = value;
+        } else {
+            const kind = typeof value === 'number' ? 'a number' : typeof value === 'boolean' ? 'true or false' : 'an object';
+            warnings.push(`${name} wasn't a list of lines (it's ${kind}), so it wasn't imported.`);
+            return null;
+        }
+        let kept = [];
+        let empty = 0, notText = 0;
+        for (const line of lines) {
+            if (typeof line !== 'string') { notText++; continue; }
+            const text = line.trim();
+            if (!text) { empty++; continue; }
+            kept.push(text);
+        }
+        if (empty) warnings.push(`${name} had ${plural(empty, 'empty line', 'empty lines')}; ${empty === 1 ? 'it was' : 'they were'} left out.`);
+        if (notText) warnings.push(`${name} had ${plural(notText, "line that wasn't text", "lines that weren't text")}; ${notText === 1 ? 'it was' : 'they were'} left out.`);
+        if (kept.length > this.RECAP_MAX_LINES) {
+            warnings.push(`${name} had ${kept.length} lines; the first ${this.RECAP_MAX_LINES} were kept.`);
+            kept = kept.slice(0, this.RECAP_MAX_LINES);
+        }
+        // Cut by characters (Array.from keeps an emoji or accented letter whole), only on the lines kept
+        let cut = 0;
+        const out = kept.map(text => {
+            const chars = Array.from(text);
+            if (chars.length <= this.RECAP_MAX_CHARS) return text;
+            cut++;
+            return chars.slice(0, this.RECAP_MAX_CHARS).join('');
+        });
+        if (cut) warnings.push(`${name} had ${plural(cut, 'line', 'lines')} over ${this.RECAP_MAX_CHARS} characters; ${cut === 1 ? 'it was' : 'they were'} cut to ${this.RECAP_MAX_CHARS}.`);
+        return out.length ? out : null;
+    },
+
     // i174: the assignment field → the guide key it comes from. On an update, a field whose key is
     // absent from the guide keeps its stored value; a present key (even empty) is written.
     // (name, status and instructionSteps have their own rules in importContractGuide.)
@@ -4399,9 +4505,20 @@ pages.settings = {
                             updatedAt: timestamp,
                         };
 
+                        // i434 (B09): the recap lists ride the checkpoint record (teacher-only; not indexed). A
+                        // checkpoint without them gets no new key; on an update, a guide without them clears them.
+                        const recap = {};
+                        for (const field of Object.keys(pages.settings.RECAP_FIELDS)) {
+                            recap[field] = pages.settings.contractRecapLines(cp[field], `Checkpoint ${cp.number || i + 1}`, field, warnings);
+                            if (recap[field]) cpData[field] = recap[field];
+                        }
+
                         let newCpId;
                         const stored = storedFor(i);
                         if (stored) {
+                            for (const field of Object.keys(pages.settings.RECAP_FIELDS)) {
+                                if (!recap[field] && field in stored) cpData[field] = undefined;   // Dexie's update removes the key
+                            }
                             newCpId = stored.id;
                             delete cpData.createdAt;   // keep the original creation timestamp
                             // #35's update rule for target dates: a guide that leaves suggestedDate out keeps the
@@ -4463,6 +4580,7 @@ pages.settings = {
 
             // ── Step 10: Mark dirty & report results ──
             driveSync.markDirty();
+            behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
 
             // Build summary
             const parts = [

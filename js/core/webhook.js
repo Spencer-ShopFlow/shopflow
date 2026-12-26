@@ -19,7 +19,8 @@ const WEBHOOK_RETRY_SAFE = new Set([
     'load_from_drive', 'save_to_drive',            // sync: a read, and a whole-file overwrite
     'check_form_submissions', 'sync_to_hub_sheet', // a read, and a tab rewritten with the same data
     'list_classroom_courses', 'list_classroom_coursework', 'list_classroom_topics', 'list_classroom_students',
-    'cancel_absence', 'update_absence_missed'      // repeating changes nothing
+    'cancel_absence', 'update_absence_missed',     // repeating changes nothing
+    'queue_missing_plan'                           // i435: the webhook stores the plan by overwrite (mwStorePlan_)
 ]);
 const WEBHOOK_SYNC_ACTIONS = new Set(['save_to_drive', 'load_from_drive']);
 const WEBHOOK_EMAIL_ACTIONS = {
@@ -118,7 +119,9 @@ const webhookBanner = {
         if (WEBHOOK_SYNC_ACTIONS.has(action)) {
             this._messages.sync = "Sync didn't finish: Google's reply was lost. Nothing on this device is lost. It will try again, or use Sync Now in Settings. (Card G)";
         } else if (WEBHOOK_EMAIL_ACTIONS[action]) {
-            this._messages.email = `No reply from Google for ${WEBHOOK_EMAIL_ACTIONS[action]}. It may have gone through — check your Sent mail before sending again. (Card E)`;
+            // Beta B12 (i438's failure banner): an absence or no-show email failing never touches the marks
+            const safe = /absence|no-show/.test(WEBHOOK_EMAIL_ACTIONS[action]) ? ' Attendance itself is saved.' : '';
+            this._messages.email = `No reply from Google for ${WEBHOOK_EMAIL_ACTIONS[action]}. It may have gone through — check your Sent mail before sending again.${safe} (Card E)`;
         } else {
             return;
         }

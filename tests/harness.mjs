@@ -229,7 +229,7 @@ export function testTimeZone() { return process.env.SHOPFLOW_TEST_TZ || NEW_YORK
 // Opens the app with a fresh, empty database. Returns { page, errors, logs, stub }.
 // initScript (optional): a function run in the page before the app's scripts, e.g. to make a start-up step fail (i419)
 // timezoneId (optional): the browser's zone; testTimeZone() when not given (i564)
-export async function openApp(browser, base, { stub = new WebhookStub(), localStorageInit = {}, clockTime = null, initScript = null, timezoneId = null } = {}) {
+export async function openApp(browser, base, { stub = new WebhookStub(), localStorageInit = {}, clockTime = null, initScript = null, timezoneId = null, beforeGoto = null } = {}) {
     const context = await browser.newContext({ serviceWorkers: 'block', timezoneId: timezoneId || testTimeZone() });
     await routeExternals(context, stub);
     // B01: a beta page keeps its settings under its namespace, so the seeded keys go there too
@@ -241,6 +241,8 @@ export async function openApp(browser, base, { stub = new WebhookStub(), localSt
         window.alert = () => {};
     }, { init: localStorageInit, prefix: keyPrefixFor(base) });
     if (initScript) await context.addInitScript(initScript);
+    // Beta B12: a test may add its own routes (for example a changed copy of one app file) before the page loads
+    if (beforeGoto) await beforeGoto(context);
     const page = await context.newPage();
     // Optional fixed wall-clock time (e.g. an evening in New York) for date tests
     if (clockTime) await page.clock.install({ time: new Date(clockTime) });

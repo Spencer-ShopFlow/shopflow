@@ -1011,7 +1011,7 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                     await page.evaluate(() => ui.hideModal('modal-beta-would-send'));
                     await b19Open(page, id, 'hub');
                     const reopened = await page.evaluate(() => document.getElementById('ae-hub-status').textContent);
-                    assert(storedSync === null && atTap === 'Not synced yet' && reopened === 'Not synced yet', 'the stopped sync stored or showed a sync: ' + JSON.stringify({ storedSync, atTap, reopened }));
+                    assert(storedSync === null && atTap === 'Not synced (sending is off)' && reopened === 'Not synced yet', 'the stopped sync stored or showed a sync: ' + JSON.stringify({ storedSync, atTap, reopened }));
                     assert(t.includes('info: Sending is off: the Student Hub not updated'), 'the sending-off toast: ' + JSON.stringify(t));
                     assert(!t.some(x => /\bSent\b|✓|Synced to|synced\./.test(x)), 'a message says it went: ' + JSON.stringify(t));
                     assert(stub.callsFor('sync_to_hub_sheet').length === 0, 'a Hub sync left the beta');

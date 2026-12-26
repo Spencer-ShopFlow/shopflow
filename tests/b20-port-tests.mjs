@@ -945,7 +945,7 @@ export function b20PortTests({ real, i422Setup, i422Guide, b02 }) {
                     t = await toasts();
                     assert(t.some(x => /Sending is off: the Student Hub not updated/.test(x)) && !t.some(x => /Synced|✓/.test(x)), 'the editor\'s Sync to Hub: ' + t.join(' | '));
                     assert(await page.evaluate(id => db.activities.get(id).then(a => a.lastHubSync || null), ids.activityId) === null, 'a stopped Hub send stored a sync time');
-                    assert(await page.evaluate(() => document.getElementById('ae-hub-status').textContent) === 'Not synced yet', 'the editor\'s Hub line after a stopped send');
+                    assert(await page.evaluate(() => document.getElementById('ae-hub-status').textContent) === 'Not synced (sending is off)', 'the editor\'s Hub line after a stopped send (Full Edit\'s words, META item 7)');
                     assert(stub.callsFor('sync_to_hub_sheet').length === 0 && stub.callsFor('update_classroom_coursework').length === 0, 'a send left the page');
                     // A create waiting for Save: the editor's Save stores no link to a coursework that was never made
                     await page.evaluate(aid => db.activities.update(aid, { classroomLinks: null }), ids.activityId);

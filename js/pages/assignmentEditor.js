@@ -672,6 +672,9 @@ pages.assignmentEditor = {
             const note = document.getElementById('ae-reimport-note');
             if (note) note.outerHTML = this._reimportNote(a);
             if (this._section === 'hub') this._drawSection();
+            // B19's review (META item 7): at the tap, a stopped send says what Full Edit's line says (sendWords, B2W)
+            const line = document.getElementById('ae-hub-status');
+            if (line && !a.lastHubSync && sendWords.off()) line.textContent = 'Not synced (sending is off)';
         }
     },
 

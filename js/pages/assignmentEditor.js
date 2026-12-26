@@ -759,7 +759,7 @@ pages.assignmentEditor = {
     },
 
     // B20 4.4: Save in create mode writes the record today's Full Edit create writes for the same values
-    // (activities.js saveActivity, create branch): every field, in its create shape, then checkpoints and links.
+    // (Full Edit's save, create branch, at 15b698c; retired by B20): every field, in its create shape, then checkpoints and links.
     _saveCreate: async function() {
         const d = this._draft, g = d.g, ae = assignmentShared;
         const ff = formImport.cleanFormFields(d.formUrl, d.formSpreadsheetId, null);

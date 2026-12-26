@@ -198,8 +198,8 @@ const guards = {
 // ── Which actions are guarded ──
 // [object, label, method names]: each must exist (a test checks every one is wrapped)
 guards.BUSY = [
-    [() => (typeof modals !== 'undefined' ? modals : null), 'modals', ['saveStudent', 'saveTeam', 'saveActivity', 'saveInventoryItem', 'submitCheckout', 'checkIn',
-        'saveTask', 'saveEvent', 'completeEndClass', 'addTeacher', 'updateClassroomCoursework']],
+    [() => (typeof modals !== 'undefined' ? modals : null), 'modals', ['saveStudent', 'saveTeam', 'saveInventoryItem', 'submitCheckout', 'checkIn',
+        'saveTask', 'saveEvent', 'completeEndClass', 'addTeacher']],
     [() => (typeof assignmentShared !== 'undefined' ? assignmentShared : null), 'assignmentShared', ['updateCoursework', 'createTopic']],   // Beta B20 (i624): the Classroom part's sends (Full Edit's Save and Sync went with it)
     [() => pages.activityDetail, 'activityDetail', ['sendAllFeedback', 'sendStudentFeedback', 'pushToClassroom', 'checkFormSubmissions', 'saveFormMapping']],
     [() => pages.attendance, 'attendance', ['markRestPresent', 'sendWildcatNoShows', 'clearPeriodToday']],

@@ -1,11 +1,15 @@
 // ============================================
 // Beta B20 (i624) test 3: twins, through the one editor's Student guide parts, of the old tests that drive
 // Full Edit's Activity Guide (or Quick Edit), each keeping the old test's assertion (lesson 3). The old tests
-// stay in smoke.mjs until the retirement (task file 4.5 step 5) removes the forms; each twin's name says which
-// old test it twins. Invented data only (seedFakeData's "Test ..." rows, "Fake ..." values).
+// were retired with the forms (task file 4.5 step 5); each twin's name or comment says which old test it twins,
+// and where an old test compared with today's Full Edit or Quick Edit, the twin compares with what they did at
+// B19's approved head 15b698c (tests/fixtures/b20-fulledit-15b698c.json). Invented data only (seedFakeData's "Test ..." rows, "Fake ..." values).
 // Spread into smoke.mjs's list: ...b20PortTests({ real, i422Setup, i422Guide, b02: { b02Open, b02Clear, b02Expect, b02Sheet } })
 // ============================================
 import { openApp, seedFakeData, assert } from './harness.mjs';
+import fs from 'node:fs';
+// META item 8: today's Full Edit and Quick Edit results, recorded at B19's approved head 15b698c (tests/fixtures)
+const B20_RECORDED = JSON.parse(fs.readFileSync(new URL('./fixtures/b20-fulledit-15b698c.json', import.meta.url), 'utf8'));
 import { openBeta, copyIn } from './b03-tests.mjs';
 import { B20_GUIDE } from './b20-tests.mjs';
 
@@ -250,40 +254,25 @@ export function b20PortTests({ real, i422Setup, i422Guide, b02 }) {
             // Retirement table row (4.6): Quick Edit's start and end (#116)
             name: 'beta B20 (i624) Quick Edit row (#116): start and end saved in the editor\'s Basics and dates equal what Quick Edit writes on the base, field by field (one missing-work push each, nothing else changed)',
             fn: async ({ browser, base }) => {
-                // One page, one row: Quick Edit first, then the row is put back exactly and the editor makes the same edit
+                // Quick Edit's writes for the same edit were recorded at B19's approved head 15b698c (Quick Edit retired by B20)
                 const { page, errors, context } = await openApp(browser, base);
-                const { activityId } = await seedFakeData(page);
+                const { activityId, classId } = await seedFakeData(page);
                 await page.evaluate(() => { window.__qp = 0; const p = behindList.pushMissingPlan; behindList.pushMissingPlan = function (...a) { window.__qp++; return p.apply(this, a); }; });
                 const before = await page.evaluate(id => db.activities.get(id), activityId);
                 const rest = id => page.evaluate(async id => JSON.stringify({ cps: await db.checkpoints.where('activityId').equals(id).toArray(), st: await db.activityStandards.where('activityId').equals(id).toArray(), sk: await db.activitySkills.where('activityId').equals(id).toArray() }), id);
                 const rest0 = await rest(activityId);
-                // Quick Edit, as today (the assignment page's button)
-                await page.evaluate(id => { state.selectedActivity = id; router.navigate('activity-detail'); }, activityId);
-                await page.waitForTimeout(400);
-                await page.evaluate(id => modals.showQuickEdit(id), activityId);
-                await page.waitForSelector('#modal-quick-edit:not(.hidden)');
-                await page.fill('#qe-start-date', '2026-12-02');
-                await page.fill('#qe-end-date', '2026-12-19');
-                await page.evaluate(() => modals.saveQuickEdit());
-                await page.waitForFunction(id => db.activities.get(id).then(a => a.endDate === '2026-12-19'), activityId, { timeout: 8000 });
-                await page.waitForTimeout(300);
-                const quick = await page.evaluate(id => db.activities.get(id), activityId);
-                const quickPlans = await page.evaluate(() => window.__qp);
-                const quickRest = await rest(activityId);
-                // The row put back, then the editor's Basics and dates
-                await page.evaluate(b => db.activities.put(b), before);
-                await page.evaluate(() => { window.__qp = 0; });
                 await pOpen(page, activityId, 'basics');
                 await page.fill('#ae-f-startDate', '2026-12-02');
                 await page.fill('#ae-f-endDate', '2026-12-19');
                 await pSave(page);
                 const ed = await page.evaluate(id => db.activities.get(id), activityId);
                 const edPlans = await page.evaluate(() => window.__qp);
-                const strip = a => { const o = { ...a }; delete o.updatedAt; return o; };
+                const strip = a => { const o = {}; for (const k of Object.keys(a).sort()) if (!['id', 'uid', 'createdAt', 'updatedAt'].includes(k)) o[k] = k === 'classId' ? (a[k] === classId ? '<classId>' : a[k]) : a[k]; return o; };
+                const quick = B20_RECORDED.qe_row, quickPlans = B20_RECORDED.qe_plans;
                 assert(quick.startDate === '2026-12-02' && quick.endDate === '2026-12-19', 'Quick Edit wrote: ' + JSON.stringify([quick.startDate, quick.endDate]));
-                assert(JSON.stringify(strip(ed)) === JSON.stringify(strip(quick)), 'the editor\'s row differs from Quick Edit\'s:\n' + JSON.stringify(strip(ed)) + '\nQuick Edit:\n' + JSON.stringify(strip(quick)));
-                assert(ed.updatedAt > before.updatedAt && quick.updatedAt > before.updatedAt, 'updatedAt not moved');
-                assert(quickRest === rest0 && await rest(activityId) === rest0, 'checkpoints or links changed');
+                assert(JSON.stringify(strip(ed)) === JSON.stringify(quick), 'the editor\'s row differs from Quick Edit\'s:\n' + JSON.stringify(strip(ed)) + '\nQuick Edit:\n' + JSON.stringify(quick));
+                assert(ed.updatedAt > before.updatedAt && ed.uid === before.uid && ed.createdAt === before.createdAt, 'updatedAt not moved, or uid or createdAt changed');
+                assert(B20_RECORDED.qe_rest_unchanged && await rest(activityId) === rest0, 'checkpoints or links changed');
                 assert(quickPlans === 1 && edPlans === 1, `missing-work pushes: Quick Edit ${quickPlans}, editor ${edPlans}`);
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
                 await context.close();
@@ -847,11 +836,11 @@ export function b20PortTests({ real, i422Setup, i422Guide, b02 }) {
                 const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
                 const { activityId } = await seedFakeData(page);
                 await pOpen(page, activityId, 'classroom');
-                await page.evaluate(() => pages.activityEdit.loadCourses());
-                await page.evaluate(async () => { document.getElementById('fe-classroom-course').value = 'FAKE-COURSE-1'; await pages.activityEdit.loadCoursework(); });
+                await page.evaluate(() => assignmentShared.loadCourses());
+                await page.evaluate(async () => { document.getElementById('fe-classroom-course').value = 'FAKE-COURSE-1'; await assignmentShared.loadCoursework(); });
                 const options = await page.evaluate(() => [...document.getElementById('fe-grade-category').options].map(o => o.textContent));
                 assert(JSON.stringify(options) === JSON.stringify(['No category', 'Fake Skills', 'Fake Practice']), 'Grade Category options: ' + JSON.stringify(options));
-                await page.evaluate(() => { document.getElementById('fe-grade-category').value = 'FAKE-CAT-P'; pages.activityEdit.createCoursework(); });
+                await page.evaluate(() => { document.getElementById('fe-grade-category').value = 'FAKE-CAT-P'; assignmentShared.createCoursework(); });
                 await pSave(page);
                 const sent = stub.callsFor('create_classroom_coursework').map(c => c.body.gradeCategory);
                 assert(JSON.stringify(sent) === JSON.stringify([{ id: 'FAKE-CAT-P', name: 'Fake Practice' }]), 'grade category sent: ' + JSON.stringify(sent));
@@ -882,7 +871,7 @@ export function b20PortTests({ real, i422Setup, i422Guide, b02 }) {
                 stub.reply('list_classroom_coursework', { status: 'success', coursework: [{ id: 'OWN-CW', title: 'Test Activity 1', maxPoints: 100 }] });
                 stub.reply('list_classroom_topics', { status: 'success', topics: [] });
                 await pOpen(page, activityId, 'classroom');
-                await page.evaluate(() => pages.activityEdit.loadCourses());
+                await page.evaluate(() => assignmentShared.loadCourses());
                 await page.waitForFunction(() => document.getElementById('fe-classroom-course').value === 'FAKE-COURSE-1' && document.getElementById('fe-cw-group').style.display !== 'none', null, { timeout: 5000 });
                 await page.waitForTimeout(300);
                 const shown = await page.evaluate(() => ({
@@ -931,7 +920,7 @@ export function b20PortTests({ real, i422Setup, i422Guide, b02 }) {
                     await page.evaluate(async () => {
                         document.getElementById('fe-classroom-course').innerHTML = '<option value="FAKE-COURSE" selected>Fake course</option>';
                         document.getElementById('fe-classroom-cw').innerHTML = '<option value="FAKE-CW" selected>Fake cw</option>';
-                        await pages.activityEdit.updateCoursework();
+                        await assignmentShared.updateCoursework();
                     });
                     await page.evaluate(() => { if (typeof betaSend !== 'undefined' && betaSend.closeSheet) betaSend.closeSheet(); });
                     let t = await toasts();
@@ -952,9 +941,9 @@ export function b20PortTests({ real, i422Setup, i422Guide, b02 }) {
                     await pOpen(page, ids.activityId, 'classroom');
                     await page.evaluate(() => {
                         document.getElementById('fe-classroom-course').innerHTML = '<option value="">Not linked</option><option value="FAKE-COURSE-1" selected>Fake course</option>';
-                        state._classroomPendingCreate = { 'FAKE-COURSE-1': { courseId: 'FAKE-COURSE-1', forActivity: pages.activityEdit._formFor && pages.activityEdit._formFor.id, renderToken: pages.activityEdit._renderToken } };
+                        state._classroomPendingCreate = { 'FAKE-COURSE-1': { courseId: 'FAKE-COURSE-1', forActivity: assignmentShared._formFor && assignmentShared._formFor.id, renderToken: assignmentShared._renderToken } };
                     });
-                    const pend = await page.evaluate(() => pages.activityEdit._pendingFor('FAKE-COURSE-1'));
+                    const pend = await page.evaluate(() => assignmentShared._pendingFor('FAKE-COURSE-1'));
                     if (pend) {
                         await pSection(page, 'basics');
                         await page.fill('#ae-f-description', 'Fake beta create');
@@ -1013,24 +1002,24 @@ export function b20PortTests({ real, i422Setup, i422Guide, b02 }) {
                 try {
                     stub.reply('list_classroom_courses', { status: 'success', courses: [{ id: 'FAKE-COURSE-1', name: 'Fake Course One', section: '' }] });
                     await pOpen(page, ids.activityId, 'classroom');
-                    await page.evaluate(() => pages.activityEdit.loadCourses());
+                    await page.evaluate(() => assignmentShared.loadCourses());
                     await page.waitForTimeout(300);
                     const options = await page.evaluate(() => [...document.querySelectorAll('#ae-classroom-host #fe-classroom-course option')].map(o => o.textContent));
                     assert(stub.callsFor('list_classroom_courses').length === 1 && options.includes('Fake Course One'), 'Load Courses: ' + JSON.stringify(options));
                     assert(!(await b02Sheet(page)), 'a read opened the sheet');
                     await b02Clear(page);
-                    await page.evaluate(() => { document.getElementById('fe-classroom-course').value = 'FAKE-COURSE-1'; return pages.activityEdit.createTopic(); });
+                    await page.evaluate(() => { document.getElementById('fe-classroom-course').value = 'FAKE-COURSE-1'; return assignmentShared.createTopic(); });
                     await page.waitForTimeout(300);
                     await b02Expect(page, stub, { items: [{ action: 'create_classroom_topic', kind: 'Classroom', count: 1, has: ['FAKE-COURSE-1'] }] });
                     await b02Clear(page);
-                    await page.evaluate(() => { const cw = document.getElementById('fe-classroom-cw'); cw.innerHTML = '<option value="FAKE-CW-1">Fake CW</option>'; cw.value = 'FAKE-CW-1'; return pages.activityEdit.updateCoursework(); });
+                    await page.evaluate(() => { const cw = document.getElementById('fe-classroom-cw'); cw.innerHTML = '<option value="FAKE-CW-1">Fake CW</option>'; cw.value = 'FAKE-CW-1'; return assignmentShared.updateCoursework(); });
                     await page.waitForTimeout(300);
                     await b02Expect(page, stub, { items: [{ action: 'update_classroom_coursework', kind: 'Classroom', count: 1, has: ['FAKE-CW-1', 'Test Activity 1'] }] });
                     // Create: waiting for the editor's Save, then stopped and shown
                     await b02Clear(page);
                     await page.evaluate(() => {
                         document.getElementById('fe-classroom-cw').innerHTML = '<option value="">Select assignment...</option>';
-                        state._classroomPendingCreate = { 'FAKE-COURSE-1': { courseId: 'FAKE-COURSE-1', maxPoints: 100, renderToken: pages.activityEdit._renderToken } };
+                        state._classroomPendingCreate = { 'FAKE-COURSE-1': { courseId: 'FAKE-COURSE-1', maxPoints: 100, renderToken: assignmentShared._renderToken } };
                     });
                     await pSection(page, 'basics');
                     await page.fill('#ae-f-name', 'Fake New Assignment');

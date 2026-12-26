@@ -872,16 +872,7 @@ const tests = [
             }
             assert(pickers.levels === 3, `checkpoint preload has ${pickers.levels} levels, expected 3 live ones`);
 
-            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-            await page.waitForFunction(() => document.querySelectorAll('.fe-skill-cb').length > 0, null, { timeout: 5000 });
-            await page.waitForTimeout(300);
-            const fe = await page.evaluate(() => [...document.querySelectorAll('.fe-skill-cb')].map(cb => ({ name: cb.parentElement.textContent.trim(), checked: cb.checked })));
-            assert(!fe.some(x => /Retired|Old Skill/.test(x.name)), 'Full Edit lists a hidden skill');
-            assert(fe.find(x => x.name === 'Fake Kept Skill')?.checked, 'Full Edit lost the live link');
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(800);
-            const linksAfter = await page.evaluate(aid => db.activitySkills.where('activityId').equals(aid).toArray(), ids.activityId);
-            assert(linksAfter.some(l => l.skillId === s.retired) && linksAfter.some(l => l.skillId === s.merged && l.deletedAt), 'Full Edit save removed links on hidden skills (hidden history)');
+            // Beta B20 (i624): the Full Edit part is retired with Full Edit; its twin, "beta B20 (i624) port P16 C3", keeps its assertions
 
             // Student Skills tab: no hidden skill under assessed or not-yet-assessed
             await page.evaluate(sid => router.navigate('student-detail', sid), ids.studentIds[1]);
@@ -1636,79 +1627,6 @@ const tests = [
         }
     },
     {
-        name: 'form link: an old non-Forms link saves unchanged through Full Edit; a changed one is still refused (3-02 follow-up, B7)',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, {});
-            const ids = await seedFakeData(page);
-            const OLD_URL = 'https://example.test/old-student-link', OLD_SHEET = 'old-sheet-1';
-            await page.evaluate(({ aid, u, s }) => db.activities.update(aid, { formUrl: u, formSpreadsheetId: s }), { aid: ids.activityId, u: OLD_URL, s: OLD_SHEET });
-            await page.evaluate(() => { window.__toasts = []; const orig = ui.showToast.bind(ui); ui.showToast = (m, t, d) => { window.__toasts.push({ m, t }); return orig(m, t, d); }; });
-            const open = async () => {
-                await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-                await page.waitForFunction(v => document.getElementById('fe-form-url')?.value === v, OLD_URL, { timeout: 5000 });
-                await page.waitForTimeout(300);
-            };
-            const stored = () => page.evaluate(id => db.activities.get(id).then(a => ({ u: a.formUrl, s: a.formSpreadsheetId, d: a.description })), ids.activityId);
-            // Unchanged old values: an unrelated edit saves, and the link and sheet id stay exactly as they were
-            await open();
-            await page.evaluate(() => { document.getElementById('fe-description').value = 'Fake edited description'; });
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(800);
-            let r = await stored();
-            assert(r.d === 'Fake edited description' && r.u === OLD_URL && r.s === OLD_SHEET, 'unchanged old link did not save as it was: ' + JSON.stringify(r) + ' toasts: ' + JSON.stringify(await page.evaluate(() => window.__toasts)));
-            // A changed link that isn't a Forms link is still refused, with the same message, and nothing is saved
-            await open();
-            await page.evaluate(() => { document.getElementById('fe-form-url').value = 'https://example.test/another-link'; document.getElementById('fe-description').value = 'Should not save'; });
-            await page.evaluate(() => { window.__toasts = []; });
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(500);
-            const t = await page.evaluate(() => window.__toasts);
-            r = await stored();
-            assert(t.some(x => x.t === 'error' && /^The Google Form URL must be a Google Forms link .*Nothing was saved\.$/.test(x.m)), 'no refusal for a changed non-Forms link: ' + JSON.stringify(t));
-            assert(r.u === OLD_URL && r.d === 'Fake edited description', 'a refused save changed the record: ' + JSON.stringify(r));
-            // A changed sheet id is checked too
-            await open();
-            await page.evaluate(() => { document.getElementById('fe-form-spreadsheet').value = 'short'; window.__toasts = []; });
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(500);
-            assert((await page.evaluate(() => window.__toasts)).some(x => x.t === 'error' && /Spreadsheet ID should be the long id/.test(x.m)), 'a changed bad sheet id was not refused');
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-    {
-        name: 'form link: an old non-Forms link saves unchanged through the quick edit; a changed one is still refused (3-02 follow-up, B7)',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, {});
-            const ids = await seedFakeData(page);
-            const OLD_URL = 'https://example.test/old-student-link', OLD_SHEET = 'old-sheet-1';
-            await page.evaluate(({ aid, u, s }) => db.activities.update(aid, { formUrl: u, formSpreadsheetId: s }), { aid: ids.activityId, u: OLD_URL, s: OLD_SHEET });
-            await page.evaluate(() => { window.__toasts = []; const orig = ui.showToast.bind(ui); ui.showToast = (m, t, d) => { window.__toasts.push({ m, t }); return orig(m, t, d); }; });
-            const stored = () => page.evaluate(id => db.activities.get(id).then(a => ({ u: a.formUrl, s: a.formSpreadsheetId, d: a.description })), ids.activityId);
-            const open = async () => {
-                await page.evaluate(id => modals.showEditActivity(id), ids.activityId);
-                await page.waitForFunction(v => document.getElementById('activity-form-url')?.value === v, OLD_URL, { timeout: 5000 });
-                await page.waitForTimeout(300);
-            };
-            await open();
-            await page.evaluate(() => { document.getElementById('activity-description').value = 'Fake quick edit'; });
-            await page.evaluate(() => modals.saveActivity());
-            await page.waitForTimeout(800);
-            let r = await stored();
-            assert(r.d === 'Fake quick edit' && r.u === OLD_URL && r.s === OLD_SHEET, 'unchanged old link did not save as it was: ' + JSON.stringify(r) + ' toasts: ' + JSON.stringify(await page.evaluate(() => window.__toasts)));
-            await open();
-            await page.evaluate(() => { document.getElementById('activity-form-url').value = 'https://example.test/another-link'; document.getElementById('activity-description').value = 'Should not save'; window.__toasts = []; });
-            await page.evaluate(() => modals.saveActivity());
-            await page.waitForTimeout(500);
-            const t = await page.evaluate(() => window.__toasts);
-            r = await stored();
-            assert(t.some(x => x.t === 'error' && /^The Google Form URL must be a Google Forms link .*Nothing was saved\.$/.test(x.m)), 'no refusal for a changed non-Forms link: ' + JSON.stringify(t));
-            assert(r.u === OLD_URL && r.d === 'Fake quick edit', 'a refused save changed the record: ' + JSON.stringify(r));
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-    {
         name: 'auto-check: fires once when its time has passed, not only on the exact minute (3-02, BUG21)',
         fn: async ({ browser, base }) => {
             const ls = { 'automations-enabled': 'true', 'auto-check-time-1': '08:00', 'auto-check-time-2': '12:00' };
@@ -1913,15 +1831,19 @@ const tests = [
         name: 's730: Classroom "On start date" and "Scheduled" are 6:00 AM / the picked time after the Mar 14 clock change',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base, { timezoneId: NEW_YORK, clockTime: '2027-03-10T09:00:00-05:00' });
+            // Beta B20 (i624): Full Edit is retired; the Classroom part runs in the one editor, which holds the name and dates
+            const { activityId: s730Id } = await seedFakeData(page);
+            await page.evaluate(id => pages.assignmentEditor.open(id, 'classroom'), s730Id);
+            await page.waitForFunction(id => pages.assignmentEditor._id === id && pages.assignmentEditor._ready === pages.assignmentEditor._token && assignmentShared._formFor && assignmentShared._formFor.id === id, s730Id, { timeout: 8000 });
             const pick = async (mode, start, scheduled) => page.evaluate(async ([mode, start, scheduled]) => {
                 const course = document.getElementById('fe-classroom-course');
                 course.innerHTML = '<option value="FAKE-COURSE">Fake course</option>';
                 course.value = 'FAKE-COURSE';
-                document.getElementById('fe-start-date').value = start;
+                pages.assignmentEditor._draft.startDate = start;   // was Full Edit's start date box
                 document.getElementById('fe-scheduled-time').value = scheduled || '';
                 document.querySelectorAll('input[name="fe-publish-mode"]').forEach(r => { r.checked = r.value === mode; });
                 state._classroomPendingCreate = {};
-                pages.activityEdit.createCoursework();
+                assignmentShared.createCoursework();
                 const p = state._classroomPendingCreate['FAKE-COURSE'] || {};
                 return { publishState: p.publishState, scheduledTime: p.scheduledTime };
             }, [mode, start, scheduled]);
@@ -1956,14 +1878,17 @@ const tests = [
             assert(snooze.mon === '2026-12-14', 'Snooze\'s Mon is not Mon Dec 14');   // Beta B22: read from the button's date (no inline handler now)
 
             // Classroom update: an end date of tomorrow is still in the future, so the due date is sent
+            // Beta B20 (i624): Full Edit is retired; the Classroom part runs in the one editor, which holds the name and dates
+            await page.evaluate(id => pages.assignmentEditor.open(id, 'classroom'), (await page.evaluate(() => db.activities.toArray()))[0].id);
+            await page.waitForFunction(() => pages.assignmentEditor._ready === pages.assignmentEditor._token && assignmentShared._formFor && assignmentShared._formFor.id === pages.assignmentEditor._id, null, { timeout: 8000 });
             await page.evaluate(async () => {
                 const course = document.getElementById('fe-classroom-course');
                 course.innerHTML = '<option value="FAKE-COURSE">Fake course</option>'; course.value = 'FAKE-COURSE';
                 const cw = document.getElementById('fe-classroom-cw');
                 cw.innerHTML = '<option value="FAKE-CW">Fake work</option>'; cw.value = 'FAKE-CW';
-                document.getElementById('fe-name').value = 'Fake assignment';
-                document.getElementById('fe-end-date').value = '2026-12-11';
-                await pages.activityEdit.updateCoursework();
+                pages.assignmentEditor._draft.name = 'Fake assignment';   // was Full Edit's name and end date boxes
+                pages.assignmentEditor._draft.endDate = '2026-12-11';
+                await assignmentShared.updateCoursework();
             });
             const upd = stub.callsFor('update_classroom_coursework');
             assert(upd.length === 1, `expected one Classroom update call, got ${upd.length}`);
@@ -3312,43 +3237,6 @@ const tests = [
         }
     },
     {
-        name: 'full edit: opening fake A then fake B shows B\'s Classroom link (or none), and Save doesn\'t copy A\'s (1-11)',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
-            const { classId, activityId: aId } = await seedFakeData(page);
-            const bId = await page.evaluate(async classId => {
-                const today = getTodayString(), now = new Date().toISOString();
-                return db.activities.add({ name: 'Test Activity B', classId, startDate: today, endDate: today, status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
-            }, classId);
-            await page.evaluate(id => db.activities.update(id, { classroomLinks: { 'FAKE-COURSE-1': 'FAKE-CW-A' } }), aId);
-            const openEdit = async (id, name) => {
-                await page.evaluate(id => modals.openFullEdit(id), id);
-                await page.waitForFunction(n => document.getElementById('fe-name')?.value === n, name, { timeout: 5000 });
-                await page.waitForTimeout(300);
-            };
-            // Open A and pick its (fake) course and coursework, as "Load Courses" would
-            await openEdit(aId, 'Test Activity 1');
-            await page.evaluate(() => {
-                document.getElementById('fe-classroom-course').innerHTML = '<option value="">Not linked</option><option value="FAKE-COURSE-1">Fake Course</option>';
-                document.getElementById('fe-classroom-course').value = 'FAKE-COURSE-1';
-                document.getElementById('fe-classroom-cw').innerHTML = '<option value="">Select assignment...</option><option value="FAKE-CW-A">Fake coursework A</option>';
-                document.getElementById('fe-classroom-cw').value = 'FAKE-CW-A';
-            });
-            // Now open B, which has no Classroom link
-            await openEdit(bId, 'Test Activity B');
-            const shown = await page.evaluate(() => ({ course: document.getElementById('fe-classroom-course').value, cw: document.getElementById('fe-classroom-cw').value }));
-            assert(!shown.course && !shown.cw, `B's form still shows A's Classroom selection: ${JSON.stringify(shown)}`);
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(800);
-            const links = await page.evaluate(id => db.activities.get(id).then(a => a.classroomLinks || null), bId);
-            assert(!links, `saving B linked it to: ${JSON.stringify(links)}`);
-            const aLinks = await page.evaluate(id => db.activities.get(id).then(a => a.classroomLinks), aId);
-            assert(aLinks && aLinks['FAKE-COURSE-1'] === 'FAKE-CW-A', 'A lost its own Classroom link');
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-    {
         name: 'contract import: an update keeps the status and every left-out field; a field given empty clears it (i174)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
@@ -3636,22 +3524,8 @@ const tests = [
             assert(shown.length === 3, `expected 3 warnings on screen, got ${shown.length}: ${shown.join(' | ')}`);
             assert(shown.some(w => /plain text/.test(w)) && shown.some(w => /"options"/.test(w)) && shown.some(w => /constraints/.test(w)), `warnings: ${shown.join(' | ')}`);
 
-            // Full Edit opens the imported guide without a crash, and shows names, not [object Object]
-            const actId = await page.evaluate(() => db.activities.where('name').startsWith('E9-2627-C9').first().then(a => a.id));
-            await page.evaluate(id => modals.openFullEdit(id), actId);
-            await page.waitForFunction(() => (document.getElementById('fe-name')?.value || '').startsWith('E9-2627-C9'), null, { timeout: 5000 });
-            await page.waitForTimeout(300);
-            const view = await page.evaluate(() => ({
-                constraints: [...document.querySelectorAll('#fe-contract-constraints-list input')].map(i => i.value),
-                certs: [...document.querySelectorAll('#fe-certs-required-list input')].map(i => i.value)
-            }));
-            assert(view.constraints.length === 1 && view.constraints[0] === 'Must be fake', `constraints shown: ${JSON.stringify(view.constraints)}`);
-            assert(view.certs.length === 1 && view.certs[0] === 'Fake Band Saw', `certifications shown: ${JSON.stringify(view.certs)}`);
-            // Saving keeps the certification's tool link
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(800);
-            const cert = await page.evaluate(id => db.activities.get(id).then(a => a.certificationsRequired[0]), actId);
-            assert(cert && typeof cert === 'object' && cert.name === 'Fake Band Saw' && cert.toolId, `certification after save: ${JSON.stringify(cert)}`);
+            // Beta B20 (i624): the Full Edit part (opens it cleanly, shows names, keeps the tool link) is retired with Full Edit;
+            // its twin, "beta B20 (i624) port 1-12", keeps those assertions through the one editor
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -3668,9 +3542,9 @@ const tests = [
             // Edit mode: the saved assignment has the Site Page URL, and it's also in the materials list
             await page.evaluate(async url => {
                 state._classroomPendingCreate = { 'FAKE-COURSE-1': { maxPoints: 100 } };
-                pages.activityEdit._data = { activity: { name: 'Fake Assignment', sitePageUrl: url } };
-                pages.activityEdit._materials = [{ type: 'link', url, title: 'Guide again' }, { type: 'link', url: 'https://example.test/other', title: 'Other' }];
-                await pages.activityEdit._processPendingClassroomCreates({ sitePageUrl: url, classroomLinks: {} }, 'Fake Assignment', '', '');
+                assignmentShared._data = { activity: { name: 'Fake Assignment', sitePageUrl: url } };
+                assignmentShared._materials = [{ type: 'link', url, title: 'Guide again' }, { type: 'link', url: 'https://example.test/other', title: 'Other' }];
+                await assignmentShared._processPendingClassroomCreates({ sitePageUrl: url, classroomLinks: {} }, 'Fake Assignment', '', '');
             }, url);
             const call = stub.callsFor('create_classroom_coursework')[0];
             assert(call, 'no create_classroom_coursework call');
@@ -3680,9 +3554,9 @@ const tests = [
             // Create mode: nothing saved yet, so the URL must come from the form (X15)
             await page.evaluate(async url => {
                 state._classroomPendingCreate = { 'FAKE-COURSE-1': { maxPoints: 100 } };
-                pages.activityEdit._data = {};
-                pages.activityEdit._materials = [];
-                await pages.activityEdit._processPendingClassroomCreates({ sitePageUrl: url, classroomLinks: {} }, 'Fake New Assignment', '', '');
+                assignmentShared._data = {};
+                assignmentShared._materials = [];
+                await assignmentShared._processPendingClassroomCreates({ sitePageUrl: url, classroomLinks: {} }, 'Fake New Assignment', '', '');
             }, url);
             const created = (stub.callsFor('create_classroom_coursework')[1].body.materials || []).map(m => m.url);
             assert(created.filter(u => u === url).length === 1, `create mode: Site Page URL attached ${created.filter(u => u === url).length} times`);
@@ -4015,25 +3889,6 @@ const tests = [
         }
     },
     {
-        name: 'full edit: the Slides and Instruction Steps helper texts say steps win over Slides (i185)',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
-            const { activityId } = await seedFakeData(page);
-            await page.evaluate(id => modals.openFullEdit(id), activityId);
-            await page.waitForFunction(() => document.getElementById('fe-name')?.value === 'Test Activity 1', null, { timeout: 5000 });
-            const helpers = await page.evaluate(() => {
-                const list = document.getElementById('fe-instruction-steps-list');
-                const group = list.closest('.form-group');
-                const slides = [...document.querySelectorAll('.form-helper')].find(p => /Google Slides workbook/.test(p.textContent));
-                return { steps: group.querySelector('.form-helper').textContent, slides: slides ? slides.textContent : '' };
-            });
-            assert(helpers.steps === 'Shown as a step-by-step carousel whenever there is at least one step (a Slides URL then becomes an "Example Notebook →" link). Leave a role blank to hide it on that step.', 'steps helper: ' + helpers.steps);
-            assert(helpers.slides === 'Link to the Google Slides workbook. The widget embeds it only when there are no instruction steps; with steps, it shows as an "Example Notebook →" link.', 'slides helper: ' + helpers.slides);
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-    {
         name: 'sync paused: a left-over "Sync paused" line has a Clear button on the sync card; Cancel keeps it; nothing else changes (i177)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
@@ -4171,66 +4026,6 @@ const tests = [
         }
     },
     {
-        name: 'full edit: a save keeps what it can\'t show (object role tasks, an unlisted phase, a number, extra brief keys, status); an edited field still saves (i123, 1-18)',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
-            const { activityId } = await seedFakeData(page);
-            const original = {
-                getReadyRoleTasks: { leader: 'Fake: hand out the kit', recorder: 'Fake: open the notebook' },
-                phase: 'Fake Phase 9', classPeriods: 3, status: 'archived', scoringType: 'points',
-                contractCode: 'X9',
-                contractBrief: { clientName: 'Fake Client', problemStatement: 'Fake problem', constraints: 'One fake constraint as text', deliverables: ['Fake deliverable'], context: 'Fake extra key' },
-                pacingMilestones: { ahead: 'Fake ahead', onTime: '', behind: '', note: 'Fake extra pacing key' },
-                getReadyTasks: [{ role: 'leader', task: 'Fake object task' }],
-                unit: 'Fake Unit'
-            };
-            await page.evaluate(({ id, o }) => db.activities.update(id, o), { id: activityId, o: original });
-            const open = async () => {
-                await page.evaluate(id => modals.openFullEdit(id), activityId);
-                await page.waitForFunction(() => document.getElementById('fe-name')?.value === 'Test Activity 1', null, { timeout: 5000 });
-                await page.waitForTimeout(300);
-            };
-            await open();
-            const shown = await page.evaluate(() => {
-                const r = document.getElementById('fe-get-ready-role-tasks');
-                const ph = document.getElementById('fe-phase');
-                return { roleText: r.value, roleReadOnly: r.readOnly, phase: ph.value, phaseLabel: (ph.selectedOptions[0] || {}).textContent || '' };
-            });
-            assert(!/\[object Object\]/.test(shown.roleText) && /leader: Fake: hand out the kit/.test(shown.roleText) && shown.roleReadOnly, 'role tasks box: ' + JSON.stringify(shown));
-            assert(shown.phase === 'Fake Phase 9' && shown.phaseLabel === 'Fake Phase 9 (not in the list)', 'phase dropdown: ' + JSON.stringify(shown));
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(800);
-            const pick = a => Object.fromEntries(Object.keys(original).map(k => [k, a[k]]));
-            const after1 = await page.evaluate(id => db.activities.get(id), activityId);
-            assert(JSON.stringify(pick(after1)) === JSON.stringify(original), 'an unchanged save changed stored fields:\n' + JSON.stringify(pick(after1)) + '\nwas\n' + JSON.stringify(original));
-            // An edited field still saves, and the rest stays
-            await open();
-            await page.evaluate(() => { document.getElementById('fe-unit').value = 'Fake Unit Edited'; document.getElementById('fe-pacing-behind').value = 'Fake behind'; });
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(800);
-            const after2 = await page.evaluate(id => db.activities.get(id), activityId);
-            assert(after2.unit === 'Fake Unit Edited' && after2.pacingMilestones.behind === 'Fake behind' && after2.pacingMilestones.note === 'Fake extra pacing key', 'edited fields: ' + JSON.stringify({ unit: after2.unit, pacing: after2.pacingMilestones }));
-            assert(JSON.stringify(after2.getReadyRoleTasks) === JSON.stringify(original.getReadyRoleTasks) && after2.contractBrief.context === 'Fake extra key' && after2.contractBrief.constraints === original.contractBrief.constraints && after2.status === 'archived' && after2.scoringType === 'points', 'kept fields after an edit: ' + JSON.stringify(after2));
-            // A new assignment's form starts clean (no read-only box, no leftover option)
-            await page.evaluate(() => modals.openFullEdit(null));
-            await page.waitForTimeout(800);
-            const fresh = await page.evaluate(() => ({ ro: document.getElementById('fe-get-ready-role-tasks').readOnly, extra: document.querySelectorAll('#fe-phase option[data-unlisted]').length }));
-            assert(!fresh.ro && fresh.extra === 0, 'the create form kept the last open\'s marks: ' + JSON.stringify(fresh));
-            // The quick "+ Assignment" form's edit keeps status and grading type too; a new one starts active and mastery
-            const quick = await page.evaluate(async id => {
-                await modals.showEditActivity(id);
-                await new Promise(r => setTimeout(r, 600));
-                document.getElementById('activity-end-date').value = '2026-12-18';
-                await modals.saveActivity();
-                const edited = await db.activities.get(id);
-                return { status: edited.status, scoringType: edited.scoringType, end: edited.endDate };
-            }, activityId);
-            assert(quick.status === 'archived' && quick.scoringType === 'points' && quick.end === '2026-12-18', 'quick form edit: ' + JSON.stringify(quick));
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-    {
         name: 'hub sync: one payload builder; Full Edit, the card button and End Class send exactly what they sent before; the card shows the last sync; links merged (her request, 5-02)',
         fn: async ({ browser, base }) => {
             const stub = new WebhookStub();
@@ -4284,14 +4079,12 @@ const tests = [
             assert(stub.callsFor('sync_to_hub_sheet').length === 1 && sentLast() === n1 && sentLast() === await old(true), 'the card sent something else');
             const after = await page.evaluate(async aid => ({ line: document.getElementById('hub-sync-line-' + aid).textContent, at: (await db.activities.get(aid)).lastHubSync, btn: document.getElementById('hub-sync-btn-' + aid).textContent }), ids.activityId);
             assert(/^Hub: synced /.test(after.line) && after.at && after.btn === 'Sync to Hub', 'after the card sync: ' + JSON.stringify(after));
-            // 3. Full Edit's button sends the same
-            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-            await page.waitForFunction(() => document.getElementById('fe-name')?.value === 'Test Activity 1', null, { timeout: 5000 });
-            // Full Edit's sync needs the form to have finished loading (EP24's _formFor)
-            await page.waitForFunction(() => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit', null, { timeout: 10000 });
-            await page.evaluate(() => pages.activityEdit.syncToHub());
-            await page.waitForTimeout(400);
-            assert(stub.callsFor('sync_to_hub_sheet').length === 2 && sentLast() === await old(true), 'Full Edit sent something else');
+            // 3. The one editor's Sync to Student Hub sends the same (Beta B20: Full Edit's button retired with Full Edit)
+            await page.evaluate(id => pages.assignmentEditor.open(id, 'hub'), ids.activityId);
+            await page.waitForFunction(id => pages.assignmentEditor._id === id && pages.assignmentEditor._ready === pages.assignmentEditor._token && document.querySelector('#ae-root button[data-ae="hub-sync"]'), ids.activityId, { timeout: 10000 });
+            await page.click('#ae-root button[data-ae="hub-sync"]');
+            await page.waitForTimeout(600);
+            assert(stub.callsFor('sync_to_hub_sheet').length === 2 && sentLast() === await old(true), 'the editor sent something else');
             // 4. End Class sends its own form (no /details)
             await page.evaluate(async aid => {
                 document.getElementById('end-class-hub-activities').innerHTML = '<input type="checkbox" class="hub-sync-checkbox" value="' + aid + '" checked>';
@@ -4311,29 +4104,28 @@ const tests = [
             assert(JSON.stringify(links) === JSON.stringify(['https://example.test/rubric|Fake rubric', 'https://youtu.be/abcdefghijk|Fake video', 'https://example.test/extra|Fake extra', 'https://drive.google.com/file/d/FAKEDRIVEID/view|Fake doc']), 'merged links: ' + JSON.stringify(links));
             delete n3.activities[0].resourceLinks; delete o3.activities[0].resourceLinks;
             assert(JSON.stringify(n3) === JSON.stringify(o3), 'with materials, something besides resourceLinks changed');
-            // 6. Classroom create (quick form): the links go with it; and its Save no longer wipes the materials list
+            // 6. Classroom create: the links go with it (Beta B20: through the one editor's Classroom part; the quick form's
+            // own create, and its "Save no longer wipes the materials list" check, went with #291, dropped with her yes)
             stub.reply('create_classroom_coursework', { status: 'success', courseworkId: 'NEW-CW', title: 'Fake', maxPoints: 100 });
-            const q = await page.evaluate(async aid => {
-                await modals.showEditActivity(aid);
-                await new Promise(r => setTimeout(r, 600));
-                state._classroomPendingCreate = { 'FAKE-COURSE-2': { maxPoints: 100 } };
-                await modals.saveActivity();
-                await new Promise(r => setTimeout(r, 600));
-                return (await db.activities.get(aid)).materials;
-            }, ids.activityId);
-            assert(Array.isArray(q) && q.length === 4, 'the quick form wiped the materials list: ' + JSON.stringify(q));
+            await page.evaluate(id => pages.assignmentEditor.open(id, 'classroom'), ids.activityId);
+            await page.waitForFunction(id => pages.assignmentEditor._id === id && pages.assignmentEditor._ready === pages.assignmentEditor._token && assignmentShared._formFor && assignmentShared._formFor.id === id, ids.activityId, { timeout: 10000 });
+            await page.evaluate(async () => {
+                state._classroomPendingCreate = { 'FAKE-COURSE-2': { maxPoints: 100, renderToken: assignmentShared._renderToken } };
+                await assignmentShared._processPendingClassroomCreates({ classroomLinks: {} }, 'Test Activity 1', '', '', assignmentShared._renderToken);
+                state._classroomPendingCreate = {};
+            });
             const sentMats = (stub.callsFor('create_classroom_coursework').slice(-1)[0] || { body: {} }).body.materials || [];
             const urls = sentMats.map(m => m.type + ':' + (m.url || m.youtubeId || m.driveFileId));
             assert(JSON.stringify(urls) === JSON.stringify(['link:https://sites.example.test/fake-page', 'link:https://example.test/extra', 'youtubeVideo:abcdefghijk', 'driveFile:FAKEDRIVEID', 'link:https://example.test/rubric']), 'quick-form create materials: ' + JSON.stringify(urls));
-            // 7. Full Edit's ↑ Update sends the same list (P29f lists the new ones in the description), and an empty list when there are none
+            // 7. The Classroom part's ↑ Update sends the same list (P29f lists the new ones in the description), and an empty list when there are none (Beta B20: in the one editor)
             stub.reply('update_classroom_coursework', { status: 'success', courseworkId: 'FAKE-CW', title: 'Test Activity 1', maxPoints: 100, linksInDescription: 2 });
             const updToasts = await page.evaluate(async aid => {
                 window.__toasts = [];
                 const orig = ui.showToast.bind(ui);
                 ui.showToast = (m, ...r) => { window.__toasts.push(String(m)); return orig(m, ...r); };
-                await modals.openFullEdit(aid);
-                for (let i = 0; i < 100 && !(pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit'); i++) await new Promise(r => setTimeout(r, 100));
-                const fe = pages.activityEdit;
+                pages.assignmentEditor.open(aid, 'classroom');
+                for (let i = 0; i < 100 && !(assignmentShared._formFor && assignmentShared._formFor.mode === 'edit' && pages.assignmentEditor._ready === pages.assignmentEditor._token); i++) await new Promise(r => setTimeout(r, 100));
+                const fe = assignmentShared;
                 document.getElementById('fe-classroom-course').innerHTML = '<option value="FAKE-COURSE" selected>Fake course</option>';
                 document.getElementById('fe-classroom-cw').innerHTML = '<option value="FAKE-CW" selected>Fake cw</option>';
                 await fe.updateCoursework();
@@ -4349,7 +4141,7 @@ const tests = [
             assert(updToasts.afterFirst.some(t => t === '✓ Updated in Classroom: Test Activity 1 (100 pts) · 2 links listed in the description'), 'Update toast: ' + JSON.stringify(updToasts.afterFirst));
             // a webhook that couldn't add the links says so; an older webhook (no count) shows the old toast
             stub.reply('update_classroom_coursework', { status: 'success', courseworkId: 'FAKE-CW', title: 'Test Activity 1', maxPoints: 100, linksError: "Couldn't read the assignment, so no links were added: Fake" });
-            const t2 = await page.evaluate(async () => { window.__toasts = []; await pages.activityEdit.updateCoursework(); return window.__toasts.slice(); });
+            const t2 = await page.evaluate(async () => { window.__toasts = []; await assignmentShared.updateCoursework(); return window.__toasts.slice(); });
             assert(t2.length === 2 && t2[0] === '✓ Updated in Classroom: Test Activity 1 (100 pts)' && t2[1] === "Links not added to the description: Couldn't read the assignment, so no links were added: Fake", 'link error toasts: ' + JSON.stringify(t2));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
@@ -4373,10 +4165,10 @@ const tests = [
             // Full Edit's create on save: Site page + 2 materials + 25 resource links = 28
             await page.evaluate(async ({ site, links }) => {
                 state._classroomPendingCreate = { 'FAKE-COURSE-1': { maxPoints: 100 } };
-                pages.activityEdit._data = { activity: { name: 'Fake Many Links', sitePageUrl: site } };
-                pages.activityEdit._materials = [{ type: 'link', url: 'https://example.test/m1', title: 'M1' }, { type: 'youtubeVideo', youtubeId: 'abcdefghijk', title: 'Fake video' }];
-                pages.activityEdit._resourceLinks = links;
-                await pages.activityEdit._processPendingClassroomCreates({ sitePageUrl: site, classroomLinks: {} }, 'Fake Many Links', '', '');
+                assignmentShared._data = { activity: { name: 'Fake Many Links', sitePageUrl: site } };
+                assignmentShared._materials = [{ type: 'link', url: 'https://example.test/m1', title: 'M1' }, { type: 'youtubeVideo', youtubeId: 'abcdefghijk', title: 'Fake video' }];
+                assignmentShared._resourceLinks = links;
+                await assignmentShared._processPendingClassroomCreates({ sitePageUrl: site, classroomLinks: {} }, 'Fake Many Links', '', '');
             }, { site, links });
             const fe = stub.callsFor('create_classroom_coursework')[0];
             assert(fe, 'no create call from Full Edit');
@@ -4385,29 +4177,16 @@ const tests = [
             assert(feMats[0].url === site && feMats[1].url === 'https://example.test/m1' && feMats[2].youtubeId === 'abcdefghijk' && feMats[19].url === 'https://example.test/link-16', 'Full Edit order: ' + JSON.stringify(feMats.map(m => m.url || m.youtubeId)));
             let toasts = await page.evaluate(() => window.__toasts.splice(0));
             assert(toasts.some(t => t.startsWith('✓ Created') && t.includes('· 8 links not attached (Classroom allows 20; students see them in Links)')), 'Full Edit toasts: ' + toasts.join(' | '));
-            // The quick + Assignment form's create (edit mode): the stored record's links, capped the same way
-            await page.evaluate(async ({ aid, site, links }) => {
-                await db.activities.update(aid, { sitePageUrl: site, materials: [{ type: 'link', url: 'https://example.test/m1', title: 'M1' }], resourceLinks: links });
-                await modals.showEditActivity(aid);
-                await new Promise(r => setTimeout(r, 600));
-                state._classroomPendingCreate = { 'FAKE-COURSE-2': { maxPoints: 100 } };
-                await modals.saveActivity();
-                await new Promise(r => setTimeout(r, 600));
-            }, { aid: ids.activityId, site, links });
-            const qf = stub.callsFor('create_classroom_coursework')[1];
-            assert(qf, 'no create call from the quick form');
-            assert((qf.body.materials || []).length === 20 && qf.body.materials[0].url === site, `quick form sent ${(qf.body.materials || []).length} attachments`);
-            toasts = await page.evaluate(() => window.__toasts.splice(0));
-            assert(toasts.some(t => t.startsWith('✓ Created') && t.includes('· 7 links not attached')), 'quick-form toasts: ' + toasts.join(' | '));
+            // Beta B20 (i624): the quick + Assignment form's create (#291) went with that form, dropped with her yes (Dec 16)
             // 20 or fewer: nothing is left out and the toast is as before
             await page.evaluate(async () => {
                 state._classroomPendingCreate = { 'FAKE-COURSE-3': { maxPoints: 100 } };
-                pages.activityEdit._data = { activity: { name: 'Fake Few Links' } };
-                pages.activityEdit._materials = [];
-                pages.activityEdit._resourceLinks = [{ url: 'https://example.test/only', title: 'Only' }];
-                await pages.activityEdit._processPendingClassroomCreates({ classroomLinks: {} }, 'Fake Few Links', '', '');
+                assignmentShared._data = { activity: { name: 'Fake Few Links' } };
+                assignmentShared._materials = [];
+                assignmentShared._resourceLinks = [{ url: 'https://example.test/only', title: 'Only' }];
+                await assignmentShared._processPendingClassroomCreates({ classroomLinks: {} }, 'Fake Few Links', '', '');
             });
-            const few = stub.callsFor('create_classroom_coursework')[2];
+            const few = stub.callsFor('create_classroom_coursework')[1];
             assert(few && few.body.materials.length === 1, 'a short list was changed');
             toasts = await page.evaluate(() => window.__toasts.splice(0));
             assert(toasts.some(t => t === '✓ Created "Fake" in Classroom'), 'short-list toast: ' + toasts.join(' | '));
@@ -4516,14 +4295,12 @@ const tests = [
                 const out = {};
                 out.students = (await db.students.toArray()).filter(s => s.lastName === 'Doubletap').length;
                 out.teams = (await db.teams.toArray()).filter(t => t.name === 'Fake Doubletap Team').length;
-                // The quick "+ Assignment" form: two saves at once write one assignment
-                await modals.showAddActivity();
-                await new Promise(r => setTimeout(r, 400));
-                document.getElementById('activity-name').value = 'Fake Doubletap Assignment';
-                const cls = document.getElementById('activity-class-id'); if (cls) cls.value = String(classId);
-                const sd = document.getElementById('activity-start-date'); if (sd) sd.value = '2026-10-05';
-                const ed = document.getElementById('activity-end-date'); if (ed) ed.value = '2026-10-09';
-                await Promise.all([modals.saveActivity(), modals.saveActivity()]);
+                // "+ Assignment": two saves at once write one assignment (Beta B20: the one editor's create mode; the quick
+                // "+ Assignment" form, #291, went with her yes)
+                pages.assignmentEditor.openCreate();
+                for (let i = 0; i < 100 && !(pages.assignmentEditor._create && pages.assignmentEditor._ready === pages.assignmentEditor._token); i++) await new Promise(r => setTimeout(r, 50));
+                Object.assign(pages.assignmentEditor._draft, { name: 'Fake Doubletap Assignment', classId: String(classId), startDate: '2026-10-05', endDate: '2026-10-09' });
+                await Promise.all([pages.assignmentEditor.save(), pages.assignmentEditor.save()]);
                 out.activities = (await db.activities.toArray()).filter(a => a.name === 'Fake Doubletap Assignment').length;
                 // The helper: same key refused while running, different keys run together, and it frees up afterwards
                 const fake = { calls: [], slow: async function(id) { this.calls.push(id); await new Promise(r => setTimeout(r, 100)); return id; } };
@@ -4552,7 +4329,7 @@ const tests = [
             assert(pb.saved === 1 && pb.enabled && pb.clean, 'Progressbook Save by tap: ' + JSON.stringify(pb));
             assert(r.students === 1, 'double tap on Save Student wrote ' + r.students + ' students');
             assert(r.teams === 1, 'double tap on Save Team wrote ' + r.teams + ' teams');
-            assert(r.activities === 1, 'two quick-form saves at once wrote ' + r.activities + ' assignments');
+            assert(r.activities === 1, 'two create saves at once wrote ' + r.activities + ' assignments');
             assert(JSON.stringify(r.helper) === JSON.stringify({ calls: [1, 2, 1], res: [1, undefined, 2] }), 'busy helper: ' + JSON.stringify(r.helper));
             assert(r.afterError === 2, 'an error left the action stuck: ' + r.afterError);
             assert(r.unwrapped.length === 0, 'listed but not wrapped: ' + r.unwrapped.join(', '));
@@ -4642,47 +4419,42 @@ const tests = [
             await page.evaluate(() => { window.__answer = false; window.confirm = m => { window.__recordConfirm(String(m)); return window.__answer; }; });
             const setAnswer = v => page.evaluate(a => { window.__answer = a; }, v);
             const visible = () => page.evaluate(() => document.querySelector('.page:not(.hidden)')?.id);
-            // Full Edit, opened and left with no change: no question
-            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-            await page.waitForFunction(() => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit', null, { timeout: 10000 });
-            await page.waitForTimeout(300);
+            // Beta B20 (i624): Full Edit is retired; the same steps through the one editor (its leave question names it)
+            const aeOpen = async () => {
+                const t0 = await page.evaluate(id => { const t = pages.assignmentEditor._token; pages.assignmentEditor.open(id, 'basics'); return t; }, ids.activityId);
+                await page.waitForFunction(t0 => pages.assignmentEditor._token > t0 && pages.assignmentEditor._ready === pages.assignmentEditor._token, t0, { timeout: 10000 });
+                await page.waitForTimeout(300);
+            };
+            // The editor, opened and left with no change: no question
+            await aeOpen();
             await page.evaluate(() => router.navigate('activities'));
-            assert(dialogs.length === 0 && await visible() === 'page-activities', 'Full Edit with no change asked: ' + JSON.stringify(dialogs));
+            assert(dialogs.length === 0 && await visible() === 'page-activities', 'the editor with no change asked: ' + JSON.stringify(dialogs));
             // Typed in: leaving asks; "Cancel" stays (two Classroom links must survive staying and saving)
             await page.evaluate(aid => db.activities.update(aid, { classroomLinks: { 'FAKE-COURSE-1': 'FAKE-CW-1', 'FAKE-COURSE-2': 'FAKE-CW-2' } }), ids.activityId);
-            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-            await page.waitForFunction(() => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit', null, { timeout: 10000 });
-            await page.waitForTimeout(300);
-            await page.click('#fe-name');
+            await aeOpen();
+            await page.click('#ae-f-name');
             await page.keyboard.press('End');
             await page.keyboard.type(' edited');
             await page.evaluate(() => router.navigate('activities'));
-            assert(dialogs.length === 1 && /Leave Full Edit without saving/.test(dialogs[0]) && await visible() === 'page-activity-edit', 'Full Edit typed, leave: ' + JSON.stringify(dialogs));
-            // Its own Cancel button asks too
-            await page.click('#page-activity-edit button.btn--secondary:has-text("Cancel")');
+            assert(dialogs.length === 1 && /Leave the assignment editor without saving/.test(dialogs[0]) && await visible() === 'page-assignment-editor', 'editor typed, leave: ' + JSON.stringify(dialogs));
+            // Its own Back button asks too
+            await page.click('#ae-root button[data-ae="back"]');
             await page.waitForTimeout(200);
-            assert(dialogs.length === 2 && await visible() === 'page-activity-edit', 'Full Edit Cancel after typing: ' + JSON.stringify(dialogs));
-            // Save: no question, and it leaves
-            await page.click('#page-activity-edit button.btn--primary:has-text("Save")');
+            assert(dialogs.length === 2 && await visible() === 'page-assignment-editor', 'editor Back after typing: ' + JSON.stringify(dialogs));
+            // Save: no question (the editor stays open, saved)
+            await page.click('#ae-save');
             await page.waitForTimeout(800);
             const afterSave = await page.evaluate(async aid => { const a = await db.activities.get(aid); return { name: a.name, links: a.classroomLinks }; }, ids.activityId);
-            assert(dialogs.length === 2 && await visible() === 'page-activity-detail' && afterSave.name === 'Test Activity 1 edited', 'Full Edit Save: ' + JSON.stringify({ dialogs, afterSave, page: await visible() }));
+            assert(dialogs.length === 2 && await visible() === 'page-assignment-editor' && afterSave.name === 'Test Activity 1 edited' && !(await page.evaluate(() => guards.anyUnsaved())), 'editor Save: ' + JSON.stringify({ dialogs, afterSave, page: await visible() }));
             assert(JSON.stringify(afterSave.links) === JSON.stringify({ 'FAKE-COURSE-1': 'FAKE-CW-1', 'FAKE-COURSE-2': 'FAKE-CW-2' }), 'Classroom links after Cancel → stay → Save: ' + JSON.stringify(afterSave.links));
-            // A list row added by a tap counts as a change
-            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-            await page.waitForFunction(() => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit', null, { timeout: 10000 });
-            await page.waitForTimeout(300);
-            // (its section starts folded: unfold it, then tap "+ Add Goal")
-            await page.evaluate(() => {
-                for (let el = document.querySelector('#page-activity-edit button[onclick*="addLearningGoal"]'); el; el = el.parentElement) {
-                    if (el.style && el.style.display === 'none') el.style.display = '';
-                    el.classList && el.classList.remove('hidden', 'collapsed');
-                }
-            });
-            await page.locator('#page-activity-edit button[onclick*="addLearningGoal"]').first().click();
+            // A list row added by a tap counts as a change (the Goals part's "+ Add")
+            await aeOpen();
+            await page.click('#ae-root .ae-nav__item[data-ae-section="guide"]');
+            await page.click('#ae-part-goals');
+            await page.locator('#ae-root button[data-ae="g-add"][data-ae-g="learningGoals"]').first().click();
             await setAnswer(true);
             await page.evaluate(() => router.navigate('activities'));
-            assert(dialogs.length === 3 && await visible() === 'page-activities', 'Full Edit row added, leave (OK): ' + JSON.stringify(dialogs));
+            assert(dialogs.length === 3 && await visible() === 'page-activities', 'editor row added, leave (OK): ' + JSON.stringify(dialogs));
             // The checkpoint page: a tap on a student's box, then leaving, asks
             await setAnswer(false);
             await page.evaluate(() => router.navigate('checkpoint'));
@@ -6185,62 +5957,6 @@ const tests = [
             await context.close();
         }
     },
-    {
-        name: 'classroom: Full Edit with a course chosen has no Skill & PP Assignments box; Full Edit and quick-form saves keep ppClassroomLinks, skill links and category keys (i301)',
-        fn: async ({ browser, base }) => {
-            const stub = new WebhookStub();
-            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token',
-                'classroom-skills-category-FAKE-COURSE-1': 'FAKE-CAT-S', 'classroom-pp-category-FAKE-COURSE-1': 'FAKE-CAT-P' };
-            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
-            const { activityId } = await seedFakeData(page);
-            const skillId = await page.evaluate(async activityId => {
-                const now = new Date().toISOString();
-                const id = await db.skills.add({ name: 'Fake Skill Alpha', category: 'Design', classroomLinks: { 'FAKE-COURSE-1': 'FAKE-SKILL-CW' }, createdAt: now });
-                await db.activitySkills.add({ activityId, skillId: id, createdAt: now });
-                await db.activities.update(activityId, { classroomLinks: { 'FAKE-COURSE-1': 'OWN-CW' }, ppClassroomLinks: { 'FAKE-COURSE-1': 'FAKE-PP-CW' } });
-                return id;
-            }, activityId);
-            stub.reply('list_classroom_courses', { status: 'success', courses: [{ id: 'FAKE-COURSE-1', name: 'Fake Course', gradeCategories: [{ id: 'FAKE-CAT-S', name: 'Fake Skills', weight: 500000 }] }] });
-            stub.reply('list_classroom_coursework', { status: 'success', coursework: [{ id: 'OWN-CW', title: 'Test Activity 1', maxPoints: 100 }] });
-            stub.reply('list_classroom_topics', { status: 'success', topics: [] });
-            await page.evaluate(id => modals.openFullEdit(id), activityId);
-            await page.waitForFunction(() => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit', null, { timeout: 10000 });
-            await page.waitForTimeout(300);
-            // Load Courses picks the saved course back and shows its sub-fields
-            await page.evaluate(() => pages.activityEdit.loadCourses());
-            await page.waitForFunction(() => document.getElementById('fe-classroom-course').value === 'FAKE-COURSE-1' && document.getElementById('fe-cw-group').style.display !== 'none', null, { timeout: 5000 });
-            await page.waitForTimeout(300);
-            const shown = await page.evaluate(() => ({
-                box: !!document.getElementById('fe-skill-link-status'),
-                text: document.getElementById('page-activity-edit').innerText.includes('Skill & PP Assignments'),
-                buttons: [...document.querySelectorAll('#page-activity-edit button')].map(b => b.textContent.trim()).filter(t => /Create (Skill|PP) Assignment/.test(t)),
-                fns: ['updateSkillLinkStatus', 'saveGradeCategorySelection', 'createSkillAssignments', 'createPPAssignment'].filter(f => f in pages.activityEdit)
-            }));
-            assert(!shown.box && !shown.text && shown.buttons.length === 0 && shown.fns.length === 0, 'the Skill & PP box is still there: ' + JSON.stringify(shown));
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(800);
-            const read = () => page.evaluate(async ({ activityId, skillId }) => {
-                const a = await db.activities.get(activityId);
-                return { own: a.classroomLinks, pp: a.ppClassroomLinks, skill: (await db.skills.get(skillId)).classroomLinks,
-                    cats: [localStorage.getItem('classroom-skills-category-FAKE-COURSE-1'), localStorage.getItem('classroom-pp-category-FAKE-COURSE-1')] };
-            }, { activityId, skillId });
-            const want = JSON.stringify({ own: { 'FAKE-COURSE-1': 'OWN-CW' }, pp: { 'FAKE-COURSE-1': 'FAKE-PP-CW' }, skill: { 'FAKE-COURSE-1': 'FAKE-SKILL-CW' }, cats: ['FAKE-CAT-S', 'FAKE-CAT-P'] });
-            const afterFull = await read();
-            assert(JSON.stringify(afterFull) === want, 'after the Full Edit save: ' + JSON.stringify(afterFull));
-            // The quick form's save keeps them too
-            await page.evaluate(async aid => {
-                await modals.showEditActivity(aid);
-                await new Promise(r => setTimeout(r, 600));
-                await modals.saveActivity();
-                await new Promise(r => setTimeout(r, 600));
-            }, activityId);
-            const afterQuick = await read();
-            assert(JSON.stringify(afterQuick) === want, 'after the quick-form save: ' + JSON.stringify(afterQuick));
-            assert(stub.callsFor('create_classroom_coursework').length === 0, 'a Classroom assignment was created');
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
     // ── i302: Full Edit's "+ Create in Classroom" / "↑ Update" buttons, the helper line, and unlinking ──
     // Shared setup: a fake webhook with two courses, and two fake assignments (A, B) with no links
     // (each test adds the links it needs).
@@ -6272,18 +5988,15 @@ const tests = [
                         // Leaving the editor with unsaved changes asks first (row #28); here she says OK, as she does when she moves on
                         const t0 = await page.evaluate(id => { window.__b19c = window.confirm; window.confirm = () => true; const t = pages.assignmentEditor._token; pages.assignmentEditor.open(id, 'classroom'); return t; }, id);
                         await page.waitForFunction(({ id, t0 }) => pages.assignmentEditor._id === id && pages.assignmentEditor._token > t0 && pages.assignmentEditor._ready === pages.assignmentEditor._token
-                            && pages.activityEdit._formFor && pages.activityEdit._formFor.id === id && !!document.querySelector('#ae-classroom-host #fe-classroom-course'), { id, t0 }, { timeout: 8000 });
+                            && assignmentShared._formFor && assignmentShared._formFor.id === id && !!document.querySelector('#ae-classroom-host #fe-classroom-course'), { id, t0 }, { timeout: 8000 });
                         await page.evaluate(() => { window.confirm = window.__b19c; });
-                    } else {
-                        await page.evaluate(id => modals.openFullEdit(id), id);
-                        await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, id, { timeout: 5000 });
-                    }
+                    } else throw new Error('Full Edit is retired (B20): only the one editor runs these');
                     await page.waitForTimeout(200);
                 },
                 // "Load Courses", then (optionally) a course picked from the dropdown, as she would
-                loadCourses: async () => { await page.evaluate(() => pages.activityEdit.loadCourses()); await page.waitForTimeout(500); },
+                loadCourses: async () => { await page.evaluate(() => assignmentShared.loadCourses()); await page.waitForTimeout(500); },
                 pickCourse: async courseId => {
-                    await page.evaluate(c => { const s = document.getElementById('fe-classroom-course'); s.value = c; return pages.activityEdit.loadCoursework(); }, courseId);
+                    await page.evaluate(c => { const s = document.getElementById('fe-classroom-course'); s.value = c; return assignmentShared.loadCoursework(); }, courseId);
                     await page.waitForTimeout(300);
                 },
                 view: () => page.evaluate(() => ({
@@ -6294,9 +6007,9 @@ const tests = [
                     cw: document.getElementById('fe-classroom-cw').value
                 })),
                 links: id => page.evaluate(id => db.activities.get(id).then(a => a.classroomLinks || null), id),
-                save: async () => { await page.evaluate(ed => ed ? pages.assignmentEditor.save() : pages.activityEdit.save(), editor); await page.waitForTimeout(600); },
+                save: async () => { await page.evaluate(() => pages.assignmentEditor.save()); await page.waitForTimeout(600); },
                 // A Save started and not waited for (test 5's slow Classroom answer)
-                startSave: () => page.evaluate(ed => { window.__aSave = ed ? pages.assignmentEditor.save() : pages.activityEdit.save(); }, editor)
+                startSave: () => page.evaluate(() => { window.__aSave = pages.assignmentEditor.save(); })
             };
             return h;
         };
@@ -6308,7 +6021,7 @@ const tests = [
                     await h.open(h.aId);
                     await h.loadCourses();
                     await h.pickCourse('FAKE-COURSE-1');
-                    await h.page.evaluate(() => pages.activityEdit.createCoursework());
+                    await h.page.evaluate(() => assignmentShared.createCoursework());
                     const onA = await h.view();
                     assert(!onA.create && !onA.update && onA.cw === 'PENDING_CREATE', 'A after Create: ' + JSON.stringify(onA));
                     await h.save();
@@ -6423,20 +6136,20 @@ const tests = [
                     await h.open(h.aId);
                     await h.loadCourses();
                     await h.pickCourse('FAKE-COURSE-1');
-                    await h.page.evaluate(() => pages.activityEdit.createCoursework());
+                    await h.page.evaluate(() => assignmentShared.createCoursework());
                     await h.startSave();
                     await h.page.waitForTimeout(300);
                     // Meanwhile she opens B, and chooses Create in Fake Course 2 there
                     await h.open(h.bId);
                     await h.loadCourses();
                     await h.pickCourse('FAKE-COURSE-2');
-                    await h.page.evaluate(() => pages.activityEdit.createCoursework());
+                    await h.page.evaluate(() => assignmentShared.createCoursework());
                     await h.page.evaluate(() => window.__aSave);
                     await h.page.waitForTimeout(300);
                     const aLinks = await h.links(h.aId);
                     assert(aLinks && aLinks['FAKE-COURSE-1'] === 'FAKE-CW-NEW-1' && Object.keys(aLinks).length === 1, 'A: ' + JSON.stringify(aLinks));
                     assert(!(await h.links(h.bId)), 'B got a link from A\'s save');
-                    const still = await h.page.evaluate(() => ({ formId: pages.activityEdit._formFor && pages.activityEdit._formFor.id, pending: Object.keys(state._classroomPendingCreate || {}) }));
+                    const still = await h.page.evaluate(() => ({ formId: assignmentShared._formFor && assignmentShared._formFor.id, pending: Object.keys(state._classroomPendingCreate || {}) }));
                     assert(still.formId === h.bId && still.pending.join() === 'FAKE-COURSE-2', 'A\'s save cleared B\'s form: ' + JSON.stringify(still));
                     await h.save();
                     await h.page.waitForTimeout(1500);
@@ -6463,7 +6176,8 @@ const tests = [
         // In a beta build the two whose originals fail there by design (a stopped create links nothing) are skipped by name.
         const twins = tests(true).map(t => ({ ...t, name: 'beta B19 (i623) twin: ' + t.name.replace('Full Edit Classroom (i302)', 'the one editor\'s Classroom section (i302)'),
             skip: process.env.SHOPFLOW_BUILD === 'beta' && /and Save on one assignment|stored only on the assignment/.test(t.name) ? 'its Full Edit original is one of e9f170a\'s settings-on failures in the beta build (Create is stopped, nothing is linked)' : undefined }));
-        return [...tests(false), ...twins];
+        // Beta B20 (i624) 4.5 step 5: the five Full Edit originals (tests(false)) are retired with Full Edit; their twins keep every assertion
+        return [...twins];
     })(),
     {
         name: 'feedback-log notes (i226): a note about a student never shows as the notes or "sent" of the assignment that shares the student\'s id; an ordinary assignment note still shows',
@@ -6909,30 +6623,9 @@ const tests = [
                 ui.hideModal('modal-team');
                 return before === await __snap();
             }, { teamId: ids.teamId, sids: ids.studentIds });
-            // 3. Full Edit: the assignment is updated, then its checkpoint write fails: the assignment keeps its old name
-            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-            await page.waitForFunction(() => document.getElementById('fe-name')?.value === 'Test Activity 1', null, { timeout: 5000 });
-            // i354: the name shows before the form records which assignment it is for; Save is blocked until it does
-            await page.waitForFunction(id => pages.activityEdit._formFor?.mode === 'edit' && pages.activityEdit._formFor.id === id, ids.activityId, { timeout: 5000 });
-            results.fullEdit = await page.evaluate(async () => {
-                const before = await __snap();
-                const toasts = [];
-                const orig = ui.showToast;
-                ui.showToast = function (m, ...rest) { toasts.push(String(m)); return orig.call(this, m, ...rest); };
-                document.getElementById('fe-name').value = 'Fake Renamed';
-                window.__failHits = {};
-                const off = __failOn('checkpoints', 'updating');
-                const off2 = __failOn('checkpoints', 'creating');
-                await pages.activityEdit.save();
-                off(); off2();
-                ui.showToast = orig;
-                // i354: the save must reach a checkpoint write and fail there, not be blocked before it
-                const hits = (__failHits['checkpoints.updating'] || 0) + (__failHits['checkpoints.creating'] || 0);
-                const blocked = toasts.find(t => /Save blocked/.test(t)) || '';
-                return { same: before === await __snap(), name: (await db.activities.toArray())[0].name, hits, blocked };
-            });
+            // 3. Beta B20 (i624): the Full Edit step is retired with Full Edit; its twin, "beta B20 (i624) port 3-16", keeps it through the one editor
             // 4. Wildcat: a drop-in marked absent, and the row write fails: no row, and no no-show email goes out
-            await page.evaluate(() => { if (typeof guards !== 'undefined' && guards.markClean) guards.markClean('page-activity-edit'); router.navigate('attendance'); });
+            await page.evaluate(() => router.navigate('attendance'));
             await page.waitForTimeout(300);
             results.attendance = await page.evaluate(async sids => {
                 const before = await __snap();
@@ -6977,32 +6670,9 @@ const tests = [
                 off();
                 return before === await __snap();
             });
-            // 8. Full Edit with a Classroom create, then a failed write: nothing else is saved, but the new
-            //    Classroom assignment stays linked (it exists in Classroom whatever happens to the save)
-            stub.reply('create_classroom_coursework', { status: 'success', courseworkId: 'FAKE-CW-NEW', title: 'Test Activity 1', maxPoints: 100 });
-            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-            await page.waitForFunction(() => document.getElementById('fe-name')?.value === 'Test Activity 1', null, { timeout: 5000 });
-            // i354: the name shows before the form records which assignment it is for; Save is blocked until it does
-            await page.waitForFunction(id => pages.activityEdit._formFor?.mode === 'edit' && pages.activityEdit._formFor.id === id, ids.activityId, { timeout: 5000 });
-            results.classroom = await page.evaluate(async () => {
-                window.__toasts = [];
-                const orig = ui.showToast.bind(ui);
-                ui.showToast = (m, ...rest) => { window.__toasts.push(String(m)); return orig(m, ...rest); };
-                // since #70 (i302) a create on Save belongs to one open of the form, as the form records it
-                state._classroomPendingCreate = { 'FAKE-COURSE-9': { maxPoints: 100, renderToken: pages.activityEdit._renderToken } };
-                document.getElementById('fe-name').value = 'Fake Renamed Again';
-                const off = __failOn('checkpoints', 'updating');
-                const off2 = __failOn('checkpoints', 'creating');
-                await pages.activityEdit.save();
-                off(); off2();
-                const a = (await db.activities.toArray())[0];
-                return { name: a.name, link: (a.classroomLinks || {})['FAKE-COURSE-9'], toast: window.__toasts.find(t => /still linked here/.test(t)) || '' };
-            });
-            assert(results.classroom.name === 'Test Activity 1' && results.classroom.link === 'FAKE-CW-NEW' && results.classroom.toast, 'Classroom link after a failed save: ' + JSON.stringify(results.classroom));
-            assert(results.student && results.team && results.fullEdit.same && results.attendance && results.permanent && results.task && results.skills,
+            // 8. Beta B20 (i624): Full Edit's Classroom create then a failed write is retired with Full Edit; "beta B19 (i623) 14" keeps it through the one editor
+            assert(results.student && results.team && results.attendance && results.permanent && results.task && results.skills,
                 'a failed save left part of its writes: ' + JSON.stringify(results));
-            assert(results.fullEdit.name === 'Test Activity 1', 'Full Edit name: ' + results.fullEdit.name);
-            assert(results.fullEdit.hits > 0 && !results.fullEdit.blocked, 'Full Edit (step 3) never reached its checkpoint write: ' + JSON.stringify(results.fullEdit));
             assert(emails === 0, `a no-show email went out for a save that failed (${emails})`);
             // And without failures the same saves work
             const ok = await page.evaluate(async classId => {
@@ -8527,108 +8197,6 @@ const tests = [
         }
     },
     {
-        name: 'full edit: a Drive pull that applies while it is open is not overwritten without asking; No saves nothing and keeps the form, Yes saves; an unchanged record and her own Sync to Hub ask nothing (s370)',
-        fn: async ({ browser, base }) => {
-            const stub = new WebhookStub();
-            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
-            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
-            const { activityId } = await seedFakeData(page);
-            const open = async () => {
-                await page.evaluate(id => modals.openFullEdit(id), activityId);
-                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
-            };
-            // Save answers confirm() as told and records every question
-            const save = (answer, setDesc) => page.evaluate(async ({ id, answer, setDesc }) => {
-                const asked = [];
-                window.confirm = q => { asked.push(q); return answer; };
-                if (setDesc) document.getElementById('fe-description').value = setDesc;
-                await pages.activityEdit.save();
-                window.confirm = () => true;
-                const rec = await db.activities.get(id);
-                return { asked, desc: rec.description, unit: rec.unit, formFor: pages.activityEdit._formFor, onScreen: document.getElementById('fe-description').value };
-            }, { id: activityId, answer, setDesc });
-            // 1. Nothing changed underneath: no question
-            await open();
-            const r1 = await save(false, 'Fake description 1');
-            assert(r1.asked.length === 0 && r1.desc === 'Fake description 1', 'an unchanged record asked or did not save: ' + JSON.stringify(r1));
-            // 2. A pull applies while the form is open (bulk write, the other device's later stamp); No
-            await open();
-            await page.evaluate(async id => {
-                const cur = await db.activities.get(id);
-                const later = new Date(Date.parse(cur.updatedAt) + 1000).toISOString();
-                await db.transaction('rw', db.activities, async () => { syncHooks.markBulk(); await db.activities.update(id, { unit: 'Fake Unit From PC', updatedAt: later }); });
-            }, activityId);
-            const r2 = await save(false, 'Fake description 2');
-            assert(r2.asked.length === 1, `a pull applied while Full Edit was open and Save asked ${r2.asked.length} question(s) (expected 1); description now "${r2.desc}"`);
-            assert(/changed after you opened it/.test(r2.asked[0]), 'the question: ' + r2.asked[0]);
-            assert(r2.desc === 'Fake description 1' && r2.unit === 'Fake Unit From PC', 'No still wrote: ' + JSON.stringify(r2));
-            assert(r2.formFor && r2.formFor.id === activityId && r2.onScreen === 'Fake description 2', 'No closed the form or lost her changes: ' + JSON.stringify(r2));
-            // 3. Save again; Yes: her change is saved, the pulled field she didn't touch stays
-            const r3 = await save(true, null);
-            assert(r3.asked.length === 1 && r3.desc === 'Fake description 2' && r3.unit === 'Fake Unit From PC', 'Yes: ' + JSON.stringify(r3));
-            // 4. Her own Sync to Hub while the form is open doesn't count as a change from elsewhere
-            await open();
-            await page.evaluate(() => pages.activityEdit.syncToHub());
-            await page.waitForTimeout(300);
-            const synced = await page.evaluate(id => db.activities.get(id).then(a => a.lastHubSync), activityId);
-            const r4 = await save(false, 'Fake description 4');
-            assert(synced && stub.callsFor('sync_to_hub_sheet').length === 1, 'the Hub sync did not run: ' + JSON.stringify({ synced, calls: stub.calls.map(c => c.action) }));
-            assert(r4.asked.length === 0 && r4.desc === 'Fake description 4', 'after her own Sync to Hub, Save asked or did not save: ' + JSON.stringify(r4));
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-    {
-        name: 'full edit: unticking and ticking skills writes skillsAssessed (descriptors kept, the unticked skill gone, the new one added); an unchanged save leaves it as stored (s370)',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
-            const { activityId } = await seedFakeData(page);
-            const ids = await page.evaluate(async aid => {
-                const now = new Date().toISOString();
-                const s1 = await db.skills.add({ name: 'Fake Skill One', category: 'Fabrication', createdAt: now });
-                const s2 = await db.skills.add({ name: 'Fake Skill Two', category: 'Design', createdAt: now });
-                const s3 = await db.skills.add({ name: 'Fake Skill Three', category: 'Design', createdAt: now });
-                await db.activitySkills.add({ activityId: aid, skillId: s1 });
-                await db.activitySkills.add({ activityId: aid, skillId: s2 });
-                const sa = [
-                    { skillName: 'Fake Skill One', skillId: s1, checkpoints: [1], levels: { Beginning: 'Fake B text', Proficient: 'Fake P text' } },
-                    { skillName: 'Fake Skill Two', skillId: s2, checkpoints: [], levels: { Developing: 'Fake D text' } }
-                ];
-                await db.activities.update(aid, { skillsAssessed: sa });
-                return { s1, s2, s3, sa };
-            }, activityId);
-            const open = async () => {
-                await page.evaluate(id => modals.openFullEdit(id), activityId);
-                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
-            };
-            const stored = () => page.evaluate(async id => {
-                const a = await db.activities.get(id);
-                const engine = [...masteryEngine.activitySkillIds({ activitySkills: await db.activitySkills.toArray() }, a)].sort();
-                return { sa: a.skillsAssessed, engine };
-            }, activityId);
-            // An unchanged save (only the description) leaves skillsAssessed exactly as stored
-            await open();
-            await page.evaluate(async () => { document.getElementById('fe-description').value = 'Fake description'; await pages.activityEdit.save(); });
-            const r1 = await stored();
-            assert(JSON.stringify(r1.sa) === JSON.stringify(ids.sa), 'an unchanged save changed skillsAssessed: ' + JSON.stringify(r1.sa));
-            // Untick Two, tick Three
-            await open();
-            await page.evaluate(async ({ s2, s3 }) => {
-                document.querySelector(`.fe-skill-cb[value="${s2}"]`).checked = false;
-                document.querySelector(`.fe-skill-cb[value="${s3}"]`).checked = true;
-                await pages.activityEdit.save();
-            }, ids);
-            const r2 = await stored();
-            // s1010: an entry added in Full Edit is marked addedInApp (a re-import keeps it)
-            const want = [ids.sa[0], { skillName: 'Fake Skill Three', skillId: ids.s3, checkpoints: [], levels: {}, addedInApp: true }];
-            assert(!(r2.sa || []).some(e => e.skillId === ids.s2), 'the unticked Fake Skill Two is still in skillsAssessed: ' + JSON.stringify(r2.sa));
-            assert(JSON.stringify(r2.sa) === JSON.stringify(want), 'skillsAssessed after the save: ' + JSON.stringify(r2.sa) + '\nexpected ' + JSON.stringify(want));
-            assert(JSON.stringify(r2.engine) === JSON.stringify([String(ids.s1), String(ids.s3)].sort()), 'the mastery engine still counts the unticked skill: ' + JSON.stringify(r2.engine));
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-    {
         name: 'end class: a failed or skipped Hub sync (reply lost, an error part-way, a missing assignment) leaves the shared assignment id (state.editingActivityId) as it was (s370)',
         fn: async ({ browser, base }) => {
             const stub = new WebhookStub();
@@ -9523,13 +9091,17 @@ const tests = [
             const { page, errors, context } = await openApp(browser, base);
             const ids = await seedFakeData(page);
             const mode = id => page.evaluate(async id => (await db.activities.get(id)).behindListMode, id);
-            // A Full Edit save of an assignment never switched writes no field
-            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-            await page.waitForFunction(() => document.getElementById('fe-behind-list-mode') && document.getElementById('fe-name').value, null, { timeout: 5000 });
-            await page.waitForTimeout(300);
-            const feShown = await page.evaluate(() => document.getElementById('fe-behind-list-mode').value);
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(800);
+            // Beta B20 (i624): Full Edit is retired; its steps run in the one editor's Basics and dates (its Behind list box).
+            // A save there writes only what changed, so each save below also changes the description (a real edit)
+            const aeOpen = async id => {
+                const t0 = await page.evaluate(id => { const t = pages.assignmentEditor._token; pages.assignmentEditor.open(id, 'basics'); return t; }, id);
+                await page.waitForFunction(t0 => pages.assignmentEditor._token > t0 && pages.assignmentEditor._ready === pages.assignmentEditor._token && document.getElementById('ae-f-behindListMode'), t0, { timeout: 10000 });
+            };
+            const aeSave = async text => { await page.fill('#ae-f-description', text); await page.evaluate(() => pages.assignmentEditor.save()); await page.waitForTimeout(800); };
+            // A save of an assignment never switched writes no field
+            await aeOpen(ids.activityId);
+            const feShown = await page.evaluate(() => document.getElementById('ae-f-behindListMode').value);
+            await aeSave('Fake i396 one');
             const afterPlainSave = await mode(ids.activityId);
             // The card: no line while Automatic; the button shows the choice; choosing saves it
             const card = await page.evaluate(async id => {
@@ -9546,20 +9118,14 @@ const tests = [
                 return { lineBefore, rowShown: row && row.style.display, opts, line };
             }, ids.activityId);
             const afterCard = await mode(ids.activityId);
-            // Full Edit shows it and keeps it; changing it there saves the new choice
-            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-            await page.waitForFunction(() => document.getElementById('fe-name').value, null, { timeout: 5000 });
-            await page.waitForTimeout(300);
-            const feLoaded = await page.evaluate(() => document.getElementById('fe-behind-list-mode').value);
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(800);
+            // The editor shows it and keeps it; changing it there saves the new choice
+            await aeOpen(ids.activityId);
+            const feLoaded = await page.evaluate(() => document.getElementById('ae-f-behindListMode').value);
+            await aeSave('Fake i396 two');
             const afterKeepSave = await mode(ids.activityId);
-            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-            await page.waitForFunction(() => document.getElementById('fe-name').value, null, { timeout: 5000 });
-            await page.waitForTimeout(300);
-            await page.evaluate(() => { document.getElementById('fe-behind-list-mode').value = 'off'; });
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(800);
+            await aeOpen(ids.activityId);
+            await page.selectOption('#ae-f-behindListMode', 'off');
+            await aeSave('Fake i396 three');
             const afterChange = await mode(ids.activityId);
             // A contract re-import that doesn't mention it keeps it
             const ri = await page.evaluate(async () => {
@@ -10114,71 +9680,6 @@ const tests = [
             assert(r.quiet === 0, `a re-import that keeps or rewords the lines asked ${r.quiet} time(s)`);
             assert(r.newAsked === 0, 'a new assignment asked');
             assert(r.twelve === 'Re-importing E9-FAKE-422-12 will remove checkpoint level lines from 12 checkpoints (1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more), because the guide doesn\'t include them. Import anyway?', 'twelve: ' + r.twelve);
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-    {
-        name: 'checkpoint level lines (i422, test 7): Full Edit shows the stored lines (closed by default, contract line as placeholder, unrated skill marked); one edited box changes only that line; four empty boxes remove the entry; an unchanged save leaves skillLevels identical; a row it can\'t read is carried forward',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
-            const ids = await i422Setup(page);
-            const g = i422Guide();
-            g.checkpoints[1].skillLevelDescriptors.push({ skillName: 'Fake Sketching', levelDescriptors: { proficient: 'CP2 sketch P' } });
-            const aid = await page.evaluate(async ({ g, classId }) => {
-                await i422imp(g);
-                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-422');
-                await db.activities.update(act.id, { classId });
-                return act.id;
-            }, { g, classId: ids.classId });
-            const open = async () => {
-                await page.evaluate(id => modals.openFullEdit(id), aid);
-                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, aid, { timeout: 8000 });
-            };
-            const stored = () => page.evaluate(async id => (await db.checkpoints.where('activityId').equals(id).toArray()).sort((a, b) => a.number - b.number).map(c => c.skillLevels), aid);
-            const box = (row, skill, level) => `.fe-checkpoint-row:nth-child(${row}) .fe-cp-skill-levels:nth-of-type(${skill}) .fe-cp-level[data-level="${level}"]`;
-            // The sections are closed, so a box is filled the way typing leaves it (value, then an input event)
-            const type = (sel, text) => page.evaluate(({ sel, text }) => { const el = document.querySelector(sel); el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); }, { sel, text });
-            const start = await stored();
-            await open();
-            const seen = await page.evaluate(() => {
-                const rows = [...document.querySelectorAll('.fe-checkpoint-row')];
-                return rows.map(row => {
-                    const d = row.querySelector('details.fe-cp-levels');
-                    return { open: d ? d.open : null, summary: d ? d.querySelector('summary').textContent.trim() : null,
-                        skills: [...row.querySelectorAll('.fe-cp-skill-levels')].map(s => ({ name: s.querySelector('.fe-cp-skill-name').textContent.trim(),
-                            boxes: [...s.querySelectorAll('.fe-cp-level')].map(t => [t.dataset.level, t.value, t.placeholder]) })) };
-                });
-            });
-            const cp1 = seen[0], cp2 = seen[1];
-            assert(cp1.open === false && cp1.summary.startsWith('Level lines by skill (teacher only)'), 'section: ' + JSON.stringify(cp1));
-            assert(JSON.stringify(cp1.skills.map(s => s.name)) === JSON.stringify(['Fake Welding', 'Fake Sketching', 'Fake Painting']), 'checkpoint 1 skills: ' + JSON.stringify(cp1.skills.map(s => s.name)));
-            assert(JSON.stringify(cp1.skills[0].boxes) === JSON.stringify([['Beginning', 'CP1 weld B', 'Uses the contract line: GEN weld B'], ['Developing', '', 'No line'], ['Proficient', '', 'Uses the contract line: GEN weld P'], ['Advanced', 'CP1 weld A', 'No line']]), 'checkpoint 1, Fake Welding: ' + JSON.stringify(cp1.skills[0].boxes));
-            assert(JSON.stringify(cp2.skills.map(s => s.name)) === JSON.stringify(['Fake Welding', 'Fake Sketching (not rated at this checkpoint)']), 'checkpoint 2 skills: ' + JSON.stringify(cp2.skills.map(s => s.name)));
-            assert(cp2.skills[1].boxes[2][1] === 'CP2 sketch P', 'checkpoint 2, unrated Fake Sketching: ' + JSON.stringify(cp2.skills[1].boxes));
-            // A save with no changes
-            await page.evaluate(async () => { await pages.activityEdit.save(); });
-            const r1 = await stored();
-            assert(JSON.stringify(r1) === JSON.stringify(start), 'an unchanged save changed skillLevels: ' + JSON.stringify(r1));
-            // One box edited
-            await open();
-            await type(box(1, 1, 'Beginning'), 'CP1 weld B, edited');
-            // A row whose lines Full Edit couldn't read (should not happen) keeps them as stored, edits ignored
-            await type(box(2, 1, 'Developing'), 'ignored');
-            await page.evaluate(() => { delete document.querySelectorAll('.fe-checkpoint-row')[1]._feLevelLines; });
-            await page.evaluate(async () => { await pages.activityEdit.save(); });
-            const r2 = await stored();
-            const want2 = JSON.parse(JSON.stringify(start));
-            want2[0][0].levels.Beginning = 'CP1 weld B, edited';
-            assert(JSON.stringify(r2) === JSON.stringify(want2), 'after one edit: ' + JSON.stringify(r2) + '\nexpected ' + JSON.stringify(want2));
-            // Four boxes emptied, and a first line typed for a skill with none
-            await open();
-            for (const level of ['Beginning', 'Developing', 'Proficient', 'Advanced']) await type(box(1, 1, level), '');
-            await type(box(1, 2, 'Developing'), '  CP1 sketch D  ');
-            await page.evaluate(async () => { await pages.activityEdit.save(); });
-            const r3 = await stored();
-            const want3 = [[{ skillId: ids.sketch, skillName: 'Fake Sketching', levels: { Developing: 'CP1 sketch D' } }], want2[1]];
-            assert(JSON.stringify(r3) === JSON.stringify(want3), 'after emptying: ' + JSON.stringify(r3) + '\nexpected ' + JSON.stringify(want3));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -11375,40 +10876,6 @@ const tests = [
         }
     },
     {
-        name: 'i415 (b099): saving an assignment warns when its start, due or checkpoint date falls on a non-instructional day (stored as start/end), and stays quiet otherwise',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, { clockTime: '2026-12-01T09:00:00-05:00' });
-            const ids = await seedFakeData(page);
-            await page.evaluate(async () => {
-                await db.settings.put({ key: 'non-instructional-days', value: [
-                    { name: 'Fake Day Off', type: 'no-school', start: '2026-12-14', end: null },
-                    { name: 'Fake Break', type: 'break', start: '2026-12-21', end: '2027-01-01' }] });
-                window.__toasts = []; const orig = ui.showToast.bind(ui); ui.showToast = (m, t, d) => { window.__toasts.push({ m, t }); return orig(m, t, d); };
-            });
-            const save = (start, end) => page.evaluate(async ({ id, start, end }) => {
-                await modals.showEditActivity(id);
-                await new Promise(r => setTimeout(r, 600));
-                document.getElementById('activity-start-date').value = start;
-                document.getElementById('activity-end-date').value = end;
-                window.__toasts = [];
-                await modals.saveActivity();
-                await new Promise(r => setTimeout(r, 300));
-                const a = await db.activities.get(id);
-                return { warn: window.__toasts.filter(x => /non-instructional day/.test(x.m)).map(x => x.m), saved: a.startDate + ' ' + a.endDate };
-            }, { id: ids.activityId, start, end });
-            const single = await save('2026-12-14', '2026-12-18');   // start on a single day off
-            assert(JSON.stringify(single.warn) === JSON.stringify(['Start date falls on a non-instructional day']) && single.saved === '2026-12-14 2026-12-18', 'start on a day off: ' + JSON.stringify(single));
-            const range = await save('2026-12-15', '2026-12-23');   // due date inside a break (start/end range)
-            assert(JSON.stringify(range.warn) === JSON.stringify(['Due date falls on a non-instructional day']) && range.saved === '2026-12-15 2026-12-23', 'due date in a break: ' + JSON.stringify(range));
-            const both = await save('2026-12-21', '2027-01-01');   // both ends of the break, inclusive
-            assert(JSON.stringify(both.warn) === JSON.stringify(['Start date, Due date fall on a non-instructional day']), 'both dates in the break: ' + JSON.stringify(both));
-            const clear = await save('2026-12-15', '2027-01-04');   // around them, not on them
-            assert(clear.warn.length === 0 && clear.saved === '2026-12-15 2027-01-04', 'no warning expected: ' + JSON.stringify(clear));
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-    {
         name: "i415 (b100): 'Import Equipment' (JSON) adds a deleted item's name again, takes a safety snapshot first, and adds nothing if it fails part-way",
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
@@ -11491,11 +10958,6 @@ const tests = [
                 }
                 return got;
             };
-            const openFE = async id => {
-                await page.evaluate(id => modals.openFullEdit(id), id);
-                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, id, { timeout: 8000 });
-                return page.evaluate(() => { const el = document.getElementById('fe-guide-version-tag'); return { shown: !!el && el.style.display !== 'none', text: el ? el.textContent.replace(/\s+/g, ' ').trim() : null }; });
-            };
 
             // 1. First import: both fields stored (the version trimmed); no Hub sync yet
             const a1 = await imp(guide);
@@ -11517,17 +10979,7 @@ const tests = [
             const t2b = await cardTag(a1.id, `v7 · imported ${d1}`);
             assert(t2b === `v7 · imported ${d1}`, 'card tag after the page is drawn again: ' + t2b);
 
-            // 3. Full Edit's header shows it; a Full Edit save keeps both fields exactly
-            const fe1 = await openFE(a1.id);
-            assert(fe1.shown && fe1.text === `v7 · imported ${d1}`, 'Full Edit header: ' + JSON.stringify(fe1));
-            const kept = await page.evaluate(async id => {
-                document.getElementById('fe-description').value = 'Fake description 388';
-                await pages.activityEdit.save();
-                const a = await db.activities.get(id);
-                return { v: a.guideVersion, at: a.importedAt, hub: a.lastHubSync, desc: a.description };
-            }, a1.id);
-            const stored = await page.evaluate(id => db.activities.get(id), a1.id);
-            assert(kept.desc === 'Fake description 388' && kept.v === 'v7' && kept.at === a1.importedAt && kept.hub === stored.lastHubSync && !!kept.hub, 'Full Edit save changed the fields: ' + JSON.stringify(kept));
+            // 3. Beta B20 (i624): Full Edit's header and save are retired with Full Edit; "beta B20 (i624) port i388" keeps them through the editor's re-import note
 
             // 4. A re-import: the new version, a later importedAt, "not synced yet" again (card and Full Edit);
             //    Full Edit's 📤 Sync clears its header tag
@@ -11537,14 +10989,6 @@ const tests = [
             const d2 = await day(a2.importedAt);
             const t4 = await cardTag(a2.id, `v8 · imported ${d2} · not synced yet`);
             assert(t4 === `v8 · imported ${d2} · not synced yet`, 'card tag after the re-import: ' + t4);
-            const fe2 = await openFE(a2.id);
-            assert(fe2.shown && fe2.text === `v8 · imported ${d2} · not synced yet`, 'Full Edit header after the re-import: ' + JSON.stringify(fe2));
-            await page.evaluate(() => pages.activityEdit.syncToHub());
-            await page.waitForFunction(() => !/not synced yet/.test(document.getElementById('fe-guide-version-tag').textContent), null, { timeout: 8000 });
-            assert(await page.evaluate(() => document.getElementById('fe-guide-version-tag').textContent.replace(/\s+/g, ' ').trim()) === `v8 · imported ${d2}`, 'Full Edit header after its Sync');
-            // Another assignment's Full Edit doesn't keep this tag on screen
-            const fe0 = await openFE(ids.activityId);
-            assert(!fe0.shown, 'Full Edit for an assignment never imported shows a tag: ' + JSON.stringify(fe0));
 
             // 5. A guide with no version: the stored version is cleared; the tag shows the date only
             const g3 = { ...guide }; delete g3.guideVersion;
@@ -13367,7 +12811,7 @@ const tests = [
             const { page, errors, context } = await openApp(browser, betaBase);
             try {
                 const ids = await seedFakeData(page);
-                const ALL = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'activity-edit', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
+                const ALL = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'assignment-editor', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
                 const seen = [];
                 for (const p of ALL) {
                     await page.evaluate(({ p, ids }) => {
@@ -13806,7 +13250,7 @@ const tests = [
             const { page, errors, logs, context } = await openApp(browser, base);
             try {
                 const ids = await seedFakeData(page);
-                const ALL = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'activity-edit', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
+                const ALL = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'assignment-editor', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
                 const seen = [];
                 const check = async label => {
                     const r = await page.evaluate(() => ({ emoji: (document.body.innerText.match(/\p{Extended_Pictographic}/gu) || []).join('') }));
@@ -13944,7 +13388,7 @@ const tests = [
             const { page, errors, context } = await openApp(browser, betaBase);
             try {
                 await seedFakeData(page);
-                const ids = await page.evaluate(() => [...document.querySelectorAll('.modal-backdrop[id]')].map(m => m.id).filter(id => id !== 'modal-activity'));
+                const ids = await page.evaluate(() => [...document.querySelectorAll('.modal-backdrop[id]')].map(m => m.id));   // Beta B20: #291's dialog is gone
                 const bad = [];
                 for (const id of ids) {
                     // A sheet that lives inside a page (FERPA, inside Settings) opens from that page
@@ -14137,29 +13581,18 @@ const tests = [
                     const btns = [...b.querySelectorAll('button')].filter(x => x.getClientRects().length).map(x => x.textContent.trim().replace(/\s+/g, ' '));
                     return { status: st ? st.textContent.trim() : null, colour: st ? getComputedStyle(st).color : null, btns, bg: getComputedStyle(b).backgroundColor };
                 }, sel);
-                // Full Edit (#142): the bottom row is the save bar
-                await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-                await page.waitForFunction(() => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit', null, { timeout: 10000 });
-                let b = await bar('#page-activity-edit .save-bar');
-                assert(b && b.status === '' && b.btns.join('|') === 'Cancel|Save Assignment', 'Full Edit save bar, clean: ' + JSON.stringify(b));
-                await page.fill('#fe-name', 'Test Activity 1 changed');
-                await page.fill('#fe-description', 'Fake description');
-                b = await bar('#page-activity-edit .save-bar');
-                assert(b.status === '2 changes not saved yet' && b.colour === 'rgb(252, 213, 138)', 'Full Edit save bar after two edits: ' + JSON.stringify(b));
-                await page.evaluate(() => pages.activityEdit.save());
-                await page.waitForTimeout(800);
-                assert((await page.evaluate(id => db.activities.get(id), ids.activityId)).name === 'Test Activity 1 changed', 'Full Edit Save did not save');
-                b = await bar('#page-activity-edit .save-bar');
-                assert(!b || b.status === '', 'the save bar still counts after Save: ' + JSON.stringify(b));
+                // Beta B20 (i624): Full Edit's save bar (#142) is retired with Full Edit; the one editor's save bar is B19's
+                // (counted by the editor itself, .ae-status; "beta B19 (i623) 6" checks its count line, Undo and Save)
+                let b;
                 // Every sheet with a Save button has the save bar; the student form shows one change, then Save clears it
-                const sheets = await page.evaluate(() => [...document.querySelectorAll('.modal-backdrop[id]')].filter(m => m.id !== 'modal-activity').map(m => {
+                const sheets = await page.evaluate(() => [...document.querySelectorAll('.modal-backdrop[id]')].map(m => {
                     const f = m.querySelector('.modal__footer');
                     const save = f && [...f.querySelectorAll('button')].find(x => /^\s*(Save|Add Task)\b/.test(x.textContent));
                     return { id: m.id, save: !!save, bar: !!(f && f.classList.contains('save-bar') && f.querySelector('.save-bar__status')) };
                 }));
                 const missing = sheets.filter(s => s.save && !s.bar).map(s => s.id);
-                // Beta B10: 12 with Quick note (#modal-quick-note), the one new sheet with Save
-                assert(sheets.filter(s => s.save).length === 13 && sheets.some(s => s.id === 'modal-quick-note' && s.bar) && !missing.length, 'sheets with Save but no save bar: ' + missing.join(', ') + ' (with Save: ' + sheets.filter(s => s.save).length + ')');
+                // Beta B10: 12 with Quick note (#modal-quick-note), the one new sheet with Save; Beta B20: 12 (Quick Edit's sheet retired)
+                assert(sheets.filter(s => s.save).length === 12 && sheets.some(s => s.id === 'modal-quick-note' && s.bar) && !missing.length, 'sheets with Save but no save bar: ' + missing.join(', ') + ' (with Save: ' + sheets.filter(s => s.save).length + ')');
                 await b06Go(page, 'students', ids);
                 await page.click('button[onclick="modals.showAddStudent()"]');
                 await page.waitForTimeout(300);
@@ -14210,7 +13643,7 @@ const tests = [
                 assert(await page.evaluate(() => document.getElementById('page-students').getClientRects().length > 0) && (await page.evaluate(() => location.hash)) === calls, 'tapping the pill did something');
                 // C1: the iPad's portrait width keeps where-you-are (ellipsis) and every control; only the app name goes
                 await page.setViewportSize({ width: 820, height: 1180 });
-                await b06Go(page, 'activity-edit', ids);
+                await b06Go(page, 'assignment-editor', ids);   // B20: Full Edit's page retired; the one editor's
                 const h = await page.evaluate(() => {
                     const w = document.getElementById('header-where'), logo = document.querySelector('.header__logo');
                     const ws = getComputedStyle(w);
@@ -14218,7 +13651,7 @@ const tests = [
                     return { where: w.getClientRects().length > 0 && w.getBoundingClientRect().width > 0, text: w.textContent, whole: w.scrollWidth <= w.clientWidth + 1 && ws.textOverflow !== 'ellipsis', logo: !!(logo && logo.getClientRects().length), all: ['header-menu-btn', 'header-search-btn', 'header-sync-pill', 'settings-btn', 'beta-pill'].filter(id => !shown(id)) };   // Beta B10: the year, period picker and search box left the header (home's head, period row, menu)
                 });
                 // Beta B10 v2 (fix 2): where-you-are now reads whole at 820 (no ellipsis); B10's v2 header test walks every page
-                assert(h.where && h.text === 'Assignments · Full Edit' && h.whole && !h.logo && !h.all.length, 'header at 820 x 1180: ' + JSON.stringify(h));
+                assert(h.where && h.text === 'Assignments · Edit' && h.whole && !h.logo && !h.all.length, 'header at 820 x 1180: ' + JSON.stringify(h));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
@@ -14263,7 +13696,7 @@ const tests = [
             for (const size of ['pc', 'ipad-landscape', 'ipad-portrait']) {
                 const r = await b06Sheets(browser, base, size);
                 report.push(...r.bad.map(b => size + ' ' + b));
-                assert(r.count === 33, `${size}: sheets opened ${r.count} (expected 33: 29 in index.html and 4 built in js/): ` + r.ids.join(', ') + ' | problems: ' + r.bad.join(' | '));
+                assert(r.count === 32, `${size}: sheets opened ${r.count} (expected 32: 28 in index.html, Beta B20 retired Quick Edit's, and 4 built in js/): ` + r.ids.join(', ') + ' | problems: ' + r.bad.join(' | '));
             }
             assert(!report.length, `${report.length} sheet problem(s): ` + report.slice(0, 20).join(' | '));
         }
@@ -14414,28 +13847,23 @@ const tests = [
             try {
                 const ids = await seedFakeData(page);
                 await page.evaluate(aid => db.activities.update(aid, { classroomLinks: { 'FAKE-COURSE': 'FAKE-CW' } }), ids.activityId);
-                // Full Edit's Update
+                // The Classroom part's Update (Beta B20: in the one editor; Full Edit retired)
                 let t = await b06Toasts(page, async ({ aid }) => {
-                    await modals.openFullEdit(aid);
-                    for (let i = 0; i < 100 && !(pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit'); i++) await new Promise(r => setTimeout(r, 100));
+                    pages.assignmentEditor.open(aid, 'classroom');
+                    for (let i = 0; i < 100 && !(assignmentShared._formFor && assignmentShared._formFor.mode === 'edit' && pages.assignmentEditor._ready === pages.assignmentEditor._token); i++) await new Promise(r => setTimeout(r, 100));
                     document.getElementById('fe-classroom-course').innerHTML = '<option value="FAKE-COURSE" selected>Fake course</option>';
                     document.getElementById('fe-classroom-cw').innerHTML = '<option value="FAKE-CW" selected>Fake cw</option>';
-                    await pages.activityEdit.updateCoursework();
+                    await assignmentShared.updateCoursework();
                 }, { aid: ids.activityId });
-                assert(t.includes('info: Sending is off: Classroom not updated'), 'Full Edit update: ' + t.join(' | '));
-                // The quick form's Update and its create on Save
-                const t2 = await b06Toasts(page, async ({ aid }) => {
-                    await modals.showEditActivity(aid);
-                    await new Promise(r => setTimeout(r, 600));
-                    document.getElementById('activity-classroom-course').innerHTML = '<option value="FAKE-COURSE" selected>Fake</option>';
-                    document.getElementById('activity-classroom-coursework').innerHTML = '<option value="FAKE-CW" selected>Fake</option>';
-                    await modals.updateClassroomCoursework();
-                    state._classroomPendingCreate = { 'FAKE-COURSE-2': { maxPoints: 100 } };
-                    await modals.saveActivity();
-                    await new Promise(r => setTimeout(r, 600));
-                }, { aid: ids.activityId });
-                assert(t2.includes('info: Sending is off: Classroom not updated'), 'quick form update: ' + t2.join(' | '));
-                assert(t2.includes('info: Sending is off: not created in Classroom'), 'quick form create: ' + t2.join(' | '));
+                assert(t.includes('info: Sending is off: Classroom not updated'), 'the editor\'s update: ' + t.join(' | '));
+                // The create on Save (Beta B20: through the one editor's Classroom part; the quick form's Update and create
+                // went with #291, dropped with her yes)
+                const t2 = await b06Toasts(page, async () => {
+                    state._classroomPendingCreate = { 'FAKE-COURSE-2': { maxPoints: 100, renderToken: assignmentShared._renderToken } };
+                    await assignmentShared._processPendingClassroomCreates({ classroomLinks: {} }, 'Test Activity 1', '', '', assignmentShared._renderToken);
+                    state._classroomPendingCreate = {};
+                });
+                assert(t2.includes('info: Sending is off: not created in Classroom'), 'create on Save: ' + t2.join(' | '));
                 // The snow-day ripple's Classroom step
                 const t3 = await b06Toasts(page, async ({ classId }) => {
                     const now = new Date().toISOString();
@@ -14475,9 +13903,10 @@ const tests = [
                     await new Promise(r => setTimeout(r, 400));
                     await hubSync.syncFromCard(aid, document.getElementById('hub-sync-btn-' + aid));
                     window.__toasts.push('line: ' + (document.getElementById('hub-sync-line-' + aid) || {}).textContent);
-                    await modals.openFullEdit(aid);
-                    for (let i = 0; i < 100 && !(pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit'); i++) await new Promise(r => setTimeout(r, 100));
-                    await pages.activityEdit.syncToHub();
+                    // Beta B20 (i624): the one editor's Sync to Student Hub (Full Edit's retired with it)
+                    pages.assignmentEditor.open(aid, 'hub');
+                    for (let i = 0; i < 100 && !(pages.assignmentEditor._ready === pages.assignmentEditor._token && document.querySelector('#ae-root button[data-ae="hub-sync"]')); i++) await new Promise(r => setTimeout(r, 100));
+                    await pages.assignmentEditor.syncToHub(document.querySelector('#ae-root button[data-ae="hub-sync"]'));
                     document.getElementById('end-class-hub-activities').innerHTML = '<input type="checkbox" class="hub-sync-checkbox" value="' + aid + '" checked>';
                     document.getElementById('end-class-period').value = '1';
                     await modals.completeEndClass();
@@ -14492,7 +13921,7 @@ const tests = [
                     await pages.settings.sendRippleToHub();
                     window.__toasts.push('body: ' + document.getElementById('ripple-body').textContent.replace(/\s+/g, ' '));
                 }, { aid: ids.activityId, classId: ids.classId });
-                assert(t.filter(x => x === 'info: Sending is off: the Student Hub not updated').length === 2, 'card and Full Edit: ' + t.join(' | ').slice(0, 600));
+                assert(t.filter(x => x === 'info: Sending is off: the Student Hub not updated').length === 2, 'card and the editor: ' + t.join(' | ').slice(0, 600));
                 assert(t.includes('line: Hub: not synced (sending is off)'), 'the card line: ' + t.join(' | ').slice(0, 600));
                 assert(t.includes('info: Sending is off: the Student Hub not updated (1 assignment)'), 'End Class: ' + t.join(' | ').slice(0, 600));
                 assert(t.some(x => /^body: .*Sending is off: the Student Hub not updated/.test(x)), 'ripple: ' + t.join(' | ').slice(0, 800));
@@ -15809,42 +15238,6 @@ const tests = [
         }
     },
   {
-        name: 'conclusion questions (B27): Full Edit shows each assessment question\'s skill tag and keeps it on save; a changed tag saves, a cleared tag is removed (rows #158, #159)',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base, {});
-            const ids = await seedFakeData(page);
-            await page.evaluate(async aid => {
-                const now = new Date().toISOString();
-                await db.skills.add({ name: 'Fake Skill X', category: 'Design', createdAt: now });
-                await db.skills.add({ name: 'Fake Skill Y', category: 'Design', createdAt: now });
-                await db.skills.add({ name: 'Fake Retired', category: 'Design', retiredAt: now, createdAt: now });
-                const q = (n, skill) => ({ question: 'Fake Q' + n + '?', optionA: 'a', optionB: 'b', optionC: 'c', optionD: 'd', correctAnswer: 'A', explanation: 'e', ...(skill ? { skill } : {}) });
-                await db.activities.update(aid, { conclusionQuestions: ['Fake conclusion?'], assessmentQuestions: [q(1, 'Fake Skill X'), q(2, 'Fake Skill X'), q(3, 'Fake Skill X'), q(4)] });
-            }, ids.activityId);
-            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-            await page.waitForFunction(() => document.querySelectorAll('#fe-assessment-questions-list .fe-aq-skill').length === 4, null, { timeout: 5000 });
-            await page.waitForFunction(() => document.querySelectorAll('#fe-aq-skill-names option').length > 0, null, { timeout: 5000 });
-            const shown = await page.evaluate(() => {
-                const inputs = [...document.querySelectorAll('#fe-assessment-questions-list .fe-aq-skill')];
-                const inline = inputs.filter(e => [...e.attributes].some(a => /^on/i.test(a.name))).length;
-                return { values: inputs.map(i => i.value), list: inputs.map(i => i.getAttribute('list')), names: [...document.querySelectorAll('#fe-aq-skill-names option')].map(o => o.value), inline };
-            });
-            assert(JSON.stringify(shown.values) === JSON.stringify(['Fake Skill X', 'Fake Skill X', 'Fake Skill X', '']) && shown.list.every(l => l === 'fe-aq-skill-names') && shown.inline === 0, 'tags shown: ' + JSON.stringify(shown));
-            assert(shown.names.includes('Fake Skill X') && shown.names.includes('Fake Skill Y') && !shown.names.includes('Fake Retired'), 'the skill names offered: ' + JSON.stringify(shown.names));
-            await page.evaluate(() => {
-                const inputs = document.querySelectorAll('#fe-assessment-questions-list .fe-aq-skill');
-                inputs[1].value = 'Fake Skill Y'; inputs[1].dispatchEvent(new Event('change', { bubbles: true }));
-                inputs[2].value = '  '; inputs[2].dispatchEvent(new Event('change', { bubbles: true }));
-            });
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(800);
-            const stored = await page.evaluate(aid => db.activities.get(aid).then(a => ({ aq: a.assessmentQuestions.map(q => ('skill' in q) ? q.skill : null), cq: a.conclusionQuestions, rest: a.assessmentQuestions[0].explanation })), ids.activityId);
-            assert(JSON.stringify(stored.aq) === JSON.stringify(['Fake Skill X', 'Fake Skill Y', null, null]) && JSON.stringify(stored.cq) === JSON.stringify(['Fake conclusion?']) && stored.rest === 'e', 'saved: ' + JSON.stringify(stored));
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-  {
         name: 'beta B02 (i577) network watch: a webhook send or a Google send host from a sending-off page is caught; an allow-listed read and today\'s address are not',
         fn: async ({ browser, base }) => {
             const { page, context } = await b02Open(browser, base);
@@ -15994,67 +15387,6 @@ const tests = [
         }
     },
   {
-        name: 'beta B02 (i577) Google Classroom in Full Edit (#166-#171): Load Courses still reads; Create, Update and New Topic are stopped and shown; nothing leaves',
-        fn: async ({ browser, base }) => {
-            const { page, errors, stub, context, ids } = await b02Open(browser, base);
-            try {
-                stub.reply('list_classroom_courses', { status: 'success', courses: [{ id: 'FAKE-COURSE-1', name: 'Fake Course One', section: '' }] });
-                await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-                await page.waitForFunction(() => document.getElementById('fe-name')?.value === 'Test Activity 1', null, { timeout: 5000 });
-                await page.waitForFunction(() => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit', null, { timeout: 10000 });
-                // Load Courses: an allow-listed read; it reaches the fake webhook and fills the list
-                await page.evaluate(() => pages.activityEdit.loadCourses());
-                await page.waitForTimeout(300);
-                const options = await page.evaluate(() => [...document.getElementById('fe-classroom-course').options].map(o => o.textContent));
-                assert(stub.callsFor('list_classroom_courses').length === 1 && options.includes('Fake Course One'), 'Load Courses: ' + JSON.stringify(options));
-                assert(!(await b02Sheet(page)), 'a read opened the sheet');
-                // New Topic (the prompt answers with a made-up name)
-                await b02Clear(page);
-                await page.evaluate(() => { document.getElementById('fe-classroom-course').value = 'FAKE-COURSE-1'; return pages.activityEdit.createTopic(); });
-                await page.waitForTimeout(300);
-                await b02Expect(page, stub, { items: [{ action: 'create_classroom_topic', kind: 'Classroom', count: 1, has: ['FAKE-COURSE-1'] }] });
-                // Update
-                await b02Clear(page);
-                await page.evaluate(() => {
-                    const cw = document.getElementById('fe-classroom-cw');
-                    cw.innerHTML = '<option value="FAKE-CW-1">Fake CW</option>'; cw.value = 'FAKE-CW-1';
-                    return pages.activityEdit.updateCoursework();
-                });
-                await page.waitForTimeout(300);
-                await b02Expect(page, stub, { items: [{ action: 'update_classroom_coursework', kind: 'Classroom', count: 1, has: ['FAKE-CW-1', 'Test Activity 1'] }] });
-                // Create (deferred until Save)
-                await b02Clear(page);
-                await page.evaluate(async () => {
-                    state._classroomPendingCreate = { 'FAKE-COURSE-1': { maxPoints: 100 } };
-                    pages.activityEdit._materials = [];
-                    await pages.activityEdit._processPendingClassroomCreates({ classroomLinks: {} }, 'Fake New Assignment', '', '');
-                });
-                await page.waitForTimeout(300);
-                await b02Expect(page, stub, { items: [{ action: 'create_classroom_coursework', kind: 'Classroom', count: 1, has: ['Fake New Assignment'] }] });
-                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            } finally { await context.close(); }
-        }
-    },
-  {
-        name: 'beta B02 (i577) quick form (activity modal): Update in Classroom is stopped and shown; nothing leaves',
-        fn: async ({ browser, base }) => {
-            const { page, errors, stub, context } = await b02Open(browser, base);
-            try {
-                await b02Clear(page);
-                await page.evaluate(() => {
-                    const set = (id, html, v) => { const el = document.getElementById(id); if (html !== null) el.innerHTML = html; el.value = v; };
-                    set('activity-classroom-course', '<option value="FAKE-COURSE-2">Fake</option>', 'FAKE-COURSE-2');
-                    set('activity-classroom-coursework', '<option value="FAKE-CW-2">Fake</option>', 'FAKE-CW-2');
-                    set('activity-name', null, 'Fake Quick Assignment');
-                    return modals.updateClassroomCoursework();
-                });
-                await page.waitForTimeout(300);
-                await b02Expect(page, stub, { items: [{ action: 'update_classroom_coursework', kind: 'Classroom', count: 1, has: ['Fake Quick Assignment', 'FAKE-CW-2'] }] });
-                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            } finally { await context.close(); }
-        }
-    },
-  {
         name: 'beta B02 (i577) skill rename (#231): "Update title in Classroom" reads the coursework (allowed) and stops the update; nothing else leaves',
         fn: async ({ browser, base }) => {
             const { page, errors, stub, context } = await b02Open(browser, base);
@@ -16117,11 +15449,12 @@ const tests = [
                 await page.click(`#hub-sync-btn-${ids.activityId}`);
                 await page.waitForTimeout(500);
                 await b02Expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub', count: 1, has: ['Test Activity 1'] }] });
-                await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-                await page.waitForFunction(() => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit', null, { timeout: 10000 });
+                // Beta B20 (i624): the editor's Sync to Student Hub (Full Edit's retired with it)
+                await page.evaluate(id => pages.assignmentEditor.open(id, 'hub'), ids.activityId);
+                await page.waitForFunction(() => pages.assignmentEditor._ready === pages.assignmentEditor._token && document.querySelector('#ae-root button[data-ae="hub-sync"]'), null, { timeout: 10000 });
                 await b02Clear(page);
-                await page.evaluate(() => pages.activityEdit.syncToHub());
-                await page.waitForTimeout(300);
+                await page.click('#ae-root button[data-ae="hub-sync"]');
+                await page.waitForTimeout(500);
                 await b02Expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub', count: 1, has: ['Test Activity 1'] }] });
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
@@ -16867,9 +16200,10 @@ const tests = [
             const { page, errors, stub, context, ids } = await b02Open(browser, base, { clockTime: '2026-12-14T08:00:00-05:00' });
             const aid = ids.activityId;
             const stored = (p, id) => p.evaluate(x => db.activities.get(x).then(a => a.lastHubSync || null), id);
+            // Beta B20 (i624): Full Edit is retired; its part runs in the one editor's Student Hub section (same words, META item 7)
             const openFe = async (p, id) => {
-                await p.evaluate(x => modals.openFullEdit(x), id);
-                await p.waitForFunction(x => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit' && pages.activityEdit._formFor.id === x, id, { timeout: 10000 });
+                const t0 = await p.evaluate(x => { const t = pages.assignmentEditor._token; pages.assignmentEditor.open(x, 'hub'); return t; }, id);
+                await p.waitForFunction(t0 => pages.assignmentEditor._token > t0 && pages.assignmentEditor._ready === pages.assignmentEditor._token && document.getElementById('ae-hub-status'), t0, { timeout: 10000 });
                 await p.waitForTimeout(400);
             };
             try {
@@ -16889,18 +16223,18 @@ const tests = [
                 await page.waitForTimeout(500);
                 const redrawn = await page.evaluate(x => document.getElementById('hub-sync-line-' + x).textContent, aid);
                 assert(redrawn === 'Hub: not synced yet', 'the card line after a redraw: ' + redrawn);
-                // Full Edit: Sync to Hub, then a reopen
+                // The editor: Sync to Hub, then a reopen
                 await openFe(page, aid);
                 await b02Clear(page);
-                await page.evaluate(() => pages.activityEdit.syncToHub());
-                await page.waitForTimeout(300);
+                await page.click('#ae-root button[data-ae="hub-sync"]');
+                await page.waitForTimeout(500);
                 await b02Expect(page, stub, { items: [{ action: 'sync_to_hub_sheet', kind: 'Hub', count: 1 }] });
-                const feTap = await page.evaluate(() => document.getElementById('hub-sync-status').textContent);
+                const feTap = await page.evaluate(() => document.getElementById('ae-hub-status').textContent);
                 assert(feTap === 'Not synced (sending is off)', 'Full Edit at the tap: ' + feTap);
                 assert(await stored(page, aid) === null, 'Full Edit stored a sync time: ' + await stored(page, aid));
                 await page.evaluate(() => betaSend.closeSheet());
                 await openFe(page, aid);
-                const feReopen = await page.evaluate(() => document.getElementById('hub-sync-status').textContent);
+                const feReopen = await page.evaluate(() => document.getElementById('ae-hub-status').textContent);
                 assert(feReopen === 'Not synced yet', 'Full Edit after a reopen: ' + feReopen);
                 // End Class's Hub sync
                 await b02Clear(page);
@@ -16952,9 +16286,9 @@ const tests = [
                 assert(todayStub.callsFor('sync_to_hub_sheet').length === 1 && s1, 'today: the card did not sync and store: ' + s1);
                 await today.page.evaluate(x => db.activities.update(x, { lastHubSync: null }), t.activityId);
                 await openFe(today.page, t.activityId);
-                await today.page.evaluate(() => pages.activityEdit.syncToHub());
-                await today.page.waitForTimeout(300);
-                assert(await stored(today.page, t.activityId), 'today: Full Edit did not store the time');
+                await today.page.click('#ae-root button[data-ae="hub-sync"]');
+                await today.page.waitForTimeout(500);
+                assert(await stored(today.page, t.activityId), 'today: the editor did not store the time');
                 await today.page.evaluate(x => db.activities.update(x, { lastHubSync: null }), t.activityId);
                 await today.page.evaluate(async x => {
                     document.getElementById('end-class-hub-activities').innerHTML = '<input type="checkbox" class="hub-sync-checkbox" value="' + x + '" checked>';
@@ -16975,33 +16309,21 @@ const tests = [
             const { page, errors, stub, context, ids } = await b02Open(browser, base);
             const aid = ids.activityId;
             try {
-                // Classroom create from the quick "+ Assignment" form (an edit with a create waiting for Save)
-                await b02Clear(page);
-                const quick = await page.evaluate(async x => {
-                    await modals.showEditActivity(x);
-                    await new Promise(r => setTimeout(r, 600));
-                    state._classroomPendingCreate = { 'FAKE-COURSE-Q': { maxPoints: 10 } };
-                    await modals.saveActivity();
-                    return (await db.activities.get(x)).classroomLinks || null;
-                }, aid);
-                await page.waitForTimeout(300);
-                await b02Expect(page, stub, { items: [{ action: 'create_classroom_coursework', kind: 'Classroom', count: 1, has: ['FAKE-COURSE-Q'] }], autoPlans: 1 });   // B08F: B08 also pushes the missing-work plan here (one automatic record)
-                assert(quick === null, 'the quick form stored a link to a coursework that was never made: ' + JSON.stringify(quick));
-                // Classroom create from Full Edit (deferred until Save)
-                await page.evaluate(() => betaSend.closeSheet());
-                await page.evaluate(x => modals.openFullEdit(x), aid);
-                await page.waitForFunction(x => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit' && pages.activityEdit._formFor.id === x, aid, { timeout: 10000 });
+                // Beta B20 (i624): the quick "+ Assignment" form's create (#291) went with that form, dropped with her yes
+                // Classroom create, deferred until Save (Beta B20: the one editor's Classroom part; Full Edit retired)
+                await page.evaluate(x => pages.assignmentEditor.open(x, 'classroom'), aid);
+                await page.waitForFunction(x => assignmentShared._formFor && assignmentShared._formFor.mode === 'edit' && assignmentShared._formFor.id === x && pages.assignmentEditor._ready === pages.assignmentEditor._token, aid, { timeout: 10000 });
                 await b02Clear(page);
                 const fe = await page.evaluate(async () => {
                     state._classroomPendingCreate = { 'FAKE-COURSE-1': { maxPoints: 100 } };
-                    pages.activityEdit._materials = [];
+                    assignmentShared._materials = [];
                     const data = { classroomLinks: {} };
-                    await pages.activityEdit._processPendingClassroomCreates(data, 'Fake New Assignment', '', '');
+                    await assignmentShared._processPendingClassroomCreates(data, 'Fake New Assignment', '', '');
                     return data.classroomLinks;
                 });
                 await page.waitForTimeout(300);
                 await b02Expect(page, stub, { items: [{ action: 'create_classroom_coursework', kind: 'Classroom', count: 1, has: ['Fake New Assignment'] }] });
-                assert(fe === null, 'Full Edit kept a link to a coursework that was never made: ' + JSON.stringify(fe));
+                assert(fe === null, 'the Classroom part kept a link to a coursework that was never made: ' + JSON.stringify(fe));
                 // End Class absence notices
                 await page.evaluate(() => betaSend.closeSheet());
                 await b02Clear(page);
@@ -17154,10 +16476,11 @@ const tests = [
                 await p.evaluate(() => router.navigate('activities'));
                 await p.waitForTimeout(500);
                 const card = await p.evaluate(x => document.getElementById('hub-sync-line-' + x).textContent, aid);
-                await p.evaluate(x => modals.openFullEdit(x), aid);
-                await p.waitForFunction(x => pages.activityEdit._formFor && pages.activityEdit._formFor.mode === 'edit' && pages.activityEdit._formFor.id === x, aid, { timeout: 10000 });
+                // Beta B20 (i624): Full Edit's line is the one editor's Student Hub line now (the same words)
+                await p.evaluate(x => pages.assignmentEditor.open(x, 'hub'), aid);
+                await p.waitForFunction(x => pages.assignmentEditor._id === x && pages.assignmentEditor._ready === pages.assignmentEditor._token && document.getElementById('ae-hub-status'), aid, { timeout: 10000 });
                 await p.waitForTimeout(400);
-                const fe = await p.evaluate(() => document.getElementById('hub-sync-status').textContent);
+                const fe = await p.evaluate(() => document.getElementById('ae-hub-status').textContent);
                 const when = await p.evaluate(t => new Date(t).toLocaleString(), copied);
                 return { card, fe, when };
             };
@@ -17425,214 +16748,6 @@ const tests = [
         }
     },
     {
-        name: 'full edit: Max Points saves as the assignment\'s points (defaultPoints); left alone it keeps the stored value; a bad value saves nothing (s1010)',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
-            const { activityId } = await seedFakeData(page);
-            const open = async () => {
-                await page.evaluate(id => modals.openFullEdit(id), activityId);
-                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
-            };
-            const points = () => page.evaluate(id => db.activities.get(id).then(a => a.defaultPoints), activityId);
-            // Nothing typed: no defaultPoints is written (the box shows 100 for an assignment without one)
-            await open();
-            await page.evaluate(async () => { document.getElementById('fe-description').value = 'Fake description'; await pages.activityEdit.save(); });
-            const p0 = await points();
-            assert(p0 === undefined, 'an untouched Max Points wrote defaultPoints: ' + p0);
-            // Max Points 25 → defaultPoints 25
-            await open();
-            await page.evaluate(async () => { document.getElementById('fe-classroom-max-points').value = '25'; pages.activityEdit.syncMaxPointsToPoints(); await pages.activityEdit.save(); });
-            const p1 = await points();
-            assert(p1 === 25, 'Max Points 25 was not saved: ' + p1);
-            // It opens showing 25; an unrelated change keeps it
-            await open();
-            const shown = await page.evaluate(() => document.getElementById('fe-classroom-max-points').value);
-            assert(shown === '25', 'Max Points shows ' + shown);
-            await page.evaluate(async () => { document.getElementById('fe-description').value = 'Fake description 2'; await pages.activityEdit.save(); });
-            assert(await points() === 25, 'an unrelated save changed defaultPoints');
-            // 0 is refused: nothing saved
-            await open();
-            const r = await page.evaluate(async id => {
-                const before = await db.activities.get(id);
-                document.getElementById('fe-classroom-max-points').value = '0';
-                document.getElementById('fe-description').value = 'Should not save';
-                await pages.activityEdit.save();
-                const after = await db.activities.get(id);
-                return { same: before.updatedAt === after.updatedAt && after.description === before.description, points: after.defaultPoints,
-                    toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };
-            }, activityId);
-            assert(r.same && r.points === 25, 'a Max Points of 0 was saved: ' + JSON.stringify(r));
-            assert(/Max Points must be a number above 0/.test(r.toast), 'no message for the bad value: ' + r.toast);
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-    {
-        name: 'full edit: removing a saved checkpoint asks first and names its completion records (Cancel keeps it); a new row goes without asking; adding and removing rows raise no page errors (s1010)',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
-            const { activityId, studentIds, checkpointIds } = await seedFakeData(page);
-            const cp2 = await page.evaluate(async ({ activityId, sid, cp1 }) => {
-                const now = new Date().toISOString();
-                await db.checkpointCompletions.add({ checkpointId: cp1, studentId: sid, completed: true, completedAt: now, createdAt: now });
-                return db.checkpoints.add({ activityId, number: 2, title: 'Test CP 2', createdAt: now });
-            }, { activityId, sid: studentIds[0], cp1: checkpointIds[0] });
-            // The harness answers confirm() yes; here it records each question and answers window.__answer
-            await page.evaluate(() => { window.__asked = []; window.__answer = false; window.confirm = m => { window.__asked.push(String(m)); return window.__answer; }; });
-            const asked = () => page.evaluate(() => window.__asked.slice());
-            // R8: after OK on a saved checkpoint with records, Full Edit tells #135's deletion sync (its hook, recorded here and
-            // then called through, so #135's save really removes the confirmed checkpoint; B07 setup fix 1, no assertion changed)
-            await page.evaluate(() => { window.__noted = []; const realHook = pages.activityEdit.noteCheckpointRemovalConfirmed; pages.activityEdit.noteCheckpointRemovalConfirmed = function (id) { window.__noted.push(String(id)); if (typeof realHook === 'function') return realHook.apply(this, arguments); }; });
-            const noted = () => page.evaluate(() => window.__noted.slice());
-            await page.evaluate(id => modals.openFullEdit(id), activityId);
-            await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
-            await page.waitForTimeout(200);
-            const xOf = i => page.evaluate(i => { const row = document.querySelectorAll('.fe-checkpoint-row')[i]; row.querySelector('div > button').click(); }, i);
-            const titles = () => page.evaluate(() => [...document.querySelectorAll('.fe-checkpoint-row .fe-cp-title')].map(el => el.value));
-            // ✕ on checkpoint 1, Cancel: asked, and it stays
-            await xOf(0);
-            await page.waitForTimeout(200);
-            let dialogs = await asked();
-            assert(dialogs.length === 1 && /Remove checkpoint 1 \("Test CP 1"\)/.test(dialogs[0]) && /Removing this checkpoint deletes its 1 completion record on both devices\. This can't be undone\./.test(dialogs[0]), 'no question, or the wrong one: ' + JSON.stringify(dialogs));
-            assert(JSON.stringify(await titles()) === JSON.stringify(['Test CP 1', 'Test CP 2']), 'Cancel removed it: ' + JSON.stringify(await titles()));
-            assert(JSON.stringify(await noted()) === '[]', 'Cancel told the deletion sync: ' + JSON.stringify(await noted()));
-            // + Add Checkpoint, then ✕ on the new row: no question, no page error
-            const addErr = await page.evaluate(() => { try { pages.activityEdit.addCheckpoint(); return null; } catch (e) { return String(e); } });
-            assert(addErr === null, '+ Add Checkpoint threw: ' + addErr);
-            await xOf(2);
-            await page.waitForTimeout(200);
-            dialogs = await asked();
-            assert(dialogs.length === 1, 'a never-saved row asked: ' + JSON.stringify(dialogs));
-            // ✕ on checkpoint 2 (no completions), OK: it goes, and the question says no records
-            await page.evaluate(() => { window.__answer = true; });
-            await xOf(1);
-            await page.waitForTimeout(200);
-            dialogs = await asked();
-            assert(dialogs.length === 2 && /No students have completion records on it/.test(dialogs[1]), 'second question: ' + JSON.stringify(dialogs));
-            assert(JSON.stringify(await titles()) === JSON.stringify(['Test CP 1']), 'OK did not remove it: ' + JSON.stringify(await titles()));
-            assert(JSON.stringify(await noted()) === '[]', 'a checkpoint with no records told the deletion sync: ' + JSON.stringify(await noted()));
-            const summary = await page.evaluate(() => document.getElementById('edit-summary-checkpoints').textContent);
-            assert(summary === '1 checkpoint', 'summary: ' + summary);
-            // ✕ on checkpoint 1 (1 record), OK: it goes, and the deletion sync is told its id, once
-            await xOf(0);
-            await page.waitForTimeout(200);
-            dialogs = await asked();
-            assert(dialogs.length === 3 && /deletes its 1 completion record on both devices/.test(dialogs[2]), 'third question: ' + JSON.stringify(dialogs));
-            assert(JSON.stringify(await titles()) === '[]', 'OK did not remove checkpoint 1: ' + JSON.stringify(await titles()));
-            assert(JSON.stringify(await noted()) === JSON.stringify([String(checkpointIds[0])]), 'the deletion sync was not told (exactly once): ' + JSON.stringify(await noted()));
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(500);
-            const left = await page.evaluate(id => db.checkpoints.where('activityId').equals(id).toArray().then(cps => cps.map(c => c.id)), activityId);
-            assert(left.length === 0 && !left.includes(cp2), 'after Save: ' + JSON.stringify(left));
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-    {
-        name: 'full edit: one home for an activity\'s skills: a skill skillsAssessed lists without a link opens ticked and Save links it; a skill ticked in Full Edit survives a re-import of the guide (s1010, i071)',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
-            const { activityId, classId } = await seedFakeData(page);
-            // Part A: the grading engine counts Fake Skill Two (in skillsAssessed), but it had no link
-            const ids = await page.evaluate(async aid => {
-                const now = new Date().toISOString();
-                const s1 = await db.skills.add({ name: 'Fake Skill One', category: 'Fabrication', createdAt: now });
-                const s2 = await db.skills.add({ name: 'Fake Skill Two', category: 'Design', createdAt: now });
-                await db.activitySkills.add({ activityId: aid, skillId: s1 });
-                const sa = [
-                    { skillName: 'Fake Skill One', skillId: s1, checkpoints: [1], levels: { Proficient: 'Fake P text' } },
-                    { skillName: 'Fake Skill Two', skillId: s2, checkpoints: [], levels: { Developing: 'Fake D text' } }
-                ];
-                await db.activities.update(aid, { skillsAssessed: sa });
-                return { s1, s2, sa };
-            }, activityId);
-            await page.evaluate(id => modals.openFullEdit(id), activityId);
-            await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
-            const opened = await page.evaluate(({ s1, s2 }) => ({
-                one: document.querySelector(`.fe-skill-cb[value="${s1}"]`).checked,
-                two: document.querySelector(`.fe-skill-cb[value="${s2}"]`).checked,
-                note: (document.getElementById('fe-skills-unlinked-note') || {}).textContent || ''
-            }), ids);
-            assert(opened.one && opened.two, 'the boxes don\'t show what grading counts: ' + JSON.stringify(opened));
-            assert(/Fake Skill Two/.test(opened.note), 'no note naming the unlinked skill: ' + JSON.stringify(opened.note));
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(500);
-            const a1 = await page.evaluate(async id => {
-                const a = await db.activities.get(id);
-                const links = (await db.activitySkills.where('activityId').equals(id).toArray()).filter(l => !l.deletedAt).map(l => l.skillId).sort((x, y) => x - y);
-                const engine = [...masteryEngine.activitySkillIds({ activitySkills: await db.activitySkills.toArray() }, a)].sort();
-                return { sa: a.skillsAssessed, links, engine };
-            }, activityId);
-            assert(JSON.stringify(a1.links) === JSON.stringify([ids.s1, ids.s2].sort((x, y) => x - y)), 'Save did not link Fake Skill Two: ' + JSON.stringify(a1.links));
-            assert(JSON.stringify(a1.sa) === JSON.stringify(ids.sa), 'the descriptors changed: ' + JSON.stringify(a1.sa));
-            // Part B: a contract assignment; Fake Cutting is ticked in Full Edit, then the guide is re-imported
-            const r = await page.evaluate(async classId => {
-                const now = new Date().toISOString();
-                await db.skills.add({ name: 'Fake Welding', category: 'Fabrication', createdAt: now });
-                const cut = await db.skills.add({ name: 'Fake Cutting', category: 'Fabrication', createdAt: now });
-                const imp = async g => { document.getElementById('import-contract-json').value = JSON.stringify(g); await pages.settings.importContractGuide('paste'); };
-                const guide = { contractCode: 'E9-FAKE-1010', contractBrief: { clientName: 'Fake Client', problemStatement: 'Fake problem' },
-                    skillsAssessed: [{ skillName: 'Fake Welding', checkpoints: [1], levelDescriptors: { proficient: 'Welds' } }],
-                    checkpoints: [{ number: 1, title: 'Fake CP 1' }] };
-                router.navigate('settings');
-                await imp(guide);
-                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-1010');
-                await db.activities.update(act.id, { classId, startDate: getTodayString(), endDate: getTodayString() });   // Full Edit needs a class and dates to save
-                modals.openFullEdit(act.id);
-                for (let i = 0; i < 80 && !(pages.activityEdit._formFor && pages.activityEdit._formFor.id === act.id); i++) await new Promise(res => setTimeout(res, 100));
-                document.querySelector(`.fe-skill-cb[value="${cut}"]`).checked = true;
-                const opened = pages.activityEdit._formFor && pages.activityEdit._formFor.id === act.id;
-                await pages.activityEdit.save();
-                await new Promise(res => setTimeout(res, 300));
-                const mid = await db.activities.get(act.id);
-                const midState = { opened, sa: mid.skillsAssessed, links: (await db.activitySkills.where('activityId').equals(act.id).toArray()).map(l => [l.skillId, !!l.deletedAt]),
-                    toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };
-                router.navigate('settings');
-                await new Promise(res => setTimeout(res, 300));
-                await imp(guide);
-                const a = await db.activities.get(act.id);
-                const links = (await db.activitySkills.where('activityId').equals(act.id).toArray()).filter(l => !l.deletedAt).map(l => l.skillId);
-                const shown = [...document.querySelectorAll('#import-contract-warnings li')].map(li => li.textContent);
-                return { cut, midState, names: (a.skillsAssessed || []).map(e => e.skillName), links, shown,
-                    welding: (a.skillsAssessed || []).find(e => e.skillName === 'Fake Welding') };
-            }, classId);
-            assert(r.links.includes(r.cut) && r.names.includes('Fake Cutting'), 'the re-import dropped the skill ticked in Full Edit: ' + JSON.stringify(r));
-            assert(r.names.includes('Fake Welding') && r.welding.levels && r.welding.levels.Proficient === 'Welds', 'the guide\'s own skill changed: ' + JSON.stringify(r.welding));
-            assert(r.shown.some(t => /Kept the skill "Fake Cutting"/.test(t)), 'the import summary does not say it kept it: ' + JSON.stringify(r.shown));
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-    {
-        name: 'full edit: the Grade Category list shows the course\'s Classroom categories, and "+ Create in Classroom" sends the chosen one (s1010)',
-        fn: async ({ browser, base }) => {
-            const stub = new WebhookStub();
-            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
-            stub.reply('list_classroom_courses', { status: 'success', courses: [{ id: 'FAKE-COURSE-1', name: 'Fake Course', gradeCategories: [{ id: 'FAKE-CAT-S', name: 'Fake Skills', weight: 700000 }, { id: 'FAKE-CAT-P', name: 'Fake Practice', weight: 300000 }] }] });
-            stub.reply('list_classroom_coursework', { status: 'success', coursework: [] });
-            stub.reply('list_classroom_topics', { status: 'success', topics: [] });
-            stub.reply('create_classroom_coursework', { status: 'success', courseworkId: 'FAKE-CW-NEW', title: 'Test Activity 1', maxPoints: 100 });
-            const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
-            const { activityId } = await seedFakeData(page);
-            await page.evaluate(id => modals.openFullEdit(id), activityId);
-            await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
-            await page.evaluate(() => pages.activityEdit.loadCourses());
-            await page.evaluate(async () => { document.getElementById('fe-classroom-course').value = 'FAKE-COURSE-1'; await pages.activityEdit.loadCoursework(); });
-            const options = await page.evaluate(() => [...document.getElementById('fe-grade-category').options].map(o => o.textContent));
-            assert(JSON.stringify(options) === JSON.stringify(['No category', 'Fake Skills', 'Fake Practice']), 'Grade Category options: ' + JSON.stringify(options));
-            await page.evaluate(async () => {
-                document.getElementById('fe-grade-category').value = 'FAKE-CAT-P';
-                pages.activityEdit.createCoursework();
-                await pages.activityEdit.save();
-            });
-            await page.waitForTimeout(500);
-            const sent = stub.callsFor('create_classroom_coursework').map(c => c.body.gradeCategory);
-            assert(JSON.stringify(sent) === JSON.stringify([{ id: 'FAKE-CAT-P', name: 'Fake Practice' }]), 'grade category sent: ' + JSON.stringify(sent));
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-    {
         name: 's620 (i233): a hard delete (skill and standard links, a checkpoint and its completion) reaches the other device and never comes back; the list holds tables and uids only',
         fn: async ({ browser, base }) => {
             const T = p20Helpers, D = s620Helpers;
@@ -17679,196 +16794,6 @@ const tests = [
             assert(list.length >= 4, 'deletion list on B: ' + list.length);
             const allowed = ['table', 'uid', 'at', 'perm', 'revokedAt'];
             assert(list.every(r => Object.keys(r.value || {}).every(k => allowed.includes(k))), 'the deletion list holds more than tables and uids: ' + JSON.stringify(list.slice(0, 2)));
-            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
-            await A.context.close(); await B.context.close();
-        }
-    },
-    {
-        name: 's620 (i233): Full Edit keeps the links still ticked (same record) and removes only the unticked ones, which stay gone on the other device',
-        fn: async ({ browser, base }) => {
-            const T = p20Helpers, D = s620Helpers;
-            const A = await openApp(browser, base);
-            const ids = await seedFakeData(A.page);
-            await T.cutover(A.page);
-            const before = await A.page.evaluate(async ids => {
-                const keep = await db.skills.add({ name: 'Fake Keep Skill', category: 'Fake' });
-                const drop = await db.skills.add({ name: 'Fake Drop Skill', category: 'Fake' });
-                const stdKeep = await db.standards.add({ name: 'Fake Keep Std', code: 'F.1' });
-                const stdDrop = await db.standards.add({ name: 'Fake Drop Std', code: 'F.2' });
-                await db.activitySkills.add({ activityId: ids.activityId, skillId: keep });
-                await db.activitySkills.add({ activityId: ids.activityId, skillId: drop });
-                await db.activityStandards.add({ activityId: ids.activityId, standardId: stdKeep });
-                await db.activityStandards.add({ activityId: ids.activityId, standardId: stdDrop });
-                const links = async () => ({
-                    skills: (await db.activitySkills.where('activityId').equals(ids.activityId).toArray()).map(l => [l.skillId, l.uid]),
-                    stds: (await db.activityStandards.where('activityId').equals(ids.activityId).toArray()).map(l => [l.standardId, l.uid])
-                });
-                return { keep, drop, stdKeep, stdDrop, links: await links() };
-            }, ids);
-            const B = await openApp(browser, base);
-            await T.asIPad(B.page);
-            await T.reseed(B.page, await T.exportFile(A.page));
-            // Full Edit's boxes: Keep ticked, Drop unticked; then its two link saves
-            const after = await A.page.evaluate(async ({ ids, b }) => {
-                const box = document.createElement('div');
-                box.id = 's620-fake-boxes';
-                box.innerHTML = `<input type="checkbox" class="fe-skill-cb" value="${b.keep}" checked><input type="checkbox" class="fe-skill-cb" value="${b.drop}">`
-                    + `<input type="checkbox" class="fe-standard-cb" value="${b.stdKeep}" checked><input type="checkbox" class="fe-standard-cb" value="${b.stdDrop}">`;
-                document.body.appendChild(box);
-                await pages.activityEdit._saveLinkedStandards(ids.activityId);
-                await pages.activityEdit._saveLinkedSkills(ids.activityId);
-                box.remove();
-                return {
-                    skills: (await db.activitySkills.where('activityId').equals(ids.activityId).toArray()).map(l => [l.skillId, l.uid]),
-                    stds: (await db.activityStandards.where('activityId').equals(ids.activityId).toArray()).map(l => [l.standardId, l.uid])
-                };
-            }, { ids, b: before });
-            const uidOf = (list, id) => (list.find(([x]) => String(x) === String(id)) || [])[1];
-            assert(after.skills.length === 1 && uidOf(after.skills, before.keep) === uidOf(before.links.skills, before.keep), 'the ticked skill link was not kept as the same record: ' + JSON.stringify({ before: before.links.skills, after: after.skills }));
-            assert(after.stds.length === 1 && uidOf(after.stds, before.stdKeep) === uidOf(before.links.stds, before.stdKeep), 'the ticked standard link was not kept as the same record: ' + JSON.stringify({ before: before.links.stds, after: after.stds }));
-            await D.settle(A.page);
-            await T.pull(A.page, await T.syncFile(B.page));   // B's older copy first: the unticked links must not come back
-            await T.pull(B.page, await T.syncFile(A.page));
-            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
-                const n = await X.page.evaluate(async ({ ids, b }) => ({
-                    drop: await db.activitySkills.where('skillId').equals(b.drop).count(),
-                    stdDrop: await db.activityStandards.where('standardId').equals(b.stdDrop).count(),
-                    keep: await db.activitySkills.where('skillId').equals(b.keep).count(),
-                    stdKeep: await db.activityStandards.where('standardId').equals(b.stdKeep).count()
-                }), { ids, b: before });
-                assert(n.drop === 0 && n.stdDrop === 0 && n.keep === 1 && n.stdKeep === 1, `links on ${who} after the round trip: ` + JSON.stringify(n));
-            }
-            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
-            await A.context.close(); await B.context.close();
-        }
-    },
-    {
-        name: 's620 (i233): Full Edit removing a checkpoint with completions keeps it unless the removal was confirmed; once confirmed it goes with its completions (no orphans), on both devices (R5 fix 3)',
-        fn: async ({ browser, base }) => {
-            const T = p20Helpers, D = s620Helpers;
-            const A = await openApp(browser, base);
-            const ids = await seedFakeData(A.page);
-            await T.cutover(A.page);
-            const cp2 = await A.page.evaluate(async ids => {
-                const cp2 = await db.checkpoints.add({ activityId: ids.activityId, number: 2, title: 'Fake CP 2' });
-                for (const sid of ids.studentIds.slice(0, 3)) await db.checkpointCompletions.add({ checkpointId: cp2, studentId: sid, completed: true });
-                return cp2;
-            }, ids);
-            const B = await openApp(browser, base);
-            await T.asIPad(B.page);
-            await T.reseed(B.page, await T.exportFile(A.page));
-            await A.page.evaluate(async () => {
-                // Full Edit's checkpoint rows, with only checkpoint 1 left (checkpoint 2 removed)
-                const box = document.createElement('div');
-                box.id = 's620-fake-cps';
-                box.innerHTML = '<div class="fe-checkpoint-row" data-cp-id="CPID"><input class="fe-cp-title" value="Test CP 1"><textarea class="fe-cp-desc"></textarea><input class="fe-cp-date" value=""></div>';
-                document.body.appendChild(box);
-            });
-            const saveWith = (confirmed) => A.page.evaluate(async ({ ids, cp2, confirmed }) => {
-                const row = document.querySelector('#s620-fake-cps .fe-checkpoint-row');
-                row.dataset.cpId = String(ids.checkpointIds[0]);
-                // #136's ✕ question, answered OK, reports the confirmed removal here
-                if (confirmed) pages.activityEdit.noteCheckpointRemovalConfirmed(cp2);
-                await pages.activityEdit._saveCheckpoints(ids.activityId);
-            }, { ids, cp2, confirmed });
-            const count = () => A.page.evaluate(async cp2 => ({ cp: (await db.checkpoints.get(cp2)) ? 1 : 0, done: await db.checkpointCompletions.where('checkpointId').equals(cp2).count() }), cp2);
-            // Not confirmed: the checkpoint and its 3 completion records stay
-            await saveWith(false);
-            const kept = await count();
-            assert(kept.cp === 1 && kept.done === 3, 'an unconfirmed removal deleted completion records: ' + JSON.stringify(kept));
-            // Confirmed: both go
-            await saveWith(true);
-            await A.page.evaluate(() => document.getElementById('s620-fake-cps').remove());
-            await D.settle(A.page);
-            const onA = await count();
-            assert(onA.cp === 0 && onA.done === 0, 'removing the checkpoint left completions behind on A: ' + JSON.stringify(onA));
-            await T.pull(A.page, await T.syncFile(B.page));
-            await T.pull(B.page, await T.syncFile(A.page));
-            for (const [X, who] of [[A, 'A'], [B, 'B']]) {
-                const n = await X.page.evaluate(async () => ({
-                    cps: (await db.checkpoints.toArray()).filter(c => c.title === 'Fake CP 2').length,
-                    orphans: await (async () => {
-                        const cpIds = new Set((await db.checkpoints.toArray()).map(c => String(c.id)));
-                        return (await db.checkpointCompletions.toArray()).filter(c => !cpIds.has(String(c.checkpointId))).length;
-                    })()
-                }));
-                assert(n.cps === 0 && n.orphans === 0, `checkpoint 2 or its completions on ${who}: ` + JSON.stringify(n));
-            }
-            for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
-            await A.context.close(); await B.context.close();
-        }
-    },
-    {
-        name: 'B07 (i233 + s1010): end to end in Full Edit: the ✕ on a saved checkpoint with completion records, Cancel then Save, keeps both on both devices; OK then Save removes the checkpoint and its records here, lists them for the other device, and the other device drops them at its pull',
-        fn: async ({ browser, base }) => {
-            const T = p20Helpers, D = s620Helpers;
-            const A = await openApp(browser, base);
-            const ids = await seedFakeData(A.page);
-            await T.cutover(A.page);
-            const cp2 = await A.page.evaluate(async ids => {
-                const now = new Date().toISOString();
-                const cp2 = await db.checkpoints.add({ activityId: ids.activityId, number: 2, title: 'Fake CP 2', createdAt: now });
-                for (const sid of ids.studentIds.slice(0, 3)) await db.checkpointCompletions.add({ checkpointId: cp2, studentId: sid, completed: true, completedAt: now, createdAt: now });
-                return cp2;
-            }, ids);
-            const uids = await A.page.evaluate(async cp2 => ({
-                cp: (await db.checkpoints.get(cp2)).uid,
-                done: (await db.checkpointCompletions.where('checkpointId').equals(cp2).toArray()).map(c => c.uid)
-            }), cp2);
-            assert(uids.cp && uids.done.length === 3 && uids.done.every(Boolean), 'no uids after the cutover: ' + JSON.stringify(uids));
-            const B = await openApp(browser, base);
-            await T.asIPad(B.page);
-            await T.reseed(B.page, await T.exportFile(A.page));
-            // The harness answers confirm() yes; here each question is recorded and answered with window.__answer
-            await A.page.evaluate(() => { window.__asked = []; window.__answer = false; window.confirm = m => { window.__asked.push(String(m)); return window.__answer; }; });
-            const removeInFullEdit = async answer => {
-                await A.page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-                await A.page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, ids.activityId, { timeout: 8000 });
-                await A.page.waitForTimeout(200);
-                await A.page.evaluate(a => { window.__answer = a; }, answer);
-                const clicked = await A.page.evaluate(title => {
-                    const row = [...document.querySelectorAll('.fe-checkpoint-row')].find(r => r.querySelector('.fe-cp-title').value === title);
-                    if (!row) return false;
-                    row.querySelector('div > button').click();
-                    return true;
-                }, 'Fake CP 2');
-                assert(clicked, 'no Full Edit row for Fake CP 2');
-                await A.page.waitForTimeout(200);
-                await A.page.evaluate(() => pages.activityEdit.save());
-                await A.page.waitForTimeout(500);
-            };
-            const here = X => X.page.evaluate(async uids => {
-                const cpIds = new Set((await db.checkpoints.toArray()).map(c => String(c.id)));
-                return {
-                    cp: (await db.checkpoints.toArray()).filter(c => c.uid === uids.cp).length,
-                    done: (await db.checkpointCompletions.toArray()).filter(c => uids.done.includes(c.uid)).length,
-                    orphans: (await db.checkpointCompletions.toArray()).filter(c => !cpIds.has(String(c.checkpointId))).length
-                };
-            }, uids);
-            const listed = async () => (await D.list(A.page)).filter(r => !r.value.revokedAt).map(r => r.value.table + ':' + r.value.uid);
-            // Cancel, then Save: the checkpoint and its 3 records stay, nothing is listed, and B keeps them after its pull
-            await removeInFullEdit(false);
-            await D.settle(A.page);
-            let asked = await A.page.evaluate(() => window.__asked.slice());
-            assert(asked.length === 1 && /deletes its 3 completion records on both devices/.test(asked[0]), 'the question: ' + JSON.stringify(asked));
-            let a = await here(A);
-            assert(a.cp === 1 && a.done === 3, 'Cancel then Save removed something on A: ' + JSON.stringify(a));
-            assert((await listed()).length === 0, 'Cancel listed a deletion: ' + JSON.stringify(await listed()));
-            await T.pull(B.page, await T.syncFile(A.page));
-            let b = await here(B);
-            assert(b.cp === 1 && b.done === 3, 'Cancel then Save removed something on B: ' + JSON.stringify(b));
-            // OK, then Save: both go on A, both are on A's deletion list, and B drops both at its pull
-            await removeInFullEdit(true);
-            await D.settle(A.page);
-            asked = await A.page.evaluate(() => window.__asked.slice());
-            assert(asked.length === 2, 'the second question: ' + JSON.stringify(asked));
-            a = await here(A);
-            assert(a.cp === 0 && a.done === 0 && a.orphans === 0, 'OK then Save left rows on A: ' + JSON.stringify(a));
-            const l = await listed();
-            for (const k of ['checkpoints:' + uids.cp, ...uids.done.map(u => 'checkpointCompletions:' + u)]) assert(l.includes(k), 'not on the deletion list: ' + k + ' in ' + JSON.stringify(l));
-            await T.pull(B.page, await T.syncFile(A.page));
-            b = await here(B);
-            assert(b.cp === 0 && b.done === 0 && b.orphans === 0, 'B kept the removed checkpoint or its records: ' + JSON.stringify(b));
             for (const X of [A, B]) assert(real(X.errors).length === 0, 'page errors: ' + real(X.errors).join(' | '));
             await A.context.close(); await B.context.close();
         }
@@ -17972,38 +16897,6 @@ const tests = [
             assert(s.inSnap === 0 && s.after === 1, 'the restore went ahead without its revoke: ' + JSON.stringify(s));
             const left = await page.evaluate(async () => (await db.settings.toArray()).filter(x => deletionLog.isKey(x.key) && deletionLog.isActive(x) && x.value.table === 'notes').length);
             assert(left === 2, 'the two note deletions are not still listed: ' + left);
-            await context.close();
-        }
-    },
-    {
-        name: 's620 (i233) R5 v2 (B07 check): a confirmed checkpoint removal never outlives its Full Edit form: OK on the ✕, close without saving, open Full Edit again, and a save that loses the row without the question keeps the checkpoint and its records',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
-            const { activityId, studentIds, checkpointIds } = await seedFakeData(page);
-            await page.evaluate(async ({ cp1, sid }) => { const now = new Date().toISOString(); await db.checkpointCompletions.add({ checkpointId: cp1, studentId: sid, completed: true, completedAt: now, createdAt: now }); }, { cp1: checkpointIds[0], sid: studentIds[0] });
-            await page.evaluate(() => { window.confirm = () => true; });
-            const open = async () => {
-                await page.evaluate(id => modals.openFullEdit(id), activityId);
-                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
-                await page.waitForTimeout(200);
-            };
-            await open();
-            await page.evaluate(() => document.querySelectorAll('.fe-checkpoint-row')[0].querySelector('div > button').click());
-            await page.waitForTimeout(200);
-            const confirmedThen = await page.evaluate(() => pages.activityEdit._cpRemovalConfirmed.size);
-            // Closed without saving: Full Edit opens again for the same assignment
-            await open();
-            const confirmedNow = await page.evaluate(() => pages.activityEdit._cpRemovalConfirmed.size);
-            const rows = await page.evaluate(() => document.querySelectorAll('.fe-checkpoint-row').length);
-            // The row goes without the ✕ question (as any other path might), then Save
-            await page.evaluate(() => document.querySelectorAll('.fe-checkpoint-row')[0].remove());
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(500);
-            const left = await page.evaluate(async cp1 => ({ cp: (await db.checkpoints.get(cp1)) ? 1 : 0, done: await db.checkpointCompletions.where('checkpointId').equals(cp1).count() }), checkpointIds[0]);
-            assert(confirmedThen === 1, 'the OK was not recorded: ' + confirmedThen);
-            assert(confirmedNow === 0 && rows === checkpointIds.length, 'the confirmation outlived its form: ' + JSON.stringify({ confirmedNow, rows }));
-            assert(left.cp === 1 && left.done === 1, 'an old confirmation deleted the checkpoint or its record: ' + JSON.stringify(left));
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
     },
@@ -18862,47 +17755,6 @@ const tests = [
         }
     },
     {
-        name: 's1040 (i468, B07 check of D-047 A): an assignment with an odd stored title keeps it, its links and its Hub (widget) entry through a re-import with a different "title", through opening it and through a Full Edit Save',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
-            const ids = await seedFakeData(page);
-            const r = await page.evaluate(async ({ classId }) => {
-                router.navigate('settings');
-                const imp = async g => { document.getElementById('import-contract-json').value = JSON.stringify(g); await pages.settings.importContractGuide('paste'); };
-                await imp({ contractCode: 'E1-2627-C7', checkpoints: [{ number: 1, title: 'Fake CP 1' }] });
-                const act = (await db.activities.toArray()).find(a => a.contractCode === 'E1-2627-C7');
-                const odd = 'E1-2627-C7 - Fake odd old title (v2)';
-                const links = { classroomLinks: { '1': { url: 'https://example.test/c/1', id: 'fake-cw-1' } }, formUrl: 'https://example.test/form', slidesUrl: 'https://example.test/slides', sitePageUrl: 'https://example.test/site' };
-                await db.activities.update(act.id, { name: odd, classId, startDate: '2026-12-01', endDate: '2026-12-11', ...links });
-                const snap = async () => { const a = await db.activities.get(act.id); return JSON.stringify({ name: a.name, classroomLinks: a.classroomLinks, formUrl: a.formUrl, slidesUrl: a.slidesUrl, sitePageUrl: a.sitePageUrl }); };
-                const hub = async () => JSON.stringify(await hubSync.buildPayload(await db.activities.get(act.id), 'test-token', {}));
-                const s0 = await snap(), h0 = await hub();
-                await imp({ contractCode: 'E1-2627-C7', title: 'Fake Real Title', checkpoints: [{ number: 1, title: 'Fake CP 1' }] });
-                const s1 = await snap(), h1 = await hub();
-                router.navigate('activities');
-                await new Promise(res => setTimeout(res, 300));
-                modals.openFullEdit(act.id);
-                for (let i = 0; i < 40 && !(pages.activityEdit._formFor && pages.activityEdit._formFor.id === act.id); i++) await new Promise(res => setTimeout(res, 100));
-                await new Promise(res => setTimeout(res, 200));
-                const shown = (document.getElementById('fe-name') || {}).value;
-                await pages.activityEdit.save();
-                await new Promise(res => setTimeout(res, 500));
-                const s2 = await snap(), h2 = await hub();
-                return { odd, s0, s1, s2, h0, h1, h2, shown };
-            }, ids);
-            assert(JSON.parse(r.s0).name === r.odd, 'setup: ' + r.s0);
-            assert(r.s1 === r.s0, 'the re-import changed the name or a link: ' + r.s0 + ' → ' + r.s1);
-            assert(r.h1 === r.h0, 'the re-import changed the Hub (widget) payload');
-            assert(r.shown === undefined || r.shown === r.odd, 'Full Edit shows another name: ' + r.shown);
-            assert(r.s2 === r.s0, 'opening it or a Full Edit Save changed the name or a link: ' + r.s0 + ' → ' + r.s2);
-            // The widget finds an assignment by its Hub name and title; a Full Edit Save may fill other empty fields (noted for META)
-            const idOf = h => JSON.stringify((JSON.parse(h).activities || []).map(a => [a.name, a.title]));
-            assert(idOf(r.h2) === idOf(r.h0) && JSON.parse(r.h0).activities.length === 1, 'opening it or a Full Edit Save changed the Hub (widget) name: ' + idOf(r.h0) + ' → ' + idOf(r.h2));
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-    {
         name: 's1040 (i468): "title" that isn\'t text is refused before anything is written; a re-import keeps the stored name, says so, and the Hub payload is unchanged',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
@@ -19029,10 +17881,11 @@ const tests = [
                 Object.defineProperty(document, 'hidden', { configurable: true, get: () => vis === 'hidden' });
                 window.__setVis = v => { vis = v; document.dispatchEvent(new Event('visibilitychange')); };
             });
-            await page.evaluate(id => modals.openFullEdit(id), ids.activityId);
-            await page.waitForFunction(() => !!document.getElementById('fe-description'), null, { timeout: 5000 });
+            // Beta B20 (i624): Full Edit is retired; the text is typed in the one editor (its description box)
+            await page.evaluate(id => pages.assignmentEditor.open(id, 'basics'), ids.activityId);
+            await page.waitForFunction(() => !!document.getElementById('ae-f-description') && pages.assignmentEditor._ready === pages.assignmentEditor._token, null, { timeout: 5000 });
             await page.waitForTimeout(500);
-            await page.evaluate(() => { document.getElementById('fe-description').value = 'Fake typed text, not saved yet'; });
+            await page.evaluate(() => { document.getElementById('ae-f-description').value = 'Fake typed text, not saved yet'; });
             const locked = () => page.evaluate(() => document.getElementById('pin-lock-screen').style.display !== 'none');
             await page.evaluate(() => window.__setVis('hidden'));
             await page.clock.fastForward(10000);
@@ -19043,7 +17896,7 @@ const tests = [
             await page.evaluate(() => window.__setVis('visible'));
             assert(await locked(), 'a 61 s hide did not lock the app');
             await page.evaluate(async () => { document.getElementById('pin-input').value = '1357'; await pinLock.attemptUnlock(); });
-            const after = await page.evaluate(() => ({ locked: document.getElementById('pin-lock-screen').style.display !== 'none', text: (document.getElementById('fe-description') || {}).value }));
+            const after = await page.evaluate(() => ({ locked: document.getElementById('pin-lock-screen').style.display !== 'none', text: (document.getElementById('ae-f-description') || {}).value }));
             assert(!after.locked && after.text === 'Fake typed text, not saved yet', 'after unlocking: ' + JSON.stringify(after));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
@@ -21656,28 +20509,6 @@ const tests = [
         }
     },
   {
-        name: 'i434 (B09) test 6: Full Edit opened and saved without a change keeps both lists',
-        fn: async ({ browser, base }) => {
-            const { page, errors, context } = await openApp(browser, base);
-            const ids = await i434Setup(page);
-            await page.evaluate(g => i434imp(g), i434Guide());
-            const before = await page.evaluate(async () => {
-                const act = (await db.activities.toArray()).find(x => x.contractCode === 'E9-FAKE-434');
-                window.__i434act = act.id;
-                return JSON.stringify((await db.checkpoints.where('activityId').equals(act.id).toArray()).sort((a, b) => a.number - b.number).map(c => [c.sinceLastCheckpoint, c.beforeNextCheckpoint]));
-            });
-            await page.evaluate(() => modals.openFullEdit(window.__i434act));
-            await page.waitForTimeout(800);
-            await page.evaluate(() => pages.activityEdit.save());
-            await page.waitForTimeout(800);
-            const after = await page.evaluate(async () => JSON.stringify((await db.checkpoints.where('activityId').equals(window.__i434act).toArray()).sort((a, b) => a.number - b.number).map(c => [c.sinceLastCheckpoint, c.beforeNextCheckpoint])));
-            assert(/Fake since one/.test(before), 'nothing stored: ' + before);
-            assert(after === before, 'Full Edit changed the lists:\n' + after + '\nwas\n' + before);
-            assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
-            await context.close();
-        }
-    },
-  {
         name: 'i434 (B09) test 7: her assignment page shows both lists for checkpoint 2, closed by default, in the same words; checkpoint 1 shows none',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base);
@@ -22060,10 +20891,12 @@ const tests = [
             const lost = { raw: '<!DOCTYPE html><html><body>Sorry, unable to open the file at this time.</body></html>' };
             delete stub.replies.queue_missing_plan;
             stub.sequence('queue_missing_plan', [lost, lost]);
-            await page.evaluate(id => modals.openFullEdit(id), x.a1);
-            await page.waitForFunction(() => document.getElementById('fe-name') && document.getElementById('fe-name').value === 'Fake Missing One', null, { timeout: 8000 });
+            // Beta B20 (i624): the save is the one editor's (Full Edit retired); a Save writes only what changed, so it edits the description
+            await page.evaluate(id => pages.assignmentEditor.open(id, 'basics'), x.a1);
+            await page.waitForFunction(() => document.getElementById('ae-f-name') && document.getElementById('ae-f-name').value === 'Fake Missing One' && pages.assignmentEditor._ready === pages.assignmentEditor._token, null, { timeout: 8000 });
             await page.waitForTimeout(300);
-            await page.evaluate(() => pages.activityEdit.save());
+            await page.fill('#ae-f-description', 'Fake i435 save');
+            await page.evaluate(() => pages.assignmentEditor.save());
             await waitPlans(3);
             await page.waitForTimeout(2500);
             const p2 = plans().length;
@@ -22164,22 +20997,21 @@ const tests = [
                 return [label, (await plans()) - n0];
             };
             const got = [];
-            // Add Assignment (the modal)
+            // Add Assignment: Beta B20 (i624) test 8: "+ Assignment" now opens the one editor in create mode (its Save is the path;
+            // the old Add Assignment dialog, #291, went with her yes)
             got.push(await step('add assignment', async () => {
-                await modals.showAddActivity();
-                await new Promise(r => setTimeout(r, 300));
-                document.getElementById('activity-name').value = 'Fake Added';
-                document.getElementById('activity-class-id').value = String((await db.classes.toArray())[0].id);
-                document.getElementById('activity-start-date').value = '2026-12-14';
-                document.getElementById('activity-end-date').value = '2026-12-18';
-                await modals.saveActivity();
+                pages.assignmentEditor.openCreate();
+                for (let i = 0; i < 100 && !(pages.assignmentEditor._create && pages.assignmentEditor._ready === pages.assignmentEditor._token); i++) await new Promise(r => setTimeout(r, 50));
+                Object.assign(pages.assignmentEditor._draft, { name: 'Fake Added', classId: String((await db.classes.toArray())[0].id), startDate: '2026-12-14', endDate: '2026-12-18' });
+                await pages.assignmentEditor.save();
             }));
-            // Quick edit (dates)
+            // Quick edit (dates): Beta B20 test 8: Quick Edit's start and end are the editor's Basics and dates (retirement row #116)
             got.push(await step('quick edit', async a1 => {
-                await modals.showQuickEdit(a1);
-                await new Promise(r => setTimeout(r, 200));
-                document.getElementById('qe-end-date').value = '2026-12-11';
-                await modals.saveQuickEdit();
+                const t0 = pages.assignmentEditor._token;
+                pages.assignmentEditor.open(a1, 'basics');
+                for (let i = 0; i < 100 && !(pages.assignmentEditor._token > t0 && pages.assignmentEditor._ready === pages.assignmentEditor._token); i++) await new Promise(r => setTimeout(r, 50));
+                pages.assignmentEditor._draft.endDate = '2026-12-11';
+                await pages.assignmentEditor.save();
             }, x.a1));
             // Beta B19 (i623) test 10: the one editor's Save (an edited end date) is a save path too
             const aeOpen = async a1 => {
@@ -23296,7 +22128,7 @@ async function r3Open(page, ids, teamId, cpId) {
 }
 
 // ---- Beta B06 (i581) helpers: walk every page and Settings tab of the beta (settings on) ----
-const B06_PAGES = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'activity-edit', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
+const B06_PAGES = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'assignment-editor', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
 const B06_TABS = ['schedule', 'calendar', 'periods', 'email', 'data', 'pin', 'deleted', 'about', 'preferences', 'beta'];   // B10 v2 fix 3: the beta's own tab too
 // A dimmed page behind a sheet: surface-0 (18, 20, 23) at half opacity or more, in any colour syntax
 function b06Dim(c) {
@@ -23353,7 +22185,6 @@ const B06_SHEETS = [
     { id: 'modal-student', row: '#72', page: 'students', tap: 'button[onclick="modals.showAddStudent()"]' },
     { id: 'modal-teachers', row: '#76', noOwn: true, page: 'students', pre: 'button[onclick="modals.showAddStudent()"]', tap: 'button[onclick="modals.showTeacherManager()"]', afterHide: 'modal-student' },
     { id: 'modal-team', row: '#99', page: 'teams', tap: 'button[onclick="modals.showAddTeam()"]' },
-    { id: 'modal-quick-edit', row: '#116', page: 'activity-detail', tap: 'button[onclick="modals.showQuickEdit(state.selectedActivity)"]' },
     { id: 'modal-inventory', row: '#205', page: 'inventory', tap: 'button[onclick="modals.showAddInventoryItem()"]' },
     { id: 'modal-checkout', row: '#212', page: 'inventory', tap: 'button[onclick^="pages.inventory.showCheckoutModal"]' },
     { id: 'modal-shopping-list', row: '#207', page: 'inventory', tap: '#inventory-shopping-list-btn' },

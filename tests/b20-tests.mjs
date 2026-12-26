@@ -399,6 +399,54 @@ export function b20Tests({ real, p20Helpers }) {
             }
         },
         {
+            name: 'beta B20 (i624) 7 retirement: no code or markup refers to Full Edit\'s page, the Quick Edit dialog, the old Create / Edit Activity dialog (#291), showAddActivity or showEditActivity; the card\'s Edit and the assignment page\'s Edit open the one editor at Basics and dates, "+ Create Assignment" in create mode; no Quick Edit or Full Edit button is left',
+            fn: async ({ browser, base }) => {
+                // Static: every app file (index.html, sw.js, js/**) by script
+                const root = new URL('..', import.meta.url).pathname;
+                const files = ['index.html', 'sw.js'];
+                (function walk(dir) { for (const e of fs.readdirSync(root + dir, { withFileTypes: true })) { const rel = dir + '/' + e.name; if (e.isDirectory()) walk(rel); else if (e.name.endsWith('.js')) files.push(rel); } })('js');
+                const GONE = [/page-activity-edit/, /modal-quick-edit/, /\bmodal-activity\b(?!-)/, /showAddActivity/, /showEditActivity/, /openFullEdit/, /showQuickEdit/, /hideQuickEdit/, /saveQuickEdit/,
+                    /pages\.activityEdit\b/, /['"]activity-edit['"]/, /full-edit-guide/, /Full Edit for now/, /\bqe-(start|end)-date\b/, /\bfe-(name|description|class-id|start-date|end-date|form-url|form-spreadsheet|guide-version-tag)\b/];
+                const hits = [];
+                for (const f of files) {
+                    const text = fs.readFileSync(root + f, 'utf8');
+                    text.split('\n').forEach((line, i) => { for (const re of GONE) if (re.test(line)) hits.push(`${f}:${i + 1} ${re}`); });
+                }
+                assert(hits.length === 0, `${hits.length} reference(s) to a retired form: ` + hits.slice(0, 12).join(' | '));
+                // In the app: each way in opens the one editor at the right section
+                const { page, errors, context } = await openApp(browser, base);
+                const ids = await seedFakeData(page);
+                const at = () => page.evaluate(() => ({ shown: !document.getElementById('page-assignment-editor').classList.contains('hidden'), id: pages.assignmentEditor._id, create: !!pages.assignmentEditor._create,
+                    section: (document.querySelector('#ae-root .ae-nav__item[aria-current="true"]') || { dataset: {} }).dataset.aeSection }));
+                const ready = () => page.waitForFunction(() => pages.assignmentEditor._ready === pages.assignmentEditor._token && pages.assignmentEditor._ctx, null, { timeout: 8000 });
+                await page.evaluate(() => { pages.activities.currentFilter = 'all'; router.navigate('activities'); });
+                await page.waitForSelector(`button[data-ae-open="${ids.activityId}"]`, { timeout: 8000 });
+                const old = async () => page.evaluate(() => [...document.querySelectorAll('button, a')].filter(b => b.getClientRects().length && /^(Quick Edit|Full Edit|Open Full Editor)/.test(b.textContent.trim())).map(b => b.textContent.trim()));
+                const oldCard = await old();
+                await page.click(`button[data-ae-open="${ids.activityId}"]`);
+                await ready();
+                const card = await at();
+                await page.evaluate(id => pages.activityDetail.open(id), ids.activityId);
+                await page.waitForSelector('#ad-open-editor', { state: 'visible', timeout: 8000 });
+                const oldPage = await old();
+                await page.click('#ad-open-editor');
+                await ready();
+                const fromPage = await at();
+                await page.evaluate(() => router.navigate('activities'));
+                await page.waitForSelector('#activities-create', { state: 'visible', timeout: 8000 });
+                await page.click('#activities-create');
+                await page.waitForFunction(() => pages.assignmentEditor._create && pages.assignmentEditor._ready === pages.assignmentEditor._token, null, { timeout: 8000 });
+                const create = await at();
+                assert(card.shown && card.id === ids.activityId && !card.create && card.section === 'basics', 'the card\'s Edit: ' + JSON.stringify(card));
+                assert(fromPage.shown && fromPage.id === ids.activityId && !fromPage.create && fromPage.section === 'basics', 'the assignment page\'s Edit: ' + JSON.stringify(fromPage));
+                assert(create.shown && create.create && create.section === 'basics', '"+ Create Assignment": ' + JSON.stringify(create));
+                assert(oldCard.length === 0 && oldPage.length === 0, 'an old button is left: ' + JSON.stringify({ oldCard, oldPage }));
+                assert(await page.evaluate(() => typeof pages.activityEdit === 'undefined' && typeof modals.showQuickEdit === 'undefined' && typeof modals.openFullEdit === 'undefined' && typeof modals.showAddActivity === 'undefined' && typeof modals.showEditActivity === 'undefined' && typeof modals.saveActivity === 'undefined'), 'an old form\'s code is still loaded');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
+        {
             name: 'beta B20 (i624) 9 the Hub payload is unchanged, without the i611 bug: an edit in a guide part gives the payload today\'s Full Edit gives for the same edit (full fixture); on the i611 fixture a guide-part edit changes only the edited field (no scoringType, no empty brief)',
             fn: async ({ browser, base }) => {
                 const { page, errors, context } = await openApp(browser, base);

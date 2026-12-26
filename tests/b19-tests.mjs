@@ -99,13 +99,11 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                 await page.click('#ae-root button[data-ae="back"]');
                 await page.waitForTimeout(300);
                 assert(!(await page.evaluate(() => document.getElementById('page-activity-detail').classList.contains('hidden'))), 'Back did not return to the assignment');
-                // Quick Edit and Full Edit still open from the assignment page, unchanged
-                await page.evaluate(() => modals.showQuickEdit(state.selectedActivity));
-                await page.waitForTimeout(400);
-                assert(await page.evaluate(() => !document.getElementById('modal-quick-edit')?.classList.contains('hidden')), 'Quick Edit did not open');
-                await page.evaluate(() => modals.hideQuickEdit());
-                await page.evaluate(() => modals.openFullEdit(state.selectedActivity));
-                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, activityId, { timeout: 8000 });
+                // B20 (i624) 4.5: Quick Edit and Full Edit are retired; the assignment page and the card have one way in, "Edit"
+                const old = await page.evaluate(() => ({ qe: !!document.getElementById('modal-quick-edit'), fe: !!document.getElementById('page-activity-edit'),
+                    fns: [typeof modals.showQuickEdit, typeof modals.openFullEdit, typeof pages.activityEdit],
+                    buttons: [...document.querySelectorAll('#page-activity-detail button, #page-activities button')].filter(b => /^(Quick Edit|Full Edit)$/.test(b.textContent.trim())).length }));
+                assert(!old.qe && !old.fe && old.fns.every(t => t === 'undefined') && old.buttons === 0, 'an old form is still there: ' + JSON.stringify(old));
                 // B20 (i624): the Student guide section holds its folding parts; B19's link to Full Edit is gone
                 await b19Open(page, activityId, 'guide');
                 assert(/What students see on the assignment page\./.test(await page.evaluate(() => document.getElementById('ae-section').textContent)), 'guide line');
@@ -283,9 +281,9 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                 await T.reseed(B.page, await T.exportFile(A.page));
                 await A.page.evaluate(() => { window.__asked = []; window.__answer = false; window.confirm = m => { window.__asked.push(String(m)); return window.__answer; }; });
                 // A confirmation left from another form is cleared when the editor opens
-                await A.page.evaluate(id => pages.activityEdit.noteCheckpointRemovalConfirmed(id), ids.checkpointIds[0]);
+                await A.page.evaluate(id => assignmentShared.noteCheckpointRemovalConfirmed(id), ids.checkpointIds[0]);
                 await b19Open(A.page, ids.activityId, 'checkpoints');
-                assert(await A.page.evaluate(() => pages.activityEdit._cpRemovalConfirmed.size) === 0, 'the removal confirmation was not cleared on open');
+                assert(await A.page.evaluate(() => assignmentShared._cpRemovalConfirmed.size) === 0, 'the removal confirmation was not cleared on open');
                 const k1 = 'cp' + ids.checkpointIds[0], k2 = 'cp' + made.cp2;
                 await A.page.click(`#ae-root button[data-ae="cp-remove"][data-ae-cp-key="${k1}"]`);
                 await A.page.waitForTimeout(200);
@@ -354,14 +352,14 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                     update: document.getElementById('fe-update-cw-btn').style.display !== 'none',
                     helper: document.getElementById('fe-cw-helper').textContent,
                     cw: document.getElementById('fe-classroom-cw').value,
-                    formHidden: document.getElementById('fe-form-url').closest('[data-ae-hidden]') !== null,
+                    formGone: !document.getElementById('fe-form-url'),   // B20: Full Edit's copy of the form link went with Full Edit (Grading setup edits it)
                 }));
                 const load = async () => { await page.click('#ae-classroom-host button[data-cr="loadCourses"]'); await page.waitForTimeout(500); };
                 const pick = async c => { await page.evaluate(c => { const s = document.getElementById('fe-classroom-course'); s.value = c; s.dispatchEvent(new Event('change', { bubbles: true })); }, c); await page.waitForTimeout(500); await page.evaluate(() => pages.assignmentEditor._updateBar()); };
                 const links = id => page.evaluate(id => db.activities.get(id).then(a => a.classroomLinks || null), id);
                 await b19Open(page, ids.activityId, 'classroom');
                 let v = await view();
-                assert(v.hosted && v.formHidden && v.create && !v.update, 'A as opened: ' + JSON.stringify(v));
+                assert(v.hosted && v.formGone && v.create && !v.update, 'A as opened: ' + JSON.stringify(v));
                 await load();
                 await pick('FAKE-COURSE-1');
                 await page.click('#fe-create-cw-btn');
@@ -403,10 +401,9 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                 await pick('');
                 await b19Save(page);
                 assert(!(await links(bId)), 'Not linked + Save kept the link: ' + JSON.stringify(await links(bId)));
-                // Full Edit opens afterwards with its Classroom part back in place
-                await page.evaluate(id => modals.openFullEdit(id), bId);
-                await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id, bId, { timeout: 8000 });
-                assert(await page.evaluate(() => !!document.querySelector('#edit-section-classroom #fe-classroom-course') && !document.querySelector('#ae-classroom-host #fe-classroom-course')), 'Full Edit\'s Classroom part did not come back');
+                // B20: leaving the section puts the Classroom part back in its home (#ae-classroom-home, outside #ae-root)
+                await b19Section(page, 'basics');
+                assert(await page.evaluate(() => !!document.querySelector('#ae-classroom-home #fe-classroom-course') && !document.querySelector('#ae-classroom-host #fe-classroom-course')), 'the Classroom part did not go back to its home');
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
                 await context.close();
             }
@@ -431,11 +428,11 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                 assert(!(await page.evaluate(() => document.getElementById('page-assignment-editor').classList.contains('hidden'))), 'Cancel at the question left the editor');
                 assert(/Leave the assignment editor without saving\?/.test((await page.evaluate(() => window.__asked))[0] || ''), 'question: ' + JSON.stringify(await page.evaluate(() => window.__asked)));
                 assert(await page.evaluate(() => document.getElementById('ae-f-name').value) === 'Fake Changed', 'Cancel lost the change');
-                // Opening today's Full Edit from the editor asks too
+                // The editor's own Back asks too (B20: its way to Full Edit, which asked the same, went with Full Edit)
                 await page.evaluate(() => { document.querySelector('#ae-root .ae-nav__item[data-ae-section="guide"]').click(); });
-                await page.evaluate(() => pages.assignmentEditor.openFullEdit('student-guide'));   // B20: the guide link is gone; the same call
+                await page.click('#ae-root button[data-ae="back"]');
                 await page.waitForTimeout(200);
-                assert((await page.evaluate(() => window.__asked)).length === 2, 'opening Full Edit did not ask');
+                assert((await page.evaluate(() => window.__asked)).length === 2, 'Back did not ask');
                 await page.click('#ae-undo');
                 assert(await page.evaluate(() => document.getElementById('ae-save-status').textContent) === '', 'Undo left changes');
                 assert(await page.evaluate(() => pages.assignmentEditor._draft.name === 'Test Activity 1' && pages.assignmentEditor._draft.pacingAhead === ''), 'Undo did not put back both changes');
@@ -578,7 +575,7 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                             if (r) r.checked = true;
                             document.getElementById('fe-assignees-group').style.display = '';
                             document.getElementById('fe-student-checklist').style.display = '';
-                            await pages.activityEdit._loadStudentChecklist('FAKE-COURSE-1');
+                            await assignmentShared._loadStudentChecklist('FAKE-COURSE-1');
                         });
                         const list = await page.evaluate(() => document.getElementById('fe-student-checklist').innerText);
                         assert(/STU-TEST-1/.test(list), 'the ticks do not show ids: ' + list);
@@ -612,17 +609,13 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                     if (r) r.checked = true;
                     document.getElementById('fe-assignees-group').style.display = '';
                     document.getElementById('fe-student-checklist').style.display = '';
-                    await pages.activityEdit._loadStudentChecklist('FAKE-COURSE-1');
+                    await assignmentShared._loadStudentChecklist('FAKE-COURSE-1');
                     return document.querySelectorAll('#fe-student-checklist .fe-assignee-cb').length;
                 });
                 const got = {};
                 for (const [label, id, want] of [['number periods', ids.activityId, 4], ['string periods', made.strAct, 1]]) {
                     await b19Open(page, id, 'classroom');
-                    got['editor, ' + label] = [await listed(), want];
-                    await page.evaluate(id => modals.openFullEdit(id), id);
-                    await page.waitForFunction(id => pages.activityEdit._formFor && pages.activityEdit._formFor.id === id && document.querySelector('#edit-section-classroom #fe-student-checklist'), id, { timeout: 8000 });
-                    got['Full Edit, ' + label] = [await listed(), want];
-                    await page.evaluate(() => { guards.markClean('page-activity-edit'); });
+                    got['editor, ' + label] = [await listed(), want];   // B20: Full Edit's copy of this list was the same code, retired with it
                 }
                 const wrong = Object.entries(got).filter(([, [n, want]]) => n !== want);
                 assert(wrong.length === 0, 'students listed [got, want]: ' + JSON.stringify(got));
@@ -918,10 +911,10 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                 await page.evaluate(() => { window.__b19c = window.confirm; window.confirm = () => true; });
                 await page.click(`#ae-root button[data-ae="cp-remove"][data-ae-cp-key="cp${cp1}"]`);
                 await page.waitForTimeout(200);
-                const confirmedThen = await page.evaluate(() => pages.activityEdit._cpRemovalConfirmed.size);
+                const confirmedThen = await page.evaluate(() => assignmentShared._cpRemovalConfirmed.size);
                 await b19Open(page, id, 'checkpoints');   // left without saving (OK at "leave without saving?"), opened again
                 await page.evaluate(() => { window.confirm = window.__b19c; });
-                const confirmedNow = await page.evaluate(() => pages.activityEdit._cpRemovalConfirmed.size);
+                const confirmedNow = await page.evaluate(() => assignmentShared._cpRemovalConfirmed.size);
                 const rows = await page.evaluate(() => document.querySelectorAll('#ae-root [data-ae-cp-row]').length);
                 // The row goes without the question (as any other path might), then Save
                 await page.evaluate(() => { const ae = pages.assignmentEditor; ae._draft.checkpoints = ae._draft.checkpoints.slice(1); ae._updateBar(); });
@@ -982,7 +975,7 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                     await b02.expect(page, stub, { items: [{ action: 'create_classroom_topic', kind: 'Classroom', count: 1, has: ['FAKE-COURSE-1'] }] });
                     // Update (today's function, as the section's Update button calls it)
                     await b02.clear(page);
-                    await page.evaluate(() => { const cw = document.getElementById('fe-classroom-cw'); cw.innerHTML = '<option value="FAKE-CW-1">Fake CW</option>'; cw.value = 'FAKE-CW-1'; return pages.activityEdit.updateCoursework(); });
+                    await page.evaluate(() => { const cw = document.getElementById('fe-classroom-cw'); cw.innerHTML = '<option value="FAKE-CW-1">Fake CW</option>'; cw.value = 'FAKE-CW-1'; return assignmentShared.updateCoursework(); });
                     await page.waitForTimeout(400);
                     await b02.expect(page, stub, { items: [{ action: 'update_classroom_coursework', kind: 'Classroom', count: 1, has: ['FAKE-CW-1', 'Test Activity 1'] }] });
                     // Create: chosen in the section, sent by the editor's Save; one automatic plan record too (the Save's missing-work push)
@@ -1020,14 +1013,10 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                     // B2W part 3: a sync time copied from her live app reads exactly as Full Edit's line
                     const copied = '2026-12-01T17:00:00.000Z';
                     await page.evaluate(({ id, t }) => db.activities.update(id, { lastHubSync: t }), { id, t: copied });
-                    await page.evaluate(x => modals.openFullEdit(x), id);
-                    await page.waitForFunction(x => pages.activityEdit._formFor && pages.activityEdit._formFor.id === x, id, { timeout: 10000 });
-                    await page.waitForTimeout(400);
-                    const fe = await page.evaluate(() => document.getElementById('hub-sync-status').textContent);
-                    await page.evaluate(() => guards.markClean('page-activity-edit'));
                     await b19Open(page, id, 'hub');
                     const ed = await page.evaluate(() => document.getElementById('ae-hub-status').textContent);
                     const when = await page.evaluate(t => new Date(t).toLocaleString(), copied);
+                    const fe = 'Last synced in your live app: ' + when;   // Full Edit's line at 15b698c (B2W part 3); Full Edit retired by B20
                     assert(fe === 'Last synced in your live app: ' + when && ed === fe, 'the copied sync time: ' + JSON.stringify({ fe, ed }));
                     assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
                 } finally { await context.close(); }

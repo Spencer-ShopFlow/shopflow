@@ -4,7 +4,7 @@
 //       node tests/smoke.mjs attendance (only tests whose name contains "attendance")
 // ============================================
 
-import { run, openApp, seedFakeData, assert, WebhookStub, waitForStartup, startServer, NEW_YORK, ROOT, startSites, routeExternals, watchContext, networkWatch } from './harness.mjs';
+import { run, openApp, seedFakeData, assert, WebhookStub, waitForStartup, startServer, NEW_YORK, ROOT, startSites, routeExternals, watchContext, networkWatch, exemptOldBuildFromUnpkgGuard } from './harness.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10543,11 +10543,6 @@ const tests = [
             const { server, base } = await startServer();
             const context = await browser.newContext({ serviceWorkers: 'allow', timezoneId: 'America/New_York' });
             watchContext(context);   // B02: the network watch covers this context too
-            const dexieLocal = process.env.DEXIE_LOCAL;
-            await context.route('https://unpkg.com/dexie@*/**', route => dexieLocal
-                ? route.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(dexieLocal, 'utf8') })
-                : route.continue());
-            await context.route('https://unpkg.com/@phosphor-icons/**', route => route.fulfill({ status: 200, contentType: 'text/javascript', body: '/* icons stubbed */' }));
             await context.route('https://fonts.googleapis.com/**', route => route.abort());
             await context.route('https://fonts.gstatic.com/**', route => route.abort());
             await context.route('https://script.google.com/**', route => route.abort());
@@ -13191,6 +13186,7 @@ const tests = [
             const sites = { '/shopflow/': { dir: staging.dir, build: 'today' }, '/shopflow-beta/': { dir: ROOT, build: 'beta' } };
             const { server, base, betaBase } = await startSites(sites);
             const { context } = await b01Context(browser);
+            await b01OldBuildOutsideFiles(context, staging.dir, base);   // I638: only for a staged build older than I609
             const errors = [];
             const betaCache = B01_NS + '-' + b01CacheVersion(ROOT);
             try {
@@ -17206,7 +17202,6 @@ const tests = [
   {
         name: 'beta B2W (i615) part 4: offline, the bare folder (the manifest\'s start_url) opens from the service worker\'s cache, at the beta\'s address and at today\'s',
         fn: async ({ browser }) => {
-            const dexieLocal = process.env.DEXIE_LOCAL;
             const results = [];
             for (const which of ['beta', 'today']) {
                 // Its own server, closed before the offline open: anything that renders after that came from the cache
@@ -17215,10 +17210,6 @@ const tests = [
                 if (which === 'today' && process.env.SHOPFLOW_BUILD === 'beta') { server.close(); continue; }   // /shopflow/ is the beta in that run
                 const context = await browser.newContext({ serviceWorkers: 'allow', timezoneId: NEW_YORK });
                 watchContext(context);   // B02: the network watch covers this context too
-                await context.route('https://unpkg.com/dexie@*/**', route => dexieLocal
-                    ? route.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(dexieLocal, 'utf8') })
-                    : route.continue());
-                await context.route('https://unpkg.com/@phosphor-icons/**', route => route.fulfill({ status: 200, contentType: 'text/javascript', body: '/* icons stubbed */' }));
                 await context.route('https://fonts.googleapis.com/**', route => route.abort());
                 await context.route('https://fonts.gstatic.com/**', route => route.abort());
                 await context.route('https://script.google.com/**', route => route.abort());
@@ -20351,7 +20342,7 @@ const tests = [
     },
     {
         // Beta I609 (i609): Dexie is carried inside the app (vendor/dexie-4.0.8.js), so a first launch with no
-        // network, or with unpkg down, still has its database library. A cold load: a new profile, no service
+        // network, or with the old outside host down, still has its database library. A cold load: a new profile, no service
         // worker, and every request that leaves the site is refused and recorded.
         name: 'beta I609 (i609) Dexie inside the app: a cold first launch of the beta with every request outside the site blocked opens, and the database writes and reads back one invented record',
         fn: async ({ browser }) => {
@@ -22560,7 +22551,7 @@ const tests = [
             await page.waitForTimeout(500);
             const calls = stub.calls.slice(callsBefore).map(c => c.action);
             assert(calls.length === 0, 'R5 sent webhook or Hub requests: ' + JSON.stringify(calls));
-            const outside = seen.filter(u => !/unpkg\.com|fonts\.(googleapis|gstatic)\.com|cdn/.test(u));
+            const outside = seen.filter(u => !/fonts\.(googleapis|gstatic)\.com|cdn/.test(u));
             assert(outside.length === 0, 'R5 reached an outside host: ' + JSON.stringify(outside));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
@@ -25741,6 +25732,28 @@ async function b01OpenToday(browser) {
     const site = await startSites({ '/shopflow/': { dir: ROOT, build: 'today' } });
     const opened = await openApp(browser, site.base);
     return { ...opened, close: async () => { await opened.context.close(); site.server.close(); } };
+}
+// I638, the one exception to the unpkg guard: a staged build older than I609 (Release 13, esb-v137, and older) loads
+// Dexie and the icons from the outside host in its index.html and sw.js. Only then, and only for that old build's own
+// pages and worker (under /shopflow/ at this test's address), this context answers them: Dexie from this tree's
+// vendor/dexie-4.0.8.js (the same 4.0.8), the icons with a stub, and the guard lets them pass. The beta's pages in
+// the same context stay guarded, and theirs are refused. It ends by itself when the staged build carries Dexie inside.
+async function b01OldBuildOutsideFiles(context, stagingDir, stagingBase) {
+    const OLD_HOST = 'https://unpkg.com/';
+    if (!fs.readFileSync(path.join(stagingDir, 'index.html'), 'utf8').includes(OLD_HOST)) return;
+    const fromOldBuild = url => typeof url === 'string' && url.startsWith(stagingBase);
+    exemptOldBuildFromUnpkgGuard(context, fromOldBuild);
+    const dexie = fs.readFileSync(path.join(ROOT, 'vendor/dexie-4.0.8.js'), 'utf8');
+    await context.route(OLD_HOST + '**', route => {
+        const req = route.request();
+        let from = '';
+        try { from = req.serviceWorker() ? req.serviceWorker().url() : req.frame().url(); } catch { from = ''; }
+        if (!fromOldBuild(from)) return route.abort();
+        const headers = { 'Access-Control-Allow-Origin': '*' };
+        if (req.url().startsWith(OLD_HOST + 'dexie@4.0.8/')) return route.fulfill({ status: 200, contentType: 'text/javascript', headers, body: dexie });
+        if (req.url().startsWith(OLD_HOST + '@phosphor-icons/')) return route.fulfill({ status: 200, contentType: 'text/javascript', headers, body: '/* icons stubbed */' });
+        return route.abort();
+    });
 }
 // The CACHE_VERSION in a tree's sw.js
 function b01CacheVersion(dir) {

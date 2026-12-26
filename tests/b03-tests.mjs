@@ -155,7 +155,7 @@ export function b03Tests({ real }) {
                 const stub = goldenStub();
                 const { page, errors, context } = await openBeta(browser, base, { stub, clockTime: '2026-12-15T15:00:00.000Z' });
                 const outside = [];
-                context.on('request', r => { const u = r.url(); if (!u.startsWith(betaOf(base).replace(/\/shopflow-beta\/$/, '')) && !/unpkg\.com|fonts\.g/.test(u)) outside.push(u); });
+                context.on('request', r => { const u = r.url(); if (!u.startsWith(betaOf(base).replace(/\/shopflow-beta\/$/, '')) && !/fonts\.g/.test(u)) outside.push(u); });
                 try {
                     await copyIn(page, 'PC');
                     // practice changes, then Refresh by Sync Now (row #260)

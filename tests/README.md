@@ -11,6 +11,6 @@ Fake data only. Nothing here contacts Google: every `script.google.com` call is 
 
 **Setup:** `cd tests && npm install && npx playwright install chromium`.
 
-**Offline sandboxes:** if unpkg.com isn't reachable, set `DEXIE_LOCAL` to a local Dexie 4.x `dist/dexie.js` and `CHROMIUM_PATH` if needed. CI uses the real unpkg Dexie 4.0.8.
+**Offline sandboxes:** the app carries Dexie 4.0.8 itself (`vendor/dexie-4.0.8.js`, I609), so no outside file is needed; set `CHROMIUM_PATH` if needed. Any request to the old outside host fails its test (the unpkg guard, I638, in `harness.mjs`).
 
 Tests run automatically on every pull request (`.github/workflows/smoke.yml`).

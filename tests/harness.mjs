@@ -150,31 +150,6 @@ export async function launch() {
     return browser;
 }
 
-// Dexie comes from unpkg in production. Locally (no internet) set DEXIE_LOCAL to a
-// Dexie 4.x dist/dexie.js; in CI the real unpkg file is used.
-// i562: in CI every test's page used to fetch Dexie from unpkg itself, about 260 fetches a run. When
-// one failed, js/core/db.js threw at `const db = new Dexie(...)`, and the page's `db` stayed dead:
-// V8 then reports even `typeof db` as "db is not defined", so the start-up wait threw. Now the
-// harness fetches each Dexie file once per run (3 tries) and serves it from memory; if all 3 fail,
-// the page fetches it itself as before.
-const dexieCache = new Map();
-async function dexieBody(url) {
-    if (process.env.DEXIE_LOCAL) return fs.readFileSync(process.env.DEXIE_LOCAL, 'utf8');
-    if (!dexieCache.has(url)) dexieCache.set(url, (async () => {
-        for (let attempt = 1; attempt <= 3; attempt++) {
-            try {
-                const res = await fetch(url);
-                if (res.ok) return await res.text();
-            } catch { /* network error: try again */ }
-            await new Promise(r => setTimeout(r, 1000 * attempt));
-        }
-        return null;
-    })());
-    const body = await dexieCache.get(url);
-    if (body === null) dexieCache.delete(url);   // a later test tries again
-    return body;
-}
-
 // --- Beta B02 (i577): the network watch, over every test ---
 // Records every request any page makes. A page with sending off (under /shopflow-beta/, or under /shopflow/
 // in a SHOPFLOW_BUILD=beta run) may reach the webhook only with an allow-listed read, and no other Google
@@ -252,13 +227,6 @@ export function guardContext(context) {
 export async function routeExternals(context, stub) {
     guardContext(context);
     context.on('request', watchRequest);
-    await context.route('https://unpkg.com/dexie@*/**', async route => {
-        const body = await dexieBody(route.request().url());
-        if (body === null) return route.continue();
-        return route.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body });
-    });
-    await context.route('https://unpkg.com/@phosphor-icons/**', route =>
-        route.fulfill({ status: 200, contentType: 'text/javascript', body: '/* icons stubbed in tests */' }));
     await context.route('https://fonts.googleapis.com/**', route => route.abort());
     await context.route('https://fonts.gstatic.com/**', route => route.abort());
     await context.route('https://script.google.com/**', route => stub.handle(route));

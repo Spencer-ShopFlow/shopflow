@@ -26624,7 +26624,10 @@ async function b16Grid(page, classId) {
 // R5's Skills tab (B08) for one student: { "<skill name>": level or '' (Not shown yet), __cards: "E/P" }
 async function b16R5(page, sid) {
     await page.evaluate(id => { const old = document.getElementById('sk5'); if (old) old.remove(); return viewStudent(id); }, sid);
-    await page.waitForSelector('#student-print-progress');
+    // Fix round 1 (#sk5 not visible within 8 s): #student-print-progress is still in the DOM from the student shown before,
+    // so waiting for it let setTab('skills') run while this student's render had reset pages.studentDetail._data to null
+    // (students.js render), and setTab draws nothing then. Wait for this student's own render instead.
+    await page.waitForFunction(id => { const d = pages.studentDetail._data; return !!(d && d.student && String(d.student.id) === String(id) && document.getElementById('student-print-progress')); }, sid);
     await page.evaluate(() => pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')));
     await page.waitForSelector('#sk5', { timeout: 8000 });
     return page.evaluate(() => {

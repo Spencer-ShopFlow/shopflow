@@ -9,6 +9,13 @@
 // Removed ratings (deletedAt) are skipped. Retired and merged-away skills are skipped.
 // The conclusion-question conversion (§7, spec tests 10–11) is s840: conclusionProposals() below,
 // still calculate-only; the grading tab writes what she saves.
+// Amendment 6 (s820, Beta B26, her yes D-050 A): a class with a course set (mastery-config-{classId}.course,
+// 'E1'-'E4') grades its course's list (GRADED_SKILLS below): (a) the 11 Professional Practice skills never
+// open and never count as an unrated Beginning; each counts for a student from that student's first rating
+// on it in the active school year, and only that year's ratings replay; (c) a due activity or checkpoint
+// opens a technical skill only when it is on the course's list for the school year. Rule (d), a holistic
+// rating's target, reads the same switch (courseOf) in pages.activityDetail.professionalPracticeSkillsFor.
+// A class with no course set behaves exactly as before.
 // ============================================
 
 const MASTERY_DEFAULTS = {
@@ -18,8 +25,44 @@ const MASTERY_DEFAULTS = {
     mcq: { minQuestions: 2, levelCap: 'proficient' },   // §7, for 5-13
     professionalCategories: ['Professional'],           // Amendment 4: the rest are technical
     minProfessionalSkills: 4,                           // Amendment 5b
-    // Amendment 6 (3-05) slots in here: skills that are in every class's opportunity set all year
+    // Skills in every class's opportunity set all year (§6). Amendment 6 does not use this slot: under its
+    // rule (a) a Professional Practice skill is never open, it enters only through a student's own rating.
     alwaysOpenSkillIds: []
+    // Amendment 6 (step 1): course ('E1'-'E4') and gradedListYear ('2026-2027'), both none by default (mergeConfig)
+};
+
+// Amendment 6 (step 2; ShopFlow_Grading_Spec_Amendment6_v1.md, rule (a) and section 4): each course's graded
+// list, by stored library name, matched by name ignoring capitals only, at compute time (no ids cross devices).
+// The technical names are the course's ● and ◎ skills; every course also grades the 11 Professional Practice
+// skills. An entry with `years` is graded only in those school years. E1's Subtractive Manufacturing (CNC
+// Milling) is listed and never opens this year (no E1 activity teaches it). Blueprint Reading stays ○ in E3.
+const GRADED_COURSES = ['E1', 'E2', 'E3', 'E4'];
+const GRADED_SKILLS = {
+    professional: ['Teamwork & Collaboration', 'Punctuality & Time Management', 'Personal Responsibility & Accountability', 'Written Communication',
+        'Following Classroom Norms & Expectations', 'Project Management', 'Presentation & Oral Communication', 'Career Readiness & Planning',
+        'Professional Ethics & Law', 'Critical Thinking & Resilience', 'Digital Workplace Skills'],
+    // E1 (175006), 20
+    E1: ['Problem Definition & Research', 'Concept Generation & Selection', 'Prototyping, Testing & Iteration', 'Design Analysis: Failure Modes & Life Cycle',
+        'Design Documentation', 'Technical Sketching & Visualization', '3D Solid Modeling (CAD)', 'CAD Assemblies & Motion', 'Technical Drawings & Views',
+        'Dimensioning & Tolerancing', 'Reverse Engineering', 'Blueprint Reading', 'Schematic Reading', 'Material Selection & Properties',
+        'Forces, Stress & Simulation', 'Manufacturing Processes', 'Additive Manufacturing (3D Printing)', 'Subtractive Manufacturing (CNC Milling)',
+        'Precision Measurement', 'Shop & Electrical Safety'],
+    // E2 (175002), 20 (the last five are ◎)
+    E2: ['Problem Definition & Research', 'Concept Generation & Selection', 'Technical Sketching & Visualization', 'Dimensioning & Tolerancing',
+        'Blueprint Reading', 'Schematic Reading', 'Material Selection & Properties', 'Forces, Stress & Simulation', 'Manufacturing Processes',
+        'Precision Measurement', 'Units & Technical Math', 'Physics of Engineering', 'Electrical Theory & Circuits', 'Motors & Mechanical Drives',
+        'Fluid Power: Hydraulics, Pneumatics & Pumps', 'Prototyping, Testing & Iteration', 'Design Documentation', 'Technical Drawings & Views',
+        'Shop & Electrical Safety', 'Systems Thinking'],
+    // E3 (175004), 17 in 2026-27, 16 from 2027-28 (rule (b): the last eight are ◎, its untested skills)
+    E3: ['Schematic Reading', 'Electrical Theory & Circuits', 'Wiring, Connections & Power', 'Robot Systems & Applications', 'Robot Programming & Operation',
+        'Robot Troubleshooting', 'End-of-Arm Tooling', 'Automation & PLC Fundamentals', 'Shop & Electrical Safety', '3D Solid Modeling (CAD)',
+        'Production Planning & Scheduling', 'Subtractive Manufacturing (CNC Milling)', 'Precision Measurement', 'Design Documentation', 'Systems Thinking',
+        'CNC Programming & CAM', { name: 'Units & Technical Math', years: ['2026-2027'] }],
+    // E4 (175001), 17 (the last is ◎)
+    E4: ['Problem Definition & Research', 'Concept Generation & Selection', 'Prototyping, Testing & Iteration', 'Design Analysis: Failure Modes & Life Cycle',
+        'Design Documentation', 'Technical Sketching & Visualization', '3D Solid Modeling (CAD)', 'Technical Drawings & Views', 'Dimensioning & Tolerancing',
+        'Blueprint Reading', 'Schematic Reading', 'Material Selection & Properties', 'Forces, Stress & Simulation', 'Manufacturing Processes',
+        'Production Planning & Scheduling', 'Precision Measurement', 'Drone Operation & Airspace']
 };
 
 const masteryEngine = {
@@ -37,7 +80,66 @@ const masteryEngine = {
             weights: { ...MASTERY_DEFAULTS.weights, ...pick(v, 'weights') },
             mcq: { ...MASTERY_DEFAULTS.mcq, ...pick(v, 'mcq') },
             professionalCategories: Array.isArray(v.professionalCategories) ? v.professionalCategories : MASTERY_DEFAULTS.professionalCategories,
-            alwaysOpenSkillIds: Array.isArray(v.alwaysOpenSkillIds) ? v.alwaysOpenSkillIds : MASTERY_DEFAULTS.alwaysOpenSkillIds
+            alwaysOpenSkillIds: Array.isArray(v.alwaysOpenSkillIds) ? v.alwaysOpenSkillIds : MASTERY_DEFAULTS.alwaysOpenSkillIds,
+            // Amendment 6 (step 1): none unless set (undefined, so a class with no course gives the same result as before)
+            course: GRADED_COURSES.includes(v.course) ? v.course : undefined,
+            gradedListYear: typeof v.gradedListYear === 'string' && v.gradedListYear ? v.gradedListYear : undefined
+        };
+    },
+
+    // ── Amendment 6 ──
+    GRADED_SKILLS,
+    COURSES: GRADED_COURSES,
+
+    // THE ONE SWITCH for Amendment 6: the class's course, or null when none is set. Rules (a) and (c) in compute()
+    // and rule (d) in professionalPracticeSkillsFor both read it, so one cannot apply without the other (rule (f)).
+    courseOf: function(cfg) {
+        return cfg && GRADED_COURSES.includes(cfg.course) ? cfg.course : null;
+    },
+
+    // Library names are matched ignoring capitals only (step 2)
+    nameKey: function(name) { return String(name == null ? '' : name).toLowerCase(); },
+
+    // The school year a time belongs to, by the device's local date: Aug 1 of the first year up to, not
+    // including, Aug 1 of the next (getActiveSchoolYear's fallback boundary). 'YYYY-MM-DD' is a local date.
+    // '2026-2027', or null when the time can't be read.
+    schoolYearOf: function(t) {
+        const s = String(t == null ? '' : t);
+        if (!s) return null;
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+        const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(s);
+        if (isNaN(d.getTime())) return null;
+        const y = d.getMonth() >= 7 ? d.getFullYear() : d.getFullYear() - 1;
+        return `${y}-${y + 1}`;
+    },
+
+    // A course's graded names for a school year: { technical, professional }, or null for no course.
+    // With no school year, an entry limited to some years is left out (the list then reads as stale).
+    gradedListFor: function(course, schoolYear) {
+        if (!GRADED_COURSES.includes(course)) return null;
+        const technical = GRADED_SKILLS[course]
+            .filter(e => typeof e === 'string' || (!!schoolYear && Array.isArray(e.years) && e.years.includes(schoolYear)))
+            .map(e => (typeof e === 'string' ? e : e.name));
+        return { technical, professional: GRADED_SKILLS.professional.slice() };
+    },
+
+    // The course's list matched to the visible library (skillById: id → skill): the technical ids, the 11
+    // Professional Practice ids, and the flag (e) "List needs a look": names no visible skill has, and whether
+    // the list was set for a school year other than this one.
+    gradedListCheck: function(course, cfg, schoolYear, skillById) {
+        const g = this.gradedListFor(course, schoolYear);
+        const byName = new Map();
+        for (const s of skillById.values()) {
+            const k = this.nameKey(s.name);
+            if (!byName.has(k)) byName.set(k, []);
+            byName.get(k).push(String(s.id));
+        }
+        const ids = names => { const out = new Set(); for (const n of names) for (const id of (byName.get(this.nameKey(n)) || [])) out.add(id); return out; };
+        return {
+            technicalSkills: ids(g.technical),
+            professionalSkills: ids(g.professional),
+            unknownNames: [...g.technical, ...g.professional].filter(n => !byName.has(this.nameKey(n))),
+            staleYear: !schoolYear || cfg.gradedListYear !== schoolYear
         };
     },
 
@@ -119,16 +221,21 @@ const masteryEngine = {
         return ids;
     },
 
-    // compute(snap, classId, { today, config, mode, overrides }) — pure: the same snapshot gives the
+    // compute(snap, classId, { today, config, mode, overrides, schoolYear }) — pure: the same snapshot gives the
     // same result. snap: { skills, skillObservations, activities, activitySkills, checkpoints,
     // studentIds (the class's students) }. overrides (setting mastery-opportunity-{classId}):
     // { open: [skillIds], closed: [skillIds], students: { [studentId]: { open: [], closed: [] } } }.
+    // schoolYear (Amendment 6): the active school year ('2026-2027'); recomputeAll and every direct caller pass
+    // getActiveSchoolYear(). Without it, a course's list reads as stale and rule (a) uses the year holding today.
     compute: function(snap, classId, opts) {
         const cfg = opts.config || this.mergeConfig(null);
         const mode = opts.mode || 'weighted-average';
         const today = opts.today;
         const ov = opts.overrides || {};
         const S = x => String(x);
+        const course = this.courseOf(cfg);   // Amendment 6 applies only when a course is set
+        const schoolYear = opts.schoolYear || null;
+        const ppYear = schoolYear || this.schoolYearOf(today);
         if (mode !== 'weighted-average' && mode !== 'current-best') {
             return { classId, mode: 'off', off: true, config: cfg, today, opportunity: [], students: [], flags: { professionalFloor: null, missingProfessional: [] } };
         }
@@ -136,6 +243,10 @@ const masteryEngine = {
         const skillById = new Map(snap.skills.filter(s => !isSkillHidden(s)).map(s => [S(s.id), s]));
         const activities = snap.activities.filter(a => !a.deletedAt && S(a.classId) === S(classId));
         const due = date => !!date && String(date) < today;
+        // Amendment 6 (c): with a course, a due activity or checkpoint opens only a skill on the course's list
+        const list = course ? this.gradedListCheck(course, cfg, schoolYear, skillById) : null;
+        const onList = id => !list || list.technicalSkills.has(S(id));
+        const isPP = id => !!course && this.isProfessional(skillById.get(S(id)), cfg);
 
         // The class's opportunity set
         const classOpen = new Set();
@@ -143,17 +254,19 @@ const masteryEngine = {
         for (const a of activities) {
             if (due(a.endDate)) {
                 dueActivities.push(a);
-                for (const id of this.activitySkillIds(snap, a)) classOpen.add(id);
+                for (const id of this.activitySkillIds(snap, a)) if (onList(id)) classOpen.add(id);
             }
         }
         const actById = new Map(activities.map(a => [S(a.id), a]));
         for (const c of snap.checkpoints) {
             const a = actById.get(S(c.activityId));
             if (!a || c.deletedAt) continue;
-            if (due(c.suggestedDate || a.endDate)) for (const id of (c.skillsAssessable || [])) classOpen.add(S(id));
+            if (due(c.suggestedDate || a.endDate)) for (const id of (c.skillsAssessable || [])) if (onList(id)) classOpen.add(S(id));
         }
-        for (const id of cfg.alwaysOpenSkillIds) classOpen.add(S(id));
+        for (const id of cfg.alwaysOpenSkillIds) classOpen.add(S(id));   // manual opens still win over (c)
         for (const id of (ov.open || [])) classOpen.add(S(id));
+        // Amendment 6 (a): no Professional Practice skill is ever open in a course class
+        for (const id of [...classOpen]) if (isPP(id)) classOpen.delete(id);
         for (const id of (ov.closed || [])) classOpen.delete(S(id));
         for (const id of [...classOpen]) if (!skillById.has(id)) classOpen.delete(id);   // hidden or unknown
 
@@ -163,6 +276,8 @@ const masteryEngine = {
         const obsBy = new Map();   // "student|skill" → observations
         for (const o of snap.skillObservations) {
             if (o.deletedAt || !inClass.has(S(o.studentId)) || !skillById.has(S(o.skillId))) continue;
+            // Amendment 6 (a): a Professional Practice skill counts and replays only the active school year's ratings
+            if (isPP(o.skillId) && this.schoolYearOf(this.observedTime(o)) !== ppYear) continue;
             const k = S(o.studentId) + '|' + S(o.skillId);
             if (!obsBy.has(k)) obsBy.set(k, []);
             obsBy.get(k).push(o);
@@ -173,7 +288,7 @@ const masteryEngine = {
             const so = (ov.students && ov.students[sid]) || {};
             const closed = new Set([...(ov.closed || []), ...(so.closed || [])].map(S));
             const set = new Set(classOpen);
-            for (const id of (so.open || [])) if (skillById.has(S(id))) set.add(S(id));
+            for (const id of (so.open || [])) if (skillById.has(S(id)) && !isPP(id)) set.add(S(id));   // (a): not for a PP skill
             for (const [k] of obsBy) { const [st, sk] = k.split('|'); if (st === sid) set.add(sk); }   // assessed skills count (§6)
             for (const id of closed) set.delete(id);
             const cats = { technical: [], professional: [] };
@@ -195,9 +310,16 @@ const masteryEngine = {
             out.push({ studentId: sid, technical: cat(cats.technical), professional: cat(cats.professional) });
         }
 
-        // Amendment 5b: fewer than the minimum professional skills in the class's opportunity set
-        const profOpen = [...classOpen].filter(id => this.isProfessional(skillById.get(id), cfg));
-        const professionalFloor = { count: profOpen.length, min: cfg.minProfessionalSkills, flagged: profOpen.length < cfg.minProfessionalSkills };
+        // Amendment 5b: fewer than the minimum professional skills in the class's opportunity set. With a course
+        // (Amendment 6 (e)) it is checked per student instead: students whose professional mean rests on 1 to min - 1 skills.
+        let professionalFloor;
+        if (course) {
+            const n = out.filter(st => st.professional.count >= 1 && st.professional.count < cfg.minProfessionalSkills).length;
+            professionalFloor = { perStudent: true, count: n, min: cfg.minProfessionalSkills, flagged: n > 0 };
+        } else {
+            const profOpen = [...classOpen].filter(id => this.isProfessional(skillById.get(id), cfg));
+            professionalFloor = { count: profOpen.length, min: cfg.minProfessionalSkills, flagged: profOpen.length < cfg.minProfessionalSkills };
+        }
 
         // Amendment 5c: a due activity with a professional skill that a student has no rating for on it
         const missingProfessional = [];
@@ -216,7 +338,15 @@ const masteryEngine = {
             }
         }
 
-        return { classId: S(classId), mode, config: cfg, today, opportunity: [...classOpen], students: out, flags: { professionalFloor, missingProfessional } };
+        const flags = { professionalFloor, missingProfessional };
+        if (course) {
+            // Amendment 6 (e): counts and names of skills only
+            flags.noProfessionalMark = { students: out.filter(st => st.professional.count === 0).length };
+            flags.gradedList = { unknownNames: list.unknownNames, staleYear: list.staleYear };
+        } else {
+            flags.courseNotSet = true;   // a skills-graded class with no course: Amendment 6 is not applied
+        }
+        return { classId: S(classId), mode, config: cfg, today, opportunity: [...classOpen], students: out, flags };
     },
 
     // ── §7 (s840): conclusion questions → suggested skill observations. Pure: writes nothing. ──
@@ -348,10 +478,10 @@ const masteryEngine = {
 
     // §5: the whole class, rebuilt from history (spec name). Returns compute()'s result.
     recomputeAll: async function(classId, today) {
-        const [snap, config, mode, overrides] = await Promise.all([
-            this.snapshot(classId), this.configFor(classId), getClassMasteryMode(classId), this.overridesFor(classId)
+        const [snap, config, mode, overrides, schoolYear] = await Promise.all([
+            this.snapshot(classId), this.configFor(classId), getClassMasteryMode(classId), this.overridesFor(classId), getActiveSchoolYear()
         ]);
-        return this.compute(snap, classId, { today: today || getTodayString(), config, mode, overrides });
+        return this.compute(snap, classId, { today: today || getTodayString(), config, mode, overrides, schoolYear });
     },
 
     // §5: one student's score on one skill, rebuilt from history (spec name). Uses the class's config.

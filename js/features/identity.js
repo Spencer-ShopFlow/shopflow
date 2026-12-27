@@ -89,7 +89,8 @@ const identity = {
         activityStandards: { activityId: 'activities', standardId: 'standards' },
         activitySkills: { activityId: 'activities', skillId: 'skills', mergedInto: 'skills', premigrationSkillId: 'skills' },
         notes: { activityId: 'activities', checkpointId: 'checkpoints' },
-        skills: { mergedInto: 'skills' }
+        skills: { mergedInto: 'skills' },
+        tasks: { contactNoteId: 'notes' }   // Beta B33 (i461): a contact's follow-up task names its contact
     },
 
     // Typed references: the type field says which table the id field points at

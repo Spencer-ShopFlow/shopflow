@@ -8,9 +8,11 @@
 //   - missingCount:          the student page's Assignments tab "Missing" count (students.js renderAssignmentsTab)
 //   - alertCount:            the student's open alerts in today's alert list (alertOrder.collect, the dashboard's list)
 //   - statusOf:              today's Active / Upcoming / Past rule (activities.js loadAssignmentProgressCards)
-//   - levelCounts:           students at each stored level (db.skillLevels, isLevelLive), the Skills page's read
+//   - levelCounts:           students at each level of the one engine (masteryEngine.recomputeAll through
+//                            skillsSummary.entryFor / skillsSummary.rows, B16's grid's reader; B15 fix 6)
 // Reads only; writes nothing.
 // ============================================
+/* global skillsSummary */
 const courseData = {
     LEVELS: ['Beginning', 'Developing', 'Proficient', 'Advanced'],
 
@@ -91,19 +93,35 @@ const courseData = {
         return 'done';
     },
 
-    levelCounts: function(skillIds, studentIds, skillLevels) {
-        const ids = new Set(studentIds.map(String));
+    // B15 fix 6 (META, Dec 23, from B16's review): "Skills this unit" counts the one engine's levels, read the way
+    // B16's grid (F4) reads them: masteryEngine.recomputeAll's result, each student's entry by skillsSummary.entryFor
+    // and each skill by skillsSummary.rows (B08's R5 reader). A skill outside a student's opportunity set, or in it
+    // with no evidence yet (rows() gives level null), counts as not rated. No second calculation, no db.skillLevels.
+    // Until B08 (R5, js/features/skillsSummary.js) is in this tree, the same two fields are read straight from the
+    // engine's entry (skillId; level only when assessed), which is what rows() returns for them.
+    engineEntry: function(result, studentId) {
+        if (typeof skillsSummary !== 'undefined') return skillsSummary.entryFor(result, studentId);
+        return result && Array.isArray(result.students) ? (result.students.find(s => String(s.studentId) === String(studentId)) || null) : null;
+    },
+    engineRows: function(cat) {
+        if (typeof skillsSummary !== 'undefined') return skillsSummary.rows(cat);
+        return ((cat && cat.skills) || []).map(s => ({ skillId: String(s.skillId), assessed: !!s.assessed, level: s.assessed ? s.level : null }));
+    },
+    levelCounts: function(skillIds, studentIds, result) {
+        const level = new Map();   // "student|skill" -> the engine's level (assessed skills only)
+        studentIds.forEach(sid => {
+            const entry = this.engineEntry(result, sid);
+            if (!entry) return;
+            ['technical', 'professional'].forEach(k => this.engineRows(entry[k]).forEach(r => { if (r.level) level.set(String(sid) + '|' + String(r.skillId), r.level); }));
+        });
         return skillIds.map(skillId => {
             const counts = { Beginning: 0, Developing: 0, Proficient: 0, Advanced: 0, none: 0 };
-            const by = new Map();
-            skillLevels.filter(l => isLevelLive(l) && String(l.skillId) === String(skillId) && ids.has(String(l.studentId)))
-                .forEach(l => by.set(String(l.studentId), l.level));
-            ids.forEach(sid => {
-                const lv = by.get(sid);
+            studentIds.forEach(sid => {
+                const lv = level.get(String(sid) + '|' + String(skillId));
                 if (lv && counts[lv] !== undefined) counts[lv]++;
                 else counts.none++;
             });
-            return { skillId, counts };
+            return { skillId: String(skillId), counts };
         });
     }
 };

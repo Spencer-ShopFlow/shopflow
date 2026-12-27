@@ -9,20 +9,19 @@
 //   else "On track".
 // Pure: reads what it is given, writes nothing.
 // ============================================
+// Assemble Beta 7 (queue v30, "B15 meeting B13: keep one team-flag rule"): B13 is in beta/main, so its rule
+// (pages.checkpoint._flagWords, FLAG_ORDER) is the one rule; flagFor only adapts its words for C4 and F2.
 const teamFlags = {
-    ORDER: ['back', 'needObs', 'behind', 'cert', 'ok'],
-
     // st: pages.checkpoint._statusFor()'s result for the team on its current assignment (or null);
     // late: the team's behindList entry ({ daysLate }) on that assignment, or null.
     flagFor: function(st, late) {
-        const n = x => (Array.isArray(x) ? x.length : 0);
-        if (st && n(st.back)) return { kind: 'back', tone: 'warn', count: n(st.back), text: `${n(st.back)} back from absence` };
-        if (st && n(st.needObs)) return { kind: 'needObs', tone: 'warn', count: n(st.needObs), text: `${n(st.needObs)} need observation` };
-        if (late && Number(late.daysLate) > 0) {
-            const d = Number(late.daysLate);
-            return { kind: 'behind', tone: 'warn', count: d, text: `${d} ${d === 1 ? 'day' : 'days'} behind` };
-        }
-        if (st && n(st.certMissingList)) return { kind: 'cert', tone: 'warn', count: n(st.certMissingList), text: `${n(st.certMissingList)} cert missing` };
-        return { kind: 'ok', tone: 'ok', count: 0, text: 'On track' };
+        const arr = x => (Array.isArray(x) ? x : []);
+        const s = Object.assign({}, st || {}, { back: arr(st && st.back), needObs: arr(st && st.needObs), certMissingList: arr(st && st.certMissingList),
+            behindDays: late && Number(late.daysLate) > 0 ? Number(late.daysLate) : 0, pacing: st && st.pacing ? st.pacing : null });
+        const words = pages.checkpoint._flagWords(s);
+        if (!words.length) return { kind: 'ok', tone: 'ok', count: 0, text: 'On track' };
+        const top = words[0];
+        const kind = s.back.length ? 'back' : s.needObs.length ? 'needObs' : (s.behindDays || s.pacing === 'behind') ? 'behind' : 'cert';
+        return { kind, tone: 'warn', count: parseInt(top, 10) || 0, text: top };
     }
 };

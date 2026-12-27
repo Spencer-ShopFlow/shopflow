@@ -145,7 +145,7 @@ pages.activities = {
             </div>
             <div class="card__footer">
                 <button class="btn btn--secondary" onclick="pages.activityDetail.open(${activity.id})">View Detail</button>
-                <button class="btn btn--secondary" onclick="state.updateCurrentPage('checkpoint')">Mark Checkpoints</button>
+                <button class="btn btn--secondary" onclick="pages.checkpoint.open({ activityId: ${activity.id} })">Mark Checkpoints</button>
                 <button class="btn btn--secondary" onclick="modals.openFullEdit(${activity.id})">Full Edit</button>
                 <button class="btn btn--secondary" id="behind-mode-btn-${activity.id}" onclick="pages.activities.toggleBehindMode(${activity.id})">Behind list</button>
                 ${hubOn ? `<button class="btn btn--secondary" id="hub-sync-btn-${activity.id}" onclick="hubSync.syncFromCard(${activity.id}, this)">${icon('upload')}Sync to Hub</button>` : ''}
@@ -551,7 +551,7 @@ pages.activityEdit = {
             resetClassroomSection();
             const activity = await db.activities.get(activityId);
             if (renderToken !== this._renderToken) return; // EP24
-            if (!activity) { router.navigate('activities'); return; }
+            if (!activity) { pages.course.openFor(null, 'assignments'); return; }   // Beta B15 fix 1
             this._data.activity = activity;
 
             // Populate fields
@@ -1185,7 +1185,9 @@ pages.activityEdit = {
             state.selectedActivity = this._data.activity.id;
             router.navigate('activity-detail');
         } else {
-            router.navigate('activities');
+            // Beta B15 fix 1: a new assignment's Cancel goes to the Assignments tab of the course chosen on the form
+            const sel = document.getElementById('fe-class-id');
+            pages.course.openFor(sel && sel.value ? sel.value : null, 'assignments');
         }
     },
     save: async function() {
@@ -2377,7 +2379,10 @@ pages.activityEdit = {
             });
             const result = await resp.json();
 
-            if (result.status === 'success') {
+            if (result.status === 'success' && typeof betaSend !== 'undefined' && betaSend.stopped(result)) {
+                // Beta B13 (B2W's wording rule, i615): a stopped send made no topic, so none is offered or chosen
+                sendWords.toast('', 'success', 'topic not created in Classroom');
+            } else if (result.status === 'success') {
                 ui.showToast('Topic created: ' + result.name, 'success');
                 const select = document.getElementById('fe-classroom-topic');
                 const option = document.createElement('option');

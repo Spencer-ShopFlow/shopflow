@@ -210,8 +210,11 @@ pages.students = {
         item(isArchived ? 'Unarchive' : 'Archive', 'btn btn--secondary', 'archive', () => this.toggleArchiveStatus(student.id, student.status || 'active'));
         item('Delete', 'btn btn--danger', 'delete', () => this.deleteStudent(student.id));
         more.addEventListener('click', () => { const o = menu.hidden; menu.hidden = !o; more.setAttribute('aria-expanded', o ? 'true' : 'false'); });
+        // Beta B33 (i467) meeting B15: the quick-look opener stays a separate 44 px button on the row; the row's own tap still opens the student page
+        if (typeof quickLook !== 'undefined') foot.insertAdjacentHTML('beforeend', quickLook.buttonHtml(student));
         foot.appendChild(more);
         card.append(foot, menu);
+        if (typeof quickLook !== 'undefined') quickLook.wire(card);   // Beta B33 (i467)
         if (student.classId && !isArchived) {
             db.classes.get(student.classId).then(cls => {
                 if (cls) { avatar.style.backgroundColor = 'var(--surface-2)'; avatar.style.color = courseShade(cls); }
@@ -1344,6 +1347,12 @@ pages.studentDetail = {
         if (saveBtn) {
             saveBtn.onclick = () => this.saveNote(student.id);
         }
+        // Beta B33 (i608, i461): Log a contact, and the Contact filter (all notes, or contacts only)
+        const logBtn = document.getElementById('log-contact-btn-student');
+        if (logBtn) logBtn.onclick = () => contactLog.openSheet(student.id, null);
+        document.querySelectorAll('[data-notes-filter]').forEach(b => {
+            b.onclick = () => { this._notesFilter = b.dataset.notesFilter; this.loadNotes(student.id); };
+        });
         this.loadNotes(student.id);
     },
 
@@ -1372,16 +1381,39 @@ pages.studentDetail = {
             .filter(n => n.entityId === studentId)
             .toArray();
         notes.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-        if (notes.length === 0) {
-            container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No notes yet.</p>';
+        // Beta B33 (i608): the Contact filter; contacts carry a "Contact" chip, Edit and Delete
+        const filter = this._notesFilter === 'contact' ? 'contact' : 'all';
+        document.querySelectorAll('[data-notes-filter]').forEach(b => {
+            const on = b.dataset.notesFilter === filter;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        const shown = filter === 'contact' ? notes.filter(n => contactLog.isContact(n)) : notes;
+        if (shown.length === 0) {
+            container.innerHTML = filter === 'contact'
+                ? '<p style="color: var(--color-text-tertiary); font-style: italic;">No contacts logged yet.</p>'
+                : '<p style="color: var(--color-text-tertiary); font-style: italic;">No notes yet.</p>';
             return;
         }
-        container.innerHTML = notes.map(n => `
+        container.innerHTML = shown.map(n => contactLog.isContact(n) ? `
+            <div class="card contact-log__entry" data-contact-id="${Number(n.id)}" style="padding: var(--space-sm) var(--space-base); margin-bottom: var(--space-sm);">
+                <div class="contact-log__head">
+                    <span class="chip contact-log__chip">Contact</span>
+                    <span class="contact-log__meta">${escapeHtml(contactLog.metaLine(n))}</span>
+                </div>
+                <div style="white-space: pre-wrap;">${escapeHtml(n.content)}</div>
+                <div class="contact-log__actions">
+                    <button type="button" class="btn btn--secondary" data-contact-edit="${Number(n.id)}" aria-label="Edit contact of ${escapeHtml(contactLog.shortDate(n.contactOn))}">Edit</button>
+                    <button type="button" class="btn btn--ghost" data-contact-delete="${Number(n.id)}" aria-label="Delete contact of ${escapeHtml(contactLog.shortDate(n.contactOn))}">Delete</button>
+                </div>
+            </div>` : `
             <div class="card" style="padding: var(--space-sm) var(--space-base); margin-bottom: var(--space-sm);">
                 <div style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-bottom: 4px;">${new Date(n.createdAt).toLocaleDateString()}</div>
                 <div>${escapeHtml(n.content)}</div>
             </div>
         `).join('');
+        container.querySelectorAll('[data-contact-edit]').forEach(b => b.addEventListener('click', () => contactLog.openSheet(studentId, Number(b.dataset.contactEdit))));
+        container.querySelectorAll('[data-contact-delete]').forEach(b => b.addEventListener('click', () => contactLog.remove(Number(b.dataset.contactDelete), studentId)));
     },
 
     renderAssignmentsTab: async function() {

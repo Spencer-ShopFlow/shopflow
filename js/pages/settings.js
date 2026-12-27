@@ -686,8 +686,9 @@ pages.settings = {
             for (const cls of active) modes[cls.id] = await getClassMasteryMode(cls.id);
             // B27 (i589): each class's two Form-question settings (spec §3: mcq.minQuestions, mcq.levelCap)
             const mcq = {};
-            for (const cls of active) mcq[cls.id] = (await masteryEngine.configFor(cls.id)).mcq;
-            active.forEach(cls => this.renderClassCard(cls, container, false, modes[cls.id], mcq[cls.id]));
+            const course = {};   // B26 (Amendment 6): each class's course
+            for (const cls of active) { const cfg = await masteryEngine.configFor(cls.id); mcq[cls.id] = cfg.mcq; course[cls.id] = masteryEngine.courseOf(cfg); }
+            active.forEach(cls => this.renderClassCard(cls, container, false, modes[cls.id], mcq[cls.id], course[cls.id]));
 
             if (archived.length > 0) {
                 const archivedHeader = document.createElement('div');
@@ -702,7 +703,7 @@ pages.settings = {
         }
     },
 
-    renderClassCard: function(cls, container, isArchived, masteryMode, mcq) {
+    renderClassCard: function(cls, container, isArchived, masteryMode, mcq, course) {
         const periods = (cls.periods || []).map(p =>
             `<span class="badge" style="background-color: var(--surface-2); color: var(--ink); border-left: 4px solid ${isArchived ? 'var(--ink-3)' : courseShade(cls)};">
                 ${p === 'wildcat' ? 'Wildcat' : 'P' + p}
@@ -725,6 +726,7 @@ pages.settings = {
                         onchange="pages.settings.toggleSkillsGrading(${cls.id}, this.checked)">
                     Skills grading <span style="color: var(--color-text-tertiary);">(grading tab shows skill observations and Professional Practice)</span>
                 </label>` : ''}
+                ${!isArchived ? this.courseSettingsHtml(cls, masteryMode, course) : ''}
                 ${!isArchived ? this.mcqSettingsHtml(cls, masteryMode, mcq) : ''}
             </div>
             <div style="display: flex; gap: var(--space-xs);">
@@ -741,6 +743,54 @@ pages.settings = {
             if (e.target.matches('input.class-mcq-min')) this.saveMcqSetting(cls.id, { minQuestions: e.target.value });
             else if (e.target.matches('select.class-mcq-cap')) this.saveMcqSetting(cls.id, { levelCap: e.target.value });
         });
+        // B26: the Course picker is wired here too (no inline handlers)
+        const courseBox = card.querySelector('.class-course-settings');
+        if (courseBox) courseBox.addEventListener('change', e => {
+            if (e.target.matches('select.class-course-picker')) this.saveCourse(cls.id, e.target.value);
+        });
+    },
+
+    // B26 (i625, Amendment 6 step 3, row #241): a skills-graded class's Course (none, E1-E4), next to its Skills
+    // grading switch. Teacher-only. Hidden while the class isn't graded by skills, like the Form-question settings.
+    courseSettingsHtml: function(cls, masteryMode, course) {
+        const id = escapeHtml(String(cls.id));
+        const pickId = 'class-course-' + id;
+        return `<div class="class-course-settings" data-class-id="${id}" ${isSkillsGradedMode(masteryMode) ? '' : 'hidden'}>
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-sm); margin-top: var(--space-xs); font-size: var(--font-size-body-small);">
+                        <label for="${pickId}">Course</label>
+                        <select id="${pickId}" class="form-input class-course-picker" data-class-id="${id}" aria-describedby="${pickId}-help" style="width: auto; min-height: 44px;">
+                            <option value="" ${course ? '' : 'selected'}>None</option>
+                            ${masteryEngine.COURSES.map(c => `<option value="${c}" ${course === c ? 'selected' : ''}>${c}</option>`).join('')}
+                        </select>
+                        <span class="class-course-help" id="${pickId}-help" style="color: var(--color-text-tertiary);">Sets which skills this class grades all year (Amendment 6).</span>
+                    </div>
+                </div>`;
+    },
+
+    // B26 (Amendment 6 step 3): saves the class's course into its mastery-config row, keeping every other field
+    // (alwaysOpenSkillIds, B27's mcq settings, anything else) and createdAt; stamps gradedListYear with the active
+    // school year and updatedAt; marks Drive sync dirty (the beta never uploads) and logs it. None takes both
+    // fields out. Then this year's holistic ratings are converted (step 10, D-049 A).
+    saveCourse: async function(classId, course) {
+        try {
+            const chosen = masteryEngine.COURSES.includes(course) ? course : null;
+            const key = 'mastery-config-' + classId;
+            const now = new Date().toISOString();
+            const existing = await db.settings.get(key);
+            const value = (existing && existing.value && typeof existing.value === 'object') ? { ...existing.value } : {};
+            if (chosen) { value.course = chosen; value.gradedListYear = await getActiveSchoolYear(); }
+            else { delete value.course; delete value.gradedListYear; }
+            await db.settings.put({ key, value, createdAt: (existing && existing.createdAt) || now, updatedAt: now });
+            driveSync.markDirty();
+            logAction('update', 'settings', classId, `Course ${chosen || 'none'} for class ${classId}` + (chosen ? ` (graded skills list for ${value.gradedListYear})` : ''));
+            const cls = await db.classes.get(classId);
+            ui.showToast(chosen ? `Course ${chosen} set for ${cls ? cls.name : 'this class'}` : `No course set for ${cls ? cls.name : 'this class'}`, 'success');
+            if (chosen) await pages.activityDetail.convertHolisticRatings(classId);
+        } catch (err) {
+            console.error('Could not save the course:', err);
+            ui.showToast('Could not save the course', 'error');
+            this.renderClasses();
+        }
     },
 
     // B27 (i589, spec §3 and §7): a skills-graded class's two Form-question settings, under its Skills grading switch.
@@ -804,6 +854,9 @@ pages.settings = {
             // B27: the class's Form-question settings show only while it is graded by skills
             const mcqBox = [...document.querySelectorAll('.class-mcq-settings')].find(el => el.dataset.classId === String(classId));
             if (mcqBox) mcqBox.hidden = !isSkillsGradedMode(mode);
+            // B26: so does its Course picker
+            const courseBox = [...document.querySelectorAll('.class-course-settings')].find(el => el.dataset.classId === String(classId));
+            if (courseBox) courseBox.hidden = !isSkillsGradedMode(mode);
             const cls = await db.classes.get(classId);
             logAction('update', 'settings', classId, `Skills grading ${on ? 'on' : 'off'} for class ${classId}`);
             ui.showToast(`Skills grading ${on ? 'on' : 'off'} for ${cls ? cls.name : 'this class'}`, 'success');

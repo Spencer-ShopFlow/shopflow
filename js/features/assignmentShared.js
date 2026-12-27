@@ -69,12 +69,14 @@ const assignmentShared = {
         this._resetCwState();   // i302: Create/Update buttons and the helper line too
     },
 
-    // The editor's name and dates, which Full Edit's own boxes held (the editor copied them there when its
-    // Classroom section opened, edit mode only; in create mode those boxes were empty, and still read empty)
+    // The editor's name and dates, which Full Edit's own boxes held. B20 fixes v2, fix 1: in create mode too
+    // (Full Edit's create read its own start-date box; the editor's create mode read nothing, so a Classroom
+    // "On start date" create went out with no scheduled time)
     _basicsNow: function() {
         const ed = typeof pages !== 'undefined' ? pages.assignmentEditor : null;
         const d = ed && ed._draft;
-        if (!d || ed._create || !this._formFor || this._formFor.id !== ed._id) return { name: '', startDate: '', endDate: '' };
+        const shown = !!d && !!this._formFor && (ed._create ? this._formFor.mode === 'create' : this._formFor.id === ed._id);
+        if (!shown) return { name: '', startDate: '', endDate: '' };
         return { name: d.name, startDate: d.startDate, endDate: d.endDate };
     },
 

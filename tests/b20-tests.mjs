@@ -538,5 +538,49 @@ export function b20Tests({ real, p20Helpers }) {
                 await context.close();
             }
         },
+        {
+            // B20 fixes v2, fix 2: in create mode the Classroom part reads the editor draft's start date (as in edit mode)
+            name: 'beta B20 (i624) 12 create mode\'s Classroom "On start date": a create-mode Save makes one would-send Classroom create whose scheduled time is 6:00 AM on the start date typed in Basics and dates',
+            fn: async ({ browser, base }) => {
+                // The beta's address: sending is off in every run, so the create ends in a would-send record
+                const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
+                const { page, errors, stub, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { localStorageInit: ls, clockTime: '2026-12-10T09:00:00-05:00' });
+                const ids = await seedFakeData(page);
+                await page.evaluate(() => router.navigate('activities'));
+                await page.waitForSelector('#activities-create');
+                await page.click('#activities-create');
+                await page.waitForFunction(() => pages.assignmentEditor._create && pages.assignmentEditor._ready === pages.assignmentEditor._token, null, { timeout: 8000 });
+                await page.fill('#ae-f-name', 'Fake Start Date Create');
+                await page.fill('#ae-f-description', 'Fake description 12');
+                await page.selectOption('#ae-f-classId', String(ids.classId));
+                await page.fill('#ae-f-startDate', '2026-12-16');
+                await page.fill('#ae-f-endDate', '2026-12-18');
+                await page.click('#ae-root .ae-nav__item[data-ae-section="classroom"]');
+                await page.waitForFunction(() => document.querySelector('#ae-root #fe-classroom-course') && assignmentShared._formFor && assignmentShared._formFor.mode === 'create', null, { timeout: 8000 });
+                const pending = await page.evaluate(async () => {
+                    const course = document.getElementById('fe-classroom-course');
+                    course.innerHTML = '<option value="FAKE-COURSE-12">Fake course 12</option>';
+                    course.value = 'FAKE-COURSE-12';
+                    document.querySelectorAll('input[name="fe-publish-mode"]').forEach(r => { r.checked = r.value === 'ON_START_DATE'; });
+                    state._classroomPendingCreate = {};
+                    await assignmentShared.createCoursework();
+                    const p = state._classroomPendingCreate['FAKE-COURSE-12'] || {};
+                    return { publishState: p.publishState, scheduledTime: p.scheduledTime };
+                });
+                // 6:00 AM on Wed Dec 16 on this run's clock (New York or Tokyo), worked out without the app's helper
+                const expected = await page.evaluate(() => new Date(2026, 11, 16, 6, 0, 0).toISOString());
+                assert(pending.publishState === 'SCHEDULED' && pending.scheduledTime === expected, `Create in Classroom read no start date: ${JSON.stringify(pending)}, expected SCHEDULED at ${expected}`);
+                await page.evaluate(() => appStorage.local.removeItem('beta-would-send-log'));
+                await page.click('#ae-save');
+                await page.waitForFunction(() => !document.getElementById('page-activity-detail').classList.contains('hidden'), null, { timeout: 8000 });
+                await page.waitForTimeout(300);
+                const creates = await page.evaluate(() => betaSend.readLog().filter(r => r.action === 'create_classroom_coursework').map(r => JSON.parse(r.content)));
+                assert(creates.length === 1, 'would-send Classroom creates: ' + creates.length);
+                assert(creates[0].publishState === 'SCHEDULED' && creates[0].scheduledTime === expected && creates[0].courseId === 'FAKE-COURSE-12' && creates[0].title === 'Fake Start Date Create', 'the would-send create: ' + JSON.stringify(creates[0]));
+                assert(stub.callsFor('create_classroom_coursework').length === 0, 'a Classroom create left the app');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                await context.close();
+            }
+        },
     ];
 }

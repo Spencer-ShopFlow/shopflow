@@ -22591,13 +22591,16 @@ const tests = [
     },
     // ---- Beta B18 (i622): the assignment page, board G1's frame (header, title block, chips, one action row, tabs) ----
     {
-        name: 'B18 (i622) 1: the way in: View Detail and pages.activityDetail.open land on the new page ("<course> · Assignments", the code line, the facts line); Back (#ad-back) opens this assignment\'s course on its Assignments tab (B15\'s destination, one Back button)',
+        name: 'B18 (i622) 1: the way in: the course page\'s Assignments row and pages.activityDetail.open land on the new page ("<course> · Assignments", the code line, the facts line); Back (#ad-back) opens this assignment\'s course on its Assignments tab (B15\'s destination, one Back button)',
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await openApp(browser, base, { localStorageInit: B18_LS, clockTime: '2026-12-16T15:00:00Z' });
             const ids = await seedFakeData(page);
+            // The way in since B15: the course page's Assignments tab (its 'activities' route lands there), the assignment's row
             await page.evaluate(() => router.navigate('activities'));
-            await page.waitForSelector(`#page-activities button[onclick="pages.activityDetail.open(${ids.activityId})"]`, { timeout: 8000 });
-            await page.click(`#page-activities button[onclick="pages.activityDetail.open(${ids.activityId})"]`);
+            await page.waitForFunction(() => { const p = document.getElementById('page-course'); return p && !p.classList.contains('hidden') && p.dataset.tab === 'assignments'; }, null, { timeout: 8000 });
+            await page.waitForSelector('#page-course .course-assignment__open[aria-label="Open Test Activity 1"]', { timeout: 8000 });
+            await page.click('#page-course .course-assignment__open[aria-label="Open Test Activity 1"]');
+            await page.waitForFunction(() => !document.getElementById('page-activity-detail').classList.contains('hidden'), null, { timeout: 8000 });
             const h = await b18Head(page);
             assert(h.where === 'Test Engineering 1 · Assignments', 'where: ' + h.where);
             assert(h.title === 'Test Activity 1', 'title: ' + h.title);

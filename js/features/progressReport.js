@@ -59,9 +59,15 @@ const progressReport = {
         const cfg = (d.result && d.result.config) || d.config || masteryEngine.mergeConfig(null);
         const histMode = (d.result ? d.result.mode : d.mode) === 'current-best' ? 'current-best' : 'weighted-average';
         const sid = S(d.student.id);
+        // B26 (Amendment 6 step 7): in a class with a course set, Professional Practice rows list this school year's
+        // ratings only, as the professional mark counts them
+        const course = masteryEngine.courseOf(cfg);
+        const ppYear = d.schoolYear || masteryEngine.schoolYearOf(d.today || getTodayString());
+        const skillByIdAll = new Map((d.skills || []).map(s => [S(s.id), s]));
         const obsBy = new Map();
         for (const o of d.observations || []) {
             if (!o || o.deletedAt || S(o.studentId) !== sid) continue;
+            if (course && masteryEngine.isProfessional(skillByIdAll.get(S(o.skillId)), cfg) && masteryEngine.schoolYearOf(masteryEngine.observedTime(o)) !== ppYear) continue;
             if (!obsBy.has(S(o.skillId))) obsBy.set(S(o.skillId), []);
             obsBy.get(S(o.skillId)).push(o);
         }
@@ -168,11 +174,11 @@ const progressReport = {
         const cls = classId != null ? await db.classes.get(classId) : null;
         const mode = classId != null ? await getClassMasteryMode(classId) : 'off';
         const result = classId != null && isSkillsGradedMode(mode) ? await masteryEngine.recomputeAll(classId) : null;
-        const [skills, observations, config] = await Promise.all([
+        const [skills, observations, config, schoolYear] = await Promise.all([
             db.skills.toArray(), db.skillObservations.toArray(),
-            classId != null ? masteryEngine.configFor(classId) : masteryEngine.mergeConfig(null)
+            classId != null ? masteryEngine.configFor(classId) : masteryEngine.mergeConfig(null), getActiveSchoolYear()
         ]);
-        return this.build({ student, classId, className: cls ? cls.name : '', skills, observations, result, config, mode, today: getTodayString(), comment });
+        return this.build({ student, classId, className: cls ? cls.name : '', skills, observations, result, config, mode, today: getTodayString(), comment, schoolYear });
     },
 
     // ── The screen (inside #app, so the PIN lock hides it with the rest of the app) ──

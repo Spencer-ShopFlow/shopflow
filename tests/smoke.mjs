@@ -25472,6 +25472,7 @@ const tests = [
     // I644 tests 6 and 11 come over unchanged (they guard the code I646 changes); I644 7, 9 and 10 flip from LOSS to no loss.
     {
         name: 'I644 (i644) 6 path f: a pull of an older row from the second device changes nothing (id mode and uid mode)',
+        skip: process.env.SHOPFLOW_BUILD === 'beta' ? 'I646 beta build: the beta never pulls (B03), so two fake devices cannot sync here; runs in the normal build' : false,
         fn: async ({ browser, base }) => {
             for (const uid of [false, true]) {
                 const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);
@@ -25495,6 +25496,7 @@ const tests = [
     },
     {
         name: 'I646 7 (no loss after the fix; was LOSS at 399d9a1): a newer row from the second device (feedback only) keeps the criterion scored on this one, on both devices (id mode and uid mode)',
+        skip: process.env.SHOPFLOW_BUILD === 'beta' ? 'I646 beta build: the beta never pulls (B03), so two fake devices cannot sync here; runs in the normal build' : false,
         fn: async ({ browser, base }) => {
             for (const uid of [false, true]) {
                 const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);
@@ -25591,6 +25593,7 @@ const tests = [
     },
     {
         name: 'I646 same criterion on both devices: the newer time wins on both, even when the other row is newer (id mode and uid mode)',
+        skip: process.env.SHOPFLOW_BUILD === 'beta' ? 'I646 beta build: the beta never pulls (B03), so two fake devices cannot sync here; runs in the normal build' : false,
         fn: async ({ browser, base }) => {
             for (const uid of [false, true]) {
                 const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);
@@ -25614,6 +25617,7 @@ const tests = [
     },
     {
         name: 'I646 old rows without times: a criterion in one copy only is kept; one in both with different values goes to the newer row (id mode and uid mode)',
+        skip: process.env.SHOPFLOW_BUILD === 'beta' ? 'I646 beta build: the beta never pulls (B03), so two fake devices cannot sync here; runs in the normal build' : false,
         fn: async ({ browser, base }) => {
             for (const uid of [false, true]) {
                 const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);
@@ -25639,6 +25643,7 @@ const tests = [
     },
     {
         name: 'I646 a reset survives a sync: scored on both, reset on one, the other row newer, synced both ways: the criterion stays reset on both (id mode and uid mode)',
+        skip: process.env.SHOPFLOW_BUILD === 'beta' ? 'I646 beta build: the beta never pulls (B03), so two fake devices cannot sync here; runs in the normal build' : false,
         fn: async ({ browser, base }) => {
             for (const uid of [false, true]) {
                 const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);
@@ -25666,7 +25671,8 @@ const tests = [
     {
         name: 'I646 Merge import: an export from one device merged into the other keeps every criterion from both (id mode and uid mode)',
         fn: async ({ browser, base }) => {
-            for (const uid of [false, true]) {
+            // In the beta build a uid-mode Merge between two beta databases is refused by design (only Replace All): id mode only there
+            for (const uid of (process.env.SHOPFLOW_BUILD === 'beta' ? [false] : [false, true])) {
                 const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);
                 const aid = ids.activityId, sid = ids.studentIds[0];
                 const ip = await i646Ids(ipad.page);
@@ -25686,7 +25692,8 @@ const tests = [
     {
         name: 'I646 de-dup: two rows for one student and assignment at a pull (id and uid mode) or after Merge import: the kept row (the same one as before) holds both rows\' criteria',
         fn: async ({ browser, base }) => {
-            for (const how of ['pull-id', 'pull-uid', 'merge-id']) {
+            // In the beta build there is no pull (B03): Merge import only there
+            for (const how of (process.env.SHOPFLOW_BUILD === 'beta' ? ['merge-id'] : ['pull-id', 'pull-uid', 'merge-id'])) {
                 const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, how === 'pull-uid');
                 const aid = ids.activityId, sid = ids.studentIds[2];
                 const made = await pc.page.evaluate(({ aid, sid }) => db.transaction('rw', db.submissions, async () => {
@@ -25730,6 +25737,7 @@ const tests = [
     },
     {
         name: 'I646 release order: a row that lost its times on a device still on esb-v138 falls back to the old-row rule (no criterion lost)',
+        skip: process.env.SHOPFLOW_BUILD === 'beta' ? 'I646 beta build: the beta never pulls (B03), so two fake devices cannot sync here; runs in the normal build' : false,
         fn: async ({ browser, base }) => {
             for (const uid of [false, true]) {
                 const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);

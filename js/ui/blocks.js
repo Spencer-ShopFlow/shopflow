@@ -153,7 +153,7 @@ const saveBar = {
 const jsSheets = {
     // B29 (R4 K3): the cleanup board too, for Tab (its Escape is endClassKeepers' own, so End Class stays open)
     SHEETS: '.print-screen, .progress-report-screen, .share-sheet, .cleanup-board',
-    CLOSE: '#step-packet-close, #contract-report-close, #progress-report-close, .share-sheet__cancel, #cleanup-board-close',
+    CLOSE: '#step-packet-close, #contract-report-close, #progress-report-close, #printouts-close, .share-sheet__cancel, #cleanup-board-close',
     top: function() {
         if (document.querySelector('.modal-backdrop:not(.hidden)')) return null;
         const all = [...document.querySelectorAll(this.SHEETS)].filter(s => s.getClientRects().length);

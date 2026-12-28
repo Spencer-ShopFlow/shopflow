@@ -22080,6 +22080,8 @@ const tests = [
     },
     {
         name: 'beta B11 (i587) test 8 retired pieces: "Needs you today" and "For you" are gone from the "From the old dashboard" card; rows #45, #53-#58 each work in their new home (C1 card, Alerts tab, Follow-ups sheet with the alert list, the snoozed list and the K4 list with its X picker)',
+        // Kept names (B14 #208 and the stacked B31/B32 carry this test by name). Since B21 and B22: the stations and Wildcat-tasks pieces are gone
+        // from the card too, and the test checks them in their new homes (Tasks and Inventory).
         fn: async ({ browser, base }) => {
             const { page, errors, context } = await b10Open(browser, base, { at: '09:00' });
             try {
@@ -22088,12 +22090,14 @@ const tests = [
                 const k = await b11Kinds(page, ids);
                 const r = await page.evaluate(() => ({
                     gone: ['old-dashboard-alerts', 'old-dashboard-for-you', 'dashboard-for-you-slot', 'dashboard-for-you'].filter(id => document.getElementById(id)),
-                    // B14's merge of beta/main (lesson 3): B22 moved #dashboard-wildcat-tasks (row #52) to Tasks, so only the stations stay
-                    kept: ['old-dashboard-stations'].map(id => !!document.querySelector('#old-dashboard-card #' + id)),
+                    // Kept on the card: nothing. B21 (i588) moved #old-dashboard-stations to Inventory and B22 (i598) moved #dashboard-wildcat-tasks to Tasks
+                    kept: [].map(id => !!document.querySelector('#old-dashboard-card #' + id)),
+                    gonePieces: ['old-dashboard-alerts', 'old-dashboard-for-you', 'old-dashboard-stations', 'dashboard-wildcat-tasks'].filter(id => document.querySelector('#old-dashboard-card #' + id)),
+                    pieces: document.querySelectorAll('#old-dashboard-card .old-dashboard__piece').length,
                     board: !!document.querySelector('#modal-follow-ups #follow-all-alerts #dashboard-alerts-accordion'),
                     picker: !!document.querySelector('#modal-follow-ups #follow-ratings-view .follow-ratings__head #for-you-mirror-days')
                 }));
-                assert(!r.gone.length && r.kept.every(Boolean) && r.board && r.picker, 'pieces: ' + JSON.stringify(r));
+                assert(!r.gone.length && r.kept.length === 0 && !r.gonePieces.length && r.pieces === 0 && r.board && r.picker, 'pieces: ' + JSON.stringify(r));
                 // #45 and #54: the count on C2 opens the sheet, one line per student, grouped by period
                 await page.click('#home-follow-checkins');
                 await page.waitForTimeout(600);
@@ -22122,6 +22126,20 @@ const tests = [
                 await page.click('#sd-alert-checkin');
                 await page.waitForTimeout(500);
                 assert(await page.evaluate(() => !!document.getElementById('sd-alert-undo')), 'no Undo check-in');
+                // Nothing lost (her condition): the two pieces the card no longer holds work in their new homes.
+                // #52 Wildcat tasks on Tasks (B22: shown with automations off, i148), from b10Seed's two drop-ins today
+                await page.evaluate(() => appStorage.local.setItem('automations-enabled', 'false'));
+                await b22Tasks(page);
+                const wild = await page.evaluate(() => document.querySelectorAll('#page-tasks .task-row--wildcat').length);
+                assert(wild >= 2, 'Wildcat tasks on Tasks: ' + wild);
+                // #51 Stations on Inventory (B21): a station issue shows on the Stations card
+                await page.evaluate(async team => {
+                    await db.stationCheckouts.add({ date: getTodayString(), period: '1', teamId: team, status: 'needs-work', notes: '', createdAt: new Date().toISOString() });
+                    menuSheet.close();
+                    router.navigate('inventory');
+                }, ids.teamId);
+                await page.waitForSelector('#inventory-stations #station-issues-list .station-resolve', { timeout: 5000 });
+                assert(await page.evaluate(() => /Needs work/.test(document.getElementById('inventory-stations').innerText)), 'Stations card on Inventory');
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }

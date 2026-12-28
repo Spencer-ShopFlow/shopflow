@@ -15,6 +15,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Beta B10 (i586): the menu sheet (board C3) replaces the sidebar; home's controls (js/ui/menu.js, js/pages/home.js)
     menuSheet.init();
     homeView.init();
+    pages.course.init();   // Beta B15 (i619): the course page's tabs and sheets
     window.closeSidebar = function() { menuSheet.close(); };   // kept for any caller of the old name
 
     // Global search

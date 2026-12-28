@@ -13851,7 +13851,11 @@ const tests = [
                 }));
                 const bad = seen.filter(s => s.emoji);
                 assert(!bad.length, 'emoji shown: ' + JSON.stringify(bad));
-                assert(icons.count > 40 && icons.filled, 'line icons not drawn: ' + JSON.stringify(icons));
+                // B24 fix round 3, fix 4 (lesson 3): the floor counted the old screens' icons (65 on Beta 7). B24 retires
+                // 22 of them (the old Settings tab panels and lock screens, index.html at d8a79c7 lines 210-2405) and B14
+                // retires 6 (the old End class step headings, d8a79c7 lines 3494-3554): 43 with B24, 37 with both.
+                // Every icon still on a label must draw (filled); the floor only says icons are drawn at all.
+                assert(icons.count > 30 && icons.filled, 'line icons not drawn: ' + JSON.stringify(icons));
                 const consoleErrors = logs.filter(l => /^error: /.test(l) && !/Failed to load resource|ERR_|favicon/.test(l));
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
                 assert(!consoleErrors.length, 'console errors: ' + consoleErrors.join(' | '));

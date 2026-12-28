@@ -19,6 +19,7 @@ pages.students = {
                 btn.classList.remove('btn--primary');
                 btn.classList.add('btn--secondary');
             }
+            btn.setAttribute('aria-pressed', btn.dataset.filter === filterType ? 'true' : 'false');   // Beta B15
         });
 
         // Redraw the grid with the new filter
@@ -27,6 +28,9 @@ pages.students = {
 
     render: async function() {
         const grid = document.getElementById('students-grid');
+        if (pages.course) pages.course.refreshIfShown();   // Beta B15: a save from the course page redraws it
+        this.wireTools();
+        const token = this._renderToken = (this._renderToken || 0) + 1;
         grid.innerHTML = '';
         
         try {
@@ -78,6 +82,7 @@ pages.students = {
             
             // Show message if no students
             if (students.length === 0) {
+                if (token !== this._renderToken) return;
                 grid.innerHTML = '<p style="grid-column: 1/-1; text-align: center; color: var(--color-text-tertiary); padding: var(--space-2xl);">No students found for current filters.</p>';
                 return;
             }
@@ -87,6 +92,8 @@ pages.students = {
 
             // Load all classes for grouping
             const allClasses = await db.classes.toArray();
+            if (token !== this._renderToken) return;   // Beta B15: a newer render is drawing (two renders no longer draw the list twice)
+            grid.innerHTML = '';
             const classMap = {};
             allClasses.forEach(cls => classMap[cls.id] = cls);
 
@@ -149,64 +156,88 @@ pages.students = {
                     grid.appendChild(card);
                 });
             }
+            this.applySearch();
         } catch (error) {
             console.error('Error loading students:', error);
             grid.innerHTML = '<p style="color: var(--color-error);">Failed to load students. Check console for details.</p>';
         }
     },
         
+    // Beta B15 (i619): the shop-wide page's row: the name, course and period; tap the row for the student page
+    // (row #68, the same viewStudent); "More for <name>" holds today's card's Edit, Archive / Unarchive and Delete
+    // (rows #69-#71), marked data-interim="B17" until D2's Edit holds them. Names become ids in Privacy mode.
     createStudentCard: function(student) {
         const card = document.createElement('div');
-        card.className = 'card student-card';
-
+        card.className = 'card student-card student-row';
+        card.dataset.studentId = student.id;
         const isArchived = student.status === 'archived';
-        if (isArchived) {
-            card.style.opacity = '0.7';
-        }
-
-        // Default color while class loads
-        const defaultColor = isArchived ? 'var(--ink-3)' : 'var(--ink-3)';
-
-        // Get first non-wildcat period number for display
+        if (isArchived) card.classList.add('student-row--archived');
+        const shown = typeof pages.course !== 'undefined' ? pages.course.nameOf(student) : displayName(student);
         const displayPeriod = student.periods.find(p => p !== 'wildcat') || student.periods[0] || '?';
-
-        // Display all periods as text
-        const periodsDisplay = student.periods.length > 0
-            ? student.periods.map(p => p === 'wildcat' ? 'Wildcat' : `Period ${p}`).join('<br>')
-            : 'No periods assigned';
-
-        const archiveBtnText = isArchived ? 'Unarchive' : 'Archive';
-
-        card.innerHTML = `
-            <div class="card__header student-card__header">
-                <div class="student-card__avatar" id="avatar-${student.id}" style="background-color: ${defaultColor}20; color: ${defaultColor};">
-                    ${escapeHtml(displayPeriod)}
-                </div>
-                <div class="student-card__info">
-                    <h4>${escapeHtml(displayName(student))} ${isArchived ? '<span style="font-size: var(--type-label-size); color: var(--warn);">(Archived)</span>' : ''}</h4>
-                    <p>${periodsDisplay}</p>
-                </div>
-            </div>
-            <div class="card__footer">
-                <button class="btn btn--secondary" onclick="window.viewStudent(${student.id})">View</button>
-                <button class="btn btn--secondary" onclick="modals.showEditStudent(${student.id})">Edit</button>
-                <button class="btn btn--secondary" onclick="pages.students.toggleArchiveStatus(${student.id}, '${escapeHtml(student.status) || 'active'}')">${escapeHtml(archiveBtnText)}</button>
-                <button class="btn btn--danger" onclick="pages.students.deleteStudent(${student.id})">Delete</button>
-            </div>
-        `;
-
-        // Load class color asynchronously
+        const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+        const head = el('div', 'card__header student-card__header');
+        const open = el('button', 'student-row__open');
+        open.type = 'button';
+        open.setAttribute('aria-label', `Open ${shown}`);
+        const avatar = el('span', 'student-card__avatar', String(displayPeriod));
+        avatar.id = `avatar-${student.id}`;
+        avatar.setAttribute('aria-hidden', 'true');
+        const info = el('span', 'student-card__info');
+        const h4 = el('h4', '', shown);
+        if (isArchived) h4.appendChild(el('span', 'student-row__archived', ' (Archived)'));
+        const per = el('p');
+        (student.periods.length ? student.periods.map(p => (p === 'wildcat' ? 'Wildcat' : `Period ${p}`)) : ['No periods assigned']).forEach((t, i) => { if (i) per.appendChild(document.createElement('br')); per.appendChild(document.createTextNode(t)); });
+        info.append(h4, per);
+        open.append(avatar, info);
+        open.addEventListener('click', () => window.viewStudent(student.id));
+        head.appendChild(open);
+        card.appendChild(head);
+        const foot = el('div', 'card__footer student-row__foot');
+        const menuId = `student-more-${student.id}`;
+        const more = el('button', 'btn btn--secondary student-row__more', 'More');
+        more.type = 'button';
+        more.setAttribute('aria-label', `More for ${shown}`);
+        more.setAttribute('aria-haspopup', 'true');
+        more.setAttribute('aria-expanded', 'false');
+        more.setAttribute('aria-controls', menuId);
+        const menu = el('div', 'course-menu student-row__menu');
+        menu.id = menuId;
+        menu.hidden = true;
+        menu.setAttribute('role', 'group');
+        menu.setAttribute('aria-label', `More for ${shown}`);
+        const item = (text, cls, action, fn) => { const x = el('button', cls, text); x.type = 'button'; x.dataset.interim = 'B17'; x.dataset.action = action; x.addEventListener('click', () => { menu.hidden = true; more.setAttribute('aria-expanded', 'false'); fn(); }); menu.appendChild(x); };
+        item('Edit', 'btn btn--secondary', 'edit', () => modals.showEditStudent(student.id));
+        item(isArchived ? 'Unarchive' : 'Archive', 'btn btn--secondary', 'archive', () => this.toggleArchiveStatus(student.id, student.status || 'active'));
+        item('Delete', 'btn btn--danger', 'delete', () => this.deleteStudent(student.id));
+        more.addEventListener('click', () => { const o = menu.hidden; menu.hidden = !o; more.setAttribute('aria-expanded', o ? 'true' : 'false'); });
+        // Beta B33 (i467) meeting B15: the quick-look opener stays a separate 44 px button on the row; the row's own tap still opens the student page
+        if (typeof quickLook !== 'undefined') foot.insertAdjacentHTML('beforeend', quickLook.buttonHtml(student));
+        foot.appendChild(more);
+        card.append(foot, menu);
+        if (typeof quickLook !== 'undefined') quickLook.wire(card);   // Beta B33 (i467)
         if (student.classId && !isArchived) {
             db.classes.get(student.classId).then(cls => {
-                const avatar = document.getElementById(`avatar-${student.id}`);
-                if (avatar && cls) {
-                    avatar.style.backgroundColor = 'var(--surface-2)';
-                    avatar.style.color = courseShade(cls);
-                }
+                if (cls) { avatar.style.backgroundColor = 'var(--surface-2)'; avatar.style.color = courseShade(cls); }
             });
         }
-
         return card;
+    },
+
+    // Beta B15: Find a student filters the drawn rows only (the global search, row #8, is the menu's)
+    applySearch: function() {
+        const f = document.getElementById('students-search');
+        const q = f ? f.value.trim().toLowerCase() : '';
+        document.querySelectorAll('#students-grid .student-row').forEach(r => { r.hidden = !!q && !r.querySelector('h4').textContent.toLowerCase().includes(q); });
+    },
+
+    wireTools: function() {
+        const sw = document.getElementById('students-filter-switch');
+        if (sw && !sw.dataset.wired) {
+            sw.dataset.wired = 'true';
+            sw.addEventListener('click', e => { const b = e.target.closest('.student-filter-btn'); if (b) this.setFilter(b.dataset.filter); });
+        }
+        const f = document.getElementById('students-search');
+        if (f && !f.dataset.wired) { f.dataset.wired = 'true'; f.addEventListener('input', () => this.applySearch()); }
     },
 
     toggleArchiveStatus: async function(id, currentStatus) {
@@ -1334,6 +1365,12 @@ pages.studentDetail = {
         if (saveBtn) {
             saveBtn.onclick = () => this.saveNote(student.id);
         }
+        // Beta B33 (i608, i461): Log a contact, and the Contact filter (all notes, or contacts only)
+        const logBtn = document.getElementById('log-contact-btn-student');
+        if (logBtn) logBtn.onclick = () => contactLog.openSheet(student.id, null);
+        document.querySelectorAll('[data-notes-filter]').forEach(b => {
+            b.onclick = () => { this._notesFilter = b.dataset.notesFilter; this.loadNotes(student.id); };
+        });
         this.loadNotes(student.id);
     },
 
@@ -1362,16 +1399,39 @@ pages.studentDetail = {
             .filter(n => n.entityId === studentId)
             .toArray();
         notes.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-        if (notes.length === 0) {
-            container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No notes yet.</p>';
+        // Beta B33 (i608): the Contact filter; contacts carry a "Contact" chip, Edit and Delete
+        const filter = this._notesFilter === 'contact' ? 'contact' : 'all';
+        document.querySelectorAll('[data-notes-filter]').forEach(b => {
+            const on = b.dataset.notesFilter === filter;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        const shown = filter === 'contact' ? notes.filter(n => contactLog.isContact(n)) : notes;
+        if (shown.length === 0) {
+            container.innerHTML = filter === 'contact'
+                ? '<p style="color: var(--color-text-tertiary); font-style: italic;">No contacts logged yet.</p>'
+                : '<p style="color: var(--color-text-tertiary); font-style: italic;">No notes yet.</p>';
             return;
         }
-        container.innerHTML = notes.map(n => `
+        container.innerHTML = shown.map(n => contactLog.isContact(n) ? `
+            <div class="card contact-log__entry" data-contact-id="${Number(n.id)}" style="padding: var(--space-sm) var(--space-base); margin-bottom: var(--space-sm);">
+                <div class="contact-log__head">
+                    <span class="chip contact-log__chip">Contact</span>
+                    <span class="contact-log__meta">${escapeHtml(contactLog.metaLine(n))}</span>
+                </div>
+                <div style="white-space: pre-wrap;">${escapeHtml(n.content)}</div>
+                <div class="contact-log__actions">
+                    <button type="button" class="btn btn--secondary" data-contact-edit="${Number(n.id)}" aria-label="Edit contact of ${escapeHtml(contactLog.shortDate(n.contactOn))}">Edit</button>
+                    <button type="button" class="btn btn--ghost" data-contact-delete="${Number(n.id)}" aria-label="Delete contact of ${escapeHtml(contactLog.shortDate(n.contactOn))}">Delete</button>
+                </div>
+            </div>` : `
             <div class="card" style="padding: var(--space-sm) var(--space-base); margin-bottom: var(--space-sm);">
                 <div style="font-size: var(--font-size-body-small); color: var(--color-text-tertiary); margin-bottom: 4px;">${new Date(n.createdAt).toLocaleDateString()}</div>
                 <div>${escapeHtml(n.content)}</div>
             </div>
         `).join('');
+        container.querySelectorAll('[data-contact-edit]').forEach(b => b.addEventListener('click', () => contactLog.openSheet(studentId, Number(b.dataset.contactEdit))));
+        container.querySelectorAll('[data-contact-delete]').forEach(b => b.addEventListener('click', () => contactLog.remove(Number(b.dataset.contactDelete), studentId)));
     },
 
     renderAssignmentsTab: async function() {
@@ -1677,48 +1737,14 @@ pages.studentDetail = {
 
         // --- Assessed vs unassessed skills ---
         const assessedSkills = allSkills.filter(s => levelMap.has(s.id));
-        const unassessedSkills = allSkills.filter(s => !levelMap.has(s.id));
 
-        // --- Summary bar ---
-        let html = '';
-        const counts = { 'Beginning': 0, 'Developing': 0, 'Proficient': 0, 'Advanced': 0 };
-        let masterySum = 0;
-        assessedSkills.forEach(s => {
-            const lvl = levelMap.get(s.id);
-            if (lvl && counts.hasOwnProperty(lvl.level)) {
-                counts[lvl.level]++;
-                masterySum += (levelPct[lvl.level] || 0);
-            }
-        });
-        const masteryPct = assessedSkills.length > 0 ? Math.round(masterySum / assessedSkills.length) : 0;
+        // --- R5 (i399, s950): the grading engine's numbers, three cards and the skills table ---
+        // Replaces the old summary bar (its "Skill Mastery" percent mixed every skill's marked level into one
+        // number, and its Professional Practice percent came from submissions, not the engine).
+        let html = await this.renderSkillsR5(studentId);
 
-        // Professional Practice average
-        const studentSubs = allSubmissions.filter(sub => sub.studentId === studentId && sub.professionalPractice);
-        let ppHtml = '';
-        if (studentSubs.length > 0) {
-            let ppSum = 0;
-            studentSubs.forEach(sub => {
-                ppSum += (levelPct[sub.professionalPractice] || 0);
-            });
-            const ppPct = Math.round(ppSum / studentSubs.length);
-            ppHtml = `<div class="sp-summary-item">Professional Practice: <strong>${ppPct}%</strong></div>`;
-        }
-
-        if (assessedSkills.length > 0 || studentSubs.length > 0) {
-            html += `<div class="sp-summary-bar">
-                <div class="sp-summary-mastery">
-                    <span class="sp-summary-pct">${masteryPct}%</span>
-                    <span class="sp-summary-label">Skill Mastery</span>
-                </div>
-                <div class="sp-summary-counts">
-                    ${counts['Advanced'] ? `<span class="sp-count-chip" style="background: ${levelColors['Advanced']}; color: ${LEVEL_TEXT['Advanced']};">${counts['Advanced']} Advanced</span>` : ''}
-                    ${counts['Proficient'] ? `<span class="sp-count-chip" style="background: ${levelColors['Proficient']}; color: ${LEVEL_TEXT['Proficient']};">${counts['Proficient']} Proficient</span>` : ''}
-                    ${counts['Developing'] ? `<span class="sp-count-chip" style="background: ${levelColors['Developing']}; color: ${LEVEL_TEXT['Developing']};">${counts['Developing']} Developing</span>` : ''}
-                    ${counts['Beginning'] ? `<span class="sp-count-chip" style="background: ${levelColors['Beginning']}; color: ${LEVEL_TEXT['Beginning']};">${counts['Beginning']} Beginning</span>` : ''}
-                </div>
-                ${ppHtml}
-            </div>`;
-        }
+        // --- Ratings history: each rated skill, tap to open its ratings (unchanged) ---
+        if (assessedSkills.length > 0) html += '<h3 class="sk5__h3" id="sk5-history-heading">Ratings history</h3>';
 
         // --- Skills grouped by category ---
         if (assessedSkills.length > 0) {
@@ -1783,17 +1809,6 @@ pages.studentDetail = {
             });
         }
 
-        // --- Not Yet Assessed ---
-        if (unassessedSkills.length > 0) {
-            html += `<div class="sp-not-assessed">
-                <h4 class="sp-category-header">Not Yet Assessed (${unassessedSkills.length})</h4>
-                <div class="sp-unassessed-list">`;
-            unassessedSkills.forEach(skill => {
-                html += `<span class="sp-unassessed-chip">${escapeHtml(skill.name || '')}</span>`;
-            });
-            html += '</div></div>';
-        }
-
         // --- Certifications (preserved from existing code) ---
         const studentCerts = allCertifications.filter(c => c.studentId === studentId);
         if (studentCerts.length > 0) {
@@ -1816,5 +1831,63 @@ pages.studentDetail = {
         }
 
         container.innerHTML = html;
+    },
+
+    // R5 (i399, s950, spec §3.6 "Student skills"): the engine's two category numbers (never one combined
+    // mark: Amendment 4), the Fastest way up card (skillsSummary.fastestWayUp, R5-2) and the skills table
+    // for the student's first class graded by skills (the class the progress report opens with). Reads only.
+    renderSkillsR5: async function(studentId) {
+        const E = escapeHtml;
+        const student = this._data && this._data.student;
+        if (!student) return '';
+        const options = await progressReport.classOptions(student);
+        const opt = options.find(o => o.graded);
+        if (!opt) return '<section class="sk5" id="sk5"><p class="sk5__none" id="sk5-not-graded">No class of this student is graded by skills, so there are no category numbers.</p></section>';
+        const result = await masteryEngine.recomputeAll(opt.classId);
+        const entry = skillsSummary.entryFor(result, studentId);
+        if (!entry || (!entry.technical.count && !entry.professional.count)) {
+            return `<section class="sk5" id="sk5"><p class="sk5__class">${E(opt.name)}</p><p class="sk5__none" id="sk5-empty">No skills in the opportunity set yet.</p></section>`;
+        }
+        const card = key => {
+            const cat = entry[key];
+            const avg = skillsSummary.average(cat);
+            const n = cat.count;
+            return `<div class="sk5-card" id="sk5-card-${key}">
+                <div class="sk5-card__label">${E(skillsSummary.CATEGORY_LABELS[key])}</div>
+                <div class="sk5-card__num" id="sk5-num-${key}">${avg == null ? '—' : avg}</div>
+                <div class="sk5-card__sub">${n} skill${n === 1 ? '' : 's'} open so far · ${E(skillsSummary.CATEGORY_SHARE[key])} in Progressbook</div>
+            </div>`;
+        };
+        const fast = skillsSummary.fastestWayUp(entry, result.config, result.mode, 2);
+        const fastHtml = fast.length
+            ? `<ol class="sk5-fast">${fast.map(f => `<li class="sk5-fast__item" data-skill-id="${E(f.skillId)}"><strong>${E(f.name)}</strong>: a ${f.first ? 'first' : 'next'} Proficient moves ${E(f.categoryLabel)} <span class="sk5-fast__nums">${f.from} → ${f.to}</span></li>`).join('')}</ol>`
+            : '<p class="sk5-fast__none" id="sk5-fast-none">No skill would move a category right now.</p>';
+        const table = key => {
+            const rows = skillsSummary.rows(entry[key]);
+            if (!rows.length) return '';
+            return `<h3 class="sk5__h3">${E(skillsSummary.CATEGORY_LABELS[key])}</h3>
+            <table class="sk5-table" id="sk5-table-${key}"><thead><tr><th>Skill</th><th>Level</th><th class="sk5-table__score">Score</th><th>History</th></tr></thead><tbody>
+            ${rows.map(r => r.assessed
+                ? `<tr class="sk5-row" data-skill-id="${E(r.skillId)}"><td>${E(r.name)}</td><td>${E(r.level)}</td><td class="sk5-table__score" title="Score after each rating: ${E(r.stepScores.map(x => x.toFixed(1)).join(', '))}">${r.score}</td><td class="sk5-row__history">${E(r.history)}</td></tr>`
+                : `<tr class="sk5-row sk5-row--unshown" data-skill-id="${E(r.skillId)}"><td>${E(r.name)}</td><td class="sk5-row__unshown">Not shown yet</td><td class="sk5-table__score">${r.score}</td><td class="sk5-row__history">Counts as Beginning until shown</td></tr>`).join('')}
+            </tbody></table>`;
+        };
+        return `<section class="sk5" id="sk5" data-class-id="${E(String(opt.classId))}">
+            <p class="sk5__class">${E(opt.name)}</p>
+            <div class="sk5__cards">
+                ${card('technical')}
+                ${card('professional')}
+                <div class="sk5-card sk5-card--accent" id="sk5-card-fastest">
+                    <div class="sk5-card__label sk5-card__label--accent">Fastest way up</div>
+                    ${fastHtml}
+                </div>
+            </div>
+            <section class="sk5-summary" id="sk5-summary" aria-label="Summary">
+                <h3 class="sk5__h3">Summary</h3>
+                <ul class="sk5-summary__list">${skillsSummary.summaryFor(result, studentId).map(t => `<li>${E(t)}</li>`).join('')}</ul>
+            </section>
+            ${table('technical')}
+            ${table('professional')}
+        </section>`;
     },
 };

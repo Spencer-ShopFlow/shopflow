@@ -12,8 +12,9 @@
 //            once an assignment is past due its missing work shows instead.
 // Lateness counts school days only (getSchoolDayPosition and the no-school calendar), so a
 // checkpoint due Friday is 1 school day late on Monday. Students absent today (attendance) and
-// archived students are skipped. The app has no "excused" status today; an attendance status of
-// 'excused' is skipped too, should one ever be recorded.
+// archived students are skipped. An attendance status of 'excused' is skipped too, should one ever
+// be recorded. i435: a student marked Excused for an assignment (submission.excused, Grading tab)
+// is left out of that assignment's missing work only.
 // i396 (her request, Nov 19): an assignment counts only while it is active (status missing or
 // 'active'; never 'archived' or 'completed', never deleted) and, by default, only up to and
 // including WINDOW_SCHOOL_DAYS school days after its due date (endDate). Each assignment can
@@ -79,6 +80,110 @@ const behindList = {
         return isSchoolDate(day, niDays || []);   // s730: the one school-day check
     },
 
+    // ── i435 (B11): the missing-work plan for the webhook (spec ShopFlow_Spec_MissingWorkEmail_v2 §1, §3, §5) ──
+    // Pure: no db reads or writes. d: { classes, students, activities, submissions }. One entry per live class
+    // with its assignments that count (the Behind card's rule: active, graded, a Classroom link or a Form, not
+    // "Leave off"). Each carries the assignment's uid, due date, Classroom course + coursework ids, its Form
+    // reference, the switch value and the school emails of students marked Excused for it. No names, no
+    // attendance, no grades. The app stores no class-to-Classroom-course link, so formCourse is always null
+    // (the webhook logs a Form-only assignment as "no roster", spec §5).
+    buildMissingPlan: function(d, pushedAt) {
+        const S = x => String(x);
+        const live = r => r && !r.deletedAt;
+        const emailOf = new Map((d.students || []).filter(live).map(s => [S(s.id), String(s.email || '').trim().toLowerCase()]));
+        const excusedBy = new Map();   // activity id -> Set of emails
+        for (const sub of (d.submissions || [])) {
+            if (!live(sub) || !sub.excused) continue;
+            const email = emailOf.get(S(sub.studentId));
+            if (!email) continue;
+            if (!excusedBy.has(S(sub.activityId))) excusedBy.set(S(sub.activityId), new Set());
+            excusedBy.get(S(sub.activityId)).add(email);
+        }
+        const classes = (d.classes || []).filter(c => live(c) && c.status !== 'archived').map(cls => {
+            const assignments = (d.activities || [])
+                .filter(a => S(a.classId) === S(cls.id) && this.isActiveActivity(a) && this.isGradedActivity(a)
+                    && (this.hasClassroomLinks(a) || this.hasForm(a)) && this.modeOf(a) !== 'off')
+                .sort((x, y) => S(x.endDate || '').localeCompare(S(y.endDate || '')) || S(x.uid || x.id).localeCompare(S(y.uid || y.id)))
+                .map(a => ({
+                    uid: a.uid || null,
+                    dueDate: a.endDate ? S(a.endDate).slice(0, 10) : null,
+                    classroom: Object.entries(a.classroomLinks || {})
+                        .filter(([course, work]) => course && work && work !== 'PENDING_CREATE')
+                        .map(([course, work]) => ({ courseId: S(course), courseWorkId: S(work) })),
+                    form: this.hasForm(a) ? { formUrl: a.formUrl || null, formSpreadsheetId: a.formSpreadsheetId || null } : null,
+                    formCourse: null,
+                    mode: this.modeOf(a),
+                    excusedEmails: [...(excusedBy.get(S(a.id)) || [])].sort()
+                }));
+            return { classUid: cls.uid || null, pushedAt, assignments };
+        });
+        return { pushedAt, classes };
+    },
+
+    // i435: send the plan (action queue_missing_plan). One request for all classes, each class stamped
+    // with pushedAt (the webhook's staleness rule is per class). Quiet: never a toast, a banner or a wait
+    // for the caller; one counts-only line in the activity log. `why` is 'end-class', 'assignment-save' or 'excused'.
+    // Excused ticks come in runs (a row of students), so they share one push: each tick restarts a short
+    // wait, and the plan goes once the ticks stop. It reads the database when it sends, so it carries every tick.
+    _excusedPushTimer: null,
+    _excusedPushWhy: null,
+    pushMissingPlanSoon: function(why, waitMs) {
+        if (this._excusedPushTimer) clearTimeout(this._excusedPushTimer);
+        this._excusedPushWhy = why;
+        this._excusedPushTimer = setTimeout(() => { this._excusedPushTimer = null; this.pushMissingPlan(why); }, waitMs || 1500);
+    },
+
+    // i435 fix 1 (META, Dec 15): a waiting push must not be lost when the tab closes or the iPad
+    // suspends inside the wait (the morning run could then email an Excused student). On pagehide and
+    // on visibilitychange to hidden, the waiting push goes at once (keepalive, so it can outlive the page).
+    flushMissingPlanSoon: function() {
+        if (!this._excusedPushTimer) return false;
+        clearTimeout(this._excusedPushTimer);
+        this._excusedPushTimer = null;
+        this.pushMissingPlan(this._excusedPushWhy || 'excused', { keepalive: true });
+        return true;
+    },
+
+    pushMissingPlan: async function(why, opts) {
+        try {
+            const url = appStorage.local.getItem('webhook_wildcat');
+            if (appStorage.local.getItem('automations-enabled') !== 'true' || !url) return 'off';
+            const [classes, students, activities, submissions] = await Promise.all([
+                db.classes.toArray(), db.students.toArray(), db.activities.toArray(), db.submissions.toArray()
+            ]);
+            const plan = this.buildMissingPlan({ classes, students, activities, submissions }, new Date().toISOString());
+            const nA = plan.classes.reduce((n, c) => n + c.assignments.length, 0);
+            const nE = plan.classes.reduce((n, c) => n + c.assignments.reduce((m, a) => m + a.excusedEmails.length, 0), 0);
+            let answer = 'lost';
+            try {
+                const body = JSON.stringify({ action: 'queue_missing_plan', token: appStorage.local.getItem('webhook_token') || '', ...plan });
+                // keepalive only on a page-hide flush, and only under the browser's 64 KB keepalive limit
+                const keepalive = !!(opts && opts.keepalive) && body.length < 60000;
+                // betaAutomatic (B08, for the beta's send-blocker B02): every plan push is started by the app, not a
+                // tap, so in the beta it is logged in the would-send log with no sheet. Ignored before B02.
+                const opts2 = { method: 'POST', body, betaAutomatic: true };
+                if (keepalive) opts2.keepalive = true;
+                const res = await webhookFetch(url, opts2);
+                const reply = await res.json();
+                answer = reply && reply.replyLost ? 'lost' : (reply && reply.beta_would_send ? 'not sent (beta: sending is off)'
+                    : (reply && reply.status === 'success' ? 'stored' : 'not stored'));
+            } catch (e) { answer = 'lost'; }
+            // Before her webhook stores plans it answers "not stored" every time: log that once a day per device,
+            // so a run of Excused ticks doesn't fill the activity log. Every other answer is logged each time.
+            let logIt = true;
+            if (answer === 'not stored') {
+                const today = getTodayString();
+                if (appStorage.local.getItem('missing-plan-not-stored-day') === today) logIt = false;
+                else appStorage.local.setItem('missing-plan-not-stored-day', today);
+            }
+            if (logIt) await logAction('sync', 'missingWorkPlan', null, `Missing-work plan (${why}): ${plan.classes.length} classes, ${nA} assignments, ${nE} excused; ${answer}`);
+            return answer;
+        } catch (e) {
+            console.warn('Missing-work plan not sent:', e && e.message);
+            return 'error';
+        }
+    },
+
     // Pure. d: { periodYearMap, classes, students, enrollments, activities, checkpoints, completions,
     // submissions, teams, teamMembers, attendanceToday, activeYear, yearStart? }
     // Returns one entry per class period that has a class, in period order:
@@ -129,6 +234,7 @@ const behindList = {
                 if (away.has(S(s.id))) continue;
                 for (const a of graded) {
                     const sub = subBy.get(S(a.id) + '|' + S(s.id));
+                    if (sub && sub.excused) continue;   // i435: Excused for this assignment
                     const due = dueDateFor(a, sub, { student: s, nonInstructionalDays: niDays });   // B28: and this device's Extended time
                     const late = this.schoolDaysLate(due, today, niDays);
                     if (!(late > 0 && this.inWindow(a, late))) continue;
@@ -253,3 +359,9 @@ const behindList = {
         try { appStorage.local.setItem(this.POPUP_KEY, JSON.stringify(v)); } catch (e) { /* storage full: shows again */ }
     }
 };
+
+// i435 fix 1 (META, Dec 15): send a waiting Excused push at once when the page is hidden or closed
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    window.addEventListener('pagehide', () => behindList.flushMissingPlanSoon());
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') behindList.flushMissingPlanSoon(); });
+}

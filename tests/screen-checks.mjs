@@ -11,6 +11,9 @@
 // (period 3 is live), a bell schedule, four courses over several periods, a checkpoint due today with team
 // squares, skills not yet rated, teams to check on, check-ins, Behind rows, tools out, a Today strip, C2 with
 // Done / Now / Next / Later and Next up, and a Wildcat sheet with a no-show. Invented fixture names only.
+// "b21" (Beta B21, i588): Inventory's views only (main list, a section, Low stock, an item, the check-out sheet,
+// the item form, the shopping list), Privacy mode off and on, invented items; also counts controls with no name
+// and adds Add item / Check out n to the 52 px main buttons.
 // Prints one JSON summary line per page and size, then the totals.
 // ============================================
 import fs from 'node:fs';
@@ -20,6 +23,9 @@ import { launch, startSites, openApp, seedFakeData, ROOT } from './harness.mjs';
 const dir = path.resolve(process.argv[2] || ROOT);
 const shots = process.argv[3] ? path.resolve(process.argv[3]) : null;
 const RICH = process.argv[4] === 'rich';
+// "b21" (Beta B21, i588): Inventory's views only (H1 all, a section, Low stock; H2 an item; the check-out sheet with
+// the certification line; the item form; H3), with Privacy mode off and on, on invented items in sections A to S
+const B21 = process.argv[4] === 'b21';
 const RICH_CLOCK = '2026-12-16T10:00:00-05:00';
 const RICH_LS = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true', 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-16T14:55:00.000Z' };
 // The rich day (invented): every student is "Test Student NN"
@@ -82,6 +88,30 @@ async function richSeed(page, ids) {
         await db.attendance.add({ studentId: roster[1][1], date: today, period: 'wildcat', status: 'absent', createdAt: now });
     }, ids);
 }
+// Beta B21 (i588): an invented shop: items in sections A to S (and two not in a section yet), tools out (one late),
+// certifications, low materials with and without a source, and a station issue from End class today
+async function b21Seed(page, ids) {
+    await page.evaluate(async ids => {
+        const now = new Date().toISOString(), today = getTodayString();
+        const add = o => db.inventory.add({ threshold: 0, notes: '', createdAt: now, updatedAt: now, ...o });
+        const cal = await add({ name: 'Fake Calipers', category: 'tools', quantity: 12, location: 'A1' });
+        await add({ name: 'Fake Combination Square', category: 'tools', quantity: 8, location: 'A2' });
+        await add({ name: 'Fake Bench Vise', category: 'tools', quantity: 4, location: 'A' });
+        await add({ name: 'Fake Wood Glue', category: 'materials', consumable: true, quantity: 40, threshold: 100, unit: 'ml', location: 'B1', source: 'Fake Online Supplier' });
+        await add({ name: 'Fake Sandpaper', category: 'materials', consumable: true, quantity: 30, threshold: 40, unit: 'sheets', location: 'B2', source: 'Fake Online Supplier' });
+        await add({ name: 'Fake Wood Screws', category: 'materials', consumable: true, quantity: 2, threshold: 5, unit: 'boxes', location: 'C4', source: 'Fake Hardware Store' });
+        await add({ name: 'Fake Tape', category: 'materials', consumable: true, quantity: 1, threshold: 3, unit: 'rolls', location: 'S12' });
+        await add({ name: 'Fake Multimeter', category: 'electronics', quantity: 6, location: 'D3' });
+        await add({ name: 'Fake Safety Glasses', category: 'safety', quantity: 30, location: 'Cabinet by the door' });
+        await add({ name: 'Fake Loose Clamp', category: 'tools', quantity: 2, location: '' });
+        const s = ids.studentIds;
+        await db.certifications.add({ studentId: s[0], toolId: cal, certifiedAt: now });
+        await db.certifications.add({ studentId: s[1], toolId: cal, certifiedAt: now });
+        await db.checkouts.add({ itemId: cal, studentId: s[1], checkedOutAt: '2026-12-14T15:00:00.000Z', dueDate: '2026-12-15', period: '1', returnedAt: null, notes: '' });
+        await db.checkouts.add({ itemId: cal, studentId: s[0], checkedOutAt: now, dueDate: today, period: '1', returnedAt: null, notes: '' });
+        await db.stationCheckouts.add({ date: today, period: '1', teamId: ids.teamId, status: 'needs-work', notes: '', createdAt: now });
+    }, ids);
+}
 if (shots) fs.mkdirSync(shots, { recursive: true });
 const SIZES = [['ipad-landscape', 1180, 820], ['ipad-portrait', 820, 1180], ['pc', 1920, 1080]];
 const PAGES = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'activity-edit', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
@@ -95,6 +125,7 @@ for (const [label, width, height] of SIZES) {
     await page.setViewportSize({ width, height });
     const ids = await seedFakeData(page);
     if (RICH) await richSeed(page, ids);
+    if (B21) await b21Seed(page, ids);
     // Beta B10 (i586): a little more sample data for home (an event today, where period 1 left off, two
     // Wildcat drop-ins), and home's own views: C1 and C2, the menu (C3), the Wildcat sheet and Quick note,
     // each with Privacy mode off and on
@@ -116,11 +147,33 @@ for (const [label, width, height] of SIZES) {
         await studentAlerts.remindNextWeek(await db.students.get(s3), today);
     }, ids);
     const HOME = ['home-c1', 'home-c2', 'menu', 'wildcat-sheet', 'quick-note', 'follow-checkins', 'follow-snoozed', 'follow-ratings', 'alerts-tab', 'alerts-tab-none'];
-    const views = RICH ? [false, true].flatMap(priv => HOME.map(h => ({ p: 'dashboard', home: h, priv }))) : [...PAGES.map(p => ({ p })), ...['schedule', 'calendar', 'periods', 'email', 'data', 'pin', 'deleted', 'about', 'preferences', 'beta'].map(t => ({ p: 'settings', tab: t })),
+    const B21_VIEWS = ['h1-all', 'h1-section-a', 'h1-low-stock', 'h2-item', 'h2-checkout-sheet', 'item-form', 'h3-shopping-list'];
+    const views = B21 ? [false, true].flatMap(priv => B21_VIEWS.map(b21 => ({ p: 'inventory', b21, priv }))) : RICH ? [false, true].flatMap(priv => HOME.map(h => ({ p: 'dashboard', home: h, priv }))) : [...PAGES.map(p => ({ p })), ...['schedule', 'calendar', 'periods', 'email', 'data', 'pin', 'deleted', 'about', 'preferences', 'beta'].map(t => ({ p: 'settings', tab: t })),
         ...[false, true].flatMap(priv => HOME.map(h => ({ p: 'dashboard', home: h, priv })))];
     if (RICH) await page.evaluate(() => { window.__rich = true; });
     for (const v of views) {
         await page.evaluate(async ({ v, ids }) => {
+            if (v.b21) {
+                window.__b21 = true;
+                ['modal-checkout', 'modal-inventory'].forEach(id => ui.hideModal(id));
+                if (privacyMode.isOn() !== v.priv) privacyMode.set(v.priv);
+                router.navigate('inventory');
+                await pages.inventory.enter();
+                const inv = pages.inventory;
+                inv.currentSection = v.b21 === 'h1-section-a' ? 'A' : '';
+                inv.currentFilter = v.b21 === 'h1-low-stock' ? 'low-stock' : 'all';
+                await inv.render();
+                const cal = (await db.inventory.where('name').equals('Fake Calipers').first()).id;
+                if (v.b21 === 'h2-item' || v.b21 === 'h2-checkout-sheet') await inv.openItem(cal);
+                if (v.b21 === 'h2-checkout-sheet') {
+                    await modals.showCheckoutModal(cal);
+                    const cb = [...document.querySelectorAll('.checkout-student-checkbox')].find(c => c.closest('.checkout-row').textContent.includes('Not certified'));
+                    if (cb) { cb.checked = true; await modals.updateCheckoutCount(); }
+                }
+                if (v.b21 === 'item-form') await modals.showEditInventoryItem(cal);
+                if (v.b21 === 'h3-shopping-list') await inv.showShoppingList();
+                return;
+            }
             if (v.home) {
                 ['modal-wildcat', 'modal-quick-note', 'modal-follow-ups'].forEach(id => ui.hideModal(id));
                 menuSheet.close();
@@ -151,7 +204,13 @@ for (const [label, width, height] of SIZES) {
             const inView = el => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
             const sel = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=tab], summary, label[for], [onclick]';
             const small = [], mainSmall = [];
-            const MAIN = /^(Take attendance|Save & next team|Complete End of Class|Finish class|[BDPA])$/;
+            const MAIN = window.__b21 ? /^(Take attendance|Save & next team|Complete End of Class|Finish class|[BDPA]|Add item|Check out( \d+)?)$/ : /^(Take attendance|Save & next team|Complete End of Class|Finish class|[BDPA])$/;
+            const unnamed = [];
+            if (window.__b21) for (const el of document.querySelectorAll('#page-inventory button, #page-inventory input:not([type=hidden]), #page-inventory select, .modal-backdrop:not(.hidden) button, .modal-backdrop:not(.hidden) input:not([type=hidden]), .modal-backdrop:not(.hidden) select, .modal-backdrop:not(.hidden) textarea')) {
+                if (!vis(el)) continue;
+                const has = (el.getAttribute('aria-label') || '').trim() || (el.getAttribute('aria-labelledby')) || (el.matches('button') && el.textContent.trim()) || (el.labels && el.labels.length) || el.closest('label') || el.title;
+                if (!has) unnamed.push(el.id || el.className || el.tagName);
+            }
             for (const el of document.querySelectorAll(sel)) {
                 if (!vis(el) || !inView(el) || el.closest('.modal-backdrop.hidden, [hidden]')) continue;
                 // One rule with the sizes test (B06, fix 15): a label[for] is measured with its control, not
@@ -181,13 +240,13 @@ for (const [label, width, height] of SIZES) {
                 if (ratio < need && !(el.disabled || el.closest('[disabled]'))) low.push(`${el.textContent.trim().slice(0, 30)} ${ratio.toFixed(2)}`);
             }
             const se = document.scrollingElement;
-            return { small, mainSmall, low, sideways: se.scrollWidth > se.clientWidth };
+            return { small, mainSmall, low, unnamed, sideways: se.scrollWidth > se.clientWidth };
         });
-        const name = v.home ? `${v.home}${v.priv ? '-privacy' : ''}` : v.p + (v.tab ? '/' + v.tab : '');
-        const row = { size: label, view: name, small: r.small.length, mainSmall: r.mainSmall, contrast: r.low.length, lowSample: r.low.slice(0, 4), sideways: r.sideways };
+        const name = v.b21 ? `${v.b21}${v.priv ? '-privacy' : ''}` : v.home ? `${v.home}${v.priv ? '-privacy' : ''}` : v.p + (v.tab ? '/' + v.tab : '');
+        const row = { size: label, view: name, small: r.small.length, mainSmall: r.mainSmall, contrast: r.low.length, lowSample: r.low.slice(0, 4), sideways: r.sideways, ...(B21 ? { unnamed: r.unnamed, smallSample: r.small.slice(0, 6) } : {}) };
         rows.push(row); console.log(JSON.stringify(row));
         totals.small += r.small.length; totals.mainSmall += r.mainSmall.length; totals.contrast += r.low.length; totals.sideways += r.sideways ? 1 : 0; totals.views++;
-        if (shots) await page.screenshot({ path: path.join(shots, `${RICH ? 'sample_' : ''}${label}_${v.home ? name : v.p + (v.tab ? '-' + v.tab : '')}.png`), fullPage: false });
+        if (shots) await page.screenshot({ path: path.join(shots, `${RICH ? 'sample_' : B21 ? 'inventory_' : ''}${label}_${v.home || v.b21 ? name : v.p + (v.tab ? '-' + v.tab : '')}.png`), fullPage: false });
     }
     const consoleErrors = logs.filter(l => /^error: /.test(l) && !/Failed to load resource|ERR_|favicon/.test(l));
     totals.errors += errors.length + consoleErrors.length;

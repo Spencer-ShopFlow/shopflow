@@ -193,7 +193,6 @@ pages.dashboard = {
 
     // Fire all independent sections concurrently
     this.loadActiveSchedule();
-    this.loadStationIssues();
     this.processWildcatSchedule().then(() => {
         this.loadWildcatRoster();
         this.loadWildcatTasks();
@@ -506,9 +505,9 @@ markWildcatDone: async function(id, taskType) {
         // Find and update the schedule record for this student today
         const today = new Date();
         const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-        // B30 (from B22's review), carried onto B22's Tasks rows by B14's merge: compare ids as strings, and a
-        // drop-in who came without a sign-up has no schedule row: write one marked noshow-emailed, so the ticked
-        // row stays gone (before, nothing was written and the row came back on the next draw)
+        // B30 (from B22's review; carried here from markWildcatComplete at the Beta 5 merge, since B22's Tasks rows
+        // call this function): compare ids as strings, and a drop-in who came without a sign-up has no schedule
+        // row: write one marked noshow-emailed, so the ticked row stays gone
         const record = await db.wildcatSchedule
             .filter(r => String(r.studentId) === String(id) && r.targetDate === todayString)
             .first();
@@ -521,49 +520,10 @@ markWildcatDone: async function(id, taskType) {
     }
 },
 
+// Beta B21 (i588): row #51 (station issues, Mark Resolved) moved to Inventory's Stations card (board H1);
+// this name stays for any caller and draws that card
 loadStationIssues: async function() {
-    const container = document.getElementById('station-issues-list');
-    
-    try {
-        const today = getTodayString();
-        
-        // Get today's checkouts with "needs-work" status
-        const issueCheckouts = await db.stationCheckouts
-            .where('date')
-            .equals(today)
-            .toArray();
-        
-        const needsWork = issueCheckouts.filter(c => c.status === 'needs-work');
-        
-        if (needsWork.length === 0) {
-            container.innerHTML = '<p style="color: var(--color-text-tertiary); font-style: italic;">No station issues today</p>';
-            return;
-        }
-        
-        // Load team names
-        const allTeams = await db.teams.toArray();
-        
-        container.innerHTML = '';
-        for (const checkout of needsWork) {
-            const team = allTeams.find(t => t.id === checkout.teamId);
-            if (!team) continue;
-            
-            const div = document.createElement('div');
-            div.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid var(--color-warning); border-radius: var(--radius-md); margin-bottom: var(--space-xs); background: var(--warn-bg);';
-            div.innerHTML = `
-                <div>
-                    <strong>${escapeHtml(team.name)}</strong>
-                    <span style="color: var(--color-text-secondary); margin-left: var(--space-sm);">Period ${escapeHtml(checkout.period)}</span>
-                </div>
-                <button class="badge badge--warning" style="cursor: pointer; border: none;" onclick="pages.dashboard.resolveStationIssue(${checkout.id})">Mark Resolved</button>
-            `;
-            container.appendChild(div);
-        }
-        
-    } catch (error) {
-        console.error('Error loading station issues:', error);
-        container.innerHTML = '<p style="color: var(--color-error);">Error loading station issues</p>';
-    }
+    return pages.inventory.renderStations();
 },
 
 // Check if today is a no-Wildcat day (delay/early dismissal) and cancel pending schedules
@@ -996,21 +956,7 @@ rosterOffText: function(r) {
 },
 
 resolveStationIssue: async function(checkoutId) {
-    try {
-        // Update status to "resolved"
-        await db.stationCheckouts.update(checkoutId, {
-            status: 'resolved'
-        });
-        
-        ui.showToast('Station issue resolved!', 'success');
-        
-        // Reload the issues list
-        this.loadStationIssues();
-        
-    } catch (error) {
-        console.error('Error resolving station issue:', error);
-        ui.showToast('Failed to resolve issue', 'error');
-    }
+    return pages.inventory.resolveStationIssue(checkoutId);
 },
 
 changeSchedule: async function() {
@@ -1917,6 +1863,7 @@ renderPrivacyState: function() {
 togglePrivacy: async function() {
     privacyMode.set(!privacyMode.isOn());
     this.renderPrivacyState();
+    if (privacyMode.isOn() && typeof quickLook !== 'undefined') quickLook.close();   // Beta B33 (i467): an open card closes
     // Hide the open pop-up's names at once, then draw everything again
     if (this._behindPopup) this.renderBehindPopup();
     await this.render();

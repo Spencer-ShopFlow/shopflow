@@ -6,6 +6,7 @@ pages.activities = {
     
     render: async function() {
         this.loadAssignmentProgressCards();
+        if (pages.course) pages.course.refreshIfShown();   // Beta B15: a save from the course page redraws it
         const grid = document.getElementById('activities-grid');
         grid.innerHTML = '';
         
@@ -144,7 +145,7 @@ pages.activities = {
             </div>
             <div class="card__footer">
                 <button class="btn btn--secondary" onclick="pages.activityDetail.open(${activity.id})">View Detail</button>
-                <button class="btn btn--secondary" onclick="state.updateCurrentPage('checkpoint')">Mark Checkpoints</button>
+                <button class="btn btn--secondary" onclick="pages.checkpoint.open({ activityId: ${activity.id} })">Mark Checkpoints</button>
                 <button class="btn btn--secondary" onclick="modals.openFullEdit(${activity.id})">Full Edit</button>
                 <button class="btn btn--secondary" id="behind-mode-btn-${activity.id}" onclick="pages.activities.toggleBehindMode(${activity.id})">Behind list</button>
                 ${hubOn ? `<button class="btn btn--secondary" id="hub-sync-btn-${activity.id}" onclick="hubSync.syncFromCard(${activity.id}, this)">${icon('upload')}Sync to Hub</button>` : ''}
@@ -269,69 +270,11 @@ pages.activities = {
                 // Build expand section for active and past (not upcoming)
                 let expandSection = '';
                 if (!isUpcoming) {
-                    const checkpoints = allCheckpoints.filter(cp => cp.activityId === activity.id).sort((a, b) => a.number - b.number);
-                    const totalCps = checkpoints.length;
-
-                    const periodsForClass = Object.entries(classPeriodsMap)
-                        .filter(([period, cId]) => parseInt(cId) === activity.classId)
-                        .map(([period]) => period);
-
-                    const enrolledStudentIds = [...new Set(
-                        allEnrollments
-                            .filter(e => periodsForClass.includes(String(e.period)) && (!e.schoolYear || e.schoolYear === activeYear))
-                            .map(e => e.studentId)
-                    )].filter(sid => studentMap.has(sid));
-
-                    const classTeams = allTeams.filter(t => t.classId === activity.classId);
-                    const teamsData = [];
-                    const studentsOnTeams = new Set();
-
-                    for (const team of classTeams) {
-                        const memberIds = allTeamMembers
-                            .filter(tm => tm.teamId === team.id)
-                            .map(tm => tm.studentId)
-                            .filter(sid => enrolledStudentIds.includes(sid) && studentMap.has(sid));
-
-                        if (memberIds.length === 0) continue;
-                        memberIds.forEach(sid => studentsOnTeams.add(sid));
-
-                        let teamCompletedCps = 0;
-                        const memberProgress = [];
-
-                        for (const sid of memberIds) {
-                            const student = studentMap.get(sid);
-                            let studentCompleted = 0;
-                            for (const cp of checkpoints) {
-                                const done = allCompletions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed);
-                                if (done) studentCompleted++;
-                            }
-                            memberProgress.push({ student, completed: studentCompleted });
-                        }
-
-                        for (const cp of checkpoints) {
-                            const allDone = memberIds.every(sid =>
-                                allCompletions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed)
-                            );
-                            if (allDone) teamCompletedCps++;
-                        }
-
-                        memberProgress.sort((a, b) => sortByStudentName(a.student, b.student));
-                        teamsData.push({ team, memberIds, teamCompletedCps, memberProgress });
-                    }
-
-                    const unaffiliatedIds = enrolledStudentIds.filter(sid => !studentsOnTeams.has(sid));
-                    const unaffiliatedProgress = [];
-                    for (const sid of unaffiliatedIds) {
-                        const student = studentMap.get(sid);
-                        if (!student) continue;
-                        let studentCompleted = 0;
-                        for (const cp of checkpoints) {
-                            const done = allCompletions.some(c => c.checkpointId === cp.id && c.studentId === sid && c.completed);
-                            if (done) studentCompleted++;
-                        }
-                        unaffiliatedProgress.push({ student, completed: studentCompleted });
-                    }
-                    unaffiliatedProgress.sort((a, b) => sortByStudentName(a.student, b.student));
+                    // Beta B15 (i619): the same helper C4's "Teams done with each checkpoint" reads
+                    const { totalCps, teamsData, unaffiliatedProgress } = courseData.assignmentTeamProgress({
+                        activity, checkpoints: allCheckpoints, classPeriodsMap, enrollments: allEnrollments, activeYear,
+                        teams: allTeams, teamMembers: allTeamMembers, studentMap, completions: allCompletions
+                    });
 
                     expandSection = `
                     <div id="act-assign-expand-${activityId}" style="display: none; margin-top: var(--space-sm); padding-left: 24px;">
@@ -480,6 +423,7 @@ pages.activities = {
             if (!activity || activity.deletedAt) return;
             await db.activities.update(id, { behindListMode: mode });
             await logAction('update', 'activity', id, `Behind list: ${behindList.MODE_LABELS[mode]}`);
+            behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
             ui.showToast(`Behind list for "${activity.name}": ${behindList.MODE_LABELS[mode]}`, 'success');
             this.render();
         } catch (error) {
@@ -497,11 +441,13 @@ pages.activities = {
 
             await db.activities.update(id, { deletedAt: new Date().toISOString() });
             driveSync.markDirty(); await logAction('delete', 'activity', id, `Deleted assignment ${id}`);
+            behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
             this.render();
 
             ui.showUndoToast(`Assignment "${activity.name}" deleted`, async () => {
                 await db.activities.update(id, { deletedAt: null });
                 driveSync.markDirty(); await logAction('undo', 'activity', id, `Undid delete of assignment ${id}`);
+                behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
                 this.render();
             });
         } catch (error) {
@@ -605,7 +551,7 @@ pages.activityEdit = {
             resetClassroomSection();
             const activity = await db.activities.get(activityId);
             if (renderToken !== this._renderToken) return; // EP24
-            if (!activity) { router.navigate('activities'); return; }
+            if (!activity) { pages.course.openFor(null, 'assignments'); return; }   // Beta B15 fix 1
             this._data.activity = activity;
 
             // Populate fields
@@ -1239,7 +1185,9 @@ pages.activityEdit = {
             state.selectedActivity = this._data.activity.id;
             router.navigate('activity-detail');
         } else {
-            router.navigate('activities');
+            // Beta B15 fix 1: a new assignment's Cancel goes to the Assignments tab of the course chosen on the form
+            const sel = document.getElementById('fe-class-id');
+            pages.course.openFor(sel && sel.value ? sel.value : null, 'assignments');
         }
     },
     save: async function() {
@@ -1437,6 +1385,7 @@ pages.activityEdit = {
             }
 
             if (typeof driveSync !== 'undefined') driveSync.markDirty();
+            behindList.pushMissingPlan('assignment-save');   // i435: quiet; the save never waits for it
             // i302: a save still waiting on Classroom when another assignment was opened leaves that
             // other form alone (its links, its "create on Save" choice, and the screen she's on).
             // The same assignment opened again loaded the record from before this save, so it is closed as before.
@@ -2430,7 +2379,10 @@ pages.activityEdit = {
             });
             const result = await resp.json();
 
-            if (result.status === 'success') {
+            if (result.status === 'success' && typeof betaSend !== 'undefined' && betaSend.stopped(result)) {
+                // Beta B13 (B2W's wording rule, i615): a stopped send made no topic, so none is offered or chosen
+                sendWords.toast('', 'success', 'topic not created in Classroom');
+            } else if (result.status === 'success') {
                 ui.showToast('Topic created: ' + result.name, 'success');
                 const select = document.getElementById('fe-classroom-topic');
                 const option = document.createElement('option');

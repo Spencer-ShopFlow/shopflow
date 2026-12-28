@@ -94,6 +94,7 @@ const studentPage = {
             <div class="sp-block__actions">
                 <button type="button" class="btn btn--secondary" id="student-edit">Edit</button>
                 <button type="button" class="btn btn--secondary" id="student-print-progress">${icon('printer')}Print progress report</button>
+                <button type="button" class="btn btn--secondary" id="student-print-conference" data-student-id="${s.id}">${icon('printer')}Print conference sheet</button>
             </div>`;
         document.getElementById('student-edit').addEventListener('click', () => modals.showEditStudent(s.id));
         document.getElementById('student-print-progress').addEventListener('click', () => progressReport.open(s.id));

@@ -19,7 +19,7 @@ const guards = {
     _dirty: new Set(),
 
     // The page areas whose unsaved changes are guarded on navigation
-    PAGES: { 'page-activity-edit': 'Full Edit', 'page-checkpoint': 'the checkpoint page', 'page-assignment-editor': 'the assignment editor' },   // B19: the one editor
+    PAGES: { 'page-checkpoint': 'the checkpoint page', 'page-assignment-editor': 'the assignment editor' },   // B19: the one editor
 
     // A run that never finishes (a lost network reply) frees its key after this long
     BUSY_MAX_MS: 90000,
@@ -198,9 +198,9 @@ const guards = {
 // ── Which actions are guarded ──
 // [object, label, method names]: each must exist (a test checks every one is wrapped)
 guards.BUSY = [
-    [() => (typeof modals !== 'undefined' ? modals : null), 'modals', ['saveStudent', 'saveTeam', 'saveActivity', 'saveQuickEdit', 'saveInventoryItem', 'submitCheckout', 'checkIn',
-        'saveTask', 'saveEvent', 'completeEndClass', 'addTeacher', 'updateClassroomCoursework']],
-    [() => pages.activityEdit, 'activityEdit', ['save', 'syncToHub', 'updateCoursework', 'createTopic']],
+    [() => (typeof modals !== 'undefined' ? modals : null), 'modals', ['saveStudent', 'saveTeam', 'saveInventoryItem', 'submitCheckout', 'checkIn',
+        'saveTask', 'saveEvent', 'completeEndClass', 'addTeacher']],
+    [() => (typeof assignmentShared !== 'undefined' ? assignmentShared : null), 'assignmentShared', ['updateCoursework', 'createTopic']],   // Beta B20 (i624): the Classroom part's sends (Full Edit's Save and Sync went with it)
     [() => pages.activityDetail, 'activityDetail', ['sendAllFeedback', 'sendStudentFeedback', 'pushToClassroom', 'checkFormSubmissions', 'saveFormMapping']],
     [() => pages.attendance, 'attendance', ['markRestPresent', 'sendWildcatNoShows', 'clearPeriodToday']],
     [() => pages.students, 'students', ['importFromCSV', 'applyRosterImport']],
@@ -214,13 +214,7 @@ guards.BUSY = [
 for (const [get, label, names] of guards.BUSY) guards.wrapBusy(get(), label, names);
 
 if (typeof pages !== 'undefined') {
-    // Full Edit's list editors (add, remove or move a row) and the Classroom "create on save" choice
-    if (pages.activityEdit) {
-        const listEditors = Object.keys(pages.activityEdit).filter(k => /^(add|remove|move)[A-Z]/.test(k) && typeof pages.activityEdit[k] === 'function');
-        guards.wrapDirtying(pages.activityEdit, 'page-activity-edit', listEditors.concat(['createCoursework', 'syncMaxPointsToPoints']));
-    }
-    // Full Edit starts clean once its form is filled in
-    guards.wrapCleaning(pages.activityEdit, 'page-activity-edit', ['render'], 'after');
+    // Beta B20 (i624): Full Edit is retired; the one editor counts its own changes (its Classroom part included)
     // The checkpoint page's taps that change what Save will write; picking another class, team,
     // assignment or checkpoint draws a fresh list (unsaved marks were always dropped there)
     guards.wrapDirtying(pages.checkpoint, 'page-checkpoint', ['markAllComplete', 'setSkillRating', 'setCertDemo', 'setPacing']);

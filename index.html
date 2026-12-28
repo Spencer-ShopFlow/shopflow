@@ -160,6 +160,7 @@
     <script src="js/features/dashKeepers.js"></script>
     <script src="js/features/endClassKeepers.js"></script>
     <script src="js/features/attendanceEmails.js"></script>
+    <script src="js/features/assignmentShared.js"></script>
 
     <!-- Pages -->
     <script src="js/pages/dashboard.js"></script>
@@ -787,7 +788,7 @@
                 <header class="page-header">
                     <h2 class="page-title">Assignments</h2>
                     <div style="display: flex; gap: var(--space-sm);">
-                        <button class="btn btn--primary" onclick="modals.openFullEdit(null)">+ Create Assignment</button>
+                        <button type="button" class="btn btn--primary" id="activities-create" data-ae-create="assignment">+ Create Assignment</button>
                     </div>
                 </header>
                 
@@ -826,9 +827,7 @@
                         <h2 class="page-title" id="activity-detail-title"></h2>
                     </div>
                     <div class="page-header__actions">
-                        <button class="btn btn--secondary" onclick="modals.showQuickEdit(state.selectedActivity)">Quick Edit</button>
-                        <button class="btn btn--primary" onclick="modals.openFullEdit(state.selectedActivity)">Full Edit</button>
-                        <button type="button" class="btn btn--secondary" id="ad-open-editor" data-ae-open="selected">Edit</button>
+                        <button type="button" class="btn btn--primary" id="ad-open-editor" data-ae-open="selected">Edit</button>
                         <button class="btn btn--secondary" id="check-form-submissions-btn" style="display: none;" onclick="pages.activityDetail.checkFormSubmissions()">Check Form Submissions</button>
                     </div>
                   </header>
@@ -900,428 +899,77 @@
             <!-- Beta B19 (i623): the one editor (board G4), part 1; js/pages/assignmentEditor.js draws it -->
             <section id="page-assignment-editor" class="page hidden">
                 <div class="page-content ae-page" id="ae-root"></div>
-            </section>
-            <!-- Full Assignment Editor Page -->
-            <section id="page-activity-edit" class="page hidden">
-                <div class="page-content" style="max-width: 720px; margin: 0 auto;">
-                    <!-- Page Header -->
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-lg);">
-                        <div>
-                            <button class="btn btn--secondary" onclick="pages.activityEdit.cancel()">← Cancel</button>
-                        </div>
-                        <div>
-                            <button class="btn btn--secondary" onclick="pages.activityEdit.save()">Save Assignment</button>
-                        </div>
-                    </div>
-
-                    <h2 id="activity-edit-title" style="margin-bottom: var(--space-lg);">Create Assignment</h2>
-                    <p id="fe-guide-version-tag" class="guide-version-tag" style="display: none; margin: calc(-1 * var(--space-base)) 0 var(--space-lg); color: var(--color-text-tertiary); font-size: var(--font-size-body-small);"></p>
-
-                    <!-- ===================== SECTION 1: Basic Info (always expanded) ===================== -->
-                    <div class="edit-section" id="edit-section-basic">
-                        <div class="edit-section__header" style="cursor: default;">
-                            <h3>Basic Info</h3>
-                        </div>
-                        <div class="edit-section__body">
-                            <div class="form-group">
-                                <label class="form-label" for="fe-name">Assignment Name *</label>
-                                <input type="text" id="fe-name" class="form-input" required placeholder="e.g., Bridge Design Challenge">
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-description">Description</label>
-                                <textarea id="fe-description" class="form-input" rows="3" placeholder="Brief description of the activity..."></textarea>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-class-id">Assigned Class *</label>
-                                <select id="fe-class-id" class="form-select" required>
-                                    <option value="">Select Class...</option>
-                                </select>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- ===================== SECTION 2: Scoring & Dates (collapsible) ===================== -->
-                    <div class="edit-section" id="edit-section-scoring">
-                        <div class="edit-section__header" onclick="pages.activityEdit.toggleSection('scoring')">
-                            <div>
-                                <h3>Dates</h3>
-                                <p class="edit-section__summary" id="edit-summary-scoring">Not configured</p>
-                            </div>
-                            <span class="edit-section__chevron">▸</span>
-                        </div>
-                        <div class="edit-section__body" style="display: none;">
-                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-base);">
-                                <div class="form-group">
-                                    <label class="form-label">Start Date *</label>
-                                    <input type="date" id="fe-start-date" class="form-input" required>
-                                </div>
-                                <div class="form-group">
-                                    <label class="form-label">End Date *</label>
-                                    <input type="date" id="fe-end-date" class="form-input" required>
-                                </div>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-behind-list-mode">Behind list</label>
-                                <select id="fe-behind-list-mode" class="form-input">
-                                    <option value="auto">Automatic (2 school weeks)</option>
-                                    <option value="always">Keep until turned in</option>
-                                    <option value="off">Leave off</option>
-                                </select>
-                            </div>
-
-                            </div>
-                    </div>
-
-                    <!-- ===================== SECTION 3: Checkpoints (collapsible) ===================== -->
-                    <div class="edit-section" id="edit-section-checkpoints">
-                        <div class="edit-section__header" onclick="pages.activityEdit.toggleSection('checkpoints')">
-                            <div>
-                                <h3>Checkpoints</h3>
-                                <p class="edit-section__summary" id="edit-summary-checkpoints">No checkpoints</p>
-                            </div>
-                            <span class="edit-section__chevron">▸</span>
-                        </div>
-                        <div class="edit-section__body" style="display: none;">
-                            <div id="fe-checkpoints-list" style="margin-bottom: var(--space-sm);"></div>
-                            <button type="button" class="btn btn--secondary" onclick="pages.activityEdit.addCheckpoint()">+ Add Checkpoint</button>
-                            <p class="form-helper">Add steps/milestones students must complete</p>
-                        </div>
-                    </div>
-
-                    <!-- ===================== SECTION 4: Student Guide ===================== -->
-                    <div class="edit-section" id="edit-section-student-guide">
-                    <div class="edit-section__header" onclick="pages.activityEdit.toggleSection('student-guide')">
-                        <div>
-                            <h3>Activity Guide</h3>
-                            <p class="edit-section__summary" id="edit-summary-student-guide">Not configured</p>
-                        </div>
-                        <span class="edit-section__chevron">▸</span>
-                    </div>
-                    <div class="edit-section__body" style="display: none;">
-
-                        <!-- ── Overview ── -->
-                        <div class="form-group">
-                            <label class="form-label" for="fe-student-guide-text">Activity Overview</label>
-                            <textarea id="fe-student-guide-text" class="form-input" rows="5" placeholder="Brief description of the activity for students (what they'll do, why it matters)..."></textarea>
-                            <p class="form-helper">This appears in the Overview section of the student-facing activity page.</p>
-                        </div>
-
-                        <!-- ── Sub-group: Classification ── -->
-                        <div style="border-top: 1px solid var(--color-border); padding-top: var(--space-base); margin-top: var(--space-lg);">
-                            <p style="font-weight: 600; margin-bottom: var(--space-sm); font-size: var(--font-sm); color: var(--color-text-secondary);">CLASSIFICATION</p>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-unit">Unit</label>
-                                <input type="text" id="fe-unit" class="form-input" placeholder="e.g., Unit 1: Design and Problem Solving">
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-lesson">Lesson</label>
-                                <input type="text" id="fe-lesson" class="form-input" placeholder="e.g., Lesson 1.0: Onboarding & Team Training">
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-activity-type">Activity Type</label>
-                                <select id="fe-activity-type" class="form-input">
-                                    <option value="">— Select —</option>
-                                    <option value="Activity">Activity</option>
-                                    <option value="Project">Project</option>
-                                    <option value="Problem">Problem</option>
-                                    <option value="Contract">Contract</option>
-                                </select>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-contract-code">Contract Code</label>
-                                <input type="text" id="fe-contract-code" class="form-input" placeholder="e.g., C1, C2">
-                                <p class="form-helper">Short label for this contract (student-facing)</p>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-phase">Phase</label>
-                                <select id="fe-phase" class="form-input">
-                                    <option value="">— Select —</option>
-                                    <option value="Phase 1 (Onboarding)">Phase 1 (Onboarding)</option>
-                                    <option value="Phase 2 (Bootcamp)">Phase 2 (Bootcamp)</option>
-                                    <option value="Phase 3 (PLTW Curriculum)">Phase 3 (PLTW Curriculum)</option>
-                                </select>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-scaffolding">Scaffolding Level</label>
-                                <select id="fe-scaffolding" class="form-input">
-                                    <option value="">— Select —</option>
-                                    <option value="Full">Full</option>
-                                    <option value="Moderate">Moderate</option>
-                                    <option value="Light">Light</option>
-                                </select>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-class-periods">Duration</label>
-                                <input type="text" id="fe-class-periods" class="form-input" placeholder="e.g., 3 periods (135 minutes total)">
-                            </div>
-                        </div>
-
-                        <!-- ── Sub-group: Contract Brief ── -->
-                        <div style="border-top: 1px solid var(--color-border); padding-top: var(--space-base); margin-top: var(--space-lg);">
-                            <p style="font-weight: 600; margin-bottom: var(--space-sm); font-size: var(--font-sm); color: var(--color-text-secondary);">CONTRACT BRIEF</p>
-                            <p class="form-helper" style="margin-bottom: var(--space-sm);">Student-facing contract details — synced to the widget.</p>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-contract-client">Client Name</label>
-                                <input type="text" id="fe-contract-client" class="form-input" placeholder="e.g., Wildcat Athletics Department">
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-contract-problem">Problem Statement</label>
-                                <textarea id="fe-contract-problem" class="form-input" rows="3" placeholder="Describe the problem the student team will solve..."></textarea>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Constraints</label>
-                                <div id="fe-contract-constraints-list"></div>
-                                <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addContractConstraint()">+ Add Constraint</button>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Deliverables</label>
-                                <div id="fe-contract-deliverables-list"></div>
-                                <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addContractDeliverable()">+ Add Deliverable</button>
-                            </div>
-                        </div>
-
-                        <!-- ── Sub-group: Learning Goals ── -->
-                        <div style="border-top: 1px solid var(--color-border); padding-top: var(--space-base); margin-top: var(--space-lg);">
-                            <p style="font-weight: 600; margin-bottom: var(--space-sm); font-size: var(--font-sm); color: var(--color-text-secondary);">LEARNING GOALS</p>
-                            <div class="form-group">
-                                <label class="form-label">Learning Goals</label>
-                                <div id="fe-learning-goals-list"></div>
-                                <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addLearningGoal()">+ Add Goal</button>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Fusion 360 Goals (optional)</label>
-                                <div id="fe-fusion-goals-list"></div>
-                                <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addFusionGoal()">+ Add Goal</button>
-                            </div>
-                        </div>
-
-                        <!-- ── Sub-group: Materials & Tools ── -->
-                        <div style="border-top: 1px solid var(--color-border); padding-top: var(--space-base); margin-top: var(--space-lg);">
-                            <p style="font-weight: 600; margin-bottom: var(--space-sm); font-size: var(--font-sm); color: var(--color-text-secondary);">MATERIALS & TOOLS</p>
-                            <div class="form-group">
-                                <label class="form-label">Required Tools</label>
-                                <div id="fe-required-tools-list"></div>
-                                <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addRequiredTool()">+ Add Tool</button>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Required Materials</label>
-                                <div id="fe-required-materials-list"></div>
-                                <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addRequiredMaterial()">+ Add Material</button>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Resource Links</label>
-                                <div id="fe-resource-links-list"></div>
-                                <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addResourceLink()">+ Add Link</button>
-                                <p class="form-helper">Add helpful links (videos, references, rubrics) for students.</p>
-                            </div>
-                        </div>
-
-                        <!-- ── Sub-group: Certifications ── -->
-                        <div style="border-top: 1px solid var(--color-border); padding-top: var(--space-base); margin-top: var(--space-lg);">
-                            <p style="font-weight: 600; margin-bottom: var(--space-sm); font-size: var(--font-sm); color: var(--color-text-secondary);">CERTIFICATIONS</p>
-                            <div class="form-group">
-                                <label class="form-label">Required Certifications</label>
-                                <p class="form-helper">Equipment certs students must have before starting (student-facing)</p>
-                                <div id="fe-certs-required-list"></div>
-                                <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addCertRequired()">+ Add Required Certification</button>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Available Certifications</label>
-                                <p class="form-helper">Certs students can earn during this activity (synced but not shown in widget)</p>
-                                <div id="fe-certs-available-list"></div>
-                                <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addCertAvailable()">+ Add Available Certification</button>
-                            </div>
-                        </div>
-
-                        <!-- ── Sub-group: Student Instructions ── -->
-                        <div style="border-top: 1px solid var(--color-border); padding-top: var(--space-base); margin-top: var(--space-lg);">
-                            <p style="font-weight: 600; margin-bottom: var(--space-sm); font-size: var(--font-sm); color: var(--color-text-secondary);">STUDENT INSTRUCTIONS</p>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-slides-url">Student Instructions URL (Google Slides)</label>
-                                <input type="text" id="fe-slides-url" class="form-input" placeholder="https://docs.google.com/presentation/d/.../edit?usp=sharing">
-                                <p class="form-helper">Link to the Google Slides workbook. The widget embeds it only when there are no instruction steps; with steps, it shows as an "Example Notebook →" link.</p>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Instruction Steps</label>
-                                <div id="fe-instruction-steps-list"></div>
-                                <button type="button" class="btn btn--secondary btn--sm"
-                                    onclick="pages.activityEdit.addInstructionStep()">+ Add Step</button>
-                                <p class="form-helper">Shown as a step-by-step carousel whenever there is at least one step (a Slides URL then becomes an "Example Notebook →" link). Leave a role blank to hide it on that step.</p>
-                            </div>
-                        </div>
-
-                        <!-- ── Sub-group: Get Ready ── -->
-                        <div style="border-top: 1px solid var(--color-border); padding-top: var(--space-base); margin-top: var(--space-lg);">
-                            <p style="font-weight: 600; margin-bottom: var(--space-sm); font-size: var(--font-sm); color: var(--color-text-secondary);">GET READY</p>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-get-ready-time">Get Ready Time</label>
-                                <input type="text" id="fe-get-ready-time" class="form-input" placeholder="e.g., 5 minutes">
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Setup Tasks</label>
-                                <div id="fe-get-ready-tasks-list"></div>
-                                <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addGetReadyTask()">+ Add Task</button>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-get-ready-role-tasks">Role Tasks</label>
-                                <textarea id="fe-get-ready-role-tasks" class="form-input" rows="4" placeholder="e.g., Team Leader: Write your team name on the board&#10;Recorder: Create a copy of the Team Log..."></textarea>
-                            </div>
-                        </div>
-
-                        <!-- ── Sub-group: Conclusion & Assessment ── -->
-                        <div style="border-top: 1px solid var(--color-border); padding-top: var(--space-base); margin-top: var(--space-lg);">
-                            <p style="font-weight: 600; margin-bottom: var(--space-sm); font-size: var(--font-sm); color: var(--color-text-secondary);">CONCLUSION & ASSESSMENT</p>
-                            <div class="form-group">
-                                <label class="form-label">Conclusion Questions</label>
-                                <div id="fe-conclusion-questions-list"></div>
-                                <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addConclusionQuestion()">+ Add Question</button>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-conclusion-method">Submission Method</label>
-                                <input type="text" id="fe-conclusion-method" class="form-input" placeholder="e.g., Google Form, Engineering Notebook">
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Assessment Questions</label>
-                                <div id="fe-assessment-questions-list"></div>
-                                <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addAssessmentQuestion()">+ Add Assessment Question</button>
-                            </div>
-                        </div>
-
-                        <!-- ── Sub-group: Submission ── -->
-                        <div style="border-top: 1px solid var(--color-border); padding-top: var(--space-base); margin-top: var(--space-lg);">
-                            <p style="font-weight: 600; margin-bottom: var(--space-sm); font-size: var(--font-sm); color: var(--color-text-secondary);">SUBMISSION</p>
-                            <div class="form-group">
-                                <label class="form-label">Documentation Checklist</label>
-                                <div id="fe-documentation-checklist-list"></div>
-                                <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addDocumentationItem()">+ Add Item</button>
-                            </div>
-                        </div>
-
-                        <!-- ── Sub-group: Portfolio Prompts ── -->
-                        <div style="border-top: 1px solid var(--color-border); padding-top: var(--space-base); margin-top: var(--space-lg);">
-                            <p style="font-weight: 600; margin-bottom: var(--space-sm); font-size: var(--font-sm); color: var(--color-text-secondary);">PORTFOLIO PROMPTS</p>
-                            <p class="form-helper" style="margin-bottom: var(--space-sm);">Photo/documentation prompts for student portfolios (student-facing)</p>
-                            <div id="fe-portfolio-prompts-list"></div>
-                            <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addPortfolioPrompt()">+ Add Portfolio Prompt</button>
-                        </div>
-
-                        <!-- ── Sub-group: Pacing Milestones ── -->
-                        <div style="border-top: 1px solid var(--color-border); padding-top: var(--space-base); margin-top: var(--space-lg);">
-                            <p style="font-weight: 600; margin-bottom: var(--space-sm); font-size: var(--font-sm); color: var(--color-text-secondary);">PACING MILESTONES</p>
-                            <p class="form-helper" style="margin-bottom: var(--space-sm);">Teacher-facing pacing descriptors (not synced to widget)</p>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-pacing-ahead">Ahead</label>
-                                <textarea id="fe-pacing-ahead" class="form-input" rows="2" placeholder="What does 'ahead of pace' look like?"></textarea>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-pacing-on-time">On Time</label>
-                                <textarea id="fe-pacing-on-time" class="form-input" rows="2" placeholder="What does 'on pace' look like?"></textarea>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label" for="fe-pacing-behind">Behind</label>
-                                <textarea id="fe-pacing-behind" class="form-input" rows="2" placeholder="What does 'behind pace' look like?"></textarea>
-                            </div>
-                        </div>
-
-                        <!-- ── Sub-group: WebXam Coverage ── -->
-                        <div style="border-top: 1px solid var(--color-border); padding-top: var(--space-base); margin-top: var(--space-lg);">
-                            <p style="font-weight: 600; margin-bottom: var(--space-sm); font-size: var(--font-sm); color: var(--color-text-secondary);">WEBXAM COVERAGE</p>
-                            <p class="form-helper" style="margin-bottom: var(--space-sm);">WebXam competency codes covered (teacher-facing, not synced)</p>
-                            <div id="fe-webxam-coverage-list"></div>
-                            <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addWebxamCode()">+ Add Competency Code</button>
-                        </div>
-
-                        <!-- ── Sub-group: Appendix ── -->
-                        <div style="border-top: 1px solid var(--color-border); padding-top: var(--space-base); margin-top: var(--space-lg);">
-                            <p style="font-weight: 600; margin-bottom: var(--space-sm); font-size: var(--font-sm); color: var(--color-text-secondary);">APPENDIX</p>
-                            <div class="form-group">
-                                <label class="form-label">Appendix Items</label>
-                                <div id="fe-appendix-items-list"></div>
-                                <button type="button" class="btn btn--ghost btn--sm" onclick="pages.activityEdit.addAppendixItem()">+ Add Appendix Item</button>
-                            </div>
-                        </div>
-
-                    </div>
-                </div>
-
-                    <!-- ===================== SECTION 5: Google Classroom (collapsible) ===================== -->
-                    <div class="edit-section" id="edit-section-classroom">
-                        <div class="edit-section__header" onclick="pages.activityEdit.toggleSection('classroom')">
-                            <div>
-                                <h3>Google Classroom</h3>
-                                <p class="edit-section__summary" id="edit-summary-classroom">Not linked</p>
-                            </div>
-                            <span class="edit-section__chevron">▸</span>
-                        </div>
-                        <div class="edit-section__body" style="display: none;">
+                <!-- Beta B20 (i624): the Google Classroom section's controls (today's Classroom part, moved here from Full Edit, feature-map rows 166 to 171).
+                     Kept outside #ae-root, which the editor redraws; the editor shows them in its Google Classroom section. -->
+                <div id="ae-classroom-home" hidden>
+                    <div class="ae-classroom-body" id="ae-classroom-body">
                             <!-- Course selector -->
                             <div class="form-group">
-                                <label class="form-label">Course</label>
-                                <div style="display: flex; gap: var(--space-sm); align-items: center;">
-                                    <select id="fe-classroom-course" class="form-input" style="flex: 1;" onchange="pages.activityEdit.loadCoursework()">
+                                <label for="fe-classroom-course" class="form-label">Course</label>
+                                <div class="cr-row">
+                                    <select id="fe-classroom-course" class="form-input cr-grow" data-cr="loadCoursework" data-cr-on="change">
                                         <option value="">Not linked</option>
                                     </select>
-                                    <button type="button" class="btn btn--secondary" onclick="pages.activityEdit.loadCourses()" style="white-space: nowrap;">Load Courses</button>
+                                    <button type="button" class="btn btn--secondary cr-nowrap" data-cr="loadCourses">Load Courses</button>
                                 </div>
                             </div>
 
                             <!-- Assignment selector + create (legacy — for manual linking) -->
                             <div class="form-group" id="fe-cw-group" style="display: none;">
-                                <label class="form-label">Assignment</label>
+                                <label for="fe-classroom-cw" class="form-label">Assignment</label>
                                 <select id="fe-classroom-cw" class="form-input">
                                     <option value="">Select assignment...</option>
                                 </select>
                                 <p class="form-helper" id="fe-cw-helper"></p>
-                                <div style="display: flex; gap: var(--space-sm); align-items: center; margin-top: var(--space-xs);">
-                                    <label class="form-label" style="margin: 0; white-space: nowrap;">Max Points:</label>
-                                    <input type="number" id="fe-classroom-max-points" class="form-input" value="100" min="1" style="width: 80px;"
-                                        oninput="pages.activityEdit.syncMaxPointsToPoints()">
-                                    <button type="button" id="fe-create-cw-btn" class="btn btn--secondary" onclick="pages.activityEdit.createCoursework()" style="white-space: nowrap;">+ Create in Classroom</button>
-                                    <button type="button" id="fe-update-cw-btn" class="btn btn--secondary" onclick="pages.activityEdit.updateCoursework()" style="white-space: nowrap; display: none;">↑ Update</button>
+                                <div class="cr-row cr-row--top">
+                                    <label for="fe-classroom-max-points" class="form-label cr-inline-label">Max Points:</label>
+                                    <input type="number" id="fe-classroom-max-points" class="form-input cr-points" value="100" min="1">
+                                    <button type="button" id="fe-create-cw-btn" class="btn btn--secondary cr-nowrap" data-cr="createCoursework">+ Create in Classroom</button>
+                                    <button type="button" id="fe-update-cw-btn" class="btn btn--secondary cr-nowrap" data-cr="updateCoursework" style="display: none;">↑ Update</button>
                                 </div>
                             </div>
 
                             <!-- 11.1: Topic -->
                             <div class="form-group" id="fe-topic-group" style="display: none;">
-                                <label class="form-label">Topic</label>
-                                <div style="display: flex; gap: var(--space-sm); align-items: center;">
-                                    <select id="fe-classroom-topic" class="form-input" style="flex: 1;">
+                                <label for="fe-classroom-topic" class="form-label">Topic</label>
+                                <div class="cr-row">
+                                    <select id="fe-classroom-topic" class="form-input cr-grow">
                                         <option value="">No topic</option>
                                     </select>
-                                    <button type="button" class="btn btn--secondary" onclick="pages.activityEdit.createTopic()" style="white-space: nowrap;">+ New Topic</button>
+                                    <button type="button" class="btn btn--secondary cr-nowrap" data-cr="createTopic">+ New Topic</button>
                                 </div>
                             </div>
 
                             <!-- 11.4: Publish mode (with Opus "On Start Date" addition) -->
                             <div class="form-group" id="fe-publish-group" style="display: none;">
                                 <label class="form-label">Publish Mode</label>
-                                <div style="display: flex; gap: var(--space-base); flex-wrap: wrap;">
-                                    <label style="display: flex; align-items: center; gap: var(--space-xs); cursor: pointer;">
-                                        <input type="radio" name="fe-publish-mode" value="PUBLISHED" onchange="pages.activityEdit.toggleScheduleField()">
+                                <div class="cr-choices">
+                                    <label class="cr-choice">
+                                        <input type="radio" name="fe-publish-mode" value="PUBLISHED" data-cr="toggleScheduleField" data-cr-on="change">
                                         <span>Immediately</span>
                                     </label>
-                                    <label style="display: flex; align-items: center; gap: var(--space-xs); cursor: pointer;">
-                                        <input type="radio" name="fe-publish-mode" value="DRAFT" onchange="pages.activityEdit.toggleScheduleField()">
+                                    <label class="cr-choice">
+                                        <input type="radio" name="fe-publish-mode" value="DRAFT" data-cr="toggleScheduleField" data-cr-on="change">
                                         <span>Save as Draft</span>
                                     </label>
-                                    <label style="display: flex; align-items: center; gap: var(--space-xs); cursor: pointer;">
-                                        <input type="radio" name="fe-publish-mode" value="SCHEDULED" onchange="pages.activityEdit.toggleScheduleField()">
+                                    <label class="cr-choice">
+                                        <input type="radio" name="fe-publish-mode" value="SCHEDULED" data-cr="toggleScheduleField" data-cr-on="change">
                                         <span>Schedule</span>
                                     </label>
-                                    <label style="display: flex; align-items: center; gap: var(--space-xs); cursor: pointer;">
-                                        <input type="radio" name="fe-publish-mode" value="ON_START_DATE" onchange="pages.activityEdit.toggleScheduleField()">
+                                    <label class="cr-choice">
+                                        <input type="radio" name="fe-publish-mode" value="ON_START_DATE" data-cr="toggleScheduleField" data-cr-on="change">
                                         <span>On Start Date</span>
                                     </label>
                                 </div>
-                                <div id="fe-schedule-datetime" style="display: none; margin-top: var(--space-sm);">
-                                    <input type="datetime-local" id="fe-scheduled-time" class="form-input">
+                                <div class="cr-gap-top" id="fe-schedule-datetime" style="display: none;">
+                                    <input type="datetime-local" id="fe-scheduled-time" class="form-input" aria-label="Publish date and time">
                                     <p class="form-helper">The assignment will auto-publish at this date and time</p>
                                 </div>
                             </div>
 
                             <!-- 11.5: Grade category -->
                             <div class="form-group" id="fe-grade-cat-group" style="display: none;">
-                                <label class="form-label">Grade Category</label>
+                                <label for="fe-grade-category" class="form-label">Grade Category</label>
                                 <select id="fe-grade-category" class="form-input">
                                     <option value="">No category</option>
                                 </select>
@@ -1331,119 +979,33 @@
                             <!-- 11.3: Assign to specific students -->
                             <div class="form-group" id="fe-assignees-group" style="display: none;">
                                 <label class="form-label">Assign To</label>
-                                <div style="display: flex; gap: var(--space-base); margin-bottom: var(--space-sm);">
-                                    <label style="display: flex; align-items: center; gap: var(--space-xs); cursor: pointer;">
-                                        <input type="radio" name="fe-assignee-mode" value="ALL_STUDENTS" checked onchange="pages.activityEdit.toggleAssigneeList()">
+                                <div class="cr-choices cr-choices--gap">
+                                    <label class="cr-choice">
+                                        <input type="radio" name="fe-assignee-mode" value="ALL_STUDENTS" checked data-cr="toggleAssigneeList" data-cr-on="change">
                                         <span>All Students</span>
                                     </label>
-                                    <label style="display: flex; align-items: center; gap: var(--space-xs); cursor: pointer;">
-                                        <input type="radio" name="fe-assignee-mode" value="INDIVIDUAL_STUDENTS" onchange="pages.activityEdit.toggleAssigneeList()">
+                                    <label class="cr-choice">
+                                        <input type="radio" name="fe-assignee-mode" value="INDIVIDUAL_STUDENTS" data-cr="toggleAssigneeList" data-cr-on="change">
                                         <span>Specific Students</span>
                                     </label>
                                 </div>
-                                <div id="fe-student-checklist" style="display: none; max-height: 200px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm);"></div>
+                                <div class="cr-checklist" id="fe-student-checklist" style="display: none;"></div>
                             </div>
 
                             <!-- 11.2: Materials / Attachments -->
                             <div class="form-group" id="fe-materials-group" style="display: none;">
                                 <label class="form-label">Attachments</label>
-                                <div id="fe-materials-list" style="margin-bottom: var(--space-sm);"></div>
-                                <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap;">
-                                    <button type="button" class="btn btn--secondary" onclick="pages.activityEdit.addMaterial('link')">+ Add Link</button>
-                                    <button type="button" class="btn btn--secondary" onclick="pages.activityEdit.addMaterial('driveFile')">+ Add Drive File</button>
-                                    <button type="button" class="btn btn--secondary" onclick="pages.activityEdit.addMaterial('youtubeVideo')">+ Add YouTube</button>
+                                <div class="cr-mb" id="fe-materials-list"></div>
+                                <div class="cr-row cr-row--wrap">
+                                    <button type="button" class="btn btn--secondary" data-cr="addMaterial" data-cr-arg="link">+ Add Link</button>
+                                    <button type="button" class="btn btn--secondary" data-cr="addMaterial" data-cr-arg="driveFile">+ Add Drive File</button>
+                                    <button type="button" class="btn btn--secondary" data-cr="addMaterial" data-cr-arg="youtubeVideo">+ Add YouTube</button>
                                 </div>
                             </div>
-
-                            <!-- Google Form URL (existing, moved from modal) -->
-                            <div style="border-top: 1px solid var(--color-border); margin-top: var(--space-base); padding-top: var(--space-base);">
-                                <div class="form-group">
-                                    <label class="form-label">Google Form URL (optional)</label>
-                                    <input type="url" id="fe-form-url" class="form-input" placeholder="https://docs.google.com/forms/d/e/...">
-                                    <p class="form-helper">The link students open (…/viewform); the Student Hub shows it to them. Check Submissions reads the response sheet below.</p>
-                                </div>
-                                <div class="form-group">
-                                    <label class="form-label">Form Responses Spreadsheet ID (optional)</label>
-                                    <input type="text" id="fe-form-spreadsheet" class="form-input" placeholder="1BxiMVs0XRA5nFMdKvBd...">
-                                    <p class="form-helper">The ID from the linked Google Sheets URL (between /d/ and /edit)</p>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- ===================== SECTION 6: Student Hub ===================== -->
-                    <div class="edit-section" id="edit-section-hub">
-                        <div class="edit-section__header" onclick="pages.activityEdit.toggleSection('hub')">
-                            <div>
-                                <h3>Student Hub</h3>
-                                <p class="edit-section__summary" id="edit-summary-hub">Not synced</p>
-                            </div>
-                            <span class="edit-section__chevron">▸</span>
-                        </div>
-                        <div class="edit-section__body" style="display: none;">
-                            <div class="form-group">
-                                <label class="form-label" for="fe-site-page-url">Site Page URL</label>
-                                <input type="url" id="fe-site-page-url" class="form-input" placeholder="https://sites.google.com/view/your-site/page">
-                                <p class="form-helper">Paste the Google Sites page URL for this assignment.</p>
-                            </div>
-                            <div class="form-group">
-                                <button type="button" class="btn btn--primary" onclick="pages.activityEdit.syncToHub()"><span data-icon="upload"></span>Sync to Student Hub</button>
-                                <p id="hub-sync-status" style="margin-top: var(--space-xs); color: var(--text-secondary); font-size: var(--font-sm);">Not synced yet</p>
-                            </div>
-                            <p class="form-helper">Tip: Sync to Student Hub before creating the Classroom assignment — the Site page URL will be auto-attached.</p>
-
-                            <!-- Widget URLs -->
-                            <div id="hub-widget-urls" style="display: none; margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--color-border);">
-                                <p style="font-weight: 600; margin-bottom: var(--space-sm); font-size: var(--font-sm); color: var(--color-text-secondary);">WIDGET EMBED URLS</p>
-                                <p class="form-helper" style="margin-bottom: var(--space-sm);">Copy these URLs to embed widgets in your Google Site.</p>
-                                <div class="form-group">
-                                    <label class="form-label"><span data-icon="chart"></span>Progress Widget:</label>
-                                    <div style="display: flex; gap: var(--space-sm);">
-                                        <input type="text" id="hub-progress-url" class="form-input" readonly style="flex: 1; font-size: var(--font-sm);">
-                                        <button type="button" class="btn btn--secondary btn--sm" onclick="pages.activityEdit.copyWidgetUrl('hub-progress-url')">Copy</button>
-                                    </div>
-                                </div>
-                                <div class="form-group">
-                                    <label class="form-label"><span data-icon="file"></span>Assignment Page Widget:</label>
-                                    <div style="display: flex; gap: var(--space-sm);">
-                                        <input type="text" id="hub-assignment-url" class="form-input" readonly style="flex: 1; font-size: var(--font-sm);">
-                                        <button type="button" class="btn btn--secondary btn--sm" onclick="pages.activityEdit.copyWidgetUrl('hub-assignment-url')">Copy</button>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- ===================== SECTION 7: Skills & Standards (collapsible) ===================== -->
-                    <div class="edit-section" id="edit-section-skills">
-                        <div class="edit-section__header" onclick="pages.activityEdit.toggleSection('skills')">
-                            <div>
-                                <h3>Skills & Standards</h3>
-                                <p class="edit-section__summary" id="edit-summary-skills">None linked</p>
-                            </div>
-                            <span class="edit-section__chevron">▸</span>
-                        </div>
-                        <div class="edit-section__body" style="display: none;">
-                            <div class="form-group">
-                                <label class="form-label">Linked Standards</label>
-                                <div id="fe-standards-checkboxes" style="max-height: 150px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm);"></div>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Linked Skills</label>
-                                <div id="fe-skills-checkboxes" style="max-height: 150px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm);"></div>
-                                <p class="form-helper">The skills this assignment assesses. Once its due date passes, each ticked skill counts in skills grading. The contract guide's level lines for each skill are kept.</p>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Bottom Save/Cancel bar: the save bar (B06): changes not saved yet, Cancel, Save -->
-                    <div class="save-bar">
-                        <span class="save-bar__status" aria-live="polite"></span>
-                        <button class="btn btn--secondary" onclick="pages.activityEdit.cancel()">Cancel</button>
-                        <button class="btn btn--primary" onclick="pages.activityEdit.save()">Save Assignment</button>
                     </div>
                 </div>
             </section>
+            <!-- Full Assignment Editor Page -->
             
             
             <!-- ==================================== -->
@@ -2808,146 +2370,6 @@
         </div>
     </div>
 
-    <!-- Add/Edit Activity Modal -->
-    <div id="modal-activity" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-        <div class="modal">
-            <div class="modal__header">
-                <h3 id="activity-modal-title">Create Assignment</h3>
-                <button class="modal__close" onclick="modals.hideActivityModal()">&times;</button>
-            </div>
-            <div class="modal__body">
-                <form id="activity-form">
-                    <div class="form-group">
-                        <label class="form-label" for="activity-name">Assignment Name *</label>
-                        <input type="text" id="activity-name" class="form-input" required placeholder="e.g., Bridge Design Challenge">
-                    </div>
-                    
-                    <div class="form-group">
-                        <label class="form-label" for="activity-description">Description</label>
-                        <textarea id="activity-description" class="form-input" rows="3" placeholder="Brief description of the activity..."></textarea>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label class="form-label" for="activity-class-id">Assigned Class *</label>
-                        <select id="activity-class-id" class="form-select" required>
-                            <option value="">Select Class...</option>
-                        </select>
-                    </div>
-                    
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-base);">
-                        <div class="form-group">
-                            <label class="form-label" for="activity-start-date">Start Date *</label>
-                            <input type="date" id="activity-start-date" class="form-input" required>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label" for="activity-end-date">End Date *</label>
-                            <input type="date" id="activity-end-date" class="form-input" required>
-                        </div>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label class="form-label">Linked Standards</label>
-                        <div id="activity-standards-checkboxes" style="max-height: 150px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm);"></div>
-                        <p class="form-helper">Standards this assignment addresses</p>
-                    </div>
-
-                    <div class="form-group">
-                        <label class="form-label">Linked Skills</label>
-                        <div id="activity-skills-checkboxes" style="max-height: 150px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-sm);"></div>
-                        <p class="form-helper">Skills will be added to the rubric as assessment criteria (not graded)</p>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label class="form-label">Google Form URL (optional)</label>
-                        <input type="url" id="activity-form-url" class="form-input" placeholder="https://docs.google.com/forms/d/e/...">
-                        <p class="form-helper">The link students open (…/viewform); the Student Hub shows it to them. Check Submissions reads the response sheet below.</p>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">Form Responses Spreadsheet ID (optional)</label>
-                        <input type="text" id="activity-form-spreadsheet" class="form-input" placeholder="1BxiMVs0XRA5nFMdKvBd...">
-                        <p class="form-helper">The ID from the linked Google Sheets URL (between /d/ and /edit)</p>
-                    </div>
-
-                    <!-- Google Classroom Link (6.4b) -->
-                    <div style="border-top: 1px solid var(--color-border); margin-top: var(--space-base); padding-top: var(--space-base);">
-                        <div class="form-group">
-                            <label class="form-label">Google Classroom Course (optional)</label>
-                            <div style="display: flex; gap: var(--space-sm); align-items: center;">
-                                <select id="activity-classroom-course" class="form-input" style="flex: 1;" onchange="modals.loadClassroomCoursework()">
-                                    <option value="">Not linked</option>
-                                </select>
-                                <button type="button" class="btn btn--secondary" onclick="modals.loadClassroomCourses()" style="white-space: nowrap; font-size: var(--font-size-body-small);">Load Courses</button>
-                            </div>
-                            <p class="form-helper">Click "Load Courses" to fetch your active Classroom courses</p>
-                        </div>
-                        <div class="form-group" id="classroom-coursework-group" style="display: none;">
-                            <label class="form-label">Classroom Assignment</label>
-                            <select id="activity-classroom-coursework" class="form-input">
-                                <option value="">Select assignment...</option>
-                            </select>
-                            <p class="form-helper" id="classroom-coursework-helper"></p>
-                           <div style="display: flex; gap: var(--space-sm); align-items: center; margin-top: var(--space-xs);">
-                                <label class="form-label" style="margin: 0; white-space: nowrap;">Max Points:</label>
-                                <input type="number" id="activity-classroom-max-points" class="form-input" value="100" min="1" style="width: 80px;">
-                                <button type="button" id="create-classroom-cw-btn" class="btn btn--secondary" onclick="modals.createClassroomCoursework()" style="white-space: nowrap; font-size: var(--font-size-body-small);">
-                                    + Create in Classroom
-                                </button>
-                                <button type="button" id="update-classroom-cw-btn" class="btn btn--secondary" onclick="modals.updateClassroomCoursework()" style="white-space: nowrap; font-size: var(--font-size-body-small); display: none;">
-                                    ↑ Update in Classroom
-                                </button>
-                            </div>
-                            <p class="form-helper">Sets the point value in Classroom. Your app's rubric handles the detailed scoring — Classroom just gets the final number.</p>
-                        </div>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">Checkpoints</label>
-                        <div id="checkpoints-list" style="margin-bottom: var(--space-sm);">
-                            <!-- Checkpoint items will be added here -->
-                        </div>
-                        <button type="button" class="btn btn--secondary" onclick="modals.addCheckpointField()">+ Add Checkpoint</button>
-                        <p class="form-helper">Add steps/milestones students must complete</p>
-                    </div>
-                </form>
-            </div>
-            <div class="modal__footer">
-                <button class="btn btn--secondary" onclick="modals.hideActivityModal()">Cancel</button>
-                <button class="btn btn--primary" onclick="modals.saveActivity()">Save Activity</button>
-            </div>
-        </div>
-    </div>
-    <!-- Quick Edit Assignment Modal (Sprint 11) -->
-    <div id="modal-quick-edit" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-        <div class="modal" style="max-width: 480px;">
-            <div class="modal__header">
-                <h3>Quick Edit</h3>
-                <button class="modal__close" onclick="modals.hideQuickEdit()">&times;</button>
-            </div>
-            <div class="modal__body">
-                <p id="quick-edit-name" style="font-weight: 600; margin-bottom: var(--space-base);"></p>
-
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-base);">
-                    <div class="form-group">
-                        <label class="form-label">Start Date</label>
-                        <input type="date" id="qe-start-date" class="form-input">
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">End Date / Due Date</label>
-                        <input type="date" id="qe-end-date" class="form-input">
-                    </div>
-                </div>
-
-                <p class="form-helper" style="margin-top: var(--space-sm);">
-                    Need to change name, checkpoints, Classroom settings, or other details?
-                    <a href="#" onclick="const id = state._quickEditActivityId; modals.hideQuickEdit(); modals.openFullEdit(id); return false;">Open Full Editor →</a>
-                </p>
-            </div>
-            <div class="modal__footer save-bar">
-                <span class="save-bar__status" aria-live="polite"></span>
-                <button class="btn btn--secondary" onclick="modals.hideQuickEdit()">Cancel</button>
-                <button class="btn btn--primary" onclick="modals.saveQuickEdit()">Save</button>
-            </div>
-        </div>
-    </div>
     <!-- Add/Edit Inventory Item Modal -->
     <div id="modal-inventory" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="modal">

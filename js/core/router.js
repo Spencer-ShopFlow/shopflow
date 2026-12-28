@@ -35,7 +35,6 @@ const router = {
             'student-detail': 'students',
             'team-detail': 'teams',
             'activity-detail': 'activities',
-            'activity-edit': 'activities',
             'assignment-editor': 'activities',
         }[page] || page;
         document.querySelectorAll('#app-menu [data-page]').forEach(item => {
@@ -62,7 +61,6 @@ const router = {
         case 'team-detail':      pages.teamDetail.render(state.selectedTeam); break;
         case 'activities':       pages.activities.render(); break;
         case 'activity-detail':  pages.activityDetail.render(state.selectedActivity); break;
-        case 'activity-edit':    pages.activityEdit.render(state.editingActivityId); break;
         case 'assignment-editor': pages.assignmentEditor.render(); break;   // Beta B19 (i623)
         case 'checkpoint':       pages.checkpoint.render(); break;
         case 'inventory':        pages.inventory.render(); break;

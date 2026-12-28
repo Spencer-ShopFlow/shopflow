@@ -84,7 +84,7 @@ async function richSeed(page, ids) {
 }
 if (shots) fs.mkdirSync(shots, { recursive: true });
 const SIZES = [['ipad-landscape', 1180, 820], ['ipad-portrait', 820, 1180], ['pc', 1920, 1080]];
-const PAGES = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'activity-edit', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
+const PAGES = ['dashboard', 'students', 'student-detail', 'attendance', 'teams', 'team-detail', 'activities', 'activity-detail', 'assignment-editor', 'checkpoint', 'inventory', 'calendar', 'tasks', 'progress', 'skills', 'settings'];
 
 const site = await startSites({ '/shopflow-beta/': { dir, build: 'beta' } });
 const browser = await launch();

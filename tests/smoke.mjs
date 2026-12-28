@@ -21354,10 +21354,17 @@ const tests = [
         name: 'beta B24 (i606) test 14: no tab-button lookups left: js/ outside settings.js has no data-tab=, .tabs .tab-btn or Settings setTab; Take attendance\'s and Tasks\' links open their Settings sections; Settings > Beta opens from the menu and from betaCopy',
         fn: async ({ browser, base }) => {
             // The sweep, on the files
+            // Named exceptions (B24 fix round 3, META's decision): a line matching one of these is not a Settings tab lookup
+            const EXCEPT = [
+                // the student page's own tabs (B11's setTab in js/pages/students.js), not Settings' old tab buttons
+                { file: path.join('js', 'pages', 'students.js'), re: /#page-student-detail \.tab-btn\[data-tab=/ }
+            ];
+            const excepted = [];
             const hits = [];
-            const walk = dir => { for (const f of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, f.name); if (f.isDirectory()) walk(p); else if (/\.js$/.test(f.name) && p !== path.join(ROOT, 'js', 'pages', 'settings.js')) { fs.readFileSync(p, 'utf8').split('\n').forEach((l, i) => { if (/data-tab=|\.tabs \.tab-btn|settings\.setTab\(|settings-tab-btn-[a-z]+'\)[^;]*setTab/.test(l)) hits.push(path.relative(ROOT, p) + ':' + (i + 1)); }); } } };
+            const walk = dir => { for (const f of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, f.name); if (f.isDirectory()) walk(p); else if (/\.js$/.test(f.name) && p !== path.join(ROOT, 'js', 'pages', 'settings.js')) { fs.readFileSync(p, 'utf8').split('\n').forEach((l, i) => { if (/data-tab=|\.tabs \.tab-btn|settings\.setTab\(|settings-tab-btn-[a-z]+'\)[^;]*setTab/.test(l)) { const where = path.relative(ROOT, p) + ':' + (i + 1); if (EXCEPT.some(x => path.relative(ROOT, p) === x.file && x.re.test(l))) excepted.push(where); else hits.push(where); } }); } } };
             walk(path.join(ROOT, 'js'));
             assert(hits.length === 0, 'tab lookups left: ' + hits.join(', '));
+            if (excepted.length) console.log('    B24 test 14: named exceptions (the student page\'s own tabs): ' + excepted.join(', '));
             const { page, errors, context } = await b23Open(browser, base);
             try {
                 const leaveOn = async key => { await page.evaluate(k => { router.navigate('settings'); pages.settings.openSection(k, { force: true }); }, key); await page.waitForTimeout(300); };
@@ -26327,7 +26334,7 @@ const tests = [
                 // Import a contract guide: the same card, in a sheet, and back in Settings after
                 await page.evaluate(id => pages.course.open(id, { tab: 'assignments' }), ids.classId); await page.waitForTimeout(600);
                 await page.click('#course-import-guide'); await page.waitForTimeout(400);
-                const inSheet = await page.evaluate(() => !!document.querySelector('#modal-course-guide:not(.hidden) #import-contract-json') && !!document.querySelector('#modal-course-guide button[onclick*="importContractGuide(\'paste\')"]'));
+                const inSheet = await page.evaluate(() => !!document.querySelector('#modal-course-guide:not(.hidden) #import-contract-json') && !!document.querySelector('#modal-course-guide #import-contract-paste-btn'));
                 assert(inSheet, 'the guide card is not in the sheet');
                 await page.keyboard.press('Escape'); await page.waitForTimeout(400);
                 assert(await page.evaluate(() => !!document.querySelector('#page-settings #import-contract-json')), 'the card did not go back to Settings');

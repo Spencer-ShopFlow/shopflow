@@ -21351,6 +21351,39 @@ const tests = [
         }
     },
     {
+        // Beta B24 (i606) fix round 3, fix 3 (test only; the Beta 8 recipe's "add B23's and B24's Settings screens to
+        // b11ToastOverlap", the assemble's trial commit 3737ac7): a long toast over every Settings section at the three sizes.
+        // With B11 in the tree this is B11's own measure and rule (b11ToastOverlap: no control under the toast loses
+        // its tap; the toast sits at the bottom). Without B11 (this branch alone, toasts still at the top right) the
+        // same measure runs here (b24ToastOverlap) and only the tap rule applies.
+        name: 'beta B24 (i606) toast over Settings: a long toast takes no tap meant for a control under it in each of the 21 Settings sections, at the three sizes (b11ToastOverlap, with B11\'s bottom rule when B11 is in the tree)',
+        fn: async ({ browser, base }) => {
+            const sizes = { 'ipad-landscape': [1180, 820], 'ipad-portrait': [820, 1180], pc: [1920, 1080] };
+            const withB11 = typeof b11ToastOverlap === 'function';
+            const measure = withB11 ? b11ToastOverlap : b24ToastOverlap;
+            const out = [];
+            for (const [size, [w, h]] of Object.entries(sizes)) {
+                const { page, errors, context } = await b23Open(browser, base);
+                try {
+                    await page.setViewportSize({ width: w, height: h });
+                    await b23Settings(page);
+                    const keys = await page.evaluate(() => pages.settings.SECTIONS.filter(k => pages.settings.sectionAvailable(k)));
+                    for (const key of keys) {
+                        await b23Section(page, key);
+                        const shown = await page.evaluate(k => { const s = document.getElementById('settings-section-' + k); return !!s && !s.hidden; }, key);
+                        assert(shown, size + ': section ' + key + ' did not open');
+                        out.push([size, key, await measure(page, 'settings ' + key)]);
+                    }
+                    assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                } finally { await context.close(); }
+            }
+            assert(out.length === 3 * 21, 'sections measured: ' + out.length + ' ' + JSON.stringify(out.map(([s, k]) => s + ' ' + k)));
+            const bad = out.filter(([, , r]) => r.hits.length || (withB11 && (r.bottom > 60 || r.top < 200)));
+            assert(!bad.length, 'toast overlaps' + (withB11 ? ' or is not at the bottom' : '') + ': ' + JSON.stringify(bad));
+            console.log('    B24 toast over Settings: ' + out.length + ' views, measure ' + (withB11 ? 'b11ToastOverlap (B11 in the tree)' : 'b24ToastOverlap (no B11)'));
+        }
+    },
+    {
         name: 'beta B24 (i606) test 14: no tab-button lookups left: js/ outside settings.js has no data-tab=, .tabs .tab-btn or Settings setTab; Take attendance\'s and Tasks\' links open their Settings sections; Settings > Beta opens from the menu and from betaCopy',
         fn: async ({ browser, base }) => {
             // The sweep, on the files
@@ -26542,6 +26575,23 @@ async function b23Section(page, key) {
     await page.waitForTimeout(400);
 }
 // Beta B24 (i606): opens a Settings section; 'recovery' opens Backups and data check with Recovery tools unfolded
+// Beta B24 (i606) fix 3: B11's toast measure (b11ToastOverlap), for a tree without B11; the same rule, word for word
+const b24ToastOverlap = (page, where) => page.evaluate(where => {
+    ui.showToast('Fake toast: a long message about the noon automatic backup, to cover as much as one can', 'error', 20000);
+    const t = [...document.querySelectorAll('#toast-container .toast')].pop().getBoundingClientRect();
+    const sel = 'button, a[href], input, select, textarea, [role=button], [role=tab], summary, .tab-btn';
+    const hits = [...document.querySelectorAll(sel)].filter(el => el.getClientRects().length && !el.closest('#toast-container') && getComputedStyle(el).visibility !== 'hidden').filter(el => {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return false;
+        const x = Math.min(r.right, t.right) - Math.max(r.left, t.left), y = Math.min(r.bottom, t.bottom) - Math.max(r.top, t.top);
+        if (!(x > 0 && y > 0)) return false;
+        const cx = Math.max(r.left, t.left) + x / 2, cy = Math.max(r.top, t.top) + y / 2;
+        const top = document.elementFromPoint(cx, cy);
+        return top && top.closest('#toast-container');   // a tap here would land on the toast
+    }).map(el => el.id || el.textContent.trim().slice(0, 30));
+    document.querySelectorAll('#toast-container .toast').forEach(x => x.remove());
+    return { where, hits, bottom: Math.round(window.innerHeight - t.bottom), top: Math.round(t.top) };
+}, where);
 async function b24Go(page, key) {
     if (key === 'recovery') {
         await b23Go(page, 'backups');

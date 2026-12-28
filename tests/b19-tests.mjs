@@ -82,13 +82,23 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                 await page.waitForTimeout(400);
                 await page.click('#ad-open-editor');
                 await page.waitForFunction(id => pages.assignmentEditor._id === id && pages.assignmentEditor._ctx, activityId, { timeout: 8000 });
+                // Fixes v2, fix 1: the nav is drawn after _ctx is set (about 1.5 s later on the Beta 8 tree): wait for it, no fixed timeout
+                await page.waitForSelector('#ae-root .ae-nav__item', { timeout: 8000 });
                 const nav = await page.evaluate(() => [...document.querySelectorAll('#ae-root nav[aria-label="Edit sections"] .ae-nav__item')].map(b => [b.textContent, b.getAttribute('aria-current')]));
                 assert(JSON.stringify(nav.map(n => n[0])) === JSON.stringify(['Basics and dates', 'Checkpoints', 'Student guide', 'Skills and standards', 'Grading setup', 'Google Classroom', 'Student Hub']), 'sections: ' + JSON.stringify(nav));
                 assert(nav.filter(n => n[1] === 'true').length === 1 && nav[0][1] === 'true', 'open section: ' + JSON.stringify(nav));
                 assert(await page.evaluate(() => document.getElementById('ae-f-name').value) === 'Test Activity 1', 'the name field');
                 assert(await page.evaluate(() => document.querySelectorAll('#ae-root .btn--primary').length) === 1, 'one primary (Save)');
-                // The card's Edit
-                await page.evaluate(() => router.navigate('activities'));
+                // The card's Edit (today's Assignments card, js/pages/activities.js). Fixes v2: with B15's route in the tree,
+                // 'activities' opens the course page, whose rows have no Edit yet; today's page stays in the code, so it is
+                // shown the way router.navigate shows a page (same as 636248e followed B15's route for B13 test 13)
+                await page.evaluate(() => {
+                    if (typeof pages.course !== 'undefined' && pages.course.ROUTE_TABS && pages.course.ROUTE_TABS.activities) {
+                        document.querySelectorAll('.page').forEach(p => p.classList.add('hidden'));
+                        document.getElementById('page-activities').classList.remove('hidden');
+                        router.renderPage('activities');
+                    } else router.navigate('activities');
+                });
                 await page.waitForSelector(`button[data-ae-open="${activityId}"]`, { timeout: 8000 });
                 await page.click(`button[data-ae-open="${activityId}"]`);
                 await page.waitForFunction(() => !document.getElementById('page-assignment-editor').classList.contains('hidden') && pages.assignmentEditor._ctx, null, { timeout: 8000 });
@@ -468,7 +478,11 @@ export function b19Tests({ real, p20Helpers, s620Helpers, b02 = {} }) {
                 await page.click('#ae-root button[data-ae="delete"]');
                 await page.waitForTimeout(500);
                 assert(await page.evaluate(id => db.activities.get(id).then(a => !!a.deletedAt), activityId), 'OK did not soft-delete it');
-                assert(!(await page.evaluate(() => document.getElementById('page-activities').classList.contains('hidden'))), 'not back on Assignments');
+                // Fixes v2, fix 2 (as 636248e did for B13 test 13): with B15's route in the tree, 'activities' opens the course page
+                // (pages.course.ROUTE_TABS); without it, today's Assignments page. Waited for, no fixed timeout.
+                const assignmentsPage = await page.evaluate(() => (typeof pages.course !== 'undefined' && pages.course.ROUTE_TABS && pages.course.ROUTE_TABS.activities) ? 'page-course' : 'page-activities');
+                const back = await page.waitForFunction(id => !document.getElementById(id).classList.contains('hidden'), assignmentsPage, { timeout: 4000 }).then(() => true, () => false);
+                assert(back, 'not back on Assignments (' + assignmentsPage + ')');
                 await page.evaluate(id => pages.settings.restoreItem ? pages.settings.restoreItem('activities', id) : db.activities.update(id, { deletedAt: null }), activityId);
                 await page.waitForTimeout(400);
                 assert(!(await page.evaluate(id => db.activities.get(id).then(a => a.deletedAt), activityId)), 'Restore did not bring it back');

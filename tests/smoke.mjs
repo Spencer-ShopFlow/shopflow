@@ -22930,7 +22930,9 @@ const tests = [
                 await page.click('#end-class-finish');
                 await page.waitForTimeout(1500);
                 const order = stub.calls.slice(mark).map(c => c.action);
-                assert(JSON.stringify(order) === JSON.stringify(['send_absence_summary', 'sync_to_hub_sheet']), 'Finish class requests: ' + JSON.stringify(order));
+                // B14 fixes v2, fix 1: today's End class also pushes i435's missing-work plan last (modals.completeEndClass,
+                // behindList.pushMissingPlan('end-class'), commit 2b22364 in beta/main; not B14's), so it is in today's order
+                assert(JSON.stringify(order) === JSON.stringify(['send_absence_summary', 'sync_to_hub_sheet', 'queue_missing_plan']), 'Finish class requests: ' + JSON.stringify(order));
                 assert(await page.evaluate(() => document.getElementById('modal-end-class').classList.contains('hidden')), 'Finish class did not close');
                 assert(guide, 'the guide-day line was not shown for period 1');
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));

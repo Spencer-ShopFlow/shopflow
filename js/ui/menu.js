@@ -84,7 +84,7 @@ const menuSheet = {
             return;
         }
         classes.sort((a, b) => String(a.name).localeCompare(String(b.name))).forEach(cls => {
-            const periods = [...new Set((byClass.get(String(cls.id)) || []).concat((cls.periods || []).map(String)))].sort((a, b) => Number(a) - Number(b));
+            const periods = [...new Set((byClass.get(String(cls.id)) || []).concat((cls.periods || []).map(String)))].sort((a, b) => (a === 'wildcat') - (b === 'wildcat') || Number(a) - Number(b));   // Beta I645 (i645): Wildcat last
             const b = document.createElement('button');
             b.type = 'button';
             b.className = 'menu-sheet__item menu-sheet__course';
@@ -98,7 +98,8 @@ const menuSheet = {
             name.textContent = cls.name;
             const per = document.createElement('span');
             per.className = 'menu-sheet__item-meta';
-            per.textContent = periods.map(p => `P${p}`).join(', ');
+            // Beta I645 (i645): the 'wildcat' key reads as the flex period name, no "P"; left out when there is no flex name
+            per.textContent = periods.filter(p => p !== 'wildcat' || state.flexPeriodName).map(p => p === 'wildcat' ? state.flexPeriodName : `P${p}`).join(', ');
             b.append(dot, name, per);
             b.addEventListener('click', () => this.openCourse(cls.id));
             box.appendChild(b);

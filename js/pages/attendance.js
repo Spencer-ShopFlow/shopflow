@@ -212,7 +212,7 @@ pages.attendance = {
 
         if (!selectedPeriod) {
             const map = await db.settings.get('period-year-map');
-            const anyPeriod = !!(map && map.value && Object.values(map.value).some(v => v != null && v !== ''));
+            const anyPeriod = !!(map && map.value && Object.entries(map.value).some(([p, v]) => p !== 'wildcat' && v != null && v !== ''));   // Beta I645 (i645): a Wildcat-only map is not a period set up
             this.renderEmpty(anyPeriod ? 'Choose a class period to take attendance.' : 'No class periods are set up yet.',
                 anyPeriod ? ['period', 'Choose a period'] : ['periods', 'Set up periods']);
             return;

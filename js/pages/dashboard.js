@@ -237,7 +237,7 @@ renderSetupCard: async function() {
         },
         {
             label: 'Map periods to classes',
-            done: !!(periodMap && periodMap.value && Object.values(periodMap.value).some(v => v)),
+            done: !!(periodMap && periodMap.value && Object.entries(periodMap.value).some(([p, v]) => p !== 'wildcat' && v)),   // Beta I645 (i645): a Wildcat-only map does not count
             action: () => pages.settings.go('courses')   // Beta B24: the Settings section, not a removed tab
         },
         {

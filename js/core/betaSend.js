@@ -35,6 +35,7 @@ const betaSend = {
         send_absence_summary: { kind: 'email', label: 'Absence emails' },
         send_roster_notifications: { kind: 'email', label: 'Wildcat roster emails (Notify teachers)' },
         send_feedback: { kind: 'email', label: 'Feedback emails' },
+        send_team_email: { kind: 'email', label: 'Team email' },
         queue_missing_plan: { kind: 'email', label: 'Missing-work emails' },
         push_to_classroom: { kind: 'Classroom', label: 'Scores pushed to Google Classroom' },
         create_classroom_coursework: { kind: 'Classroom', label: 'New assignment in Google Classroom' },
@@ -79,7 +80,7 @@ const betaSend = {
         }
         let content = JSON.stringify(shown, null, 2);
         if (content.length > this.CONTENT_MAX) content = content.slice(0, this.CONTENT_MAX) + '\n\u2026 (' + (content.length - this.CONTENT_MAX) + ' more characters)';
-        const title = body && (body.title || body.name || body.activityName || '');
+        const title = body && (body.title || body.name || body.activityName || body.subject || '');
         const summary = known.label + (title ? ': ' + String(title).slice(0, 60) : '') + ' \u2192 ' + recipientsText;
         return { kind: known.kind, label: known.label, action: action || '', recipients, recipientsText, summary, content };
     },
@@ -91,6 +92,7 @@ const betaSend = {
         const fakeId = () => 'beta-would-send-' + Date.now() + '-' + (++this._fakeSeq);
         switch (action) {
             case 'send_feedback': r.sent = len(body.feedbacks); r.skipped = 0; break;
+            case 'send_team_email': r.sent = len(body.recipients); r.skipped = 0; break;
             case 'send_absence_summary': r.sent = len(body.absences); break;
             case 'send_roster_notifications':
                 r.teacherSent = len(body.groups); r.sent = r.teacherSent;

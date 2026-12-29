@@ -9,7 +9,7 @@ const headerBlocks = {
         'attendance': 'Attendance', 'teams': 'Teams', 'team-detail': 'Teams · Team',
         'activities': 'Assignments', 'activity-detail': 'Assignments · Assignment', 'activity-edit': 'Assignments · Full Edit',
         'checkpoint': 'Checkpoints', 'inventory': 'Inventory', 'calendar': 'Calendar', 'tasks': 'Tasks',
-        'progress': 'Progress', 'skills': 'Skills', 'settings': 'Settings'
+        'progress': 'Progress', 'skills': 'Skills', 'settings': 'Settings', 'course': 'Courses'
     },
     update: function() {
         const label = document.getElementById('header-where');

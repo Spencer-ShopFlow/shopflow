@@ -4,7 +4,7 @@
 // Update CACHE_VERSION when deploying changes.
 // ============================================
 
-const CACHE_VERSION = 'esb-v145';
+const CACHE_VERSION = 'esb-v146';
 
 // Beta B01 (i576): the build's settings and the storage-name helper. Every cache this worker
 // opens, matches or deletes is this build's own (the beta's names start with its namespace),
@@ -38,6 +38,7 @@ const LOCAL_FILES = [
     './css/blocks.css',
     './css/home.css',
     './css/settings.css',
+    './css/course.css',
     './css/calendar-tasks.css',
     './fonts/dm-sans-latin-500-800.woff2',
     './js/ui/icons.js',
@@ -50,6 +51,8 @@ const LOCAL_FILES = [
     './js/core/db.js',
     './js/core/webhook.js',
     './js/core/betaSend.js',
+    './js/core/heldSend.js',
+    './js/features/people.js',
     './js/core/router.js',
     './js/ui/toasts.js',
     './js/ui/modals.js',
@@ -80,6 +83,8 @@ const LOCAL_FILES = [
     './js/features/dashKeepers.js',
     './js/features/endClassKeepers.js',
     './js/features/attendanceEmails.js',
+    './js/features/teamFlags.js',
+    './js/features/courseData.js',
     './js/pages/dashboard.js',
     './js/pages/home.js',
     './js/pages/students.js',
@@ -93,6 +98,7 @@ const LOCAL_FILES = [
     './js/pages/misc.js',
     './js/pages/calendar.js',
     './js/pages/tasks.js',
+    './js/pages/course.js',
     './js/init.js',
 ];
 

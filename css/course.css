@@ -1,0 +1,89 @@
+/* ============================================
+   Beta B15 (i619): the course page (boards C4, F1, F2, F3), on B05's tokens and B06's blocks.
+   Every tap target at least 44 px; tables scroll inside their own box; the course shade only on the chip.
+   ============================================ */
+.course-head { align-items: flex-end; margin-bottom: var(--space-3); }
+.course-head__title { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.course-chip {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 44px; height: 32px; padding: 0 var(--space-2);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2); color: var(--ink);
+    border-left: 4px solid var(--course-shade, var(--accent));
+    font-size: var(--type-chip-size); font-weight: var(--type-chip-weight);
+}
+.course-switch > button, .course-filter > button { min-height: var(--touch-min); }
+.course-switch > button[aria-pressed="true"], .course-filter > button[aria-pressed="true"] {
+    background: var(--accent) !important; border-color: var(--accent) !important; color: var(--accent-ink) !important;
+}
+.course-tabs { display: flex; gap: var(--space-2); border-bottom: 1px solid var(--line); margin-bottom: var(--space-4); overflow-x: auto; }
+.course-tabs .tab-btn { min-height: var(--touch-min); padding: 0 var(--space-3); border-radius: 0; }
+.course-tabs .tab-btn[aria-selected="true"] { color: var(--accent-text); border-bottom-color: var(--accent); }
+.course-panel { min-width: 0; }
+.course-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--space-4); margin-bottom: var(--space-4); }
+.course-card { min-width: 0; }
+.course-card__sub { margin: var(--space-3) 0 var(--space-2); font-size: var(--type-body-strong-size); font-weight: var(--type-body-strong-weight); color: var(--ink-2); }
+.course-row {
+    display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3);
+    width: 100%; min-height: var(--touch-min); padding: var(--space-2) 0;
+    background: transparent; border: 0; border-top: 1px solid var(--line); border-radius: 0;
+    color: var(--ink); text-align: left; cursor: pointer; font: inherit;
+}
+.course-row:first-of-type { border-top: 0; }
+.course-row__title { font-size: var(--type-body-strong-size); font-weight: var(--type-body-strong-weight); color: var(--ink); }
+.course-row__meta { font-size: var(--type-label-size); font-weight: var(--type-label-weight); color: var(--ink-3); }
+.course-row .badge { margin-left: auto; }
+.course-bar { flex-basis: 100%; height: 8px; border-radius: var(--radius-pill); background: var(--line-strong); overflow: hidden; }
+.course-bar__fill { display: block; height: 100%; background: var(--accent); }
+.course-skill { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--line); }
+.course-levels { display: flex; flex-basis: 100%; height: 14px; border-radius: var(--radius-pill); overflow: hidden; background: var(--level-none); }
+.course-levels__seg { display: block; min-width: 4px; }
+.course-levels__seg--b { background: var(--level-b); }
+.course-levels__seg--d { background: var(--level-d); }
+.course-levels__seg--p { background: var(--level-p); }
+.course-levels__seg--a { background: var(--level-a); }
+.course-levels__seg--none { background: var(--level-none); }
+.course-skill__counts { font-size: var(--type-label-size); color: var(--ink-3); }
+.course-legend { margin-top: var(--space-2); }
+.course-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
+.course-toolbar__title { font-size: var(--type-section-size); font-weight: var(--type-section-weight); color: var(--ink); margin: 0; }
+.course-search { display: flex; flex-direction: column; gap: var(--space-1); min-width: 220px; flex: 1 1 260px; max-width: 420px; }
+.course-table-wrap { overflow-x: auto; max-width: 100%; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.course-table { width: 100%; border-collapse: collapse; min-width: 720px; }
+.course-table th, .course-table td { padding: 0 var(--space-3); border-bottom: 1px solid var(--line); text-align: left; color: var(--ink); font-size: var(--type-body-size); }
+.course-table th { background: var(--surface-1); }
+.course-table__row { cursor: pointer; }
+.course-num { font-variant-numeric: tabular-nums; }
+.course-sort, .course-student {
+    min-height: var(--touch-min); padding: 0; background: transparent; border: 0; color: var(--ink-2);
+    font: inherit; font-weight: var(--type-label-weight); cursor: pointer; text-align: left;
+}
+.course-student { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--ink); width: 100%; }
+.course-initial { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--surface-2); color: var(--ink); font-size: var(--type-chip-size); font-weight: var(--type-chip-weight); }
+.course-menu { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-3); margin-bottom: var(--space-3); background: var(--surface-sheet); border: 1px solid var(--line-strong); border-radius: var(--radius-md); }
+.course-menu[hidden] { display: none; }
+.course-menu__field { display: inline-flex; align-items: center; gap: var(--space-2); }
+.course-team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-3); }
+.course-team { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); text-align: left; color: var(--ink); cursor: pointer; font: inherit; width: 100%; }
+.course-team__head { display: flex; align-items: center; gap: var(--space-2); width: 100%; }
+.course-team__members { display: flex; flex-direction: column; gap: var(--space-1); color: var(--ink-2); font-size: var(--type-body-size); }
+.course-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.course-assignment { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-3); background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.course-assignment__open { flex: 1 1 320px; display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); min-height: var(--touch-min); background: transparent; border: 0; color: var(--ink); text-align: left; cursor: pointer; font: inherit; padding: 0; }
+.course-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.course-menu--row { flex-basis: 100%; margin-bottom: 0; }
+.course-empty { padding: var(--space-5); background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.course-empty__text { color: var(--ink-2); margin: 0 0 var(--space-3); }
+
+/* The shop-wide Students page (B15): a list of rows, each with its More menu */
+.students-tools { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); margin-bottom: var(--space-4); }
+#students-grid { display: flex !important; flex-direction: column; gap: var(--space-2); }
+.student-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.student-row[hidden] { display: none; }
+.student-row .card__header { flex: 1 1 260px; margin: 0; padding: 0; border: 0; }
+.student-row__open { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: var(--touch-min); background: transparent; border: 0; padding: 0; color: var(--ink); text-align: left; cursor: pointer; font: inherit; }
+.student-row .student-card__info h4 { margin: 0; color: var(--ink); }
+.student-row .student-card__info p { margin: 0; color: var(--ink-3); font-size: var(--type-label-size); }
+.student-row__archived { color: var(--warn); font-size: var(--type-label-size); }
+.student-row__foot { margin-top: 0 !important; }
+.student-row__menu { flex-basis: 100%; margin-bottom: 0; }

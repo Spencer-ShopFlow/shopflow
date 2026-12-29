@@ -128,6 +128,7 @@
     <script src="js/core/db.js"></script>
     <script src="js/core/webhook.js"></script>
     <script src="js/core/betaSend.js"></script>
+    <script src="js/core/heldSend.js"></script>
 
     <!-- UI -->
     <script src="js/ui/toasts.js"></script>
@@ -160,6 +161,9 @@
     <script src="js/features/dashKeepers.js"></script>
     <script src="js/features/endClassKeepers.js"></script>
     <script src="js/features/attendanceEmails.js"></script>
+    <script src="js/features/people.js"></script>
+    <script src="js/features/teamFlags.js"></script>
+    <script src="js/features/courseData.js"></script>
 
     <!-- Pages -->
     <script src="js/pages/dashboard.js"></script>
@@ -175,6 +179,7 @@
     <script src="js/pages/misc.js"></script>
     <script src="js/pages/calendar.js"></script>
     <script src="js/pages/tasks.js"></script>
+    <script src="js/pages/course.js"></script>
     <script src="js/ui/guards.js"></script>
 
     <!-- Router + Init -->
@@ -191,6 +196,7 @@
     <link rel="stylesheet" href="css/blocks.css">
     <link rel="stylesheet" href="css/home.css">
     <link rel="stylesheet" href="css/settings.css">
+    <link rel="stylesheet" href="css/course.css">
     <link rel="stylesheet" href="css/calendar-tasks.css">
 </head>
 
@@ -367,13 +373,10 @@
                         <button type="button" class="menu-sheet__item" data-page="tasks"><i data-icon="check-square" class="icon-slot"></i><span class="menu-sheet__item-text">Tasks</span></button>
                         <button type="button" class="menu-sheet__item" data-page="settings"><i data-icon="gear" class="icon-slot"></i><span class="menu-sheet__item-text">Settings</span></button>
                     </div>
-                    <!-- Interim entries (her condition: nothing unreachable): B15 removes Teams, Assignments and Progress (C4),
-                         B16/B23 remove Skills, each when its new home exists -->
+                    <!-- Interim entries (her condition: nothing unreachable): B15 removed Teams, Assignments and Progress
+                         (their homes are the course page's tabs); B16/B23 remove Skills when its new home exists -->
                     <p class="menu-sheet__label">More</p>
                     <div class="menu-sheet__group menu-sheet__group--quiet" id="menu-more">
-                        <button type="button" class="menu-sheet__item" data-page="teams" data-interim="B15"><i data-icon="team" class="icon-slot"></i><span class="menu-sheet__item-text">Teams</span></button>
-                        <button type="button" class="menu-sheet__item" data-page="activities" data-interim="B15"><i data-icon="clipboard" class="icon-slot"></i><span class="menu-sheet__item-text">Assignments</span></button>
-                        <button type="button" class="menu-sheet__item" data-page="progress" data-interim="B15"><i data-icon="chart-up" class="icon-slot"></i><span class="menu-sheet__item-text">Progress</span></button>
                         <button type="button" class="menu-sheet__item" data-page="skills" data-interim="B16"><i data-icon="certificate" class="icon-slot"></i><span class="menu-sheet__item-text">Skills</span></button>
                     </div>
                     <p class="menu-sheet__label"><label for="schedule-selector">Schedule today</label></p>
@@ -490,6 +493,16 @@
                     <!-- Beta B12 (B12-1): "Absence emails for Period n were not sent · Review", one line each, dated;
                          they carry over until she reviews them and never send by themselves -->
                     <div id="home-absence-offers" class="home-offers" hidden></div>
+                    <!-- Beta B30 (i600, i454): "Before you go", what is still open today, from 2:55 PM (or the end of
+                         the last class on an early-dismissal day); drawn by homeView.renderCloseout, hidden otherwise -->
+                    <section id="home-closeout" class="card home-card home-closeout" aria-labelledby="home-closeout-title" hidden>
+                        <div class="home-closeout__head">
+                            <h3 class="card__title" id="home-closeout-title">Before you go</h3>
+                            <span class="home-closeout__count" id="home-closeout-count"></span>
+                        </div>
+                        <div class="home-card__body"></div>
+                        <div class="home-card__foot"><button type="button" id="home-closeout-done" class="btn btn--secondary">Done for today</button></div>
+                    </section>
                     <!-- Fix 5: two columns as the board: left Today's classes, Active assignments; right the Morning list
                          (only with items), Follow-ups, Behind, then the tiles. A hidden card takes no space. -->
                     <div class="home-c2-cols">
@@ -589,10 +602,17 @@
                     </div>
                 </header>
                 
-                <div class="activities-filters filter-switch" style="margin-bottom: var(--space-lg);">
-                    <button class="btn btn--primary student-filter-btn" data-filter="active" onclick="pages.students.setFilter('active')">Active this Period</button>
-                    <button class="btn btn--secondary student-filter-btn" data-filter="all" onclick="pages.students.setFilter('all')">All</button>
-                    <button class="btn btn--secondary student-filter-btn" data-filter="archived" onclick="pages.students.setFilter('archived')">Archived</button>    
+                <!-- Beta B15 (i619): the shop-wide Students page (Decisions v2 answer 1): search, All / Active / Archived
+                     (today's three filters and rules, rows #66, #67; Active keeps the header period's filter), and one row per
+                     student with a "More for <name>" menu. Wired in js/pages/students.js (no inline handlers). -->
+                <div class="students-tools">
+                    <label class="course-search" for="students-search"><span class="card__label">Find a student</span>
+                        <input type="search" id="students-search" class="form-input" autocomplete="off"></label>
+                    <div class="activities-filters filter-switch" id="students-filter-switch" role="group" aria-label="Which students">
+                        <button type="button" class="btn btn--secondary student-filter-btn" data-filter="all" aria-pressed="false">All</button>
+                        <button type="button" class="btn btn--primary student-filter-btn" data-filter="active" aria-pressed="true">Active</button>
+                        <button type="button" class="btn btn--secondary student-filter-btn" data-filter="archived" aria-pressed="false">Archived</button>
+                    </div>
                 </div>
                 
                 <div class="students-grid" id="students-grid">
@@ -656,6 +676,14 @@
                     <div style="display: flex; gap: 10px; margin-bottom: var(--space-md);">
                         <textarea id="note-input-student" class="form-control" placeholder="Add a note about this student..." rows="2" style="flex-grow: 1; resize: vertical; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);"></textarea>
                         <button id="save-note-btn-student" class="btn btn--secondary" style="align-self: flex-start;">Save Note</button>
+                    </div>
+                    <!-- Beta B33 (i608, i461): the contact log joins the notes; a Contact filter shows contacts only -->
+                    <div class="contact-log__bar">
+                        <button type="button" id="log-contact-btn-student" class="btn btn--secondary">Log a contact</button>
+                        <div class="filter-switch contact-log__filter" role="group" aria-label="Show notes">
+                            <button type="button" class="btn btn--secondary active" data-notes-filter="all" aria-pressed="true">All notes</button>
+                            <button type="button" class="btn btn--secondary" data-notes-filter="contact" aria-pressed="false">Contact</button>
+                        </div>
                     </div>
                     <div id="notes-list-student"></div>
                 </div>
@@ -744,10 +772,16 @@
             <section id="page-team-detail" class="page team-detail hidden">
                 <header class="page-header">
                     <div class="page-header__title-group">
-                        <button class="btn btn--secondary" onclick="router.navigate('teams')">← Back</button>
+                        <button type="button" class="btn btn--secondary" id="team-detail-back">← Back to Teams</button>
                         <h2 class="page-title" id="team-detail-title">Team Name</h2>
+                        <p class="card__label" id="team-detail-meta"></p>
                     </div>
-                    <button class="btn btn--secondary" id="edit-team-btn">Edit</button>
+                    <div class="page-header__actions team-detail__actions">
+                        <!-- Beta B33 (i608, i464): one message to every member's school address, held 30 s with Undo -->
+                        <button type="button" class="btn btn--secondary" id="team-email-btn">Email the team</button>
+                        <button type="button" class="btn btn--secondary" id="edit-team-btn">Edit</button>
+                        <button type="button" class="btn btn--danger" id="team-detail-delete">Delete</button>
+                    </div>
                 </header>
                 
                 <!-- Team Members -->
@@ -824,7 +858,7 @@
             <section id="page-activity-detail" class="page activity-detail-page hidden">
                 <header class="page-header">
                     <div class="page-header__title-group">
-                        <button class="btn btn--secondary" onclick="router.navigate('activities')">← Back to Assignments</button>
+                        <button class="btn btn--secondary" id="activity-detail-back" type="button">← Back to Assignments</button>
                         <h2 class="page-title" id="activity-detail-title"></h2>
                     </div>
                     <div class="page-header__actions">
@@ -2834,6 +2868,30 @@
             <!-- ==================================== -->
             <!-- PAGE: PROGRESS                       -->
             <!-- ==================================== -->
+            <!-- ==================================== -->
+            <!-- PAGE: COURSE (Beta B15, i619: boards C4, F1, F2, F3) -->
+            <!-- ==================================== -->
+            <section id="page-course" class="page course-page hidden" aria-labelledby="course-title">
+                <header class="page-header course-head">
+                    <div class="course-head__title">
+                        <span class="course-chip" id="course-chip" aria-hidden="true"></span>
+                        <div>
+                            <h2 class="page-title" id="course-title">Course</h2>
+                            <p class="card__label" id="course-meta"></p>
+                        </div>
+                    </div>
+                    <div class="filter-switch course-switch" id="course-period-switch" role="group" aria-label="Which period" hidden></div>
+                </header>
+                <div class="tabs course-tabs" id="course-tabs" role="tablist" aria-label="Course sections">
+                    <button type="button" role="tab" class="tab-btn" id="course-tab-overview" data-tab="overview" aria-controls="course-panel" aria-selected="true">Overview</button>
+                    <button type="button" role="tab" class="tab-btn" id="course-tab-students" data-tab="students" aria-controls="course-panel" aria-selected="false">Students</button>
+                    <button type="button" role="tab" class="tab-btn" id="course-tab-teams" data-tab="teams" aria-controls="course-panel" aria-selected="false">Teams</button>
+                    <button type="button" role="tab" class="tab-btn" id="course-tab-assignments" data-tab="assignments" aria-controls="course-panel" aria-selected="false">Assignments</button>
+                    <button type="button" role="tab" class="tab-btn" id="course-tab-skills" data-tab="skills" aria-controls="course-panel" aria-selected="false">Skills</button>
+                </div>
+                <div id="course-panel" class="course-panel" role="tabpanel" aria-label="Course section"></div>
+            </section>
+
             <section id="page-progress" class="page progress-page hidden">
                 <header class="page-header">
                     <h2 class="page-title">Student Progress</h2>
@@ -2962,6 +3020,20 @@
         </div>
     </div>
     
+    <!-- Beta B15 (i619): Import a contract guide from the course page. Settings' own card moves in here while open. -->
+    <div id="modal-course-guide" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="course-guide-title">
+        <div class="modal">
+            <div class="modal__header">
+                <h3 id="course-guide-title">Import a contract guide</h3>
+                <button type="button" class="modal__close" id="course-guide-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body" id="course-guide-slot"></div>
+            <div class="modal__footer">
+                <button type="button" class="btn btn--secondary" id="course-guide-done">Done</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Add/Edit Team Modal -->
     <div id="modal-team" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="modal">
@@ -4054,6 +4126,103 @@
 
     <!-- Beta B02 (i577): what a stopped send would have sent (js/core/betaSend.js). Last in the page, so it
          sits above any sheet that is open when a send is stopped (End of Class). -->
+    <!-- Beta B33 (i608): the contact log sheet (i461), the team email sheet (i464), the quick-look card (i467); js/features/people.js -->
+    <div id="modal-contact-log" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="contact-log-title">
+        <div class="modal" style="max-width: 520px;">
+            <div class="modal__header">
+                <h3 class="modal__title" id="contact-log-title">Log a contact</h3>
+                <button type="button" class="modal__close" id="contact-log-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <div class="form-group">
+                    <label class="form-label" for="contact-log-who">Who</label>
+                    <select id="contact-log-who" class="form-select"></select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="contact-log-how">How</label>
+                    <select id="contact-log-how" class="form-select"></select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="contact-log-date">When</label>
+                    <input type="date" id="contact-log-date" class="form-input">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="contact-log-text">What was said</label>
+                    <textarea id="contact-log-text" class="form-textarea" rows="4"></textarea>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="contact-log-followup">Follow-up date (optional; puts a reminder in Tasks)</label>
+                    <input type="date" id="contact-log-followup" class="form-input">
+                </div>
+                <p class="card__label contact-log__error" id="contact-log-error" role="alert"></p>
+            </div>
+            <div class="modal__footer save-bar">
+                <span class="save-bar__status" aria-live="polite"></span>
+                <button type="button" id="contact-log-cancel" class="btn btn--secondary">Cancel</button>
+                <button type="button" id="contact-log-save" class="btn btn--primary">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-team-email" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="team-email-title">
+        <div class="modal" style="max-width: 560px;">
+            <div class="modal__header">
+                <h3 class="modal__title" id="team-email-title">Email the team</h3>
+                <button type="button" class="modal__close" id="team-email-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p class="team-email__to"><span class="card__label">To</span> <strong id="team-email-count">0 members</strong> <span class="text-secondary text-sm" id="team-email-names"></span></p>
+                <p class="text-secondary text-sm" id="team-email-missing" hidden></p>
+                <div class="form-group">
+                    <label class="form-label" for="team-email-subject">Subject</label>
+                    <input type="text" id="team-email-subject" class="form-input" maxlength="120">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="team-email-message">Message</label>
+                    <textarea id="team-email-message" class="form-textarea" rows="5"></textarea>
+                </div>
+                <p class="text-secondary text-sm">It goes to each member's school address, 30 seconds after Send, with Undo.</p>
+                <p class="card__label contact-log__error" id="team-email-error" role="alert"></p>
+            </div>
+            <div class="modal__footer">
+                <button type="button" id="team-email-cancel" class="btn btn--secondary">Cancel</button>
+                <button type="button" id="team-email-send" class="btn btn--primary">Send</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-quick-look" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="quick-look-title">
+        <div class="modal" style="max-width: 480px;">
+            <div class="modal__header">
+                <h3 class="modal__title" id="quick-look-title">Quick look</h3>
+                <button type="button" class="modal__close" id="quick-look-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal__body" id="quick-look-body"></div>
+            <div class="modal__footer">
+                <button type="button" id="quick-look-done" class="btn btn--secondary">Close</button>
+                <button type="button" id="quick-look-open-page" class="btn btn--primary">Open student page</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Beta B30 (i600, i449): held sends the app closed on (js/core/heldSend.js); asked once on the next open -->
+    <div id="modal-held-sends" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="held-sends-title">
+        <div class="modal" style="max-width: 560px;">
+            <div class="modal__header">
+                <h3 class="modal__title" id="held-sends-title">Emails were waiting when ShopFlow closed</h3>
+                <button type="button" class="modal__close" id="held-sends-close" aria-label="Close (they keep waiting)">&times;</button>
+            </div>
+            <div class="modal__body">
+                <p class="text-secondary text-sm">Nothing goes until you tap Send.</p>
+                <div id="held-sends-list" class="held-sends"></div>
+            </div>
+            <div class="modal__footer">
+                <button type="button" class="btn btn--ghost" id="held-sends-discard-all">Discard all</button>
+                <button type="button" class="btn btn--primary" id="held-sends-send-all">Send all</button>
+            </div>
+        </div>
+    </div>
+
     <div id="modal-beta-would-send" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="beta-would-send-title">
         <div class="modal" style="max-width: 560px;">
             <div class="modal__header">

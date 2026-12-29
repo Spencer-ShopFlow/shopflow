@@ -329,8 +329,10 @@ export function b03Tests({ real }) {
                             if (p === 'activity-detail') return pages.activityDetail.open(1);
                             router.navigate(p, p === 'student-detail' ? 1 : p === 'team-detail' ? 1 : undefined);
                         }, p);
-                        await page.waitForTimeout(250);
-                        if (!(await page.evaluate(p => { const s = document.getElementById('page-' + p); return !!s && s.getClientRects().length > 0; }, p))) notShown.push(p);
+                        // B15 (i619) fix 1: today's Teams, Assignments and Progress routes open the course page
+                        const home = { teams: 'course', activities: 'course', progress: 'course' }[p] || p;
+                        await page.waitForTimeout(home === p ? 250 : 600);
+                        if (!(await page.evaluate(p => { const s = document.getElementById('page-' + p); return !!s && s.getClientRects().length > 0; }, home))) notShown.push(p);
                     }
                     assert(notShown.length === 0, 'pages that did not open: ' + notShown.join(', '));
                     const addresses = await page.evaluate(async () => {

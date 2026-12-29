@@ -15,6 +15,11 @@
 //                    dueDate set and dueMoment(dueDate) < now, js/ui/modals.js)
 //   her notes      - a student note written in the last 10 school days and after the last check-in,
 //                    except the notes she writes in the Alerts tab's "After you talk" box
+// Beta I643 (i643): a note ticked "At next check-in" (B17's atNextCheckIn: true) is listed on C1's check-in
+//   card under the student's line until a check-in for that student is completed after the tick (META,
+//   Dec 26): the tick is written only when the note is saved, so a ticked note waits while its createdAt is
+//   after the dashCheckIn:<uid> row's at (none, or Undo's cleared value, counts as no check-in). It keeps
+//   the student on the lists until then. No new stored field: atNextCheckIn and the check-in row are read.
 // Reads only, except the check-in and "Remind me next week" rows below, which are device settings
 // rows that sync as today's K2 rows do (natural key, never deleted: Undo writes a cleared value):
 //   dashCheckIn:<uid> = { date, at, keys }  keys = the alerts open at the check-in; a key not in it is
@@ -132,11 +137,15 @@ const studentAlerts = {
         const keys = new Set(checkIn && checkIn.date ? checkIn.keys || [] : []);
         const fresh = out.filter(it => !keys.has(it.key));
         const checkedIn = !!(checkIn && checkIn.date);
+        // I643: the notes ticked "At next check-in" that no completed check-in has come after, oldest first
+        const nextNotes = this.nextCheckInNotes(student, ctx.notes, after);
+        const extra = nextNotes.filter(n => !out.some(it => it.key === 'note:' + n.id)).length;
         return {
             student, items: out, rating, checkIn: checkedIn ? checkIn : null, checkedInToday: checkedIn && checkIn.date === ctx.today,
             snoozed, snoozeUntil: snoozed ? snoozeRow.until : null,
-            open: !snoozed && (checkedIn ? fresh.length > 0 : out.length > 0),
-            lead: out[0] || null
+            open: !snoozed && ((checkedIn ? fresh.length > 0 : out.length > 0) || nextNotes.length > 0),
+            lead: out[0] || null,
+            nextNotes, things: out.length + extra
         };
     },
 
@@ -176,6 +185,13 @@ const studentAlerts = {
         const sx = String(x ? x.since : ''), sy = String(y ? y.since : '');
         if (sx !== sy) return sx < sy ? 1 : -1;
         return b.items.length - a.items.length || sortByStudentName(a.student, b.student);
+    },
+
+    // I643: one student's notes ticked "At next check-in" (atNextCheckIn true) written after `after` (the
+    // last completed check-in's at, '' for none); deleted notes are already left out of `notes`
+    nextCheckInNotes: function(student, notes, after) {
+        return notes.filter(n => n.atNextCheckIn === true && Number(n.entityId) === Number(student.id) && String(n.createdAt || '') > String(after || ''))
+            .sort((a, b) => String(a.createdAt || '') < String(b.createdAt || '') ? -1 : String(a.createdAt || '') > String(b.createdAt || '') ? 1 : Number(a.id) - Number(b.id));
     },
 
     checkInState: function(student, rows) {

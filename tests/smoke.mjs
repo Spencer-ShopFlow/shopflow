@@ -26591,6 +26591,116 @@ const tests = [
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
+    },
+    {
+        name: 'beta I643 (i643) check-in card notes: a note ticked "At next check-in" is listed under that student\'s line on C1\'s check-in card until a check-in for that student is completed after the tick; a note with no tick, another student\'s ticked note, a note unticked later and a deleted note are not; after that check-in it is not listed at the one after (browser and Node clocks pinned together, Wed 16 Dec 2026 8:20 AM New York)',
+        fn: async ({ browser, base }) => i643WithClocks(async setNode => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '08:20' });
+            try {
+                setNode(await page.evaluate(() => Date.now()));   // Node's clock to the page's pinned instant
+                const ids = await b10Seed(page);
+                await b10Home(page);
+                await b11Alerts(page, ids);   // Maya: 3 things on period 1's card
+                const [ada, liam, maya] = ids.studentIds;
+                const iris = ids.p3[0];
+                // The notes' times come from Node's clock, so a browser-only clock would put them on other days
+                const nowMs = Date.now();
+                const yesterday = new Date(nowMs - 20 * 3600e3).toISOString();   // Tue 15 Dec, 12:20 PM New York
+                const weeksAgo = new Date(nowMs - 21 * 86400e3).toISOString();   // Wed 25 Nov: outside B11's 10-school-day note window
+                assert(/^2026-12-15T17:2/.test(yesterday) && /^2026-11-25T13:2/.test(weeksAgo), 'Node clock not pinned: ' + yesterday + ' ' + weeksAgo);
+                const n = await page.evaluate(async ({ ada, liam, maya, iris, yesterday, weeksAgo }) => {
+                    const add = (entityId, content, createdAt, tick) => db.notes.add(Object.assign({ entityType: 'student', entityId, content, createdAt, updatedAt: createdAt }, tick ? { atNextCheckIn: true } : {}));
+                    return {
+                        mayaTick: await add(maya, 'Fake note: talk about the bridge', yesterday, true),
+                        mayaPlain: await add(maya, 'Fake note: no tick', yesterday, false),
+                        adaOld: await add(ada, 'Fake note: ask about the jig', weeksAgo, true),
+                        liamTick: await add(liam, 'Fake note: brought the clamp back', yesterday, true),
+                        irisTick: await add(iris, 'Fake note: period 3 only', yesterday, true)
+                    };
+                }, { ada, liam, maya, iris, yesterday, weeksAgo });
+                // The card: each student line with the notes listed right under it
+                const card = () => page.evaluate(() => {
+                    const body = document.querySelector('#home-checkins .home-card__body');
+                    const out = { rows: [], stray: 0, text: body.innerText.replace(/\s+/g, ' ').trim() };
+                    let cur = null;
+                    for (const el of body.children) {
+                        if (el.classList.contains('home-row')) { cur = { id: el.dataset.studentId, line: el.innerText.replace(/\s+/g, ' ').trim(), notes: [], when: [] }; out.rows.push(cur); }
+                        else if (el.classList.contains('home-row__notes')) {
+                            if (!cur || el.dataset.studentId !== cur.id) { out.stray++; continue; }
+                            cur.notes = [...el.querySelectorAll('.home-row__note-text')].map(x => x.textContent);
+                            cur.when = [...el.querySelectorAll('.home-row__note-when')].map(x => x.textContent);
+                        }
+                    }
+                    return out;
+                });
+                const row = (v, id) => v.rows.find(r => r.id === String(id)) || null;
+                const show = v => JSON.stringify(v.rows.map(r => [r.line, r.notes]));
+                await b10Home(page);
+                let v = await card();
+                // 1. A ticked note is under its own student's line; the line's words stay B11's
+                assert(row(v, maya) && JSON.stringify(row(v, maya).notes) === JSON.stringify(['Fake note: talk about the bridge']), 'Maya\'s ticked note on the card: ' + show(v));
+                const mayaItems = await page.evaluate(async id => (await studentAlerts.forStudent(id)).items.length, maya);   // B11's own items (both her notes are in its window)
+                assert(row(v, maya).line === `M Maya Sample ${mayaItems} things` && row(v, maya).when[0] === 'At next check-in · Dec 15', 'Maya\'s line: ' + JSON.stringify(row(v, maya)) + ' B11 items ' + mayaItems);
+                assert(row(v, liam) && JSON.stringify(row(v, liam).notes) === JSON.stringify(['Fake note: brought the clamp back']) && row(v, liam).line === 'L Liam O\'Brien 1 thing', 'Liam: ' + show(v));
+                // A ticked note older than B11's note window still waits for the check-in, and brings the student onto the card
+                assert(row(v, ada) && JSON.stringify(row(v, ada).notes) === JSON.stringify(['Fake note: ask about the jig']) && row(v, ada).line === 'A Ada Tester 1 thing' && row(v, ada).when[0] === 'At next check-in · Nov 25', 'Ada\'s old ticked note: ' + show(v));
+                // 2. No tick, or another student's ticked note: not listed
+                assert(!/Fake note: no tick/.test(v.text) && !/period 3 only/.test(v.text) && v.stray === 0, 'an unticked or another student\'s note on period 1\'s card: ' + v.text);
+                await page.evaluate(() => homeView.choosePeriod('3'));
+                await page.waitForTimeout(300);
+                v = await card();
+                assert(row(v, iris) && JSON.stringify(row(v, iris).notes) === JSON.stringify(['Fake note: period 3 only']) && !/bridge|jig|clamp/.test(v.text), 'period 3: ' + show(v));
+                await page.evaluate(() => homeView.choosePeriod('1'));
+                await page.waitForTimeout(300);
+                // Privacy mode: the card's count only, no note words
+                await page.evaluate(async () => { privacyMode.set(true); await homeView.render(); });
+                await page.waitForTimeout(300);
+                v = await card();
+                assert(v.rows.length === 0 && /3 students to check in with/.test(v.text) && !/Fake note/.test(v.text), 'Privacy mode: ' + v.text);
+                await page.evaluate(async () => { privacyMode.set(false); await homeView.render(); });
+                // 3. Unticked later (the field set false) and deleted (the student page's Delete): no longer listed
+                await page.evaluate(async id => { await db.notes.update(id, { atNextCheckIn: false }); }, n.liamTick);
+                await page.evaluate(async ({ id, maya }) => { await studentPage.deleteNote(id, maya); }, { id: n.mayaTick, maya });
+                await b10Home(page);
+                v = await card();
+                assert(row(v, liam) && row(v, liam).notes.length === 0 && row(v, maya) && row(v, maya).notes.length === 0 && !/clamp|bridge/.test(v.text), 'unticked and deleted notes: ' + show(v));
+                assert(await page.evaluate(id => db.notes.get(id).then(x => !x), n.mayaTick), 'the deleted note is still stored');
+                // 4. The check-in: Checked in today on Ada's Alerts tab takes the note off; Undo puts it back; again, off
+                const checkIn = async () => {
+                    await page.evaluate(id => pages.studentDetail.openAlerts(id), ada);
+                    await page.waitForTimeout(800);
+                    await page.click('#sd-alert-checkin');
+                    await page.waitForTimeout(500);
+                    await b10Home(page);
+                };
+                await checkIn();
+                v = await card();
+                assert(!row(v, ada) && !/jig/.test(v.text), 'after the check-in: ' + show(v));
+                await page.evaluate(async id => { await studentAlerts.undoCheckIn(await db.students.get(id)); }, ada);
+                await b10Home(page);
+                v = await card();
+                assert(row(v, ada) && JSON.stringify(row(v, ada).notes) === JSON.stringify(['Fake note: ask about the jig']), 'after Undo check-in: ' + show(v));
+                await checkIn();
+                v = await card();
+                assert(!row(v, ada) && !/jig/.test(v.text), 'after the second check-in: ' + show(v));
+                // 5. The one after: Thu 17 Dec, 8:20 AM (both clocks), something new for Ada and a note ticked today; only today's note is listed
+                const next = b10Time(NEW_YORK, '08:20').getTime() + 86400e3;
+                setNode(next);
+                await page.clock.setSystemTime(next);
+                await b10Unlock(page);
+                const today = new Date(Date.now() - 3600e3).toISOString();   // Node: Thu 17 Dec, 7:20 AM New York
+                assert(/^2026-12-17T12:2/.test(today), 'Node clock not moved: ' + today);
+                await page.evaluate(async ({ ada, act, today }) => {
+                    await db.alerts.add({ alertKey: `overdue-${ada}-${act}`, type: 'overdue', title: 'Fake: overdue', detail: '', linkedEntityType: 'student', linkedEntityId: ada, since: '2026-12-17', createdAt: today });
+                    await db.notes.add({ entityType: 'student', entityId: ada, content: 'Fake note: new tick for the next one', createdAt: today, updatedAt: today, atNextCheckIn: true });
+                }, { ada, act: ids.activityId, today });
+                await b10Home(page);
+                assert(await page.evaluate(() => getTodayString()) === '2026-12-17', 'the browser clock did not move');
+                v = await card();
+                assert(row(v, ada) && JSON.stringify(row(v, ada).notes) === JSON.stringify(['Fake note: new tick for the next one']) && !/jig/.test(v.text), 'the check-in after: ' + show(v));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        })
     }
 ];
 
@@ -28442,4 +28552,19 @@ function b26Library() {
     for (const c of cw.createTargets) names.set(c.name, c.category);
     for (const a of cw.alreadyPresent) names.set(a.name, a.category);
     return [...names.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, category]) => ({ name, category }));
+}
+
+// Beta I643 (i643): one instant for the browser's clock (b10Open's page.clock) and for Node's, until i632's
+// shared helper lands. fn gets set(ms): from then on Node's Date runs from ms at the real pace (call it with the
+// page's Date.now() right after the page opens, and with the same ms as page.clock.setSystemTime to move both);
+// Node's own Date is put back when fn ends. (Node's Date stays real while openApp installs the page clock.)
+async function i643WithClocks(fn) {
+    const RealDate = globalThis.Date;
+    let offset = 0;
+    class PinnedDate extends RealDate {
+        constructor(...a) { if (a.length) super(...a); else super(RealDate.now() + offset); }
+        static now() { return RealDate.now() + offset; }
+    }
+    globalThis.Date = PinnedDate;
+    try { return await fn(ms => { offset = Number(ms) - RealDate.now(); }); } finally { globalThis.Date = RealDate; }
 }

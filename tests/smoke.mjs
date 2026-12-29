@@ -24867,7 +24867,8 @@ const tests = [
                         const res = await masteryEngine.recomputeAll(classId);
                         const g = res.students.find(x => String(x.studentId) === String(sid));
                         const r2 = x => (x == null ? '—' : String(Math.round(x * 100) / 100));
-                        const alerts = alertOrder.collect(await db.alerts.toArray(), await db.tasks.toArray()).filter(i => i.linkedEntityType === 'student' && String(i.linkedEntityId) === String(sid)).length;
+                        const sa = await studentAlerts.forStudent(sid);   // Beta 8 recipe "B11 meeting B15": the Alerts tab's count
+                        const alerts = sa ? sa.items.length : 0;
                         return { attendance: st.total ? st.pct + '%' : '—', missing: box ? box.previousElementSibling.textContent.trim() : null, eng: r2(g && g.technical.grade), prof: r2(g && g.professional.grade), alerts: String(alerts) };
                     }, { sid, classId: ids.classId });
                     const got = table[String(sid)];

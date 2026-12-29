@@ -6,7 +6,8 @@
 //                             now calls this helper too, so C4's "Teams done with each checkpoint" is the same count
 //   - attendanceSummary:     the student overview's attendance rule (row #82, students.js renderStudentDetail)
 //   - missingCount:          the student page's Assignments tab "Missing" count (students.js renderAssignmentsTab)
-//   - alertCount:            the student's open alerts in today's alert list (alertOrder.collect, the dashboard's list)
+//   - alertCount:            the student's open alerts: B11's per-student list (studentAlerts.load, the Alerts tab's),
+//                            or, given a plain list, today's alert list (alertOrder.collect, the dashboard's list)
 //   - statusOf:              today's Active / Upcoming / Past rule (activities.js loadAssignmentProgressCards)
 //   - levelCounts:           students at each level of the one engine (masteryEngine.recomputeAll through
 //                            skillsSummary.entryFor / skillsSummary.rows, B16's grid's reader; B15 fix 6)
@@ -82,7 +83,13 @@ const courseData = {
         }).length;
     },
 
+    // items: studentAlerts.load()'s result (B11: that student's own alerts, as the Alerts tab counts them),
+    // or a plain alert list (today's rule: the alerts linked to that student)
     alertCount: function(studentId, items) {
+        if (items && items.byStudent instanceof Map) {
+            const e = items.byStudent.get(String(studentId));
+            return e ? e.items.length : 0;
+        }
         return (items || []).filter(it => it.linkedEntityType === 'student' && String(it.linkedEntityId) === String(studentId)).length;
     },
 

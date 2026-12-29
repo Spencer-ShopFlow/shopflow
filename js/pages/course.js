@@ -8,7 +8,7 @@
 // Every number comes from today's rule (js/features/courseData.js, js/features/teamFlags.js).
 // No inline handlers: every control is wired with addEventListener.
 // ============================================
-/* global courseData, teamFlags */
+/* global courseData, teamFlags, studentAlerts */
 pages.course = {
     classId: null,
     tab: 'overview',
@@ -378,7 +378,11 @@ pages.course = {
         const attendance = await db.attendance.toArray();
         const activities = await db.activities.toArray();
         const submissions = await db.submissions.toArray();
-        const items = alertOrder.collect(await db.alerts.toArray(), await db.tasks.toArray());
+        // Beta 8 recipe "B11 meeting B15": F1's Alerts column counts B11's per-student alerts (studentAlerts, the
+        // Alerts tab's list), loaded once for the whole table; without B11 the plain alert list keeps today's rule
+        const items = typeof studentAlerts !== 'undefined'
+            ? await studentAlerts.load(d.today)
+            : alertOrder.collect(await db.alerts.toArray(), await db.tasks.toArray());
         const teams = excludeDeleted(await db.teams.toArray());
         const members = await db.teamMembers.toArray();
         let grades = new Map();

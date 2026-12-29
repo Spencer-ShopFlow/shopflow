@@ -794,7 +794,7 @@ const homeView = {
                 nextCard.querySelector('.home-next__shade').style.background = courseShade(nextCls);
             }
         }
-        await this.renderTodaysClasses(await this.dayPeriods(), hm);
+        await this.renderTodaysClasses(await this.dayPeriods(), hm, token);
         this.renderMorningList();
         await this.renderFollowUps();
         await this.renderWildcatTile();
@@ -836,9 +836,10 @@ const homeView = {
         });
     },
 
-    renderTodaysClasses: async function(times, hm) {
-        // B11: the rows are built off the page and put in at the end in one step, so two renders that overlap
-        // (the minute tick and an alert pass) cannot both append their rows
+    // B11 and I641: the rows are built off the page and drawn in one step, only by the newest render. A render
+    // that a later one has superseded (render token) adds nothing, so two renders in flight (the minute tick and
+    // an alert pass) never both append their rows
+    renderTodaysClasses: async function(times, hm, token = this._renderToken) {
         const live = document.querySelector('#home-classes .home-card__body');
         if (!live) return;
         const body = document.createDocumentFragment();
@@ -891,6 +892,7 @@ const homeView = {
             body.appendChild(row);
         }
         if (!any) this.empty(body, priv ? 'No classes today.' : 'No class periods set up yet. Add classes in Settings, then link them to periods.');
+        if (token !== this._renderToken) return;
         live.textContent = '';
         live.appendChild(body);
     },

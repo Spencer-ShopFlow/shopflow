@@ -7,7 +7,9 @@
 //                    (type 'overdue'); a rating not given (K4 Mirror, dashKeepers.mirrorStudents) is
 //                    listed on the tab as her own to-do, not as a thing to talk about
 //   absences       - K1, absent 2 or more of the last 10 school days (dashKeepers.absenceFlags), and
-//                    today's absence follow-up task (autoTasks absence-followup)
+//                    today's absence follow-up task (autoTasks absence-followup), and (Beta B31, i465) an
+//                    attendance pattern, absent 3 of the last 4 meetings on a weekday or of a period
+//                    (attendancePatterns in js/features/pacePatterns.js; counts only, never stored)
 //   a skill down   - K3 (dashKeepers.regressionFlag, the engine's own scores)
 //   tools          - an active check-out past its return date (the check-out sheet's own rule:
 //                    dueDate set and dueMoment(dueDate) < now, js/ui/modals.js)
@@ -58,7 +60,11 @@ const studentAlerts = {
         const members = excludeDeleted(await db.teamMembers.toArray());
         const noteStart = dashKeepers.lastSchoolDays(today, this.NOTE_WINDOW, niDays).pop() || today;
         const now = new Date();
-        const ctx = { today, niDays, k, items, rows, checkouts, inventory, notes, activities, checkpoints, completions, members, noteStart, now };
+        // B31 (i465): attendance patterns, from today's attendance records, computed here each time (never stored)
+        const patternIdx = attendancePatterns.index({ attendance: await db.attendance.toArray(), niDays, today, since: k.semesterStart });
+        const periodsOf = new Map();
+        k.periods.forEach(p => p.studentIds.forEach(id => { if (!periodsOf.has(id)) periodsOf.set(id, []); periodsOf.get(id).push(String(p.period)); }));
+        const ctx = { today, niDays, k, items, rows, checkouts, inventory, notes, activities, checkpoints, completions, members, noteStart, now, patternIdx, periodsOf };
 
         const byStudent = new Map();
         const mine = new Set();
@@ -93,6 +99,11 @@ const studentAlerts = {
         }
         // K1
         const abs = ctx.k.absences.find(a => String(a.student.id) === id);
+        // B31 (i465): an attendance pattern is one more item (K1 and a pattern say different things: both count)
+        if (ctx.patternIdx) attendancePatterns.forStudent(id, ctx.periodsOf.get(id) || [], ctx.patternIdx).forEach(p => add({
+            key: attendancePatterns.key(p), kind: 'attendance', title: attendancePatterns.title(p), detail: attendancePatterns.sentence(p),
+            facts: p.dates.map(d => this.fmtDate(d)), since: p.dates[p.dates.length - 1]
+        }));
         if (abs) add({ key: 'k1', kind: 'attendance', title: `Absent ${abs.count} of the last ${abs.of} days`, detail: `${abs.count} absences in the last ${abs.of} school days.`, facts: [`${abs.count} of ${abs.of} days`], since: ctx.today });
         // K3
         ctx.k.regressions.filter(r => r.student && String(r.student.id) === id).forEach(r => add({

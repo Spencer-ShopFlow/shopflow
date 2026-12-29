@@ -300,6 +300,24 @@ const s620Helpers = {
     scrub: page => page.evaluate(async () => { if (typeof autoBackup.scrubDeleted === 'function') await autoBackup.scrubDeleted(); })
 };
 
+// I646 (i646), beta build only (SHOPFLOW_BUILD=beta). The beta never pulls (B03: driveSyncPull.checkOnLoad
+// answers 'disabled' there, js/features/driveSync.js:1608, and a uid-mode copy between two beta databases is
+// refused by the sync epoch), so the two-device pull tests skip by name in the beta build, with the reason
+// below, and run unchanged in the normal build (9 tests):
+//   - I644 (i644) 6 path f: a pull of an older row from the second device changes nothing (id mode and uid mode)
+//   - I646 7 (no loss after the fix; was LOSS at 399d9a1): a newer row from the second device (feedback only) keeps the criterion scored on this one, on both devices (id mode and uid mode)
+//   - I646 same criterion on both devices: the newer time wins on both, even when the other row is newer (id mode and uid mode)
+//   - I646 old rows without times: a criterion in one copy only is kept; one in both with different values goes to the newer row (id mode and uid mode)
+//   - I646 a reset survives a sync: scored on both, reset on one, the other row newer, synced both ways: the criterion stays reset on both (id mode and uid mode)
+//   - I646 release order: a row that lost its times on a device still on esb-v138 falls back to the old-row rule (no criterion lost)
+//   - I646 14 (no loss after the fix; was LOSS at 399d9a1): only opening the dashboard and the Grading tab on the other device (auto-submissions, auto-status) makes its stale rows newer, and the next sync keeps the scored criteria (id mode and uid mode)
+//   - I646 formImport: a new form attempt on one device moves the graded scores into attempts[]; ... (syncs both ways)
+//   - I646 start-up order: on opening, the dashboard's empty rows are made before the download lands ... (the start-up pull)
+// Run in part in the beta build: "I646 Merge import" and "I646 13" in id mode only (a uid-mode Merge between
+// two beta databases is refused by design: "Only Replace All can bring it in"); "I646 de-dup" in its
+// Merge-import part only (no pull, B03).
+const I646_BETA_NO_PULL = 'I646 beta build: the beta never pulls (B03), so two fake devices cannot sync here; runs in the normal build';
+
 const tests = [
     {
         name: 'boot: the app opens with an empty database and no script errors',
@@ -25472,7 +25490,7 @@ const tests = [
     // I644 tests 6 and 11 come over unchanged (they guard the code I646 changes); I644 7, 9 and 10 flip from LOSS to no loss.
     {
         name: 'I644 (i644) 6 path f: a pull of an older row from the second device changes nothing (id mode and uid mode)',
-        skip: process.env.SHOPFLOW_BUILD === 'beta' ? 'I646 beta build: the beta never pulls (B03), so two fake devices cannot sync here; runs in the normal build' : false,
+        skip: process.env.SHOPFLOW_BUILD === 'beta' ? I646_BETA_NO_PULL : false,
         fn: async ({ browser, base }) => {
             for (const uid of [false, true]) {
                 const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);
@@ -25496,7 +25514,7 @@ const tests = [
     },
     {
         name: 'I646 7 (no loss after the fix; was LOSS at 399d9a1): a newer row from the second device (feedback only) keeps the criterion scored on this one, on both devices (id mode and uid mode)',
-        skip: process.env.SHOPFLOW_BUILD === 'beta' ? 'I646 beta build: the beta never pulls (B03), so two fake devices cannot sync here; runs in the normal build' : false,
+        skip: process.env.SHOPFLOW_BUILD === 'beta' ? I646_BETA_NO_PULL : false,
         fn: async ({ browser, base }) => {
             for (const uid of [false, true]) {
                 const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);
@@ -25593,7 +25611,7 @@ const tests = [
     },
     {
         name: 'I646 same criterion on both devices: the newer time wins on both, even when the other row is newer (id mode and uid mode)',
-        skip: process.env.SHOPFLOW_BUILD === 'beta' ? 'I646 beta build: the beta never pulls (B03), so two fake devices cannot sync here; runs in the normal build' : false,
+        skip: process.env.SHOPFLOW_BUILD === 'beta' ? I646_BETA_NO_PULL : false,
         fn: async ({ browser, base }) => {
             for (const uid of [false, true]) {
                 const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);
@@ -25617,7 +25635,7 @@ const tests = [
     },
     {
         name: 'I646 old rows without times: a criterion in one copy only is kept; one in both with different values goes to the newer row (id mode and uid mode)',
-        skip: process.env.SHOPFLOW_BUILD === 'beta' ? 'I646 beta build: the beta never pulls (B03), so two fake devices cannot sync here; runs in the normal build' : false,
+        skip: process.env.SHOPFLOW_BUILD === 'beta' ? I646_BETA_NO_PULL : false,
         fn: async ({ browser, base }) => {
             for (const uid of [false, true]) {
                 const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);
@@ -25643,7 +25661,7 @@ const tests = [
     },
     {
         name: 'I646 a reset survives a sync: scored on both, reset on one, the other row newer, synced both ways: the criterion stays reset on both (id mode and uid mode)',
-        skip: process.env.SHOPFLOW_BUILD === 'beta' ? 'I646 beta build: the beta never pulls (B03), so two fake devices cannot sync here; runs in the normal build' : false,
+        skip: process.env.SHOPFLOW_BUILD === 'beta' ? I646_BETA_NO_PULL : false,
         fn: async ({ browser, base }) => {
             for (const uid of [false, true]) {
                 const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);
@@ -25737,7 +25755,7 @@ const tests = [
     },
     {
         name: 'I646 release order: a row that lost its times on a device still on esb-v138 falls back to the old-row rule (no criterion lost)',
-        skip: process.env.SHOPFLOW_BUILD === 'beta' ? 'I646 beta build: the beta never pulls (B03), so two fake devices cannot sync here; runs in the normal build' : false,
+        skip: process.env.SHOPFLOW_BUILD === 'beta' ? I646_BETA_NO_PULL : false,
         fn: async ({ browser, base }) => {
             for (const uid of [false, true]) {
                 const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);
@@ -25787,6 +25805,209 @@ const tests = [
             const errs = real(errors).concat(real(fresh1.errors), real(fresh2.errors));
             assert(errs.length === 0, 'page errors: ' + errs.join(' | '));
             await fresh1.context.close(); await fresh2.context.close(); await context.close();
+        }
+    },
+    // ── I646 fix round (Dec 29): I644 tests 13 and 14 come over from PR #218 (da27dcb), flipped from LOSS to no loss and
+    // renamed as 7, 9 and 10 were; then the formImport test (the reset markers when scores move into attempts[]) and the
+    // real start-up order (init.js:174 pull and :175 dashboard on beta/main, neither awaited). Invented data only, STU-TEST ids. ──
+    {
+        name: 'I646 13 (no loss after the fix; was LOSS at 399d9a1): a Merge import of a newer file from the other device that lacks a criterion keeps the criterion scored on this one (id mode and uid mode)',
+        fn: async ({ browser, base }) => {
+            // I646 beta build: a uid-mode Merge between two beta databases is refused by design (only Replace All): id mode only there
+            for (const uid of (process.env.SHOPFLOW_BUILD === 'beta' ? [false] : [false, true])) {
+                const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);
+                const aid = ids.activityId, sid = ids.studentIds[0];
+                await i644Score(pc.page, aid, sid, 'Fake criterion one', 'Got it');
+                await i644Sync(pc.page, ipad.page);                  // both devices: criterion one
+                await pc.page.waitForTimeout(20);
+                await i644Score(pc.page, aid, sid, 'Fake criterion two', 'Almost');   // PC: both criteria, graded
+                await ipad.page.waitForTimeout(20);
+                // On the other device, feedback for the same student (a later time); then that device's Export JSON file
+                const ip = await i646Ids(ipad.page);
+                await ipad.page.evaluate(({ a, s }) => pages.activityDetail.saveFeedback(a, s, 'Fake feedback'), { a: ip.aid, s: ip.sid });
+                const file = await p20Helpers.exportFile(ipad.page);
+                const fileRows = (file.submissions || []).filter(r => String(r.activityId) === String(ip.aid) && String(r.studentId) === String(ip.sid));
+                const before = { pc: await i644Counts(pc.page, aid), fileRows: fileRows.length, fileScored: fileRows.reduce((t, r) => t + Object.keys(r.rubricScores || {}).length, 0) };
+                await i644MergeImport(pc.page, file);                // on the PC: Settings, Import, Merge, that file
+                const after = await i644Counts(pc.page, aid);
+                const row = await i644Row(pc.page, aid, sid);
+                console.log(`      I646-13 (${uid ? 'uid' : 'id'} mode) counts: ` + JSON.stringify({ before, after, pcStatus: row.status, pcGradedAt: row.gradedAt ? 'set' : String(row.gradedAt) }));
+                assert(before.pc.scored === 2 && before.pc.graded === 1 && before.fileRows === 1 && before.fileScored === 1, 'setup: ' + JSON.stringify(before));
+                // After the fix: both criteria stay on the PC (2 -> 2), and the file's newer feedback comes in
+                assert(after.scored === 2 && after.rows === 1, 'expected no loss (2 on the PC): ' + JSON.stringify(after));
+                assert(row.rubricScores['Fake criterion one'] === 'Got it' && row.rubricScores['Fake criterion two'] === 'Almost' && row.feedback === 'Fake feedback', 'PC row: ' + JSON.stringify({ n: Object.keys(row.rubricScores).length, fb: !!row.feedback }));
+                await close();
+            }
+        }
+    },
+    {
+        name: 'I646 14 (no loss after the fix; was LOSS at 399d9a1): only opening the dashboard and the Grading tab on the other device (auto-submissions, auto-status) makes its stale rows newer, and the next sync keeps the scored criteria (id mode and uid mode)',
+        skip: process.env.SHOPFLOW_BUILD === 'beta' ? I646_BETA_NO_PULL : false,
+        fn: async ({ browser, base }) => {
+            for (const uid of [false, true]) {
+                const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);
+                const aid = ids.activityId, [s1, s2, s3] = ids.studentIds;
+                // On the PC: checkpoint 1 done for STU-TEST-1 and STU-TEST-2; a not-started row for STU-TEST-1 only
+                await pc.page.evaluate(async ({ aid, cp, s1, s2 }) => {
+                    const t = new Date().toISOString();
+                    for (const sid of [s1, s2]) await db.checkpointCompletions.add({ checkpointId: cp, studentId: sid, completed: true, completedAt: t, createdAt: t, updatedAt: t });
+                    await db.submissions.add({ activityId: aid, studentId: s1, status: 'not-started', submittedAt: t, updatedAt: t });
+                }, { aid, cp: ids.checkpointIds[0], s1, s2 });
+                await i644Sync(pc.page, ipad.page);                      // the other device: those two completions and that one row
+                await pc.page.waitForTimeout(20);
+                // On the PC: every criterion for three students (three graded rows)
+                for (const sid of [s1, s2, s3]) {
+                    await i644Score(pc.page, aid, sid, 'Fake criterion one', 'Got it');
+                    await i644Score(pc.page, aid, sid, 'Fake criterion two', 'Almost');
+                }
+                const pcBefore = await i644Counts(pc.page, aid);
+                const pcTimes = await pc.page.evaluate(aid => db.submissions.where('activityId').equals(aid).toArray().then(r => Object.fromEntries(r.map(x => [x.studentId, x.updatedAt]))), aid);
+                await ipad.page.waitForTimeout(20);
+                const ipadRow = sid => ipad.page.evaluate(({ aid, sid }) => db.submissions.where('activityId').equals(aid).filter(s => s.studentId === sid).first(), { aid, sid });
+                const r1Start = await ipadRow(s1);
+                // The other device: the dashboard's auto-submissions (autoTasks.js:892), then the assignment's Grading tab (auto-status, :659)
+                await ipad.page.evaluate(() => autoTasks.initializeSubmissions());
+                const r1AfterInit = await ipadRow(s1), r2AfterInit = await ipadRow(s2), r3AfterInit = await ipadRow(s3);
+                await i644OpenGrading(ipad.page, aid);
+                const r1AfterGrading = await ipadRow(s1);
+                const ipadCounts = await i644Counts(ipad.page, aid);
+                await i644Sync(ipad.page, pc.page);                      // the PC's next pull
+                const pcAfter = await i644Counts(pc.page, aid);
+                const per = {}, merged = {};
+                for (const [k, sid] of [['STU-TEST-1', s1], ['STU-TEST-2', s2], ['STU-TEST-3', s3]]) {
+                    per[k] = (await i644Counts(pc.page, aid, sid)).scored;
+                    const r = await i644Row(pc.page, aid, sid);
+                    merged[k] = { status: r.status, gradedAt: r.gradedAt ? 'set' : String(r.gradedAt) };
+                }
+                // The PC's Grading tab: does its auto-status raise the merged rows back to graded?
+                await i644OpenGrading(pc.page, aid);
+                const afterTab = {};
+                for (const [k, sid] of [['STU-TEST-1', s1], ['STU-TEST-2', s2], ['STU-TEST-3', s3]]) {
+                    const r = await i644Row(pc.page, aid, sid);
+                    afterTab[k] = { status: r.status, gradedAt: r.gradedAt ? 'set' : String(r.gradedAt), scored: Object.keys(r.rubricScores || {}).length };
+                }
+                await i644Sync(pc.page, ipad.page);                      // and the other device pulls the PC's
+                const ipadAfter = await i644Counts(ipad.page, aid);
+                const out = {
+                    pcBefore, ipad: ipadCounts, pcAfter, pcScoredAfter: per, mergedRows: merged, afterPcGradingTab: afterTab, ipadAfter,
+                    s1: { start: r1Start.status, afterInit: r1AfterInit.status, initKeptTime: r1AfterInit.updatedAt === r1Start.updatedAt, afterGrading: r1AfterGrading.status, newerThanPc: r1AfterGrading.updatedAt > pcTimes[s1] },
+                    s2: { madeByInit: !!r2AfterInit, status: r2AfterInit && r2AfterInit.status, newerThanPc: !!r2AfterInit && r2AfterInit.updatedAt > pcTimes[s2] },
+                    s3: { madeByInit: !!r3AfterInit, newerThanPc: !!r3AfterInit && r3AfterInit.updatedAt > pcTimes[s3] }
+                };
+                console.log(`      I646-14 (${uid ? 'uid' : 'id'} mode) counts: ` + JSON.stringify(out));
+                assert(pcBefore.rows >= 3 && pcBefore.scored === 6 && pcBefore.graded === 3, 'setup: ' + JSON.stringify(pcBefore));
+                assert(out.s1.start === 'not-started' && out.s1.afterInit === 'not-started' && out.s1.initKeptTime, 'setup on the other device: ' + JSON.stringify(out.s1));
+                assert(out.s1.afterGrading === 'in-progress' && out.s1.newerThanPc, 'the Grading tab did not raise the stale row with a newer time: ' + JSON.stringify(out.s1));
+                assert(out.s2.madeByInit && out.s2.newerThanPc && out.s3.madeByInit && out.s3.newerThanPc, 'auto-submissions did not make newer rows: ' + JSON.stringify({ s2: out.s2, s3: out.s3 }));
+                assert(ipadCounts.scored === 0, 'the other device has no scores: ' + JSON.stringify(ipadCounts));
+                // After the fix: all six criteria scored on the PC are still there after its next pull (6 -> 6), and on the other device after its pull
+                assert(pcAfter.scored === 6 && per['STU-TEST-1'] === 2 && per['STU-TEST-2'] === 2 && per['STU-TEST-3'] === 2, 'expected no loss (6 -> 6): ' + JSON.stringify({ pcAfter, per }));
+                assert(ipadAfter.scored === 6, 'expected 6 on the other device after its pull: ' + JSON.stringify(ipadAfter));
+                await close();
+            }
+        }
+    },
+    {
+        name: 'I646 formImport: a new form attempt on one device moves the graded scores into attempts[]; the other device still holds the older scored row; after syncing both ways both devices show 0 live criteria and both in attempts[0] (scored after the fix, and rows from before it; id mode and uid mode)',
+        skip: process.env.SHOPFLOW_BUILD === 'beta' ? I646_BETA_NO_PULL : false,
+        fn: async ({ browser, base }) => {
+            for (const uid of [false, true]) for (const old of [false, true]) {
+                const mode = `${uid ? 'uid' : 'id'} mode, ${old ? 'rows from before the fix' : 'scored after the fix'}`;
+                const { pc, ipad, ids, close } = await i644TwoDevices(browser, base, uid);
+                const aid = ids.activityId, sid = ids.studentIds[0];
+                const ip = await i646Ids(ipad.page);
+                if (!old) {
+                    await i644Score(pc.page, aid, sid, 'Fake criterion one', 'Got it');
+                    await i644Score(pc.page, aid, sid, 'Fake criterion two', 'Almost');   // graded, with rubricScoreTimes
+                } else {
+                    // A graded row as esb-v138 wrote it: both criteria, no rubricScoreTimes
+                    await pc.page.evaluate(({ aid, sid }) => db.transaction('rw', db.submissions, async () => {
+                        syncHooks.markBulk();
+                        const t = '2026-12-01T15:00:00.000Z';
+                        await db.submissions.add({ activityId: aid, studentId: sid, status: 'graded', rubricScores: { 'Fake criterion one': 'Got it', 'Fake criterion two': 'Almost' }, score: null, feedback: '', gradedAt: t, submittedAt: '2026-12-01T14:00:00.000Z', createdAt: t, updatedAt: t });
+                    }), { aid, sid });
+                }
+                await i644Sync(pc.page, ipad.page);                  // the other device: the same graded row
+                const before = { pc: await i644Counts(pc.page, aid, sid), ipad: await i644Counts(ipad.page, ip.aid, ip.sid) };
+                // On the PC: a newer form response comes in (Check Submissions); the graded scores move into attempts[]
+                await pc.page.evaluate(aid => {
+                    localStorage.setItem('webhook_wildcat', 'https://script.google.com/macros/s/TEST/exec');
+                    localStorage.setItem('webhook_token', 'test-token');
+                    localStorage.setItem('automations-enabled', 'true');
+                    return db.activities.update(aid, { formSpreadsheetId: 'FAKE-SHEET-I646' });
+                }, aid);
+                const later = new Date(Date.now() + 60000).toISOString();
+                pc.stub.reply('check_form_submissions', { status: 'success', headers: [], submissions: [{ timestamp: later, email: 'stu-test-1@example.test', totalScore: 1, totalPossible: 2, answers: [{ question: 'Fake Q1', answer: 'A', score: 1, maxPoints: 2 }] }] });
+                await i644Dash(pc.page);
+                const moved = await i644Counts(pc.page, aid, sid);
+                await i644Sync(ipad.page, pc.page);                  // the PC pulls the other device's older scored row
+                await i644Sync(pc.page, ipad.page);                  // and the other device pulls the PC's
+                const after = { pc: await i644Counts(pc.page, aid, sid), ipad: await i644Counts(ipad.page, ip.aid, ip.sid) };
+                const row = await i644Row(pc.page, aid, sid), irow = await i644Row(ipad.page, ip.aid, ip.sid);
+                const a0 = r => Object.keys(((r.attempts || [])[0] || {}).rubricScores || {}).length;
+                const out = { before, moved, after, attempts0: [a0(row), a0(irow)], status: [row.status, irow.status], markers: Object.keys(row.rubricScoreTimes || {}).length };
+                console.log(`      I646 formImport (${mode}): ` + JSON.stringify(out));
+                assert(before.pc.scored === 2 && before.pc.graded === 1 && before.ipad.scored === 2, 'setup: ' + JSON.stringify(before));
+                assert(moved.scored === 0 && moved.attemptsScored === 2, 'the new attempt did not move the scores: ' + JSON.stringify(moved));
+                // After the fix: the moved scores do not come back into the live row from the other device's older copy
+                assert(after.pc.scored === 0 && after.ipad.scored === 0 && after.pc.rows === 1 && after.ipad.rows === 1, 'expected 0 live criteria on both: ' + JSON.stringify(out));
+                assert(a0(row) === 2 && a0(irow) === 2 && after.pc.attemptsScored === 2 && after.ipad.attemptsScored === 2, 'expected both criteria in attempts[0] on both: ' + JSON.stringify(out));
+                await close();
+            }
+        }
+    },
+    {
+        name: 'I646 start-up order: on opening, the dashboard\'s empty rows are made before the download lands (init.js:174 pull and :175 dashboard on beta/main, neither awaited); no criterion is lost',
+        skip: process.env.SHOPFLOW_BUILD === 'beta' ? I646_BETA_NO_PULL : false,
+        fn: async ({ browser, base }) => {
+            const stub = new WebhookStub();
+            const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'drive-sync-enabled': 'true', 'drive-sync-password': 'test-sync-pass', 'automations-enabled': 'true' };
+            const pc = await openApp(browser, base, { stub, localStorageInit: ls });
+            // The other device is an iPad on every load (its user agent), so its start-up pull reads the PC's Drive copy
+            const ipad = await openApp(browser, base, { stub, localStorageInit: ls, initScript: () => { Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)' }); } });
+            const ids = await i644Setup(pc.page);
+            await i644Setup(ipad.page);
+            for (const d of [pc, ipad]) await d.page.evaluate(() => { pages.activityDetail._data = pages.activityDetail._data || { allStudents: [] }; });
+            const ip = await i646Ids(ipad.page);
+            const ipadRows = () => ipad.page.evaluate(aid => db.submissions.where('activityId').equals(aid).toArray().then(r => r.map(x => ({ sid: x.studentId, n: Object.keys(x.rubricScores || {}).length, status: x.status, gradedAt: x.gradedAt ? 'set' : String(x.gradedAt), updatedAt: x.updatedAt }))), ip.aid);
+            const startRows = (await ipadRows()).length;
+            // On the PC: both criteria for STU-TEST-1..3 (three graded rows), then its upload to Drive
+            for (const sid of ids.studentIds.slice(0, 3)) {
+                await i644Score(pc.page, ids.activityId, sid, 'Fake criterion one', 'Got it');
+                await i644Score(pc.page, ids.activityId, sid, 'Fake criterion two', 'Almost');
+            }
+            const pcBefore = await i644Counts(pc.page, ids.activityId);
+            const pcLatest = await pc.page.evaluate(aid => db.submissions.where('activityId').equals(aid).toArray().then(r => r.map(x => x.updatedAt).sort().pop()), ids.activityId);
+            await pc.page.evaluate(async () => { driveSync._dirty = true; await driveSync.push(); });
+            const uploaded = !!stub.driveFiles.PC;
+            // The iPad opens the app again; its start-up download is slow (3 s), so the dashboard starts first
+            const pullsBefore = stub.callsFor('load_from_drive').length;
+            stub.delay('load_from_drive', 3000);
+            await ipad.page.reload({ waitUntil: 'load' });
+            await waitForStartup(ipad.page);
+            let early = [];
+            for (let i = 0; i < 50; i++) { early = await ipadRows(); if (early.length >= 4) break; await ipad.page.waitForTimeout(50); }
+            const pullStarted = stub.callsFor('load_from_drive').length > pullsBefore;
+            let late = [];
+            for (let i = 0; i < 100; i++) { late = await ipadRows(); if (late.reduce((t, r) => t + r.n, 0) >= 6) break; await ipad.page.waitForTimeout(100); }
+            await ipad.page.waitForTimeout(500);
+            delete stub.delays.load_from_drive;
+            late = await ipadRows();
+            const applied = ipad.logs.some(l => /applying pulled data silently/.test(l));
+            const out = {
+                pcBefore, uploaded, startRows, pullStarted, applied,
+                early: { rows: early.length, scored: early.reduce((t, r) => t + r.n, 0), newerThanPc: early.filter(r => r.updatedAt > pcLatest).length },
+                late: { rows: late.length, students: new Set(late.map(r => r.sid)).size, scored: late.reduce((t, r) => t + r.n, 0), perStudent: late.map(r => r.n), status: late.map(r => r.status), gradedAt: late.map(r => r.gradedAt) }
+            };
+            console.log('      I646 start-up order: ' + JSON.stringify(out));
+            assert(pcBefore.scored === 6 && pcBefore.graded === 3 && uploaded && startRows === 0, 'setup: ' + JSON.stringify(out));
+            // The race as it happens at start-up: the dashboard's empty rows (newer than the PC's) exist before the download lands
+            assert(out.pullStarted && out.early.rows === 4 && out.early.scored === 0 && out.early.newerThanPc === 4, 'the empty rows were not made before the download landed: ' + JSON.stringify(out));
+            // After the fix: the download keeps every criterion (6), one row per student
+            assert(out.applied && out.late.scored === 6 && out.late.rows === 4 && out.late.students === 4, 'expected no loss at start-up (6 criteria, 4 rows): ' + JSON.stringify(out));
+            const errs = real(pc.errors).concat(real(ipad.errors));
+            assert(errs.length === 0, 'page errors: ' + errs.join(' | '));
+            await pc.context.close(); await ipad.context.close();
         }
     }
 ];
@@ -27559,12 +27780,24 @@ function b26Library() {
     return [...names.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, category]) => ({ name, category }));
 }
 
-// ── I646 (i646) helpers. The I644 helpers below come over from PR #218 (83f7c97) unchanged. ──
+// ── I646 (i646) helpers. The I644 helpers below come over from PR #218 unchanged (83f7c97; i644Anon, the i644Setup line
+// that calls it, and i644MergeImport from da27dcb in the Dec 29 fix round). ──
 async function i644Rubric(page, activityId) {
     await page.evaluate(aid => db.activities.update(aid, { scoringType: 'rubric', rubric: { levels: ['Got it', 'Almost', 'Not yet'], criteria: [{ name: 'Fake criterion one' }, { name: 'Fake criterion two' }] } }), activityId);
 }
+// I644 fix 1 (from #218 at da27dcb, I646 fix round): the shared seed gives its fake students invented first names;
+// I644 and I646 use STU-TEST ids only, so every test renames them to their ids (name and email) before it starts
+async function i644Anon(page) {
+    await page.evaluate(async () => {
+        for (const s of await db.students.toArray()) {
+            if (!/^STU-TEST-\d+$/.test(s.anonId || '')) continue;
+            await db.students.update(s.id, { firstName: s.anonId, lastName: '', name: s.anonId, email: s.anonId.toLowerCase() + '@example.test' });
+        }
+    });
+}
 async function i644Setup(page) {
     const ids = await seedFakeData(page);
+    await i644Anon(page);
     await i644Rubric(page, ids.activityId);
     return ids;
 }
@@ -27634,6 +27867,16 @@ async function i644TwoDevices(browser, base, uid) {
         assert(errs.length === 0, 'page errors: ' + errs.join(' | '));
     };
     return { pc, ipad, ids, close };
+}
+// Settings, Import, Merge with a staged Export JSON file (the 1.2 s reload after it is skipped, as in I644 12)
+async function i644MergeImport(page, file) {
+    await page.evaluate(async data => {
+        pages.settings._importStaged = data;
+        const st = window.setTimeout;
+        window.setTimeout = (fn, ms, ...a) => (ms === 1200 && /reload/.test(String(fn))) ? 0 : st(fn, ms, ...a);
+        try { await pages.settings.executeImport('merge'); } finally { window.setTimeout = st; }
+    }, file);
+    await page.waitForTimeout(100);
 }
 // One sync direction: the receiving device applies the sending device's sync file (as a pull does)
 async function i644Sync(fromPage, toPage) {

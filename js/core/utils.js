@@ -957,3 +957,93 @@ function renderTaskCard(task, options = {}) {
 
     return el;
 }
+
+// ── I646: rubric scores merge criterion by criterion (data-loss safety fix) ──
+// A submission row keeps one score per rubric criterion (rubricScores[name]) and, since I646, the
+// time each criterion was last scored or reset (rubricScoreTimes[name], ISO, the clock updatedAt
+// uses). A reset deletes the score and keeps its time: a reset marker. Where two copies of one
+// (activityId, studentId) row meet (the Drive sync pull in id and uid mode, Merge import, and the
+// de-dup steps after them), rubricScores becomes the union of both, criterion by criterion; every
+// other field of the row stays newer-wins as before. Per criterion:
+//  - only one copy knows it (a score or a reset marker): that copy's is kept;
+//  - both have a time: the newer time wins (its score, or its reset);
+//  - a copy with no time for it (a row written before I646, or by a device still on esb-v138)
+//    counts its row's updatedAt as the time; the same value on both sides is simply kept;
+//  - an exact tie: the newer row, then a fixed order, so both devices settle on the same answer.
+// Nothing here writes on its own: callers write the result only as part of a merge.
+const rubricMerge = {
+    _has: (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k),
+    _cmp: function(a, b) {
+        const x = Date.parse(a), y = Date.parse(b);
+        if (!isNaN(x) && !isNaN(y)) return x === y ? 0 : (x > y ? 1 : -1);
+        a = String(a || ''); b = String(b || '');
+        return a === b ? 0 : (a > b ? 1 : -1);
+    },
+    rowTime: r => String((r && (r.updatedAt || r.createdAt)) || ''),
+    // One copy's knowledge of one criterion, or null if it has none
+    _side: function(row, k) {
+        const s = (row && row.rubricScores) || {}, t = (row && row.rubricScoreTimes) || {};
+        const has = this._has(s, k), time = this._has(t, k) && t[k] ? String(t[k]) : '';
+        if (!has && !time) return null;
+        return { has, v: has ? s[k] : undefined, t: time, e: time || this.rowTime(row), row };
+    },
+    _same: (x, y) => x.has === y.has && (!x.has || JSON.stringify(x.v) === JSON.stringify(y.v)),
+    // The union of two copies' rubric fields: { rubricScores, rubricScoreTimes? }, or null when
+    // neither copy has either field. rubricScoreTimes is in the result only if a copy had it.
+    merge: function(a, b) {
+        const hasScores = !!(a && a.rubricScores) || !!(b && b.rubricScores);
+        const hasTimes = !!(a && a.rubricScoreTimes) || !!(b && b.rubricScoreTimes);
+        if (!hasScores && !hasTimes) return null;
+        const keys = new Set();
+        for (const r of [a, b]) for (const f of ['rubricScores', 'rubricScoreTimes']) {
+            if (r && r[f] && typeof r[f] === 'object') Object.keys(r[f]).forEach(k => keys.add(k));
+        }
+        const scores = {}, times = {};
+        for (const k of keys) {
+            const x = this._side(a, k), y = this._side(b, k);
+            let w;
+            if (!x || !y) w = x || y;
+            else if (this._same(x, y)) w = this._cmp(x.t, y.t) >= 0 ? x : y;
+            else {
+                let c = this._cmp(x.e, y.e);
+                if (c === 0) c = this._cmp(this.rowTime(a), this.rowTime(b));
+                if (c === 0) c = JSON.stringify([x.has, x.v === undefined ? null : x.v]) >= JSON.stringify([y.has, y.v === undefined ? null : y.v]) ? 1 : -1;
+                w = c > 0 ? x : y;
+            }
+            if (w.has) scores[k] = w.v;
+            if (w.t) times[k] = w.t;
+        }
+        const out = { rubricScores: scores };
+        if (hasTimes) out.rubricScoreTimes = times;
+        return out;
+    },
+    // Fold several copies of one row into the first (the de-dup steps: the kept row first). Returns
+    // the kept row's new rubric fields, or null when no copy has any.
+    mergeAll: function(rows) {
+        let acc = rows[0], m = null;
+        for (const r of rows.slice(1)) {
+            const step = this.merge(acc, r);
+            if (step) { m = step; acc = { ...acc, ...step }; }
+        }
+        return m;
+    },
+    _canon: function(o) {
+        if (!o || typeof o !== 'object') return JSON.stringify(o === undefined ? null : o);
+        return JSON.stringify(Object.keys(o).sort().map(k => [k, o[k]]));
+    },
+    // True if writing m onto row would change its rubric fields
+    differs: function(row, m) {
+        if (!m) return false;
+        if (this._canon(row && row.rubricScores) !== this._canon(m.rubricScores)) return true;
+        if (this._has(m, 'rubricScoreTimes') && this._canon(row && row.rubricScoreTimes) !== this._canon(m.rubricScoreTimes)) return true;
+        return false;
+    },
+    // A reset marker, now, for every criterion a row holds (used when its scores move into attempts[])
+    resetAll: function(row, now) {
+        const t = {};
+        for (const f of ['rubricScores', 'rubricScoreTimes']) {
+            if (row && row[f] && typeof row[f] === 'object') Object.keys(row[f]).forEach(k => { t[k] = now; });
+        }
+        return t;
+    }
+};

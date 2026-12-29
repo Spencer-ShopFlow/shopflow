@@ -146,8 +146,66 @@ export async function launch() {
     // I638: every context this browser makes (browser.newContext, and browser.newPage, which makes its own
     // context through newContext) gets the unpkg guard before any page can open in it
     const newContext = browser.newContext.bind(browser);
-    browser.newContext = async (...args) => { const context = await newContext(...args); guardContext(context); return context; };
+    browser.newContext = async (...args) => { const context = await newContext(...args); guardContext(context); await clockContext(context); return context; };
     return browser;
+}
+
+// --- I632 (i632): one clock for Node and the browser ---
+// pinClock(instant) moves Node's Date AND the Date of every browser context made after it (by launch()'s browser:
+// openApp, browser.newContext, browser.newPage) to the same instant, and both keep running from there (only Date
+// moves; timers, performance.now and the sync tests' waits are untouched). A test that reads today's date, month,
+// year or school year calls it first, before it opens any page, so it gives the same result on any day and in any
+// zone the run uses. run() puts the real clock back after every test. A browser-only clock (page.clock.install /
+// clockTime) still works on top of it, for a test that jumps time inside the page; both then start at one instant.
+// The offset is kept from the machine's own clock (window.__nativeDate in the page), so a reload does not restart it.
+const nativeDate = globalThis.__nativeDate || Date;
+globalThis.__nativeDate = nativeDate;
+const clockState = { offset: null, before: null };
+function shiftedDate(N, offsetOf) {
+    function ShiftedDate(...a) {
+        if (!new.target) return new N(N.now() + offsetOf()).toString();
+        if (a.length === 0) return Reflect.construct(N, [N.now() + offsetOf()], new.target);
+        return Reflect.construct(N, a, new.target);
+    }
+    ShiftedDate.prototype = N.prototype;
+    // the statics stay non-enumerable like the native ones (Playwright's clock copies a Date's enumerable own properties)
+    for (const [k, v] of [['now', () => N.now() + offsetOf()], ['parse', N.parse], ['UTC', N.UTC], ['toString', () => 'function Date() { [native code] }']]) {
+        Object.defineProperty(ShiftedDate, k, { value: v, writable: true, configurable: true, enumerable: false });
+    }
+    Object.defineProperty(ShiftedDate, 'name', { value: 'Date' });
+    return ShiftedDate;
+}
+export function pinClock(instant) {
+    const t = typeof instant === 'number' ? instant : nativeDate.parse(instant);
+    if (!Number.isFinite(t)) throw new Error('pinClock: not an instant: ' + instant);
+    if (clockState.offset === null) clockState.before = globalThis.Date;
+    clockState.offset = t - nativeDate.now();
+    globalThis.Date = shiftedDate(nativeDate, () => clockState.offset);
+    return clockState.offset;
+}
+export function unpinClock() {
+    if (clockState.offset === null) return;
+    globalThis.Date = clockState.before;
+    clockState.offset = null;
+    clockState.before = null;
+}
+export function clockPinned() { return clockState.offset !== null; }
+async function clockContext(context) {
+    if (clockState.offset === null) return;
+    await context.addInitScript(off => {
+        const N = window.__nativeDate || (window.__nativeDate = Date);
+        function ShiftedDate(...a) {
+            if (!new.target) return new N(N.now() + off).toString();
+            if (a.length === 0) return Reflect.construct(N, [N.now() + off], new.target);
+            return Reflect.construct(N, a, new.target);
+        }
+        ShiftedDate.prototype = N.prototype;
+        for (const [k, v] of [['now', () => N.now() + off], ['parse', N.parse], ['UTC', N.UTC], ['toString', () => 'function Date() { [native code] }']]) {
+            Object.defineProperty(ShiftedDate, k, { value: v, writable: true, configurable: true, enumerable: false });
+        }
+        Object.defineProperty(ShiftedDate, 'name', { value: 'Date' });
+        window.Date = ShiftedDate;
+    }, clockState.offset);
 }
 
 // --- Beta B02 (i577): the network watch, over every test ---
@@ -340,17 +398,19 @@ export async function run(tests) {
         if (!inShard(t.name)) continue;
         if (only.length && !only.some(o => t.name.includes(o))) continue;
         if (t.skip) { skipped++; console.log(`SKIP  ${t.name} — ${t.skip}`); continue; }
-        const started = Date.now();
+        const started = nativeDate.now();   // I632: the real clock, whatever a test pins
         networkWatch.reset();
         unpkgGuard.reset();
         // I638: a request to unpkg.com fails the test whatever else happened; it is never a flake
         const unpkgFailure = () => unpkgGuard.hits.length ? 'unpkg guard (I638): this test asked unpkg.com: ' + [...new Set(unpkgGuard.hits)].slice(0, 5).join('; ') : '';
         try {
             await t.fn({ browser, base });
+            unpinClock();
             if (unpkgFailure()) throw new Error(unpkgFailure());
             if (networkWatch.violations.length) throw new Error('network watch (B02): ' + [...new Set(networkWatch.violations)].slice(0, 5).join('; '));
-            passed++; console.log(`PASS  ${t.name} (${Date.now() - started} ms)`);
+            passed++; console.log(`PASS  ${t.name} (${nativeDate.now() - started} ms)`);
         } catch (e) {
+            unpinClock();   // I632: the next test starts on the real clock
             const guard = unpkgFailure();
             const msg = String(e && e.stack || e);
             failed++; console.log(`FAIL  ${t.name}\n      ${(guard && !msg.includes(guard) ? guard + '\n' + msg : msg).split('\n').slice(0, 4).join('\n      ')}`);

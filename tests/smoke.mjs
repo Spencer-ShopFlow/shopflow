@@ -4,7 +4,7 @@
 //       node tests/smoke.mjs attendance (only tests whose name contains "attendance")
 // ============================================
 
-import { run, openApp, seedFakeData, assert, WebhookStub, waitForStartup, startServer, NEW_YORK, ROOT, startSites, routeExternals, watchContext, networkWatch, exemptOldBuildFromUnpkgGuard } from './harness.mjs';
+import { run, openApp, seedFakeData, assert, pinClock, unpinClock, WebhookStub, waitForStartup, startServer, NEW_YORK, ROOT, startSites, routeExternals, watchContext, networkWatch, exemptOldBuildFromUnpkgGuard } from './harness.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -656,6 +656,7 @@ const tests = [
     {
         name: 'wildcat save: a double tap gives 1 row and 1 email; saving again sends nothing (2-05, FF12 X1)',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const stub = new WebhookStub();
             stub.delay('queue_absence', 400); stub.delay('send_immediate', 400);
             const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
@@ -722,6 +723,7 @@ const tests = [
     {
         name: 'attendance: leaving with unsaved marks asks first; Remove reports a failure (2-05, FF12 X5)',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const { page, errors, context } = await openApp(browser, base);
             const ids = await seedFakeData(page);
             // The harness answers confirm() with yes; here we choose the answer and count the questions.
@@ -2413,6 +2415,7 @@ const tests = [
     {
         name: 'wildcat roster: only this year\'s Wildcat enrollment makes a student permanent; an old-year or removed one leaves them a drop-in (i132)',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const { page, errors, context } = await openApp(browser, base);
             const { studentIds: s } = await seedFakeData(page);
             const r = await page.evaluate(async s => {
@@ -2453,6 +2456,7 @@ const tests = [
     {
         name: 'wildcat roster: Notify Teachers reads the reply: counts teacher and student emails, refused addresses; a failure or a lost reply is not called success (1-19, i236)',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const stub = new WebhookStub();
             const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
             const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
@@ -5513,6 +5517,7 @@ const tests = [
     {
         name: "enrollments (i430): End enrollment on the student page takes the student off attendance, End Class (teams and Wildcat), the period chips and the team's period from the end date on; the day before still lists them; the page shows \"ended <date>\"; Undo end brings them back",
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const { page, errors, context } = await openApp(browser, base);
             const ids = await seedFakeData(page);   // Ada, Liam, Maya, Noah: period 1; Test Team A = Ada + Liam
             const maya = ids.studentIds[2];
@@ -5805,6 +5810,7 @@ const tests = [
     {
         name: 'notify teachers: the first press emails everyone; a second press emails only the new student, with a short follow-up to their teacher; nothing new sends nothing (i314)',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const ls = { 'automations-enabled': 'true', webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
             const { page, errors, context, stub } = await openApp(browser, base, { localStorageInit: ls });
             const { studentIds: s } = await seedFakeData(page);
@@ -5861,6 +5867,7 @@ const tests = [
     {
         name: 'notify teachers: a send recorded on one device is honored on the other, and both devices\' records join on sync (i314)',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const stub = new WebhookStub();
             const ls = { 'automations-enabled': 'true', webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
             const A = await openApp(browser, base, { stub, localStorageInit: ls });
@@ -5921,6 +5928,7 @@ const tests = [
     {
         name: 'notify teachers: a failed or unanswered send is not recorded as sent, so the next press sends it (i314)',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const ls = { 'automations-enabled': 'true', webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
             const { page, errors, context, stub } = await openApp(browser, base, { localStorageInit: ls });
             const { studentIds: s } = await seedFakeData(page);
@@ -6498,6 +6506,7 @@ const tests = [
     {
         name: 'feedback-log notes (i226): still count on their own assignment (new and older records), on the student\'s Assignments tab, and in "already sent today"',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const { page, errors, context } = await openApp(browser, base);
             const ids = await seedFakeData(page);
             const otherId = await page.evaluate(async ({ classId, sids }) => {
@@ -10796,6 +10805,7 @@ const tests = [
     {
         name: 's920: in privacy mode, Notify teachers asks with counts only (no student or teacher name, no email address); off, it still lists them',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const stub = new WebhookStub();
             const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true', 'dashboard-privacy-mode': 'on' };
             const { context, page, errors } = await openApp(browser, base, { stub, localStorageInit: ls });
@@ -11027,6 +11037,7 @@ const tests = [
         // row instead of the ruler, one column instead of three, and her four quick actions on the Now card
         name: 'R2 shell (as B10 left it): no sidebar, the menu closed; header with the day, the date as h1 and the sync line; the Now card with the period row; one column; one primary button; no emoji on home, the menu or the header; new controls 44 px',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const ls = { 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-10T13:00:00.000Z', 'last-drive-sync-received': '2026-12-10T14:41:00.000Z' };
             const { context, page, errors } = await openApp(browser, base, { localStorageInit: ls });
             await page.setViewportSize({ width: 1180, height: 820 });
@@ -11102,6 +11113,7 @@ const tests = [
         // Beta B10 (i586): the sidebar and the ruler gave way to the menu sheet and the period row; their pairs are measured instead
         name: 'R2 shell (3.3): every new text colour pair (menu, header, sync line ok and failed, Now card, period row) is a row of the Blueprint 3.2 contrast table; no request leaves the origin and no console error through render, a sync-line retry and the privacy toggle',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const ls = { 'drive-sync-enabled': 'true', 'last-drive-sync-push': '2026-12-10T13:00:00.000Z', 'last-drive-sync-received': '2026-12-10T14:41:00.000Z' };
             const { context, page, errors } = await openApp(browser, base, { localStorageInit: ls });
             await page.setViewportSize({ width: 1180, height: 820 });
@@ -11322,6 +11334,7 @@ const tests = [
     {
         name: 'guide version tag (i388): an import stores guideVersion and importedAt; the card and Full Edit show "v7 · imported <date> · not synced yet"; a Hub sync clears it and a re-import brings it back; no version shows the date only; Full Edit saves keep both; never in the Hub payload',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const stub = new WebhookStub();
             const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
             const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
@@ -14233,6 +14246,7 @@ const tests = [
     {
         name: 'beta B06 (i581) sending off, Wildcat Notify Teachers: "Sending is off: Wildcat emails not sent", and the button says "Not sent"',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const stub = new WebhookStub();
             stub.reply('send_roster_notifications', { status: 'success', sent: 1, teacherSent: 1, studentSent: 2, rejected: 0, noEmail: 0, failed: 0 });
             const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { stub, localStorageInit: B06_HOOK });
@@ -15737,6 +15751,7 @@ const tests = [
   {
         name: 'beta B02 (i577) Notify teachers (#50, #52): the Wildcat roster emails are stopped and shown (teacher and students counted); nothing leaves',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const { page, errors, stub, context, ids } = await b02Open(browser, base);
             try {
                 await page.evaluate(async s => {
@@ -16297,6 +16312,7 @@ const tests = [
   {
         name: 'B29 K1f, K1g: archived, deleted and unenrolled students are in no group; a student absent today is in the group with "Absent today" and counted; a student behind on several checkpoints is in exactly one group, the first the rule names',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const { context, page, errors } = await openApp(browser, base);
             try {
                 const f = await b29Seed(page, { extras: true });
@@ -16542,6 +16558,7 @@ const tests = [
   {
         name: 'B29 K3a, K3c, K3d, K3e: "Show cleanup board" shows counts only ("3", "2 of 6"), no student, team or tool name; a return lowers the tool count next time; "All clear" alone when nothing is out; one tool out shows both lines; no request; privacy mode is the same board',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const { context, page, errors } = await openApp(browser, base);
             try {
                 const f = await b29BoardSeed(page);
@@ -20180,6 +20197,7 @@ const tests = [
     {
         name: 'beta B12 (i597) test 1: each tap saves: a tap writes the row at once, a reload and leaving the page keep it, a tap on another day saves that day; there is no Save button',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
             try {
                 const ids = await seedFakeData(page);
@@ -20226,6 +20244,7 @@ const tests = [
     {
         name: 'beta B12 (i597) test 2: the cycle by tap and keyboard (Not marked, Present, Absent, Late, Present), the four counts follow each tap, Late shows the time of its tap',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
             try {
                 const ids = await seedFakeData(page);
@@ -20264,6 +20283,7 @@ const tests = [
     {
         name: 'beta B12 (i597) test 3: Mark the rest present marks only the Not marked students, one write each; Undo returns them to Not marked; marked students never change',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
             try {
                 const ids = await seedFakeData(page);
@@ -20360,6 +20380,7 @@ const tests = [
     {
         name: "beta B12 (i597) test 6: More: both CSV exports give today's files (Full and FERPA-Safe, byte for byte); Clear today's attendance asks first, Cancel clears nothing, Confirm clears only this period's marks for today",
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
             try {
                 const ids = await seedFakeData(page);
@@ -20428,6 +20449,7 @@ const tests = [
     {
         name: "beta B12 (i597) test 7a: with ATTENDANCE_TIMED_EMAILS off a tap sends nothing; End class's absence step sends today's absence emails once, with today's action and fields; a student marked present again before End class is not sent",
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const stub = new WebhookStub();
             const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: B12_LS });
             try {
@@ -20462,6 +20484,7 @@ const tests = [
     {
         name: 'beta B12 (i597) test 7b: in the beta the absence step and the Wildcat no-show step end in would-send records and nothing reaches the network; WEBHOOK_BETA_ALLOWED is unchanged from the base',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const { page, errors, stub, context, ids } = await b02Open(browser, base, { localStorageInit: B12_LS });
             try {
                 await b02Clear(page);
@@ -20496,6 +20519,7 @@ const tests = [
     {
         name: "beta B12 (i597) test 7c: with ATTENDANCE_TIMED_EMAILS on (tests only) i438's app tests 2, 3 and 5 hold, every request goes through webhookFetch(), the Wildcat period keeps today's 4 PM queue, and in the beta each is a would-send record",
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const timedOn = async context => context.route('**/js/features/attendanceEmails.js', async route => {
                 const resp = await route.fetch();
                 const text = (await resp.text()).replace('const ATTENDANCE_TIMED_EMAILS = false;', 'const ATTENDANCE_TIMED_EMAILS = true;');
@@ -20555,6 +20579,7 @@ const tests = [
     {
         name: "beta B12 (i597) test 7d: the fallback: a period ended without End class is offered on C2 (\"Absence emails for Period n were not sent\", with its date), still there the next day, sends nothing by itself; Review opens the absence step for that day; Don't send ends it; a Wildcat drop-in's no-show email runs when she leaves the page, as Save did",
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const stub = new WebhookStub();
             const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: { ...B12_LS, webhook_absent: 'https://script.google.com/macros/s/TEST/exec', teacher_email: 'teacher@example.test' } });
             try {
@@ -20615,6 +20640,7 @@ const tests = [
     {
         name: "beta B12 (i597) test 8: Wildcat drop-ins: no remove (x) or Save on the attendance page; on C2's Wildcat sheet the x removes a drop-in and Send no-show emails sends today's call once",
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const stub = new WebhookStub();
             const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: B12_LS });
             try {
@@ -20649,6 +20675,7 @@ const tests = [
     {
         name: 'beta B12 (i597) test 9: the late time rides the existing lateTime field (no new field): it survives Export and Import JSON, and the Hub payload is byte-identical before and after taps',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
             try {
                 const ids = await seedFakeData(page);
@@ -20714,6 +20741,7 @@ const tests = [
     {
         name: 'beta B12 (i597) test 11: the update bar (i255): with E1 open after taps the reload is not held for attendance, and nothing is lost',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
             try {
                 const ids = await seedFakeData(page);
@@ -22026,6 +22054,7 @@ const tests = [
   {
         name: 'i435 (META, Dec 14): before the webhook paste, ten quick Excused ticks send one plan and write one "not stored" log line; a second burst the same day writes none; no toast or banner',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const stub = new WebhookStub();
             const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
             const { page, errors, context } = await openApp(browser, base, { stub, localStorageInit: ls });
@@ -27069,6 +27098,46 @@ const tests = [
                 assert(sheet.length > 500 && !/\son[a-z]+="/.test(sheet) && !/\son[a-z]+=["'`\\]|\.onclick\s*=|innerHTML/.test(js), 'inline handlers in B16\'s sheet or courseSkills.js');
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
+        }
+    },
+    {
+        // I632 (i632): the one self-test of the shared clock helper (tests/harness.mjs pinClock)
+        name: 'I632 (i632) shared clock: pinClock puts Node\'s Date and a new page\'s Date on one instant, both keep running, a reload does not restart it, a browser-only clock still works on top, and unpinClock gives Node the real clock back',
+        fn: async ({ browser, base }) => {
+            const clockBefore = globalThis.Date;   // the machine's clock (or a sweep's suite-wide clock)
+            const at = Date.parse('2027-03-10T08:30:00-05:00');
+            pinClock('2027-03-10T08:30:00-05:00');
+            const node0 = Date.now();
+            assert(Math.abs(node0 - at) < 1000 && new Date().getTime() - at < 1000 && new Date(0).getTime() === 0 && new Date() instanceof Date, 'Node is not on the pinned instant: ' + new Date(node0).toISOString());
+            const { page, errors, context } = await openApp(browser, base);
+            try {
+                const read = () => page.evaluate(() => ({ now: Date.now(), made: new Date().getTime(), str: Date(), today: getTodayString() }));
+                const a = await read();
+                const nodeA = Date.now();
+                assert(Math.abs(a.now - nodeA) < 1000 && Math.abs(a.made - nodeA) < 1000, 'the page and Node read different times: ' + JSON.stringify({ page: a.now, node: nodeA }));
+                await page.waitForTimeout(1200);
+                const b = await read();
+                assert(b.now - a.now >= 1000 && Date.now() - nodeA >= 1000, 'the clocks stopped: ' + JSON.stringify({ a: a.now, b: b.now }));
+                await page.reload({ waitUntil: 'load' });
+                await waitForStartup(page);
+                const c = await read();
+                assert(c.now >= b.now && Math.abs(c.now - Date.now()) < 1000, 'a reload restarted the page clock: ' + JSON.stringify({ b: b.now, c: c.now, node: Date.now() }));
+                const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+                const want = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(c.now));
+                assert(c.today === want && c.today === '2027-03-10', 'the app\'s today is not the pinned day in ' + zone + ': ' + c.today);
+                // A test's own browser-only clock still works on top (page.clock jumps inside the page)
+                const p2 = await context.newPage();
+                await p2.clock.install({ time: new Date('2026-12-07T09:00:00-05:00') });
+                await p2.goto('about:blank');
+                const d = await p2.evaluate(() => [Date.now(), new Date().getTime()]);
+                await p2.clock.fastForward(45000);
+                const e = await p2.evaluate(() => [Date.now(), new Date().getTime()]);
+                const t7 = Date.parse('2026-12-07T09:00:00-05:00');
+                assert(Math.abs(d[0] - t7) < 2000 && Math.abs(d[1] - t7) < 2000 && e[0] - d[0] >= 45000 && e[1] - d[1] >= 45000, 'page.clock on top: ' + JSON.stringify({ d, e }));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+            unpinClock();
+            assert(globalThis.Date === clockBefore && Math.abs(Date.now() - at) > 60000, 'unpinClock did not give Node its own clock back');
         }
     }
 ];

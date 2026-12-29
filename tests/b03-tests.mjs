@@ -7,7 +7,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { openApp, assert, WebhookStub, waitForStartup, ROOT, startSites, NEW_YORK } from './harness.mjs';
+import { openApp, assert, pinClock, WebhookStub, waitForStartup, ROOT, startSites, NEW_YORK } from './harness.mjs';
 
 const FIX = path.join(ROOT, 'tests/fixtures');
 const GOLDEN_SYNC = fs.readFileSync(path.join(FIX, 'golden.sync.json'), 'utf8');
@@ -233,6 +233,7 @@ export function b03Tests({ real }) {
         {
             name: 'beta B03 (i578) 4 a half-finished copy rolls back: an error, or the page closing, in the middle of the replace leaves the beta\'s previous data intact, table by table',
             fn: async ({ browser, base }) => {
+                pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
                 const { page, errors, context } = await openBeta(browser, base);
                 try {
                     await openBetaTab(page);

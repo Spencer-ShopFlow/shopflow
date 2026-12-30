@@ -2661,6 +2661,11 @@ pages.settings = {
                 newMapping[String(period)] = select.value;
             }
         }
+        // i636: the Wildcat picker's choice, under the key loadPeriodMappings reads (None leaves it out)
+        const wildcatSelect = document.getElementById('period-wildcat-mapping');
+        if (wildcatSelect && wildcatSelect.value) {
+            newMapping['wildcat'] = wildcatSelect.value;
+        }
         
         await db.settings.put({
             key: 'period-year-map',

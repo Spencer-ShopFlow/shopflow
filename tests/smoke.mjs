@@ -6522,7 +6522,8 @@ const tests = [
             await page.waitForTimeout(400);
             const rows = await page.evaluate(async () => {
                 await pages.studentDetail.renderAssignmentsTab();
-                return [...document.querySelectorAll('#student-assignments-content tbody tr')].map(tr => [...tr.cells].map(td => td.textContent.trim()));
+                // Beta B17 (D3): one card per assignment; today's Feedback column is the card's data-feedback (Sent, Draft or —)
+                return [...document.querySelectorAll('#student-assignments-content .sp-acard')].map(c => [c.querySelector('.sp-acard__name').textContent.trim(), '', '', '', c.dataset.feedback]);
             });
             const row = name => rows.find(r => r[0] === name);
             assert(row('Fake Bridge Lab') && row('Fake Bridge Lab')[4] === 'Sent', 'the student\'s page does not show the feedback as sent: ' + JSON.stringify(rows));
@@ -6547,20 +6548,21 @@ const tests = [
                 await db.enrollments.add({ studentId: other, period: '6', schoolYear: prior, classId: pastClass, createdAt: now });
                 await pages.studentDetail.render(sid);
                 const box = document.getElementById('student-detail-content');
-                const det = [...box.querySelectorAll('details')].find(d => /Past Enrollments/.test(d.querySelector('summary')?.textContent || ''));
+                // Beta B17 (D2): the past years sit folded in the Enrollment card ("Past enrollments (n)", one .sp-enroll--past row each)
+                const det = [...box.querySelectorAll('details')].find(d => /Past enrollments/i.test(d.querySelector('summary')?.textContent || ''));
                 return {
                     summary: det ? det.querySelector('summary').textContent.trim() : null,
-                    rows: det ? [...det.querySelectorAll('.card')].map(c => c.textContent.trim().replace(/\s+/g, ' ')) : [],
+                    rows: det ? [...det.querySelectorAll('.sp-enroll--past')].map(c => c.textContent.trim().replace(/\s+/g, ' ')) : [],
                     current: box.textContent.replace(/\s+/g, ' '),
                     prior, older
                 };
             }, { classId: ids.classId, sid: ids.studentIds[0], other: ids.studentIds[1] });
             assert(r.summary !== null, 'the Past Enrollments section does not show: ' + r.current.slice(0, 300));
-            assert(/Past Enrollments \(2\)/.test(r.summary), 'expected 2 past enrollments: ' + r.summary + ' | ' + r.rows.join(' / '));
+            assert(/Past enrollments \(2\)/i.test(r.summary), 'expected 2 past enrollments: ' + r.summary + ' | ' + r.rows.join(' / '));
             assert(r.rows.length === 2 && r.rows[0].includes('Fake Past Class') && r.rows[0].includes('Period 2') && r.rows[0].includes(r.prior), 'first row should be last year\'s Period 2 in its class: ' + r.rows.join(' / '));
             assert(r.rows[1].includes('Period 3') && r.rows[1].includes(r.older), 'second row should be the older Period 3: ' + r.rows.join(' / '));
             assert(!r.rows.some(t => /Period 4|Period 6/.test(t)), 'a deleted row or another student\'s row is listed: ' + r.rows.join(' / '));
-            assert(/Current Enrollments/.test(r.current) && /Period 1/.test(r.current), 'this year\'s enrollment should still show under Current Enrollments: ' + r.current.slice(0, 300));
+            assert(/Enrollment/.test(r.current) && /Period 1 · \S+ · now/.test(r.current), 'this year\'s enrollment should still show under Current Enrollments: ' + r.current.slice(0, 300));
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
@@ -6585,7 +6587,8 @@ const tests = [
                 await page.waitForTimeout(400);
                 const rows = await page.evaluate(async () => {
                     await pages.studentDetail.renderAssignmentsTab();
-                    return [...document.querySelectorAll('#student-assignments-content tbody tr')].map(tr => [...tr.cells].map(td => td.textContent.trim()));
+                    // Beta B17 (D3): one card per assignment; today's Feedback column is the card's data-feedback (Sent, Draft or —)
+                return [...document.querySelectorAll('#student-assignments-content .sp-acard')].map(c => [c.querySelector('.sp-acard__name').textContent.trim(), '', '', '', c.dataset.feedback]);
                 });
                 const row = name => rows.find(r => r[0] === name);
                 assert(row('Fake Lab 10') && row('Fake Lab 10')[4] === 'Sent', 'Lab 10 is not shown as sent: ' + JSON.stringify(rows));
@@ -14794,7 +14797,7 @@ const tests = [
                 assert(rows.some(r => r[0] === 'student' && r[1] === ids.studentIds[0] && r[2] === 'Fake quick note for a student') && rows.some(r => r[0] === 'team' && r[1] === ids.teamId), 'stored: ' + JSON.stringify(rows));
                 await page.evaluate(id => router.navigate('student-detail', id), ids.studentIds[0]);
                 await page.waitForTimeout(600);
-                await page.click('#page-student-detail .tab-btn[onclick*="\'notes\'"]');
+                await page.click('#page-student-detail .tab-btn[data-tab="notes"]');   // Beta B17: the tabs are wired without inline handlers
                 await page.waitForTimeout(400);
                 assert(await page.evaluate(() => /Fake quick note for a student/.test(document.getElementById('page-student-detail').textContent)), 'the student\'s Notes do not show it');
                 await page.evaluate(id => router.navigate('team-detail', id), ids.teamId);
@@ -21543,7 +21546,8 @@ const tests = [
             await page.evaluate(() => pages.studentDetail.setTab('skills', document.querySelector('#page-student-detail .tab-btn[onclick*="skills"]')));
             await page.waitForSelector('#sk5-num-technical', { timeout: 8000 });
             const r = await page.evaluate(() => {
-                const row = name => { const tr = [...document.querySelectorAll('#sk5 .sk5-row')].find(t => t.cells[0].textContent.trim() === name); return tr ? { cells: [...tr.cells].map(c => c.textContent.trim()), title: tr.cells[2].getAttribute('title') || '' } : null; };
+                // Beta B17 (D5): a skill row's name, level, score and history are its spans (it was a table row's cells)
+                const row = name => { const li = [...document.querySelectorAll('#sk5 .sk5-row')].find(t => t.querySelector('.sp-skill__name').textContent.trim() === name); const cells = li ? ['.sp-skill__name', '.sp-skill__level', '.sp-skill__score', '.sp-skill__trend'].map(q => li.querySelector(q)) : []; return li ? { cells: cells.map(c => c.textContent.trim()), title: cells[2].getAttribute('title') || '' } : null; };
                 return {
                     tech: document.getElementById('sk5-num-technical').textContent.trim(),
                     prof: document.getElementById('sk5-num-professional').textContent.trim(),
@@ -28832,6 +28836,568 @@ const tests = [
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         }
+    },
+    {
+        name: 'beta B17 (i621) test 1 the page and the way in: viewStudent, openAlerts and a team member row open one page; Alerts first, then Overview ... Notes; Alerts only from the check-in list; Back returns where she came from; tabs wired without inline handlers',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '10:00' });
+            try {
+                const ids = await b17Seed(page);
+                const s = ids.studentIds[0];
+                const look = () => page.evaluate(() => ({
+                    shown: !document.getElementById('page-student-detail').classList.contains('hidden'),
+                    tabs: [...document.querySelectorAll('#page-student-detail .sp-tabs .tab-btn')].map(b => b.dataset.tab),
+                    active: (document.querySelector('#page-student-detail .tab-btn.active') || {}).dataset?.tab,
+                    name: document.getElementById('sp-student-name') ? document.getElementById('sp-student-name').textContent : null,
+                    inline: [...document.querySelectorAll('#page-student-detail [onclick], #page-student-detail [onchange]')].length
+                }));
+                await page.evaluate(async () => { router.navigate('students'); await new Promise(r => setTimeout(r, 300)); });
+                await page.evaluate(id => viewStudent(id), s); await page.waitForTimeout(500);
+                let r = await look();
+                assert(r.shown && JSON.stringify(r.tabs) === JSON.stringify(['alerts', 'overview', 'assignments', 'attendance', 'skills', 'standards', 'notes']) && r.active === 'overview' && r.name === 'Ada Tester', 'from Students: ' + JSON.stringify(r));
+                assert(r.inline === 0, 'inline handlers on the student page: ' + r.inline);
+                await page.click('#student-back'); await page.waitForTimeout(400);
+                assert(await page.evaluate(() => !document.getElementById('page-students').classList.contains('hidden')), 'Back did not return to Students');
+                await page.evaluate(id => pages.studentDetail.openAlerts(id), s); await page.waitForTimeout(500);
+                r = await look();
+                assert(r.shown && r.active === 'alerts', 'openAlerts: ' + JSON.stringify(r));
+                await page.evaluate(async t => { router.navigate('team-detail', t); await new Promise(x => setTimeout(x, 500)); }, ids.teamId);
+                await page.evaluate(id => router.navigate('student-detail', id), s); await page.waitForTimeout(500);
+                r = await look();
+                assert(r.shown && r.active === 'overview', 'from the team page: ' + JSON.stringify(r));
+                await page.click('#student-back'); await page.waitForTimeout(400);
+                assert(await page.evaluate(() => !document.getElementById('page-team-detail').classList.contains('hidden')), 'Back did not return to the team page');
+                // every tab opens by a tap
+                await page.evaluate(id => viewStudent(id), s); await page.waitForTimeout(400);
+                for (const t of ['assignments', 'attendance', 'skills', 'standards', 'notes', 'overview']) {
+                    await page.click(`#page-student-detail .tab-btn[data-tab="${t}"]`); await page.waitForTimeout(250);
+                    assert(await page.evaluate(t => !document.getElementById('sd-tab-' + t).classList.contains('hidden'), t), 'tab did not open: ' + t);
+                }
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B17 (i621) test 3 Overview (D2): the Wildcat teacher from the stored picker value ("Not set" when empty); Enrollment shows current, ended and past years with End enrollment and Undo end; one student block with Team and Year n; This year so far equals the summary and the engine',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '10:00' });
+            try {
+                const ids = await b17Seed(page);
+                const s = ids.studentIds[0];
+                await page.evaluate(id => viewStudent(id), s); await page.waitForTimeout(600);
+                const r = await page.evaluate(async () => {
+                    const t = id => (document.getElementById(id) || { innerText: '' }).innerText.replace(/\s+/g, ' ').trim();
+                    const d = pages.studentDetail._data;
+                    const eng = await studentPage.engine(d);
+                    return { about: t('sp-about'), enroll: t('sp-enrollment'), meta: t('sp-student-meta'), team: t('sp-team'), so: t('sp-so-far'), recent: t('sp-recent'),
+                        tech: String(skillsSummary.average(eng.entry.technical)), prof: String(skillsSummary.average(eng.entry.professional)), stats: d.attendanceStats,
+                        alertsHead: getComputedStyle(document.querySelector('#student-alerts-content') || document.body).display };
+                });
+                assert(/Wildcat Ms\. Fake Teacher/.test(r.about) && /Student ID STU-TEST-1/.test(r.about) && /Status Active/.test(r.about) && /Progressbook number Not set Set/.test(r.about), 'About: ' + r.about);
+                assert(!/Grade/.test(r.about), 'a Grade line, which the student record does not store: ' + r.about);
+                assert(/Test Engineering 1 · Period 1 · \S+ · now/.test(r.enroll) && /Fake Engineering 3 · Period 3 · \S+ · ended Dec 1/.test(r.enroll) && /Past enrollments \(1\)/.test(r.enroll), 'Enrollment: ' + r.enroll);
+                assert(r.meta === 'Test Engineering 1 · P1 · Test Team A · Year 2 in the program', 'student block: ' + r.meta);
+                assert(/Test Team A/.test(r.team) && /Liam O'Brien/.test(r.team), 'Team: ' + r.team);
+                assert(r.so.includes(`Attendance ${r.stats.pct}% ${r.stats.absent} absences`) && /On time 1 of 2 checkpoints/.test(r.so) && r.so.includes(`Engineering skills ${r.tech}`) && r.so.includes(`Prof. practice ${r.prof}`), 'This year so far: ' + r.so + ' / ' + JSON.stringify(r));
+                assert(/Rated Proficient in Fake Teamwork/.test(r.recent), 'Recent: ' + r.recent);
+                // Wildcat "Not set"
+                await page.evaluate(async id => { await db.students.update(id, { wildcatTeacher: '', wildcatTeacherEmail: '' }); await pages.studentDetail.render(id); }, s);
+                assert(/Wildcat Not set/.test(await page.evaluate(() => document.getElementById('sp-about').innerText.replace(/\s+/g, ' '))), 'Wildcat not set');
+                // End enrollment and Undo end, as today
+                const eid = await page.evaluate(async id => (await db.enrollments.where('studentId').equals(id).toArray()).find(e => e.period === '1').id, s);
+                await page.click(`#end-enrollment-btn-${eid}`);
+                await page.fill(`#end-enrollment-date-${eid}`, '2026-12-16');
+                await page.click(`#end-enrollment-confirm-${eid}`); await page.waitForTimeout(500);
+                assert(await page.evaluate(async e => (await db.enrollments.get(e)).endedOn, eid) === '2026-12-16', 'End enrollment did not write endedOn');
+                await page.click(`#undo-end-enrollment-${eid}`); await page.waitForTimeout(500);
+                assert(await page.evaluate(async e => (await db.enrollments.get(e)).endedOn, eid) === undefined, 'Undo end left endedOn');
+                // B11's review: on screen the Alerts tab shows no second identity block
+                await page.click('#sd-tab-btn-alerts'); await page.waitForTimeout(500);
+                const twice = await page.evaluate(() => { const w = document.querySelector('#sd-tab-alerts .alerts-head__who'); return w ? getComputedStyle(w).display : 'none'; });
+                assert(twice === 'none', 'the Alerts tab still shows its own name block: ' + twice);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B17 (i621) test 4 Edit and Progressbook "Set" open today\'s student form for this student; Save writes what today\'s form writes; the accommodations card (B28) stays on Overview at the top of the right-hand column, absent in Privacy mode',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '10:00' });
+            try {
+                const ids = await b17Seed(page);
+                const s = ids.studentIds[0];
+                await page.evaluate(id => viewStudent(id), s); await page.waitForTimeout(500);
+                await page.click('#student-edit'); await page.waitForTimeout(500);
+                const f = await page.evaluate(() => ({ open: !document.getElementById('modal-student').classList.contains('hidden'), first: document.getElementById('student-first-name').value }));
+                assert(f.open && f.first === 'Ada', 'Edit: ' + JSON.stringify(f));
+                await page.evaluate(() => ui.hideModal('modal-student'));
+                await page.click('#sp-pb-set'); await page.waitForTimeout(500);
+                const g = await page.evaluate(() => ({ open: !document.getElementById('modal-student').classList.contains('hidden'), focus: document.activeElement && document.activeElement.id }));
+                assert(g.open && g.focus === 'student-progressbook-id', 'Set: ' + JSON.stringify(g));
+                await page.fill('#student-progressbook-id', '424242');
+                await page.evaluate(() => modals.saveStudent()); await page.waitForTimeout(600);
+                assert(await page.evaluate(async id => (await db.students.get(id)).progressbookId, s) === '424242', 'the Progressbook number was not saved');
+                const where = await page.evaluate(() => { const c = document.getElementById('student-accommodations'); return c ? { tab: c.closest('[id^="sd-tab-"]').id, first: c.parentElement.firstElementChild === c } : null; });
+                assert(where && where.tab === 'sd-tab-overview' && where.first, 'accommodations card: ' + JSON.stringify(where));
+                await page.evaluate(async id => { privacyMode.set(true); await pages.studentDetail.render(id); }, s);
+                assert(await page.evaluate(() => !document.getElementById('student-accommodations')), 'accommodations card drawn in Privacy mode');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B17 (i621) test 6 Assignments (D3): the filter counts equal the cards; chips from stored facts (Missing, Graded, a late checkpoint, the score, Feedback sent); "Day n of m · current"; checkpoint squares done, late, not yet; a card opens the assignment; a checkpoint square (labelled, 44 px) opens E2 on that assignment, the student\'s team and that checkpoint through B13\'s one entry point',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '10:00' });
+            try {
+                const ids = await b17Seed(page);
+                // the student's team in the assignment's class (made here if the seed has none)
+                const teamId = await page.evaluate(async s => {
+                    const st = await db.students.get(s);
+                    for (const m of (await db.teamMembers.toArray()).filter(m => String(m.studentId) === String(s) && !m.deletedAt)) {
+                        const t = await db.teams.get(m.teamId);
+                        if (t && !t.deletedAt && t.classId === st.classId) return t.id;
+                    }
+                    const id = await db.teams.add({ name: 'Fake Team B17', classId: st.classId, period: st.period != null ? String(st.period) : '1', createdAt: new Date().toISOString() });
+                    await db.teamMembers.add({ teamId: id, studentId: s, createdAt: new Date().toISOString() });
+                    return id;
+                }, ids.studentIds[0]);
+                await page.evaluate(id => viewStudent(id), ids.studentIds[0]); await page.waitForTimeout(500);
+                await page.click('#page-student-detail .tab-btn[data-tab="assignments"]'); await page.waitForTimeout(400);
+                const cards = () => page.evaluate(() => [...document.querySelectorAll('#sp-assign-cards .sp-acard')].map(c => c.innerText.replace(/\s+/g, ' ').trim()));
+                const sw = await page.evaluate(() => [...document.querySelectorAll('[data-assign-filter]')].map(b => b.textContent.trim()));
+                assert(JSON.stringify(sw) === JSON.stringify(['All (4)', 'Current (1)', 'Missing (1)', 'Done (1)']), 'switch: ' + JSON.stringify(sw));
+                const all = await cards();
+                assert(all.length === 4, 'cards: ' + all.join(' / '));
+                const cur = all.find(c => c.startsWith('Test Activity 1'));
+                assert(/Day 7 of 9 · current/.test(cur) && /CP2 late/.test(cur) && /Not submitted/.test(cur) && /CP1 Done CP2 Late CP3 Not yet/.test(cur), 'current card: ' + cur);
+                assert(/Fake Past Lab/.test(all.join('|')) && /Fake Past Lab Test Engineering 1 · due Dec 8 Missing/.test(all.find(c => c.startsWith('Fake Past Lab'))), 'missing card: ' + all.join(' / '));
+                assert(/Graded/.test(all.find(c => c.startsWith('Fake Done Lab'))) && /100 \/ 100/.test(all.find(c => c.startsWith('Fake Done Lab'))) && /Feedback sent/.test(all.find(c => c.startsWith('Fake Done Lab'))), 'done card: ' + all.join(' / '));
+                for (const [k, n] of [['current', 1], ['missing', 1], ['done', 1], ['all', 4]]) {
+                    await page.click(`[data-assign-filter="${k}"]`); await page.waitForTimeout(150);
+                    assert((await cards()).length === n, `filter ${k}: ` + (await cards()).join(' / '));
+                }
+                // The checkpoint squares (task 4.3 with B13 in the base): real buttons, labelled, at least 44 px
+                const sq = await page.evaluate(() => [...document.querySelectorAll('#sp-assign-cards .sp-square')].map(b => {
+                    const r = b.getBoundingClientRect();
+                    return { tag: b.tagName, label: b.getAttribute('aria-label') || '', w: Math.round(r.width), h: Math.round(r.height), inline: b.hasAttribute('onclick') };
+                }));
+                assert(sq.length >= 3 && sq.every(q => q.tag === 'BUTTON' && /^Checkpoint \d+: (Done|Done late|Late|Not yet)\. Open it in Checkpoints$/.test(q.label) && q.w >= 44 && q.h >= 44 && !q.inline), 'squares: ' + JSON.stringify(sq));
+                const activityId = await page.evaluate(cp => Number(document.querySelector(`#sp-assign-cards [data-open-cp="${cp}"]`).closest('.sp-acard').dataset.activityId), ids.cp2);
+                assert(activityId === ids.activityId, 'the CP2 square sits on the seeded assignment\'s card: ' + activityId);
+                await page.evaluate(() => { window.__b17cpOpen = []; const o = pages.checkpoint.open; pages.checkpoint.open = function(a) { window.__b17cpOpen.push(JSON.stringify(a)); return o.apply(this, arguments); }; });
+                await page.click(`#sp-assign-cards [data-open-cp="${ids.cp2}"]`); await page.waitForTimeout(900);
+                const e2 = await page.evaluate(() => ({
+                    page: !document.getElementById('page-checkpoint').classList.contains('hidden'),
+                    act: pages.checkpoint.selectedActivity ? pages.checkpoint.selectedActivity.id : null,
+                    team: pages.checkpoint.selectedTeam ? pages.checkpoint.selectedTeam.id : null,
+                    cp: pages.checkpoint.selectedCheckpoint ? pages.checkpoint.selectedCheckpoint.id : null,
+                    calls: window.__b17cpOpen
+                }));
+                assert(e2.page && e2.act === activityId && e2.team === teamId && e2.cp === ids.cp2, 'the CP2 square did not open E2 there: ' + JSON.stringify({ e2, activityId, teamId, cp2: ids.cp2 }));
+                assert(e2.calls.length === 1 && JSON.parse(e2.calls[0]).checkpointId === ids.cp2, 'not through the one entry point: ' + JSON.stringify(e2.calls));
+                await page.evaluate(id => viewStudent(id), ids.studentIds[0]); await page.waitForTimeout(500);
+                await page.click('#page-student-detail .tab-btn[data-tab="assignments"]'); await page.waitForTimeout(400);
+                await page.click('#sp-assign-cards [data-open-activity]'); await page.waitForTimeout(500);
+                assert(await page.evaluate(() => !document.getElementById('page-activity-detail').classList.contains('hidden')), 'a card did not open its assignment');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    ...[['New York', 'America/New_York'], ['Tokyo', 'Asia/Tokyo']].map(([where, zone]) => ({
+        name: `beta B17 (i621) test 7 Attendance (D4), ${where}: 20 squares for the last 20 weekdays of period 1 equal the records (a no-school day shows No school); what was missed lists the checkpoint due that day with Not made up; counts equal the summary; Emails sent and Wildcat from stored records`,
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '10:00', zone });
+            try {
+                const ids = await b17Seed(page);
+                await page.evaluate(id => viewStudent(id), ids.studentIds[0]); await page.waitForTimeout(500);
+                await page.click('#page-student-detail .tab-btn[data-tab="attendance"]'); await page.waitForTimeout(400);
+                const r = await page.evaluate(() => ({
+                    days: [...document.querySelectorAll('#sp-att-squares .sp-day')].map(li => li.dataset.date + ':' + li.querySelector('.sp-day__mark').textContent),
+                    missed: document.getElementById('sp-att-missed').innerText.replace(/\s+/g, ' '),
+                    year: document.getElementById('sp-att-year').innerText.replace(/\s+/g, ' '),
+                    emails: document.getElementById('sp-att-emails').innerText.replace(/\s+/g, ' '),
+                    wild: document.getElementById('sp-att-wildcat').innerText.replace(/\s+/g, ' '),
+                    stats: pages.studentDetail._data.attendanceStats
+                }));
+                assert(r.days.length === 20 && r.days[19] === '2026-12-16:P' && r.days[18] === '2026-12-15:L' && r.days[17] === '2026-12-14:A' && r.days[14] === '2026-12-09:–' && r.days[15] === '2026-12-10:A' && r.days[0] === '2026-11-19:?', `${where} squares: ` + r.days.join(' '));
+                assert(/Dec 14 · absent · P1 · Missed CP2 Fake CP two · Not made up/.test(r.missed) && /Dec 15 · late/.test(r.missed) && /Dec 10 · absent · P1 · Missed CP1 Test CP 1 · Caught up/.test(r.missed), `${where} missed: ` + r.missed);
+                assert(r.year.includes(`Present ${r.stats.pct}%`) && r.year.includes(`Absent ${r.stats.absent}`) && r.year.includes(`Late ${r.stats.late}`), `${where} this year: ` + r.year);
+                assert(/Absence notice · Dec 14/.test(r.emails), `${where} emails: ` + r.emails);
+                assert(/Drop-ins this year 1 No-shows 1/.test(r.wild), `${where} Wildcat: ` + r.wild);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    })),
+    {
+        name: 'beta B17 (i621) test 8 Skills & certs (D5): levels from the one engine (masteryEngine via R5\'s reader), never skillLevels; a skill rated only by Professional Practice shows its engine level (B09 finding 2); history squares oldest first; Certifications with Not yet; nothing written',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '10:00' });
+            try {
+                const ids = await b17Seed(page);
+                const s = ids.studentIds[0];
+                // a hand-set level that disagrees with the ratings: D5 must not show it
+                await page.evaluate(async ({ s, k }) => db.skillLevels.add({ studentId: s, skillId: k, level: 'Advanced', createdAt: new Date().toISOString() }), { s, k: ids.measuring });
+                const counts = () => page.evaluate(async () => JSON.stringify(Object.fromEntries(await Promise.all(db.tables.map(async t => [t.name, await t.count()])))));
+                await page.evaluate(id => viewStudent(id), s); await page.waitForTimeout(500);
+                const before = await counts();
+                await page.click('#page-student-detail .tab-btn[data-tab="skills"]');
+                await page.waitForSelector('#sk5-num-technical', { timeout: 8000 });
+                const r = await page.evaluate(async () => {
+                    const d = pages.studentDetail._data;
+                    const res = await masteryEngine.recomputeAll(d.student.classId);
+                    const entry = skillsSummary.entryFor(res, d.student.id);
+                    const want = {};
+                    for (const k of ['technical', 'professional']) for (const row of skillsSummary.rows(entry[k])) want[row.name] = row.assessed ? row.level : 'Not shown yet';
+                    const got = {};
+                    document.querySelectorAll('#sk5 .sk5-row').forEach(li => { got[li.querySelector('.sp-skill__name').textContent.trim()] = li.querySelector('.sp-skill__level').textContent.trim(); });
+                    const m = [...document.querySelectorAll('#sk5 .sk5-row')].find(li => /Fake Measuring/.test(li.textContent));
+                    return { want, got, squares: m ? [...m.querySelectorAll('.sp-lsq')].map(x => x.textContent).join('') : '', certs: document.getElementById('sp-certs').innerText.replace(/\s+/g, ' ') };
+                });
+                assert(JSON.stringify(r.got) === JSON.stringify(r.want) && Object.keys(r.got).length >= 2, 'D5 vs the engine: ' + JSON.stringify(r));
+                assert(r.got['Fake Measuring'] === 'Proficient', 'D5 showed the hand-set level, not the engine: ' + JSON.stringify(r.got));
+                assert(r.got['Fake Teamwork'] === 'Proficient', 'a skill rated only by Professional Practice is not shown at its engine level: ' + JSON.stringify(r.got));
+                assert(r.squares === 'DP', 'history squares oldest first: ' + r.squares);
+                assert(/Fake Calipers Certified Dec 2/.test(r.certs) && /Fake Saw Not yet/.test(r.certs), 'Certifications: ' + r.certs);
+                await page.click('#sk5 .sk5-row .sp-skill__btn');
+                assert(await page.evaluate(() => { const b = document.querySelector('#sk5 .sk5-row .sp-skill__btn'); return b.getAttribute('aria-expanded') === 'true' && !document.getElementById(b.getAttribute('aria-controls')).hidden; }), 'a skill row did not open its history');
+                assert(await counts() === before, 'opening Skills & certs changed the database');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B17 (i621) test 8b (B26 in the base, fix 4): with the test class\'s Course set (E1, list year 2026-2027), D5\'s levels and D2\'s "This year so far" numbers equal recomputeAll (Amendment 6, this school year); the PP-only skill still shows its engine level; the student page makes no direct compute() call',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '10:00' });
+            try {
+                const ids = await b17Seed(page);
+                const s = ids.studentIds[0];
+                // the seed's two skills take names from B26's graded lists (E1 and Professional Practice), and the class gets its Course
+                await page.evaluate(async ({ classId, m, t }) => {
+                    const now = new Date().toISOString();
+                    await db.skills.update(m, { name: 'Precision Measurement' });
+                    await db.skills.update(t, { name: 'Teamwork & Collaboration' });
+                    await db.settings.put({ key: 'mastery-config-' + classId, value: { course: 'E1', gradedListYear: '2026-2027' }, createdAt: now, updatedAt: now });
+                }, { classId: ids.classId, m: ids.measuring, t: ids.teamwork });
+                const course = await page.evaluate(async c => masteryEngine.courseOf(await masteryEngine.configFor(c)), ids.classId);
+                assert(course === 'E1', 'the class has no Course: ' + course);
+                await page.evaluate(id => viewStudent(id), s); await page.waitForTimeout(700);
+                const d2 = await page.evaluate(async () => {
+                    const d = pages.studentDetail._data;
+                    const res = await masteryEngine.recomputeAll(d.student.classId);
+                    const entry = skillsSummary.entryFor(res, d.student.id);
+                    const num = id => { const el = document.querySelector('#' + id + ' .stat-tile__number'); return el ? el.textContent.trim() : null; };
+                    const want = k => { const a = skillsSummary.average(entry[k]); return a == null ? '—' : String(a); };
+                    return { tech: num('sp-so-tech'), prof: num('sp-so-prof'), wantTech: want('technical'), wantProf: want('professional') };
+                });
+                assert(d2.tech === d2.wantTech && d2.prof === d2.wantProf && d2.prof !== '—', 'D2 This year so far vs the engine: ' + JSON.stringify(d2));
+                await page.click('#page-student-detail .tab-btn[data-tab="skills"]');
+                await page.waitForSelector('#sk5-num-technical', { timeout: 8000 });
+                const r = await page.evaluate(async () => {
+                    const d = pages.studentDetail._data;
+                    const res = await masteryEngine.recomputeAll(d.student.classId);
+                    const entry = skillsSummary.entryFor(res, d.student.id);
+                    const want = {};
+                    for (const k of ['technical', 'professional']) for (const row of skillsSummary.rows(entry[k])) want[row.name] = row.assessed ? row.level : 'Not shown yet';
+                    const got = {};
+                    document.querySelectorAll('#sk5 .sk5-row').forEach(li => { got[li.querySelector('.sp-skill__name').textContent.trim()] = li.querySelector('.sp-skill__level').textContent.trim(); });
+                    const src = await Promise.all(['js/features/studentPage.js', 'js/pages/students.js'].map(f => fetch(f).then(x => x.text())));
+                    return { want, got, direct: src.map(t => (t.match(/masteryEngine\.compute\(/g) || []).length) };
+                });
+                assert(JSON.stringify(r.got) === JSON.stringify(r.want), 'D5 vs the engine with the Course set: ' + JSON.stringify(r));
+                assert(r.got['Teamwork & Collaboration'] === 'Proficient', 'the PP-only skill does not show its engine level: ' + JSON.stringify(r.got));
+                assert(r.got['Precision Measurement'] === 'Proficient', 'the E1 skill: ' + JSON.stringify(r.got));
+                assert(JSON.stringify(r.direct) === '[0,0]', 'a direct compute() call on the student page: ' + JSON.stringify(r.direct));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B17 (i621) test 14 golden copy-in walk (6.4, fix 5): B03\'s golden backup copies in with its Data check counts; a copied-in student with a Wildcat teacher, attendance, a rating, a certification and a note (its enrollment ended on the page) shows on every tab the facts its records hold, as today\'s page reads them; Edit, End enrollment, Undo end and Save note write as today; the copied-in note (no atNextCheckIn) opens and stays as it was; the counts after are the golden\'s plus the one note and the enrollment deletion record today\'s Edit save writes',
+        fn: async ({ browser, base }) => {
+            const G = b17Golden();
+            const stub = new WebhookStub();
+            stub.driveFiles.PC = { encryptedData: G.sync, deviceId: 'PC', timestamp: '2026-12-14T20:00:00.000Z', schemaVersion: G.counts.schemaVersion };
+            const { page, errors, context } = await openApp(browser, base.replace('/shopflow/', '/shopflow-beta/'), { stub, timezoneId: NEW_YORK });
+            try {
+                await page.evaluate(() => router.navigate('settings')); await page.waitForTimeout(200);
+                await page.click('#settings-tab-btn-beta');
+                await page.waitForFunction(() => !document.getElementById('beta-copy-card').hidden);
+                await page.fill('#beta-copy-url', 'https://script.google.com/macros/s/FAKE-B03-WEBHOOK/exec');
+                await page.fill('#beta-copy-token', 'fake-b03-token-7Q');
+                await page.fill('#beta-copy-phrase', 'golden-fake-phrase-0000');
+                await page.selectOption('#beta-copy-file', 'PC');
+                await page.evaluate(() => { document.getElementById('beta-copy-status').textContent = ''; });
+                await page.click('#beta-copy-btn');
+                await page.waitForFunction(() => { const t = document.getElementById('beta-copy-status').textContent; return t && t !== 'Working…'; }, null, { timeout: 30000 });
+                assert(/^Copied from the PC file of Dec 14, 2026/.test(await page.textContent('#beta-copy-status')), 'copy-in: ' + await page.textContent('#beta-copy-status'));
+                const before = await b17DataCheck(page);
+                const keys0 = await page.evaluate(async () => (await db.settings.toArray()).map(x => x.key));
+                const bad0 = Object.keys(G.counts.counts).filter(t => !['activityLog', 'alerts'].includes(t) && before[t] !== G.counts.counts[t]);
+                assert(bad0.length === 0, 'Data check after the copy-in differs from the golden: ' + bad0.map(t => `${t} ${before[t]}/${G.counts.counts[t]}`).join(', '));
+                // The copied-in student: the first with a Wildcat teacher, attendance, a rating, a certification and a note
+                const sid = await page.evaluate(async () => {
+                    const has = async (t, id) => (await db[t].toArray()).some(x => !x.deletedAt && String(x.studentId) === String(id));
+                    for (const s of await db.students.toArray()) {
+                        if (!s.wildcatTeacher || s.deletedAt) continue;
+                        const note = (await db.notes.toArray()).some(n => n.entityType === 'student' && String(n.entityId) === String(s.id));
+                        if (note && await has('attendance', s.id) && await has('skillObservations', s.id) && await has('certifications', s.id)) return s.id;
+                    }
+                    return null;
+                });
+                assert(sid != null, 'no copied-in student with all the facts');
+                const rec = () => page.evaluate(async id => {
+                    const strip = o => { const c = { ...o }; delete c.updatedAt; return JSON.stringify(c); };
+                    return { student: strip(await db.students.get(id)), enrollments: (await db.enrollments.toArray()).filter(e => String(e.studentId) === String(id)).map(strip),
+                        notes: (await db.notes.toArray()).filter(n => String(n.entityId) === String(id)).map(n => JSON.stringify(n)) };
+                }, sid);
+                const rec0 = await rec();
+                assert(rec0.notes.every(n => !/atNextCheckIn/.test(n)), 'the golden note already has atNextCheckIn');
+                // Every tab: the facts its records hold, read as today's page reads them
+                const walk = async label => {
+                    await page.evaluate(id => viewStudent(id), sid); await page.waitForTimeout(700);
+                    const f = {};
+                    f.overview = await page.evaluate(() => {
+                        const d = pages.studentDetail._data;
+                        return { wildcat: (document.getElementById('sp-about').innerText.match(/Wildcat\s+(.+)/) || [])[1].trim() === d.student.wildcatTeacher,
+                            status: /Status\s+Active/.test(document.getElementById('sp-about').innerText), enroll: document.querySelectorAll('#sp-enrollment .sp-enroll').length === d.enrollments.length,
+                            att: document.getElementById('sp-so-attendance').innerText.includes(d.attendanceStats.total ? d.attendanceStats.pct + '%' : '—') };
+                    });
+                    for (const tab of ['alerts', 'assignments', 'attendance', 'skills', 'standards', 'notes']) {
+                        await page.click(`#page-student-detail .tab-btn[data-tab="${tab}"]`);
+                        if (tab === 'skills') await page.waitForFunction(() => document.querySelector('#sk5-num-technical') || document.querySelector('#sp-certs'), null, { timeout: 8000 }); else await page.waitForTimeout(400);
+                        f[tab] = await page.evaluate(async tab => {
+                            const d = pages.studentDetail._data, id = String(d.student.id);
+                            if (tab === 'alerts') return { shown: !document.getElementById('student-tab-alerts') || !document.getElementById('student-tab-alerts').classList.contains('hidden') };
+                            if (tab === 'assignments') return { cards: document.querySelectorAll('#sp-assign-cards .sp-acard').length === studentPage.classActivities(d).length || !!document.getElementById('sp-assign-empty') };
+                            if (tab === 'attendance') { const y = document.getElementById('sp-att-year').innerText.replace(/\s+/g, ' '); const st = d.attendanceStats; return { year: y.includes(`Absent ${st.absent}`) && y.includes(`Late ${st.late}`) && (!st.total || y.includes(`Present ${st.pct}%`)), taken: st.total > 0 }; }
+                            if (tab === 'skills') {
+                                // R5's reader: the progress report's first skills-graded class for this student (today's rule)
+                                const opt = (await progressReport.classOptions(d.student)).find(o => o.graded) || null;
+                                const want = {};
+                                if (opt) {
+                                    const entry = skillsSummary.entryFor(await masteryEngine.recomputeAll(opt.classId), d.student.id);
+                                    for (const k of ['technical', 'professional']) for (const row of skillsSummary.rows(entry[k])) want[row.name] = row.assessed ? row.level : 'Not shown yet';
+                                }
+                                const got = {};
+                                document.querySelectorAll('#sk5 .sk5-row').forEach(li => { got[li.querySelector('.sp-skill__name').textContent.trim()] = li.querySelector('.sp-skill__level').textContent.trim(); });
+                                // no skills-graded class: today's Ratings history (each skill with a stored level, that level, its ratings)
+                                let hist = true;
+                                if (!opt) {
+                                    const lv = (d.allSkillLevels || []).filter(l => l.studentId === d.student.id);
+                                    const obs = (d.allSkillObservations || []).filter(o => o.studentId === d.student.id);
+                                    const wantH = lv.map(l => [String(l.skillId), l.level, obs.filter(o => o.skillId === l.skillId).length]).filter(([k]) => (d.allSkills || []).some(x => String(x.id) === k)).sort().join('|');
+                                    const gotH = [...document.querySelectorAll('#sp-ratings-history .sp-rh-row')].map(li => [li.dataset.skillId, li.querySelector('.sp-skill__level').textContent.trim(), li.querySelectorAll('.sp-lsq').length]).sort().join('|');
+                                    hist = wantH === gotH && wantH.length > 0 || 'history ' + gotH + ' want ' + wantH;
+                                }
+                                window.__b17walkSkills = { graded: !!opt, rows: Object.keys(got).length, history: document.querySelectorAll('#sp-ratings-history .sp-rh-row').length };
+                                const certs = (d.allCertifications || []).filter(c => String(c.studentId) === id && !c.deletedAt).length;
+                                return { engine: JSON.stringify(got) === JSON.stringify(want) && (!opt || Object.keys(got).length > 0) || 'D5: ' + document.getElementById('student-skills-portfolio').innerText.slice(0, 400) + ' WANT ' + JSON.stringify(want), history: hist, certs: document.querySelectorAll('#sp-certs .sp-cert:not(.sp-cert--no)').length === certs && certs > 0 };
+                            }
+                            if (tab === 'standards') return { rows: (pages.studentDetail._standardsData || []).length === document.querySelectorAll('#sp-std-rows .sp-std__row').length || /No standards/.test(document.getElementById('student-standards-content').innerText) };
+                            const notes = await studentPage.notesFor(d.student.id);
+                            const golden = notes.find(n => n.entityType === 'student');
+                            const el = golden ? document.querySelector(`#notes-list-student [data-note-id="${golden.id}"]`) : null;
+                            return { list: document.querySelectorAll('#notes-list-student .sp-note').length === notes.length, golden: !!el && !/At next check-in/.test(el.innerText) && el.innerText.includes(golden.content) };
+                        }, tab);
+                    }
+                    const bad = Object.entries(f).flatMap(([t, o]) => Object.entries(o).filter(([, v]) => v !== true).map(([k]) => `${t}.${k}`));
+                    assert(bad.length === 0, `${label}: tab facts differ from the records: ${bad.join(', ')} ` + JSON.stringify(f));
+                    return f;
+                };
+                await walk('copied in');
+                // Edit: today's student form, Save with no change writes the same record (updatedAt aside)
+                await page.click('#page-student-detail .tab-btn[data-tab="overview"]'); await page.waitForTimeout(300);
+                await page.click('#student-edit'); await page.waitForTimeout(400);
+                assert(await page.evaluate(() => !document.getElementById('modal-student').classList.contains('hidden')), 'Edit did not open the form');
+                await page.click('#modal-student .btn--primary'); await page.waitForTimeout(700);
+                { const a = JSON.parse((await rec()).student), b = JSON.parse(rec0.student); const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => JSON.stringify(a[k]) !== JSON.stringify(b[k]))
+                    // today's form (modals.saveStudent and #modal-student, byte-identical to 794a429) writes an empty Progressbook number as null
+                    .filter(k => !(k === 'progressbookId' && b[k] === undefined && a[k] === null)); assert(keys.length === 0, 'Edit then Save changed the copied-in student record: ' + keys.map(k => `${k}: ${JSON.stringify(b[k])} -> ${JSON.stringify(a[k])}`).join('; ')); }
+                // End enrollment (today's card controls), then walk every tab with the ended enrollment, then Undo end
+                // today's saveStudent also rewrites the enrollment rows for the class and period it saves: the baseline for End and Undo end is after it
+                const recE = await rec();
+                console.log(`      golden walk: Edit then Save: enrollment rows ${rec0.enrollments.length} -> ${recE.enrollments.length}, same rows: ${JSON.stringify(recE.enrollments) === JSON.stringify(rec0.enrollments)}`);
+                await page.evaluate(id => viewStudent(id), sid); await page.waitForTimeout(600);
+                const eid = await page.evaluate(id => pages.studentDetail._data.enrollments.find(e => !e.endedOn && String(e.studentId) === String(id)).id, sid);
+                assert(await page.$(`#end-enrollment-btn-${eid}`), 'no End enrollment button: ' + eid + ' ' + await page.evaluate(() => document.getElementById('sp-enrollment').outerHTML.slice(0, 1500) + ' | ' + JSON.stringify(pages.studentDetail._data.enrollments)));
+                await page.click(`#end-enrollment-btn-${eid}`);
+                await page.fill(`#end-enrollment-date-${eid}`, '2026-12-18');
+                await page.click(`#end-enrollment-confirm-${eid}`); await page.waitForTimeout(700);
+                const ended = await page.evaluate(id => db.enrollments.get(id), eid);
+                assert(ended.endedOn === '2026-12-18', 'End enrollment wrote: ' + JSON.stringify(ended.endedOn));
+                assert(/ended Dec 18/.test(await page.textContent('#sp-enrollment')), 'the Enrollment card does not show the end: ' + await page.textContent('#sp-enrollment') + JSON.stringify(ended) + JSON.stringify(await page.evaluate(() => [pages.studentDetail._data.enrollments, pages.studentDetail._data.activeYear])));
+                await walk('one ended enrollment');
+                await page.click('#page-student-detail .tab-btn[data-tab="overview"]'); await page.waitForTimeout(300);
+                await page.click(`#undo-end-enrollment-${eid}`); await page.waitForTimeout(700);
+                assert(JSON.stringify((await rec()).enrollments) === JSON.stringify(recE.enrollments), 'Undo end did not put the enrollment back as it was');
+                // Save note: today's record (no atNextCheckIn when not ticked); the copied-in note unchanged
+                await page.click('#page-student-detail .tab-btn[data-tab="notes"]'); await page.waitForTimeout(400);
+                await page.fill('#note-input-student', 'Fake walk note');
+                await page.click('#save-note-btn-student'); await page.waitForTimeout(600);
+                const after = await rec();
+                assert(rec0.notes.every(n => after.notes.includes(n)), 'a copied-in note changed');
+                const added = after.notes.filter(n => !rec0.notes.includes(n)).map(n => JSON.parse(n));
+                assert(added.length === 1 && added[0].content === 'Fake walk note' && added[0].entityType === 'student' && String(added[0].entityId) === String(sid) && !('atNextCheckIn' in added[0]), 'Save note wrote: ' + JSON.stringify(added));
+                const f2 = await walk('after the saves');
+                const counts = await b17DataCheck(page);
+                // plus: the one note, and the deletion record today's Edit save leaves when it rewrites the enrollment row (s620's deleted-uid list)
+                const want = { ...G.counts.counts, notes: G.counts.counts.notes + 1, settings: G.counts.counts.settings + 1 };
+                const bad = Object.keys(want).filter(t => !['activityLog', 'alerts'].includes(t) && counts[t] !== want[t]);
+                const keys1 = await page.evaluate(async () => (await db.settings.toArray()).map(x => x.key));
+                const newKeys = keys1.filter(k => !keys0.includes(k));
+                assert(newKeys.length === 1 && /^deleted-uid-enrollments:/.test(newKeys[0]), 'new settings rows: ' + JSON.stringify(newKeys));
+                assert(bad.length === 0, 'Data check after the walk: ' + bad.map(t => `${t} ${counts[t]}/${want[t]}`).join(', ') + ' new settings keys: ' + JSON.stringify(keys1.filter(k => !keys0.includes(k))));
+                const sk = await page.evaluate(() => window.__b17walkSkills);
+                console.log(`      golden walk: student id ${sid}; skills-graded class ${sk.graded}, ${sk.rows} engine rows, ${sk.history} ratings-history rows; Data check total ${before.__grand} before, ${counts.__grand} after (notes ${before.notes} -> ${counts.notes}, settings ${before.settings} -> ${counts.settings}); tabs checked ${Object.keys(f2).length}`);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B17 (i621) test 9 Standards (D6): today\'s Graded, Average and Last Activity values beside the evidence count (a graded assignment or a checked-off checkpoint naming the standard); Coverage and Coming up; the Standard code / Average sort works (real buttons, aria-pressed, no inline handlers, 44 px)',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '10:00' });
+            try {
+                const ids = await b17Seed(page);
+                await page.evaluate(id => viewStudent(id), ids.studentIds[0]); await page.waitForTimeout(500);
+                await page.click('#page-student-detail .tab-btn[data-tab="standards"]'); await page.waitForTimeout(500);
+                const r = await page.evaluate(() => ({
+                    rows: [...document.querySelectorAll('#sp-std-rows .sp-std__row')].map(li => li.innerText.replace(/\s+/g, ' ').trim()),
+                    today: (pages.studentDetail._standardsData || []).map(x => [x.standard.code, x.gradedCount, x.linkedCount, x.avgPercent]),
+                    cov: document.getElementById('sp-std-coverage').innerText.replace(/\s+/g, ' '),
+                    coming: document.getElementById('sp-std-coming').innerText.replace(/\s+/g, ' ')
+                }));
+                assert(JSON.stringify(r.today) === JSON.stringify([['ST-1', 0, 1, null], ['ST-2', 1, 1, 100], ['ST-3', 0, 1, null]]), "today's values: " + JSON.stringify(r.today));
+                assert(/^ST-1 Fake standard one 1 piece 0 \/ 1 — —$/.test(r.rows[0]) && /^ST-2 Fake standard two 2 pieces 1 \/ 1 100% Dec \d+$/.test(r.rows[1]) && /^ST-3 Fake standard three none yet 0 \/ 1 — —$/.test(r.rows[2]), 'rows: ' + JSON.stringify(r.rows));
+                assert(/With evidence 2 of 3 Not started 1/.test(r.cov), 'Coverage: ' + r.cov);
+                assert(/Fake standard three · CP1, Dec 17/.test(r.coming), 'Coming up: ' + r.coming);
+                // Fix 6: the sort (today's links Standard code and Average, today's two rules) as a working switch
+                const sortState = () => page.evaluate(() => ({
+                    order: [...document.querySelectorAll('#sp-std-rows .sp-std__row strong')].map(x => x.textContent.trim()),
+                    btns: [...document.querySelectorAll('#sp-std-sort [data-std-sort]')].map(b => { const q = b.getBoundingClientRect(); return [b.tagName, b.textContent.trim(), b.getAttribute('aria-pressed'), b.hasAttribute('onclick'), Math.round(q.width) >= 44 && Math.round(q.height) >= 44]; })
+                }));
+                let st = await sortState();
+                assert(JSON.stringify(st.order) === '["ST-1","ST-2","ST-3"]' && JSON.stringify(st.btns) === JSON.stringify([['BUTTON', 'Standard code', 'true', false, true], ['BUTTON', 'Average', 'false', false, true]]), 'sort at start: ' + JSON.stringify(st));
+                await page.click('#sp-std-sort [data-std-sort="avg"]'); await page.waitForTimeout(200);
+                st = await sortState();
+                assert(JSON.stringify(st.order) === '["ST-2","ST-1","ST-3"]' && st.btns[0][2] === 'false' && st.btns[1][2] === 'true', 'sort by Average: ' + JSON.stringify(st));
+                assert(await page.evaluate(() => document.activeElement && document.activeElement.dataset.stdSort === 'avg'), 'focus stays on the pressed sort button');
+                await page.click('#sp-std-sort [data-std-sort="code"]'); await page.waitForTimeout(200);
+                st = await sortState();
+                assert(JSON.stringify(st.order) === '["ST-1","ST-2","ST-3"]' && st.btns[0][2] === 'true', 'sort by code: ' + JSON.stringify(st));
+                // today's function name still sorts the same way
+                await page.evaluate(() => pages.studentDetail.sortStandards('avg')); await page.waitForTimeout(200);
+                st = await sortState();
+                assert(JSON.stringify(st.order) === '["ST-2","ST-1","ST-3"]', 'sortStandards(avg): ' + JSON.stringify(st));
+                await page.evaluate(() => pages.studentDetail.sortStandards('code'));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B17 (i621) test 10 Notes (D7): Save note writes today\'s note record, plus atNextCheckIn when ticked (kept after a reload, never in a Hub or widget payload); filters by stored kind; Delete asks and offers Undo; B33\'s contacts show, their follow-up read done from the linked task',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context, stub } = await b10Open(browser, base, { at: '10:00' });
+            try {
+                const ids = await b17Seed(page);
+                const s = ids.studentIds[0];
+                await page.evaluate(id => viewStudent(id), s); await page.waitForTimeout(500);
+                await page.click('#page-student-detail .tab-btn[data-tab="notes"]'); await page.waitForTimeout(500);
+                const sw = () => page.evaluate(() => [...document.querySelectorAll('#sp-notes-filter [data-notes-filter]')].map(b => b.textContent.trim()));
+                assert(JSON.stringify(await sw()) === JSON.stringify(['All (5)', 'My notes (1)', 'Checkpoint notes (1)', 'Emails sent (2)', 'Contact (1)']), 'filters: ' + JSON.stringify(await sw()));
+                const contact = await page.evaluate(() => document.querySelector('#notes-list-student [data-kind="contact"]').innerText.replace(/\s+/g, ' '));
+                assert(/Follow-up done/.test(contact), 'option (b): the contact\'s follow-up does not read done from its ticked task: ' + contact);
+                await page.fill('#note-input-student', 'Fake note: talk about the bridge');
+                await page.check('#note-next-checkin-student');
+                await page.click('#save-note-btn-student'); await page.waitForTimeout(500);
+                const saved = await page.evaluate(async id => { const n = (await db.notes.toArray()).filter(x => x.entityType === 'student' && x.entityId === id).sort((a, b) => b.id - a.id)[0]; const { id: _i, createdAt, updatedAt, uid, ...rest } = n; return rest; }, s);
+                assert(JSON.stringify(saved) === JSON.stringify({ entityType: 'student', entityId: s, content: 'Fake note: talk about the bridge', atNextCheckIn: true }), 'saved note: ' + JSON.stringify(saved));
+                await page.fill('#note-input-student', 'Fake note: no tick');
+                await page.click('#save-note-btn-student'); await page.waitForTimeout(400);
+                assert(await page.evaluate(async id => !('atNextCheckIn' in (await db.notes.toArray()).filter(x => x.entityId === id && x.content === 'Fake note: no tick')[0]), s), 'an unticked note carries atNextCheckIn');
+                await page.reload(); await waitForStartup(page);
+                await page.evaluate(id => viewStudent(id), s); await page.waitForTimeout(500);
+                await page.click('#page-student-detail .tab-btn[data-tab="notes"]'); await page.waitForTimeout(500);
+                const mine = await page.evaluate(() => [...document.querySelectorAll('#notes-list-student [data-kind="mine"]')].map(c => c.innerText.replace(/\s+/g, ' ')));
+                assert(mine.some(t => /At next check-in/.test(t) && /talk about the bridge/.test(t)) && !mine.some(t => /At next check-in/.test(t) && /no tick/.test(t)), 'At next check-in after a reload: ' + JSON.stringify(mine));
+                for (const [k, n] of [['mine', 3], ['checkpoint', 1], ['email', 2], ['contact', 1], ['all', 7]]) {
+                    await page.click(`#sp-notes-filter [data-notes-filter="${k}"]`); await page.waitForTimeout(200);
+                    assert(await page.evaluate(() => document.querySelectorAll('#notes-list-student > article').length) === n, `filter ${k}`);
+                }
+                // Delete: today's confirm, then Undo puts the same record back
+                page.once('dialog', d => d.accept());
+                const before = await page.evaluate(() => db.notes.count());
+                const nid = await page.evaluate(() => Number(document.querySelector('#notes-list-student [data-note-delete]').dataset.noteDelete));
+                await page.click(`[data-note-delete="${nid}"]`); await page.waitForTimeout(400);
+                assert(await page.evaluate(() => db.notes.count()) === before - 1, 'Delete did not delete');
+                await page.evaluate(() => { const b = [...document.querySelectorAll('#toast-container button')].find(x => /Undo/i.test(x.textContent)); b.click(); }); await page.waitForTimeout(400);
+                assert(await page.evaluate(n => db.notes.get(n).then(x => !!x), nid), 'Undo did not bring the note back');
+                // never in a Hub or widget payload
+                // the Hub payload (its widget links included) for the student's assignment
+                const payloads = await page.evaluate(async aid => [JSON.stringify(await hubSync.buildPayload(await db.activities.get(aid), 'test-token'))], ids.activityId);
+                assert(!payloads.some(p => /atNextCheckIn|talk about the bridge/.test(p)), 'a note reached a Hub or widget payload');
+                assert(!stub.calls.some(c => /atNextCheckIn|talk about the bridge/.test(JSON.stringify(c))), 'a note reached a request');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B17 (i621) test 11 Print progress report: the print view opens from the student block as today, and no accommodation flag prints',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '10:00' });
+            try {
+                const ids = await b17Seed(page);
+                await page.evaluate(async id => { const st = await db.students.get(id); accommodations.set({ id: st.id, uid: st.uid }, ACCOMMODATION_FLAGS[0].id, true, 2); }, ids.studentIds[0]);
+                await page.evaluate(id => viewStudent(id), ids.studentIds[0]); await page.waitForTimeout(500);
+                await page.click('#student-print-progress'); await page.waitForTimeout(800);
+                const r = await page.evaluate(() => { const el = document.getElementById('progress-report-screen'); return el ? { shown: el.offsetParent !== null || getComputedStyle(el).display !== 'none', text: el.innerText, flag: ACCOMMODATION_FLAGS.some(f => el.innerText.includes(f.label)) } : null; });
+                assert(r && r.shown && /Ada Tester/.test(r.text), 'print view: ' + JSON.stringify(r && r.text.slice(0, 200)));
+                assert(!r.flag && !/Accommodation/i.test(r.text), 'an accommodation flag in the progress report');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B17 (i621) test 12 Privacy mode: the student block, every tab and the notes show ids and no student names; no accommodations card',
+        fn: async ({ browser, base }) => {
+            const names = /Ada|Liam|Maya|Noah|Tester|O'Brien|Sample|Fixture/;
+            const { page, errors, context } = await b10Open(browser, base, { at: '10:00', ls: { 'dashboard-privacy-mode': 'on' } });
+            try {
+                const ids = await b17Seed(page);
+                await page.evaluate(async () => privacyMode.set(true));
+                await page.evaluate(id => viewStudent(id), ids.studentIds[0]); await page.waitForTimeout(500);
+                const seen = {};
+                for (const t of ['alerts', 'overview', 'assignments', 'attendance', 'skills', 'standards', 'notes']) {
+                    await page.click(`#page-student-detail .tab-btn[data-tab="${t}"]`); await page.waitForTimeout(400);
+                    seen[t] = await page.evaluate(() => document.getElementById('page-student-detail').innerText);
+                }
+                const bad = Object.entries(seen).filter(([, v]) => names.test(v)).map(([k, v]) => k + ': ' + (v.match(names) || [])[0]);
+                assert(!bad.length, 'names in Privacy mode: ' + bad.join(' / '));
+                assert(/STU-TEST-1/.test(seen.overview) && /STU-TEST-2/.test(seen.overview), 'ids in place of names');
+                assert(await page.evaluate(() => !document.getElementById('student-accommodations')), 'accommodations card in Privacy mode');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B17 (i621) test 13 empty states: a student with nothing yet shows one plain line on each tab',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '10:00' });
+            try {
+                const ids = await seedFakeData(page);
+                const s = await page.evaluate(async classId => db.students.add({ firstName: 'Fake', lastName: 'Empty', classId: classId + 1000, status: 'active', anonId: 'STU-TEST-9', createdAt: new Date().toISOString() }), ids.classId);
+                await page.evaluate(id => viewStudent(id), s); await page.waitForTimeout(500);
+                const got = {};
+                for (const [t, sel] of [['assignments', '#sp-assign-empty'], ['attendance', '#sp-att-empty'], ['skills', '#sk5-not-graded'], ['notes', '#sp-notes-empty']]) {
+                    await page.click(`#page-student-detail .tab-btn[data-tab="${t}"]`); await page.waitForTimeout(400);
+                    got[t] = await page.evaluate(q => (document.querySelector(q) || { textContent: null }).textContent, sel);
+                }
+                assert(got.assignments && got.attendance && got.skills && got.notes === 'No notes yet.', 'empty states: ' + JSON.stringify(got));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
     }
 ];
 
@@ -30995,6 +31561,87 @@ async function b14Back(page) {
     await page.evaluate(() => homeView.hideWildcat());
     await page.waitForSelector('#modal-end-class', { state: 'visible' });
 }
+
+function b17Golden() {
+    const FIX = path.join(ROOT, 'tests/fixtures');
+    return { sync: fs.readFileSync(path.join(FIX, 'golden.sync.json'), 'utf8'), counts: JSON.parse(fs.readFileSync(path.join(FIX, 'golden.counts.json'), 'utf8')) };
+}
+
+async function b17DataCheck(page) {
+    await page.evaluate(async () => {
+        router.navigate('settings');
+        pages.settings.setTab('data', [...document.querySelectorAll('#page-settings .tab-btn')].find(b => b.textContent === 'Data'));
+        await pages.settings.renderDataCheck();
+    });
+    return page.evaluate(() => {
+        const out = {};
+        for (const tr of document.querySelectorAll('#data-check-body tr[data-table]')) out[tr.dataset.table] = Number(tr.querySelector('.data-check-total').textContent);
+        out.__grand = Number(document.getElementById('data-check-grand').textContent);
+        return out;
+    });
+}
+
+async function b17Seed(page) {
+    const ids = await seedFakeData(page);
+    const more = await page.evaluate(async ({ classId, activityId, s, cps }) => {
+        const now = new Date().toISOString();
+        const [ada] = s;
+        const year = await getActiveSchoolYear();
+        const prior = (y => { const m = /^(\d{4})-(\d{4})$/.exec(y || ''); return m ? `${+m[1] - 1}-${+m[2] - 1}` : '2025-2026'; })(year);
+        await db.students.update(ada, { wildcatTeacher: 'Ms. Fake Teacher', wildcatTeacherEmail: 'fake.teacher@example.test' });
+        const e3 = await db.classes.add({ name: 'Fake Engineering 3', periods: [3], createdAt: now });
+        await db.enrollments.add({ studentId: ada, period: '3', schoolYear: year, classId: e3, endedOn: '2026-12-01', createdAt: now });
+        await db.enrollments.add({ studentId: ada, period: '5', schoolYear: prior, classId: e3, createdAt: now });
+        await db.settings.put({ key: 'non-instructional-days', value: [{ date: '2026-12-09', type: 'holiday', name: 'Fake day off' }] });
+        // skills and the engine
+        const measuring = await db.skills.add({ name: 'Fake Measuring', category: 'Fabrication', createdAt: now });
+        const teamwork = await db.skills.add({ name: 'Fake Teamwork', category: 'Professional', createdAt: now });
+        await db.activities.update(activityId, { startDate: '2026-12-07', endDate: '2026-12-18', skillsAssessed: [{ skillId: measuring }, { skillId: teamwork }] });
+        await setClassMasteryMode(classId, 'weighted-average');
+        await db.skillObservations.add({ studentId: ada, skillId: measuring, activityId, rating: 'Developing', evidenceType: 'checkpoint_conversation', observedAt: '2026-12-08T15:00:00.000Z', createdAt: '2026-12-08T15:00:00.000Z' });
+        await db.skillObservations.add({ studentId: ada, skillId: measuring, activityId, rating: 'Proficient', evidenceType: 'checkpoint_conversation', observedAt: '2026-12-11T15:00:00.000Z', createdAt: '2026-12-11T15:00:00.000Z' });
+        await db.skillObservations.add({ studentId: ada, skillId: teamwork, activityId, rating: 'Proficient', evidenceType: 'professional-practice', observedAt: '2026-12-15T15:00:00.000Z', createdAt: '2026-12-15T15:00:00.000Z' });
+        // checkpoints
+        const [cp1] = cps;
+        await db.checkpoints.update(cp1, { suggestedDate: '2026-12-10' });
+        const cp2 = await db.checkpoints.add({ activityId, number: 2, title: 'Fake CP two', suggestedDate: '2026-12-14', createdAt: now });
+        const saw = await db.inventory.add({ name: 'Fake Saw', category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+        const calipers = await db.inventory.add({ name: 'Fake Calipers', category: 'tools', quantity: 1, threshold: 0, createdAt: now });
+        const cp3 = await db.checkpoints.add({ activityId, number: 3, title: 'Fake CP three', suggestedDate: '2026-12-17', certificationDemos: [saw], createdAt: now });
+        await db.checkpointCompletions.add({ checkpointId: cp1, studentId: ada, completed: true, completedAt: '2026-12-11T15:00:00.000Z', timing: 'onTime', createdAt: now });
+        await db.certifications.add({ studentId: ada, toolId: calipers, certifiedAt: '2026-12-02T17:00:00.000Z' });
+        // two more assignments
+        const past = await db.activities.add({ name: 'Fake Past Lab', classId, startDate: '2026-12-01', endDate: '2026-12-08', status: 'active', scoringType: 'complete-incomplete', createdAt: now });
+        const done = await db.activities.add({ name: 'Fake Done Lab', classId, startDate: '2026-11-23', endDate: '2026-12-04', status: 'active', scoringType: 'complete-incomplete', createdAt: now });
+        const pcp = await db.checkpoints.add({ activityId: done, number: 1, title: 'Fake done CP', suggestedDate: '2026-12-03', createdAt: now });
+        await db.checkpointCompletions.add({ checkpointId: pcp, studentId: ada, completed: true, completedAt: '2026-12-04T15:00:00.000Z', timing: 'behind', createdAt: now });
+        await db.submissions.add({ studentId: ada, activityId: done, status: 'graded', gradedAt: '2026-12-05T15:00:00.000Z', createdAt: now });
+        await db.notes.add({ entityType: 'feedback-log', entityId: ada, activityId: done, content: 'Fake feedback sent for Fake Done Lab', activityName: 'Fake Done Lab', createdAt: '2026-12-05T16:00:00.000Z' });
+        // standards
+        const st1 = await db.standards.add({ code: 'ST-1', name: 'Fake standard one', createdAt: now });
+        const st2 = await db.standards.add({ code: 'ST-2', name: 'Fake standard two', createdAt: now });
+        const st3 = await db.standards.add({ code: 'ST-3', name: 'Fake standard three', createdAt: now });
+        const lone = await db.activities.add({ name: 'Fake Later Lab', classId, startDate: '2027-01-04', endDate: '2027-01-15', status: 'active', scoringType: 'complete-incomplete', createdAt: now });
+        await db.checkpoints.add({ activityId: lone, number: 1, title: 'Fake later CP', suggestedDate: '2026-12-17', createdAt: now });
+        await db.activityStandards.add({ activityId, standardId: st1, createdAt: now });
+        await db.activityStandards.add({ activityId: done, standardId: st2, createdAt: now });
+        await db.activityStandards.add({ activityId: lone, standardId: st3, createdAt: now });
+        // attendance (period 1) and Wildcat
+        const att = (date, status, period = '1') => db.attendance.add({ studentId: String(ada), date, period, status, createdAt: now });
+        await att('2026-12-16', 'present'); await att('2026-12-15', 'late'); await att('2026-12-14', 'absent');
+        await att('2026-12-11', 'present'); await att('2026-12-10', 'absent');
+        await att('2026-12-08', 'present', 'wildcat'); await att('2026-12-02', 'absent', 'wildcat');
+        // notes of every kind
+        await db.notes.add({ entityType: 'student', entityId: ada, content: 'Fake note: brought the calipers back', createdAt: '2026-12-12T15:00:00.000Z' });
+        await db.notes.add({ entityType: 'checkpoint-observation', entityId: ada, content: 'Fake checkpoint note', activityId, checkpointId: cp1, createdAt: '2026-12-11T15:00:00.000Z' });
+        await db.notes.add({ entityType: 'email-log', entityId: ada, content: 'Absence notification sent for 2026-12-14 (Period 1). Missed: Fake CP two', createdAt: '2026-12-14T20:00:00.000Z' });
+        const contact = await db.notes.add({ entityType: 'student', entityId: ada, noteType: 'contact', contactWho: 'Family', contactHow: 'Phone', contactOn: '2026-12-15', followUpOn: '2026-12-17', followUpDoneAt: null, content: 'Fake contact: called home', createdAt: '2026-12-15T21:00:00.000Z' });
+        await db.tasks.add({ description: 'Follow up: fake', dueDate: '2026-12-17', linkedEntityType: 'student', linkedEntityId: ada, completed: true, status: 'completed', completedAt: '2026-12-16T14:00:00.000Z', priority: 'medium', type: 'manual', subtype: 'contact-followup', contactNoteId: contact, createdAt: now });
+        return { measuring, teamwork, cp2, cp3 };
+    }, { classId: ids.classId, activityId: ids.activityId, s: ids.studentIds, cps: ids.checkpointIds });
+    return { ...ids, ...more };
+}
+
 
 
 

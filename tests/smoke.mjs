@@ -16261,7 +16261,7 @@ const tests = [
                 await b29Seed(page);
                 const reqs = [];
                 page.on('request', r => reqs.push(r.url()));
-                await b29OpenEndClass(page);
+                await b29OpenEndClass(page); await b14Pick(page);   // B14: K1 sits with the pick list on C2's Wildcat sheet
                 const picked = () => page.evaluate(() => ({ line: (document.getElementById('end-class-wildcat-count') || {}).textContent || null, ticked: [...document.querySelectorAll('.wildcat-student-checkbox:checked')].map(c => c.value).sort() }));
                 const stored = () => page.evaluate(() => db.wildcatSchedule.count());
                 const ticks0 = await page.evaluate(() => [...document.querySelectorAll('.wildcat-group-checkbox')].filter(c => c.checked).length);
@@ -16287,11 +16287,11 @@ const tests = [
                 assert(reqs.length === 0, 'K1e: requests during render, tick and untick: ' + reqs.join(' | '));
                 // K1d: a fresh open, Complete End of Class without ticking, time passing: nothing more is scheduled
                 await page.evaluate(() => db.wildcatSchedule.clear());
-                await b29OpenEndClass(page);
+                await b29OpenEndClass(page); await b14Pick(page);   // B14: K1 sits with the pick list on C2's Wildcat sheet
                 await page.evaluate(() => { const o = [...document.querySelectorAll('.wildcat-student-checkbox:checked')]; o.forEach(c => c.click()); });
                 await page.evaluate(() => modals.completeEndClass());
                 await page.clock.fastForward('02:00:00');
-                await b29OpenEndClass(page);
+                await b29OpenEndClass(page); await b14Pick(page);   // B14: K1 sits with the pick list on C2's Wildcat sheet
                 await page.clock.fastForward('30:00');
                 assert(await stored() === 0, 'K1d: a student was put on Wildcat without a tick and a save: ' + await stored());
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
@@ -16474,6 +16474,7 @@ const tests = [
             try {
                 const f = await b29Seed(page, { pickGap: true });
                 await b29OpenEndClass(page);
+                await b14Pick(page);   // B14: the pick list and K1 sit on C2's Wildcat sheet (row 201)
                 const g = await b29Groups(page);
                 const four = g && g.groups.find(x => x.what === 'Checkpoint 4 of 5, Fake Code Assignment');
                 assert(four && JSON.stringify(four.names) === JSON.stringify(['Test Student 08', 'Test Student 09']), 'fix 2: the Checkpoint 4 group should be 08 and 09 only: ' + JSON.stringify(four));
@@ -16604,7 +16605,9 @@ const tests = [
                 assert(await page.evaluate(() => !!document.getElementById('end-class-cleanup-btn')), 'K3b: no Show cleanup board button');
                 assert(!await shown(), 'K3b: the board is open on End Class open');
                 // K3f: ticks before the board
+                await b14Pick(page);   // B14: K1's groups sit with the pick list on C2's Wildcat sheet
                 await page.locator('.wildcat-group').first().locator('.wildcat-group-checkbox').click();
+                await b14Back(page);
                 const state = () => page.evaluate(() => ({ groups: [...document.querySelectorAll('.wildcat-group-checkbox')].map(c => c.checked), picks: [...document.querySelectorAll('.wildcat-student-checkbox')].map(c => c.checked), absent: [...document.querySelectorAll('.absent-email-checkbox')].map(c => c.checked), period: document.getElementById('end-class-period').value, line: document.getElementById('end-class-wildcat-count').textContent }));
                 const before = await state();
                 await page.click('#end-class-cleanup-btn');
@@ -16642,11 +16645,20 @@ const tests = [
                 await b29Seed(page, { wins: true });
                 await page.evaluate(async () => { await db.settings.put({ key: 'flex-period-name', value: 'Fake Flex Time' }); state.flexPeriodName = 'Fake Flex Time'; document.querySelectorAll('[data-flex-label]').forEach(el => { el.textContent = state.flexPeriodName; }); });
                 await b29OpenEndClass(page);
+                // B14: K1's groups and the picked count sit on C2's Wildcat sheet (row 201); K2 and K3 stay in End class.
+                // Measured where each is shown (lesson 3: the same checks, two views)
+                const e3 = await page.evaluate(() => {
+                    const b = document.getElementById('end-class-cleanup-btn').getBoundingClientRect();
+                    const modal = document.getElementById('modal-end-class');
+                    return { small: b.height < 44 || b.width < 44 ? ['cleanup ' + Math.round(b.width) + 'x' + Math.round(b.height)] : [],
+                        primaries: [...modal.querySelectorAll('.btn--primary')].filter(x => x.getClientRects().length).length };
+                });
+                await b14Pick(page);
                 const r = await page.evaluate(() => {
                     const root = document.getElementById('end-class-wildcat-groups');
                     const k = [root, document.getElementById('end-class-wins-card'), document.getElementById('end-class-cleanup-btn'), document.getElementById('end-class-wildcat-count')].filter(Boolean);
                     const small = [], unlabelled = [];
-                    for (const el of root ? [...root.querySelectorAll('input, button, label'), document.getElementById('end-class-cleanup-btn')] : []) {
+                    for (const el of root ? [...root.querySelectorAll('input, button, label')] : []) {
                         const b = el.getBoundingClientRect();
                         const box = el.tagName === 'INPUT' ? el.closest('label').getBoundingClientRect() : b;
                         if (box.height < 44 || box.width < 44) small.push(el.className + ' ' + Math.round(box.width) + 'x' + Math.round(box.height));
@@ -16657,6 +16669,8 @@ const tests = [
                     const primaries = [...modal.querySelectorAll('.btn--primary')].filter(b => b.getClientRects().length).length;
                     return { hint: root ? root.textContent : '', small, unlabelled, emoji: /\p{Extended_Pictographic}/u.test(html), inline: /\son[a-z]+=/i.test(html), primaries };
                 });
+                await b14Back(page);
+                r.small.push(...e3.small); r.primaries = e3.primaries;
                 assert(/Fake Flex Time/.test(r.hint) && !/Wildcat/.test(r.hint), 'flex name: ' + r.hint);
                 assert(!r.small.length, 'under 44 px: ' + r.small.join(', '));
                 assert(!r.unlabelled.length, 'unlabelled: ' + r.unlabelled.join(', '));
@@ -24234,7 +24248,9 @@ const tests = [
                 await b10Unlock(page);
                 await page.evaluate(() => ui.hideModal('modal-behind-period'));
                 let c = await card();
-                assert(c.shown && c.count === '5 things' && JSON.stringify(c.rows) === JSON.stringify(['attendance: 1 period without attendance P3', 'held: 1 email waiting to send Send or Discard', 'tools: 2 tools not back Inventory', 'tasks: 1 task due today Tasks · Today']), '2:55 PM: ' + JSON.stringify(c));
+                assert(c.shown && c.count === '8 things' && JSON.stringify(c.rows) === JSON.stringify(['attendance: 1 period without attendance P3', 'held: 1 email waiting to send Send or Discard', 'tools: 2 tools not back Inventory', 'tasks: 1 task due today Tasks · Today',
+                    // B14 (from B30's review): the close-out lines B30 left out, on this sample day (lesson 3: the count and list grow)
+                    'endclass: 2 periods without End class P1, P3', 'checkins: 1 student to check in with Follow-ups']), '2:55 PM: ' + JSON.stringify(c));
                 const opens = [
                     ['attendance', () => !document.getElementById('page-attendance').classList.contains('hidden') && document.getElementById('attendance-period').value === '3'],
                     ['held', () => !document.getElementById('modal-held-sends').classList.contains('hidden')],
@@ -24286,6 +24302,8 @@ const tests = [
                     await db.tasks.toCollection().modify({ completed: true });
                     const today = getTodayString();
                     for (const e of await db.enrollments.toArray()) await db.attendance.add({ studentId: e.studentId, date: today, period: String(e.period), status: 'present', createdAt: now });
+                    // B14: End class done for every period of the day (the close-out line B14 added)
+                    for (const p of ['1', '2', '3', '4', '5', '6', '7', '8']) await endClassSheet.markDone(p);
                 });
                 await b10Home(page);
                 assert(!(await card()).shown, 'shown with nothing open: ' + JSON.stringify(await card()));
@@ -26180,6 +26198,8 @@ const tests = [
                 await b10Home(page);
                 const reqs = [];
                 await b29OpenEndClass(page, '1');
+                // B14 fix 3: "Where we left off" filled, so Finish class also writes B10's row and the done mark
+                await page.fill('#end-class-leftoff-text', 'Fake B31 left-off note');
                 page.on('request', r => { if (!r.url().startsWith(base.split('/shopflow')[0])) reqs.push(r.url()); });
                 await page.evaluate(() => { window.confirm = () => false; return modals.completeEndClass(); });
                 assert(reqs.length === 0, 'Complete End of Class made a request: ' + reqs.join(' | '));
@@ -26207,6 +26227,17 @@ const tests = [
                     await betaCopy.replace(data, { route: 'file', file: null, fileTime: null });
                     out.refreshed = await get();
                     out.hub = JSON.stringify(await hubSync.buildPayload(await db.activities.get(aid), 'test-token', { classroomDetails: true }));
+                    // B14 fix 3: the widget payload (End class's sync, classroomDetails off: the sheet row the student
+                    // widget reads) and every Hub payload (Full Edit, the card button, Settings: classroomDetails on),
+                    // for every assignment, after the left-off row and the done mark were written again
+                    await modals.showEndClass();
+                    document.getElementById('end-class-leftoff-text').value = 'Fake B31 left-off note';
+                    window.confirm = () => false;
+                    await modals.completeEndClass();
+                    const today = getTodayString();
+                    out.rows = { left: !!(await db.settings.get('end-class-left-off-1')), done: !!(await db.settings.get('end-class-done-1-' + today)), guide: !!(await db.settings.get(K)) };
+                    out.payloads = [];
+                    for (const a of await db.activities.toArray()) for (const cd of [false, true]) out.payloads.push({ id: a.id, widget: !cd, body: JSON.stringify(await hubSync.buildPayload(a, 'test-token', { classroomDetails: cd })) });
                     return out;
                 }, { aid: ids.activityId, K });
                 const want = JSON.stringify({ activityId: ids.activityId, guideDay: 3, guideDays: 5, date: '2026-12-16', period: '1' });
@@ -26216,6 +26247,9 @@ const tests = [
                 assert(JSON.stringify(r.copied) === want, 'copy-in: ' + JSON.stringify(r.copied));
                 assert(r.refreshed === null, 'a copy-in without it kept it: ' + JSON.stringify(r.refreshed));
                 assert(!/guideDay|end-class-guide-day/.test(r.hub), 'the guide day is in the Hub payload');
+                assert(r.rows.left && r.rows.done && r.rows.guide, 'B14 fix 3: the rows to look for were not written: ' + JSON.stringify(r.rows));
+                const leak = r.payloads.filter(x => /guideDay|guideDays|end-class-guide-day|end-class-left-off|end-class-done|doneAt|Fake B31 left-off note/.test(x.body));
+                assert(r.payloads.length >= 2 && r.payloads.some(x => x.widget) && leak.length === 0, 'B14 fix 3: in the widget or a Hub payload: ' + JSON.stringify(leak.map(x => ({ id: x.id, widget: x.widget }))));
                 const files = [];
                 const walk = d => fs.readdirSync(d, { withFileTypes: true }).forEach(e => { const f = path.join(d, e.name); if (e.isDirectory()) { if (e.name !== 'lib') walk(f); } else if (/\.js$/.test(e.name)) files.push(f); });
                 walk(path.join(ROOT, 'js'));
@@ -28194,6 +28228,610 @@ const tests = [
                 assert(errors.length === 0, 'page errors: ' + errors.join(' | '));
             } finally { await context.close(); }
         }
+    },
+    {
+        name: 'beta B14 (i604) test 1 steps follow Settings: every step switched on shows, numbered in the board\'s order (Tools back, Stations checked in, Absence emails, Restart, Next Wildcat, Student Hub), and "n of m done" counts the steps shown; steps switched off are not shown or counted',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b14Open(browser, base);
+            try {
+                await b14Seed(page);
+                await b29OpenEndClass(page);
+                const v = await b14View(page);
+                assert(JSON.stringify(v.steps.map(s => s.key)) === JSON.stringify(['returnTools', 'stationCheckout', 'absentNotifications', 'pcRestart', 'wildcatScheduling', 'hubSync']), 'order: ' + JSON.stringify(v.steps));
+                assert(JSON.stringify(v.steps.map(s => s.n)) === JSON.stringify(['1', '2', '3', '4', '5', '6']), 'numbers: ' + JSON.stringify(v.steps));
+                assert(v.title === 'End class' && /^Period 1 · Fake Engineering R4$/.test(v.eyebrow), 'head: ' + JSON.stringify(v));
+                const done0 = v.steps.filter(s => s.done).length;
+                assert(v.count === `${done0} of 6 done`, 'count: ' + JSON.stringify(v));
+                await page.evaluate(async () => { await db.settings.put({ key: 'end-class-steps', value: { stationCheckout: true, returnTools: true, pcRestart: false, absentNotifications: true, wildcatScheduling: true, hubSync: false } }); });
+                await b29OpenEndClass(page);
+                const w = await b14View(page);
+                assert(JSON.stringify(w.steps.map(s => s.key)) === JSON.stringify(['returnTools', 'stationCheckout', 'absentNotifications', 'wildcatScheduling']), 'off steps shown: ' + JSON.stringify(w.steps));
+                assert(JSON.stringify(w.steps.map(s => s.n)) === JSON.stringify(['1', '2', '3', '4']) && / of 4 done$/.test(w.count), 'numbers or count with two off: ' + JSON.stringify(w));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B14 (i604) test 2 Tools back: one row per open check-out of this period (tool, student, Mark back); Mark back writes returnedAt on that check-out and shows a Back chip; Return all asks first ("Mark all n tools still out as back?"), Cancel changes nothing, the answer marks the rest; the step is done when all are back; another period\'s check-out is left alone',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b14Open(browser, base);
+            try {
+                const f = await b14Seed(page);
+                await b29OpenEndClass(page);
+                const tools = () => page.evaluate(() => ({ line: document.getElementById('end-class-tools-line').textContent,
+                    rows: [...document.querySelectorAll('#end-class-borrowed-tools .end-class-tool')].map(r => ({ back: r.dataset.back, text: r.innerText.replace(/\s+/g, ' ').trim(), label: (r.querySelector('button') || {}).ariaLabel || '' })),
+                    done: document.getElementById('end-class-step-tools').classList.contains('is-done'),
+                    ask: !document.getElementById('end-class-return-confirm') ? null : !document.getElementById('end-class-return-confirm').hidden }));
+                let t = await tools();
+                assert(t.rows.length === 3 && t.rows.every(r => r.back === 'false') && t.line === '0 of 3 returned. 3 still out:' && !t.done, 'rows: ' + JSON.stringify(t));
+                assert(t.rows.some(r => /Fake Calipers 4 Test Student 01 Mark back/.test(r.text) && r.label === 'Fake Calipers 4, out: Mark back'), 'row words: ' + JSON.stringify(t.rows));
+                await page.click(`#end-class-borrowed-tools button[data-mark-back="${f.co[0]}"]`);
+                await page.waitForTimeout(400);
+                const rec = await page.evaluate(ids => Promise.all(ids.map(id => db.checkouts.get(id))), [...f.co, f.other]);
+                assert(rec[0].returnedAt && !rec[1].returnedAt && !rec[2].returnedAt && !rec[3].returnedAt, 'Mark back wrote: ' + JSON.stringify(rec.map(r => !!r.returnedAt)));
+                t = await tools();
+                assert(t.line === '1 of 3 returned. 2 still out:' && t.rows.filter(r => r.back === 'true').length === 1 && t.rows.some(r => /Back$/.test(r.text)), 'after Mark back: ' + JSON.stringify(t));
+                await page.click('#end-class-return-all');
+                t = await tools();
+                const askText = await page.evaluate(() => document.getElementById('end-class-return-confirm-text').textContent);
+                assert(t.ask && askText === 'Mark all 2 tools still out as back?', 'Return all did not ask: ' + JSON.stringify({ t, askText }));
+                assert(await page.evaluate(() => document.activeElement && document.activeElement.hasAttribute('data-return-cancel')), 'Cancel is not the focused, safe choice');
+                await page.click('#end-class-return-confirm [data-return-cancel]');
+                const still = await page.evaluate(ids => Promise.all(ids.map(async id => !!(await db.checkouts.get(id)).returnedAt)), f.co);
+                assert(JSON.stringify(still) === JSON.stringify([true, false, false]) && !(await tools()).ask, 'Cancel changed something: ' + JSON.stringify(still));
+                await page.click('#end-class-return-all');
+                await page.click('#end-class-return-confirm [data-return-go]');
+                await page.waitForTimeout(500);
+                const all = await page.evaluate(ids => Promise.all(ids.map(async id => !!(await db.checkouts.get(id)).returnedAt)), [...f.co, f.other]);
+                assert(JSON.stringify(all) === JSON.stringify([true, true, true, false]), 'Return all wrote: ' + JSON.stringify(all));
+                t = await tools();
+                assert(t.done && t.line === 'All 3 back.' && t.rows.every(r => r.back === 'true'), 'not done when all are back: ' + JSON.stringify(t));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B14 (i604) test 3 Stations checked in: Good and Needs work per team write today\'s station record as before (Needs work is the station issue Inventory and the old card list, row #51); the pressed button shows; "All n stations are back." when every team is Good, and the step is done when every team is marked',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b14Open(browser, base);
+            try {
+                await b14Seed(page);
+                await b29OpenEndClass(page);
+                const teams = await page.evaluate(() => [...document.querySelectorAll('#end-class-teams-list .end-class-station')].map(r => ({ id: r.dataset.teamId, name: r.querySelector('.end-class-station__name').textContent })));
+                assert(teams.length === 5, 'teams: ' + JSON.stringify(teams));
+                const z = teams.find(t => t.name === 'Fake Team Z');
+                await page.click(`#end-class-teams-list button[data-team-id="${z.id}"][data-station="needs-work"]`);
+                await page.waitForTimeout(300);
+                const rec = await page.evaluate(id => db.stationCheckouts.where('[date+teamId]').equals([getTodayString(), Number(id)]).first(), z.id);
+                assert(rec && rec.status === 'needs-work' && rec.period === '1', 'Needs work record: ' + JSON.stringify(rec));
+                const issues = await page.evaluate(async () => { await pages.dashboard.loadStationIssues(); return document.getElementById('station-issues-list').textContent; });
+                assert(/Fake Team Z/.test(issues), 'the station issue list does not name the team: ' + issues);
+                const pressed = await page.evaluate(id => [...document.querySelectorAll(`#end-class-teams-list button[data-team-id="${id}"]`)].map(b => b.getAttribute('aria-pressed')), z.id);
+                assert(JSON.stringify(pressed) === '["false","true"]', 'pressed state: ' + JSON.stringify(pressed));
+                for (const t of teams) await page.click(`#end-class-teams-list button[data-team-id="${t.id}"][data-station="good"]`);
+                await page.waitForTimeout(300);
+                const v = await page.evaluate(() => ({ line: document.getElementById('end-class-stations-line').textContent, done: document.getElementById('end-class-step-stations').classList.contains('is-done'),
+                    recs: null }));
+                const recs = await page.evaluate(async () => (await db.stationCheckouts.toArray()).map(r => r.status));
+                assert(v.line === 'All 5 stations are back.' && v.done && recs.length === 5 && recs.every(s => s === 'good'), 'all Good: ' + JSON.stringify({ v, recs }));
+                // reopened, today's marks show again
+                await b29OpenEndClass(page);
+                const again = await page.evaluate(() => [...document.querySelectorAll('#end-class-teams-list .end-class-station')].map(r => r.dataset.status));
+                assert(again.every(s => s === 'good'), 'reopened marks: ' + JSON.stringify(again));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B14 (i604) test 4 Absence emails: the step counts the period\'s absences; "Change who gets one" opens today\'s ticks; Finish class sends send_absence_summary once with the ticked students, field by field as before; with the switch off every recipient is unticked and none is sent (the review is still recorded); in the beta it ends in a would-send record and nothing on the network',
+        fn: async ({ browser, base }) => {
+            for (const mode of ['today', 'switch-off', 'beta']) {
+                const { page, errors, context, stub } = await b14Open(browser, base, { beta: mode === 'beta' });
+                try {
+                    const f = await b14Seed(page);
+                    await b29OpenEndClass(page);
+                    const line = await page.evaluate(() => document.getElementById('end-class-absence-line').textContent);
+                    assert(/^2 students absent: a short email about what they missed goes to each ticked student \(2 ticked\)\.$/.test(line), mode + ' line: ' + line);
+                    assert(await page.evaluate(() => document.getElementById('end-class-absence-detail').hidden), 'ticks shown before Change');
+                    await page.click('#end-class-absence-change');
+                    const boxes = await page.evaluate(() => [...document.querySelectorAll('#end-class-absent-list .absent-email-checkbox')].map(b => ({ id: b.dataset.studentId, checked: b.checked, visible: b.getClientRects().length > 0 })));
+                    assert(boxes.length === 2 && boxes.every(b => b.checked && b.visible), mode + ' ticks: ' + JSON.stringify(boxes));
+                    if (mode === 'switch-off') {
+                        await page.click('#end-class-absence-switch');
+                        const off = await page.evaluate(() => ({ sw: document.getElementById('end-class-absence-switch').getAttribute('aria-checked'), ticked: document.querySelectorAll('#end-class-absent-list .absent-email-checkbox:checked').length, line: document.getElementById('end-class-absence-line').textContent }));
+                        assert(off.sw === 'false' && off.ticked === 0 && off.line === '2 students absent: no absence email goes.', 'switch off: ' + JSON.stringify(off));
+                    } else {
+                        // untick Test Student 04: only 03 gets one
+                        await page.evaluate(id => { const b = document.querySelector(`#end-class-absent-list .absent-email-checkbox[data-student-id="${id}"]`); b.click(); }, String(f.ids[4]));
+                    }
+                    const expected = await page.evaluate(() => {
+                        const cbs = [...document.querySelectorAll('#modal-end-class .absent-email-checkbox:checked')];
+                        return { action: 'send_absence_summary', absences: cbs.map(cb => ({ studentName: cb.dataset.studentName, studentEmail: cb.dataset.studentEmail, teacherEmail: appStorage.local.getItem('teacher_email') || '', date: getTodayString(), missedItems: cb.dataset.missed })), token: appStorage.local.getItem('webhook_token') || '' };
+                    });
+                    await page.click('#end-class-finish');
+                    await page.waitForTimeout(1200);
+                    const calls = stub.callsFor('send_absence_summary');
+                    const log = await page.evaluate(() => betaSend.readLog().map(r => r.action));
+                    const reviewed = await page.evaluate(async () => (await attendanceEmails.reviews())[`${getTodayString()}|1`]);
+                    if (mode === 'today') {
+                        assert(calls.length === 1 && JSON.stringify(calls[0].body) === JSON.stringify(expected) && expected.absences.length === 1 && expected.absences[0].studentName === 'Test Student 03', 'today\'s send: ' + JSON.stringify({ calls: calls.map(c => c.body), expected }));
+                    } else if (mode === 'switch-off') {
+                        assert(calls.length === 0 && expected.absences.length === 0, 'the switch off still sent: ' + JSON.stringify(calls.map(c => c.body)));
+                    } else {
+                        assert(calls.length === 0 && log.filter(a => a === 'send_absence_summary').length === 1, 'beta: ' + JSON.stringify({ calls: calls.length, log }));
+                    }
+                    assert(reviewed, mode + ': the absence step was not recorded as reviewed');
+                    assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                } finally { await context.close(); }
+            }
+            // B14 fix 7 (META's ruling): C2's "Absence emails for Period n were not sent · Review" opens B12's approved
+            // review sheet for that period and day (not End class), here for yesterday's Period 1
+            const { page, errors, context } = await b14Open(browser, base);
+            try {
+                const f = await b14Seed(page);
+                const day = await page.evaluate(async S => {
+                    const now = new Date().toISOString();
+                    const today = getTodayString();
+                    const y = addDaysToDateString(today, -1);
+                    await db.settings.put({ key: attendanceEmails.SINCE_KEY, value: addDaysToDateString(today, -7), updatedAt: now });
+                    for (const n of [6, 7]) await db.attendance.add({ studentId: String(S[n]), date: y, period: '1', status: 'absent', createdAt: now });
+                    await homeView.renderAbsenceOffers();
+                    return y;
+                }, f.ids);
+                const offer = await page.evaluate(d => { const l = document.querySelector(`#home-absence-offers .home-offer[data-period="1"][data-date="${d}"]`); return l ? l.querySelector('.home-offer__text').textContent : null; }, day);
+                assert(offer === 'Absence emails for Period 1 were not sent', 'C2 line: ' + offer);
+                await page.evaluate(d => document.querySelector(`#home-absence-offers .home-offer[data-period="1"][data-date="${d}"] .home-offer__review`).click(), day);
+                await page.waitForSelector('#modal-absence-review', { state: 'visible' });
+                await page.waitForTimeout(400);
+                const sheet = await page.evaluate(() => ({ title: document.getElementById('absence-review-title').textContent, review: attendanceEmails._review,
+                    names: [...document.querySelectorAll('#absence-review-list .absent-email-checkbox')].map(b => b.dataset.studentName).sort(),
+                    e3: !document.getElementById('modal-end-class').classList.contains('hidden') }));
+                assert(/^Absence emails · Period 1 · /.test(sheet.title) && !/today$/.test(sheet.title) && sheet.review && sheet.review.period === '1' && sheet.review.date === day, 'review sheet: ' + JSON.stringify(sheet));
+                assert(JSON.stringify(sheet.names) === '["Test Student 06","Test Student 07"]' && !sheet.e3, 'review sheet lists that day\'s absences, End class closed: ' + JSON.stringify(sheet));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B14 (i604) test 5 restart and cleanup: Show it shows today\'s Announce Reminder message and marks the step done; Show cleanup board opens R4\'s board (its one caller) and closing it returns to End class with its marks intact',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b14Open(browser, base);
+            try {
+                await b14Seed(page);
+                await b29OpenEndClass(page);
+                await page.click('#end-class-teams-list button[data-station="good"]');
+                await page.waitForTimeout(200);
+                assert(!(await page.evaluate(() => document.getElementById('end-class-step-restart').classList.contains('is-done'))), 'restart done before Show it');
+                await page.click('#end-class-restart-show');
+                await page.waitForTimeout(200);
+                const t = await page.evaluate(() => ({ toast: [...document.querySelectorAll('.toast')].map(x => x.textContent).join(' | '), done: document.getElementById('end-class-step-restart').classList.contains('is-done'), line: document.getElementById('end-class-restart-line').textContent }));
+                assert(/Announced: Please restart your PCs!/.test(t.toast) && t.done, 'Show it: ' + JSON.stringify(t));
+                const marks = () => page.evaluate(() => [...document.querySelectorAll('#end-class-teams-list .end-class-station')].map(r => r.dataset.status || ''));
+                const before = await marks();
+                await page.click('#end-class-cleanup-btn');
+                await page.waitForSelector('#cleanup-board', { state: 'visible' });
+                assert(await page.evaluate(() => document.getElementById('modal-end-class').classList.contains('hidden')), 'End class still shown over the board');
+                await page.click('#cleanup-board-close');
+                await page.waitForSelector('#modal-end-class', { state: 'visible' });
+                assert(JSON.stringify(await marks()) === JSON.stringify(before) && (await page.evaluate(() => document.getElementById('end-class-step-restart').classList.contains('is-done'))), 'state after the board: ' + JSON.stringify(await marks()));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B14 (i604) test 6 Next Wildcat: the step links to C2\'s Wildcat sheet, where the pick list (row #201), R4\'s Suggested groups and B31\'s Behind on checkpoints sit beside the roster and Notify teachers; closing it returns to End class with the count; Save Wildcat List there and Finish class save the pick as before; End class adds no send',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context, stub } = await b14Open(browser, base);
+            try {
+                const f = await b14Seed(page);
+                await b29OpenEndClass(page);
+                assert(await page.evaluate(() => !document.querySelector('#modal-end-class .wildcat-student-checkbox, #modal-end-class #btn-send-roster-emails, #modal-end-class .wildcat-group')), 'the pick list or a send is still in End class');
+                await page.click('#end-class-wildcat-open');
+                await page.waitForSelector('#wildcat-endclass-section', { state: 'visible' });
+                const where = await page.evaluate(() => {
+                    const sheet = document.getElementById('modal-wildcat');
+                    return { e3Hidden: document.getElementById('modal-end-class').classList.contains('hidden'), list: sheet.contains(document.getElementById('end-class-wildcat-list')),
+                        groups: sheet.contains(document.getElementById('end-class-wildcat-groups')), suggest: sheet.contains(document.getElementById('end-class-behind-suggest')),
+                        notify: sheet.contains(document.getElementById('btn-send-roster-emails')), picks: sheet.querySelectorAll('.wildcat-student-checkbox').length,
+                        title: document.getElementById('wildcat-endclass-title').textContent };
+                });
+                assert(where.e3Hidden && where.list && where.groups && where.suggest && where.notify && where.picks >= 15 && /· Period 1$/.test(where.title), 'Wildcat sheet: ' + JSON.stringify(where));
+                await page.click(`#end-class-wildcat-list .wildcat-student-checkbox[value="${f.ids[12]}"]`);
+                // B14 fix 4: Save Wildcat List carries no onclick attribute (no inline handler); it saves through its listener
+                const btn = await page.evaluate(() => { const b = document.getElementById('end-class-wildcat-save'); return { attr: b.hasAttribute('onclick'), prop: b.onclick, any: [...b.attributes].filter(a => /^on/i.test(a.name)).map(a => a.name) }; });
+                assert(!btn.attr && btn.prop === null && btn.any.length === 0, 'Save Wildcat List has an inline handler: ' + JSON.stringify(btn));
+                await page.click('#end-class-wildcat-save');
+                await page.waitForTimeout(400);
+                const saved = await page.evaluate(id => db.wildcatSchedule.where('studentId').equals(id).toArray(), f.ids[12]);
+                assert(saved.length === 1 && saved[0].status !== 'cancelled', 'Save Wildcat List: ' + JSON.stringify(saved));
+                await page.click(`#end-class-wildcat-list .wildcat-student-checkbox[value="${f.ids[15]}"]`);
+                await page.click('#wildcat-sheet-done');
+                await page.waitForSelector('#modal-end-class', { state: 'visible' });
+                const back = await page.evaluate(() => ({ line: document.getElementById('end-class-wildcat-line').textContent, done: document.getElementById('end-class-step-wildcat').classList.contains('is-done'), section: document.getElementById('wildcat-endclass-section').hidden }));
+                assert(back.line === '2 students picked for the next Wildcat.' && back.done && back.section, 'back in End class: ' + JSON.stringify(back));
+                // Escape on the Wildcat sheet also comes back
+                await page.click('#end-class-wildcat-open');
+                await page.waitForSelector('#wildcat-endclass-section', { state: 'visible' });
+                await page.keyboard.press('Escape');
+                await page.waitForSelector('#modal-end-class', { state: 'visible' });
+                const before = stub.calls.length;
+                await page.click('#end-class-finish');
+                await page.waitForTimeout(800);
+                const rows = await page.evaluate(ids => Promise.all(ids.map(id => db.wildcatSchedule.where('studentId').equals(id).count())), [f.ids[12], f.ids[15]]);
+                assert(JSON.stringify(rows) === '[1,1]', 'Finish class saved the pick: ' + JSON.stringify(rows));
+                assert(!stub.calls.slice(before).some(c => /roster|wildcat/i.test(c.action || '')), 'End class sent a Wildcat email: ' + JSON.stringify(stub.calls.slice(before).map(c => c.action)));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B14 (i604) test 7 Friday wins: on the wins day the win card sits at the top of End class, before the steps, one per period, card only; absent on another day; it makes no request',
+        fn: async ({ browser, base }) => {
+            for (const [day, at] of [['Friday', '2026-12-11T14:00:00'], ['Thursday', '2026-12-10T14:00:00']]) {
+                const { page, errors, context, stub } = await openApp(browser, base, { clockTime: at });
+                try {
+                    await b29Seed(page, { wins: true });
+                    const before = stub.calls.length;
+                    await b29OpenEndClass(page);
+                    const w = await page.evaluate(() => {
+                        const card = document.getElementById('end-class-wins-card');
+                        const steps = document.getElementById('end-class-steps');
+                        return { n: document.querySelectorAll('#modal-end-class .wins-card').length, inSlot: !!card && document.getElementById('end-class-wins-slot').contains(card),
+                            first: !!card && !!(card.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING), controls: card ? card.querySelectorAll('button, a, input').length : 0 };
+                    });
+                    if (day === 'Friday') assert(w.n === 1 && w.inSlot && w.first && w.controls === 0, 'Friday: ' + JSON.stringify(w));
+                    else assert(w.n === 0, 'Thursday: ' + JSON.stringify(w));
+                    assert(stub.calls.length === before, day + ': a request: ' + JSON.stringify(stub.calls.slice(before).map(c => c.action)));
+                    assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                } finally { await context.close(); }
+            }
+        }
+    },
+    {
+        name: 'beta B14 (i604) test 8 Student Hub: "Change which assignments" opens today\'s ticks; Finish class sends sync_to_hub_sheet for the ticked one, byte for byte hubSync.buildPayload\'s body; the switch off unticks and locks the boxes and sends none',
+        fn: async ({ browser, base }) => {
+            for (const mode of ['on', 'off']) {
+                const { page, errors, context, stub } = await b14Open(browser, base);
+                try {
+                    const f = await b14Seed(page);
+                    await b29OpenEndClass(page);
+                    const card = await page.evaluate(() => ({ shown: document.getElementById('end-class-hub-sync-card').style.display !== 'none', hidden: document.getElementById('end-class-hub-activities').hidden, line: document.getElementById('end-class-hub-line').textContent }));
+                    assert(card.shown && card.hidden && /goes to the Student Hub/.test(card.line), mode + ' hub step: ' + JSON.stringify(card));
+                    await page.click('#end-class-hub-change');
+                    if (mode === 'on') {
+                        await page.click(`#end-class-hub-activities .hub-sync-checkbox[value="${f.actId}"]`);
+                        await page.waitForTimeout(100);
+                        assert(await page.evaluate(() => document.getElementById('end-class-hub-sync-card').classList.contains('is-done')), 'hub step not done with one ticked');
+                    } else {
+                        await page.click(`#end-class-hub-activities .hub-sync-checkbox[value="${f.actId}"]`);
+                        await page.click('#end-class-hub-switch');
+                        const off = await page.evaluate(() => [...document.querySelectorAll('.hub-sync-checkbox')].map(b => [b.checked, b.disabled]));
+                        assert(off.every(([c, d]) => !c && d), 'switch off: ' + JSON.stringify(off));
+                    }
+                    const expected = await page.evaluate(async id => JSON.stringify(await hubSync.buildPayload(await db.activities.get(id), appStorage.local.getItem('webhook_token') || '', { classroomDetails: false })), f.actId);
+                    await page.click('#end-class-finish');
+                    await page.waitForTimeout(1200);
+                    const calls = stub.callsFor(JSON.parse(expected).action);
+                    if (mode === 'on') assert(calls.length === 1 && JSON.stringify(calls[0].body) === expected, 'hub body: ' + JSON.stringify({ got: calls.map(c => c.body), expected }));
+                    else assert(calls.length === 0, 'the switch off still synced');
+                    assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                } finally { await context.close(); }
+            }
+        }
+    },
+    {
+        name: 'beta B14 (i604) test 9 Finish class and Not yet: Finish class makes today\'s requests in today\'s order (absence emails, then the Hub), each through the choke point; Not yet closes, keeps what was saved and sends nothing; with typed "Where we left off" text or a changed guide day, Not yet, Escape and a tap outside ask "Close without saving?" and Cancel keeps End class open with the text',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context, stub } = await b14Open(browser, base);
+            try {
+                const f = await b14Seed(page);
+                await b29OpenEndClass(page);
+                await page.click('#end-class-teams-list button[data-station="good"]');
+                await page.waitForTimeout(200);
+                const before = stub.calls.length;
+                await page.click('#end-class-not-yet');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => document.getElementById('modal-end-class').classList.contains('hidden')), 'Not yet did not close');
+                assert(stub.calls.length === before, 'Not yet sent: ' + JSON.stringify(stub.calls.slice(before).map(c => c.action)));
+                assert((await page.evaluate(() => db.stationCheckouts.count())) === 1, 'the saved station mark went');
+                // the question, three ways, Cancel each time
+                const asked = [];
+                await page.evaluate(() => { window.__asked = []; window.confirm = m => { window.__asked.push(m); return false; }; });
+                await b29OpenEndClass(page);
+                await page.fill('#end-class-leftoff-text', 'Fake: we stopped at the second sketch');
+                for (const how of ['not-yet', 'escape', 'outside']) {
+                    if (how === 'not-yet') await page.click('#end-class-not-yet');
+                    if (how === 'escape') await page.keyboard.press('Escape');
+                    if (how === 'outside') await page.mouse.click(5, 5);
+                    await page.waitForTimeout(250);
+                    const s = await page.evaluate(() => ({ open: !document.getElementById('modal-end-class').classList.contains('hidden'), text: document.getElementById('end-class-leftoff-text').value, asked: window.__asked.slice() }));
+                    asked.push(how);
+                    assert(s.open && s.text === 'Fake: we stopped at the second sketch' && s.asked.length === asked.length && /^Close without saving\?/.test(s.asked[s.asked.length - 1]), how + ': ' + JSON.stringify(s));
+                }
+                // B14 fix 6: a tap outside follows Escape's rule: changed ticks (absence, Hub) ask too; Cancel keeps End class open
+                await page.evaluate(() => modals.hideEndClassModal());
+                for (const tick of ['absence', 'hub']) {
+                    await b29OpenEndClass(page);
+                    await page.evaluate(() => { window.__asked = []; });
+                    await page.mouse.click(5, 5);   // nothing changed yet: closes without asking
+                    await page.waitForTimeout(250);
+                    const plain = await page.evaluate(() => ({ open: !document.getElementById('modal-end-class').classList.contains('hidden'), asked: window.__asked.length }));
+                    assert(!plain.open && plain.asked === 0, tick + ': a tap outside with nothing changed: ' + JSON.stringify(plain));
+                    await b29OpenEndClass(page);
+                    if (tick === 'absence') { await page.click('#end-class-absence-change'); await page.click('#end-class-absent-list .absent-email-checkbox'); }
+                    else { await page.click('#end-class-hub-change'); await page.click(`#end-class-hub-activities .hub-sync-checkbox[value="${f.actId}"]`); }
+                    for (const how of ['outside', 'escape']) {
+                        if (how === 'outside') await page.mouse.click(5, 5); else await page.keyboard.press('Escape');
+                        await page.waitForTimeout(250);
+                        const s = await page.evaluate(() => ({ open: !document.getElementById('modal-end-class').classList.contains('hidden'), asked: window.__asked.slice() }));
+                        assert(s.open && s.asked.length === (how === 'outside' ? 1 : 2) && /^Close without saving\?/.test(s.asked[s.asked.length - 1]), tick + ' tick, ' + how + ': ' + JSON.stringify(s));
+                    }
+                    await page.evaluate(() => modals.hideEndClassModal());
+                }
+                await b29OpenEndClass(page);
+                // a changed guide day asks too
+                await page.fill('#end-class-leftoff-text', '');
+                await page.evaluate(() => { window.__asked = []; });
+                const guide = await page.evaluate(() => !document.getElementById('end-class-guide-day').hidden);
+                if (guide) {
+                    await page.click('#end-class-guide-day-down');
+                    await page.click('#end-class-not-yet');
+                    assert((await page.evaluate(() => window.__asked.length)) === 1, 'a changed guide day did not ask');
+                }
+                // Finish class: today's order
+                await page.evaluate(() => { window.confirm = () => true; });
+                await page.click(`#end-class-hub-change`);
+                await page.click(`#end-class-hub-activities .hub-sync-checkbox[value="${f.actId}"]`);
+                const mark = stub.calls.length;
+                await page.click('#end-class-finish');
+                await page.waitForTimeout(1500);
+                const order = stub.calls.slice(mark).map(c => c.action);
+                // B14 fixes v2, fix 1: today's End class also pushes i435's missing-work plan last (modals.completeEndClass,
+                // behindList.pushMissingPlan('end-class'), commit 2b22364 in beta/main; not B14's), so it is in today's order
+                assert(JSON.stringify(order) === JSON.stringify(['send_absence_summary', 'sync_to_hub_sheet', 'queue_missing_plan']), 'Finish class requests: ' + JSON.stringify(order));
+                assert(await page.evaluate(() => document.getElementById('modal-end-class').classList.contains('hidden')), 'Finish class did not close');
+                assert(guide, 'the guide-day line was not shown for period 1');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B14 (i604) test 10 Where we left off: Finish class saves it in B10\'s row end-class-left-off-<period> ({ note, date }) beside B31\'s guide day and the "End class done" mark; C1\'s Now card shows it next time; reopened the same day the field holds it; Export JSON carries the rows; no Hub payload names it; saving it makes no request',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context, stub } = await b14Open(browser, base, { ls: { 'automations-enabled': 'false' } });
+            try {
+                const f = await b14Seed(page);
+                await b29OpenEndClass(page);
+                // B14 fix 5: in the "Where we left off" card the guide-day line comes first, the text field under it
+                const order = await page.evaluate(() => {
+                    const card = document.getElementById('end-class-leftoff-card');
+                    const g = document.getElementById('end-class-guide-day'), t = document.getElementById('end-class-leftoff-text');
+                    const kids = [...card.querySelectorAll('#end-class-guide-day, #end-class-leftoff-text')].map(x => x.id);
+                    return { kids, shown: !g.hidden && g.getClientRects().length > 0, inCard: card.contains(g) && card.contains(t),
+                        below: t.getBoundingClientRect().top >= g.getBoundingClientRect().bottom, first: !!(g.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING) };
+                });
+                assert(order.shown && order.inCard && order.first && order.below && JSON.stringify(order.kids) === '["end-class-guide-day","end-class-leftoff-text"]', 'card order: ' + JSON.stringify(order));
+                await page.fill('#end-class-leftoff-text', 'Fake: finished the bracket sketch');
+                const before = stub.calls.length;
+                await page.click('#end-class-finish');
+                await page.waitForTimeout(1000);
+                assert(stub.calls.length === before, 'Finish class made a request with nothing ticked: ' + JSON.stringify(stub.calls.slice(before).map(c => c.action)));
+                const rows = await page.evaluate(async () => {
+                    const today = getTodayString();
+                    return { left: await db.settings.get('end-class-left-off-1'), done: await db.settings.get('end-class-done-1-' + today), guide: await db.settings.get('end-class-guide-day-1-' + today), today,
+                        others: (await db.settings.toArray()).map(r => r.key).filter(k => /left-off|end-class-done/.test(k)) };
+                });
+                assert(rows.left && rows.left.value.note === 'Fake: finished the bracket sketch' && rows.left.value.date === rows.today && rows.left.updatedAt, 'left-off row: ' + JSON.stringify(rows));
+                assert(rows.done && rows.done.value.period === '1' && rows.done.value.date === rows.today && rows.done.value.doneAt && rows.guide, 'done mark or guide row: ' + JSON.stringify(rows));
+                assert(JSON.stringify(rows.others.sort()) === JSON.stringify(['end-class-done-1-' + rows.today, 'end-class-left-off-1']), 'one row each, no second field: ' + JSON.stringify(rows.others));
+                const c1 = await page.evaluate(async () => { await homeView.renderLeftOff('1'); const el = document.getElementById('home-left-off'); return el ? el.textContent : null; });
+                assert(c1 === null || /Fake: finished the bracket sketch/.test(c1), 'C1: ' + c1);
+                const shown = await page.evaluate(async () => (await homeView.leftOff('1')) || null);
+                assert(shown && shown.note === 'Fake: finished the bracket sketch', 'C1\'s reader: ' + JSON.stringify(shown));
+                await b29OpenEndClass(page);
+                assert((await page.evaluate(() => document.getElementById('end-class-leftoff-text').value)) === 'Fake: finished the bracket sketch', 'reopened: the field is empty');
+                const out = await page.evaluate(async id => {
+                    const exp = JSON.stringify(await pages.settings.buildExportData());
+                    const hub = JSON.stringify(await hubSync.buildPayload(await db.activities.get(id), 'x', { classroomDetails: false }));
+                    return { exp: exp.includes('end-class-left-off-1') && exp.includes('Fake: finished the bracket sketch') && exp.includes('end-class-done-1-'), hub: /left-off|bracket sketch|end-class-done/.test(hub) };
+                }, f.actId);
+                assert(out.exp && !out.hub, 'Export / Hub: ' + JSON.stringify(out));
+                // an emptied line clears today's note; an unchanged line writes nothing
+                await page.fill('#end-class-leftoff-text', '');
+                await page.click('#end-class-finish');
+                await page.waitForTimeout(800);
+                assert((await page.evaluate(async () => (await homeView.leftOff('1')) || null)) === null, 'an emptied line did not clear the note');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B14 (i604) test 11 close-out lines (from B30\'s review): "Before you go" lists periods without End class (B14\'s done mark), opening End class on that period; Finish class takes the period off; absence emails not sent (B12\'s offers) opens its review',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b10Open(browser, base, { at: '14:56', ls: { 'automations-enabled': 'true', webhook_absent: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' } });
+            try {
+                await b10Seed(page);
+                await page.evaluate(async () => {
+                    const now = new Date().toISOString();
+                    const today = getTodayString();
+                    const en = (await db.enrollments.toArray()).find(e => String(e.period) === '3');
+                    await db.students.update(en.studentId, { email: 'fake.absent@example.test' });
+                    await db.attendance.where('[studentId+date+period]').equals([String(en.studentId), today, '3']).delete();
+                    await db.attendance.add({ studentId: String(en.studentId), date: today, period: '3', status: 'absent', createdAt: now });
+                });
+                await b10Home(page);
+                const card = () => page.evaluate(() => { const c = document.getElementById('home-closeout'); return { shown: !!c && !c.hidden, rows: [...c.querySelectorAll('.home-closeout__row')].map(r => r.dataset.kind + ': ' + r.innerText.replace(/\s+/g, ' ').trim()) }; });
+                // B14 fix 10: #home-c2 holds B12's absence offers first, then B30's "Before you go" (B30's fix list, fix 3)
+                const c2 = await page.evaluate(() => [...document.getElementById('home-c2').children].map(x => x.id).filter(id => id === 'home-absence-offers' || id === 'home-closeout'));
+                assert(JSON.stringify(c2) === '["home-absence-offers","home-closeout"]', '#home-c2 order: ' + JSON.stringify(c2));
+                let c = await card();
+                assert(c.shown && c.rows.includes('endclass: 2 periods without End class P1, P3') && c.rows.some(r => /^absence: \d+ absence emails? not sent Review$/.test(r)), 'close-out: ' + JSON.stringify(c));
+                await page.click('#home-closeout .home-closeout__row[data-kind="endclass"]');
+                await page.waitForSelector('#modal-end-class', { state: 'visible' });
+                assert((await page.evaluate(() => document.getElementById('end-class-period').value)) === '1', 'End class did not open on P1');
+                await page.evaluate(() => { window.confirm = () => false; });   // keep the absence emails unsent
+                await page.click('#end-class-finish');
+                await page.waitForTimeout(800);
+                await b10Home(page);
+                c = await card();
+                assert(c.rows.includes('endclass: 1 period without End class P3'), 'after Finish class: ' + JSON.stringify(c));
+                await page.click('#home-closeout .home-closeout__row[data-kind="absence"]');
+                await page.waitForSelector('#modal-absence-review', { state: 'visible' });
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B14 (i604) test 12 period and Back to now: another period of today can be chosen (the lists and the head follow it); Back to now closes End class',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b14Open(browser, base);
+            try {
+                await b14Seed(page);
+                await b29OpenEndClass(page);
+                await page.selectOption('#end-class-period', '2');
+                await page.waitForTimeout(600);
+                const v = await page.evaluate(() => ({ eyebrow: document.getElementById('end-class-eyebrow').textContent, teams: document.querySelectorAll('#end-class-teams-list .end-class-station').length, tools: document.querySelectorAll('#end-class-borrowed-tools .end-class-tool').length, left: document.getElementById('end-class-leftoff-card').hidden }));
+                assert(v.eyebrow === 'Period 2' && v.teams === 1 && v.tools === 1, 'period 2: ' + JSON.stringify(v));
+                await page.selectOption('#end-class-period', '1');
+                await page.waitForTimeout(600);
+                assert((await page.evaluate(() => document.querySelectorAll('#end-class-teams-list .end-class-station').length)) === 5, 'back on period 1');
+                await page.click('#end-class-back-now');
+                await page.waitForTimeout(300);
+                assert(await page.evaluate(() => document.getElementById('modal-end-class').classList.contains('hidden')), 'Back to now did not close');
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B14 (i604) test 13 Privacy mode and look: no student name in End class or on the Wildcat sheet\'s pick list (ids instead; counts stay); K1 and K2 roots absent; one primary (Finish class, at least 52 px); the switches are labelled buttons with role switch; no inline handler or emoji in End class',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b14Open(browser, base, { at: '2026-12-11T14:00:00' });
+            try {
+                await b14Seed(page, { wins: true });
+                await page.evaluate(() => { appStorage.local.setItem('dashboard-privacy-mode', 'on'); });
+                await b29OpenEndClass(page);
+                await page.click('#end-class-absence-change');
+                const e3 = await page.evaluate(() => {
+                    const m = document.getElementById('modal-end-class');
+                    const prim = [...m.querySelectorAll('.btn--primary')].filter(b => b.getClientRects().length);
+                    const sw = [...m.querySelectorAll('[role="switch"]')].map(b => ({ tag: b.tagName, checked: b.getAttribute('aria-checked'), label: !!(b.getAttribute('aria-labelledby') && document.getElementById(b.getAttribute('aria-labelledby'))), h: b.getBoundingClientRect().height }));
+                    return { names: (m.innerText.match(/Test Student \d\d/g) || []), ids: (m.innerText.match(/STU-B29-\d\d/g) || []).length, roots: !!document.getElementById('end-class-wildcat-groups') || !!document.getElementById('end-class-wins-card'),
+                        prim: prim.map(b => [b.id, Math.round(b.getBoundingClientRect().height)]), sw, inline: /\son[a-z]+=/i.test(m.outerHTML), emoji: /\p{Extended_Pictographic}/u.test(m.innerText) };
+                });
+                assert(e3.names.length === 0 && e3.ids >= 4 && !e3.roots, 'Privacy in End class: ' + JSON.stringify(e3));
+                assert(e3.prim.length === 1 && e3.prim[0][0] === 'end-class-finish' && e3.prim[0][1] >= 52, 'one primary: ' + JSON.stringify(e3.prim));
+                assert(e3.sw.length === 2 && e3.sw.every(s => s.tag === 'BUTTON' && s.label && s.h >= 44), 'switches: ' + JSON.stringify(e3.sw));
+                assert(!e3.inline && !e3.emoji, 'inline handler or emoji: ' + JSON.stringify(e3));
+                await page.click('#end-class-wildcat-open');
+                await page.waitForSelector('#wildcat-endclass-section', { state: 'visible' });
+                const ws = await page.evaluate(() => { const s = document.getElementById('wildcat-endclass-section'); return { names: (s.innerText.match(/Test Student \d\d/g) || []).length, ids: (s.innerText.match(/STU-B29-\d\d/g) || []).length, inline: /\son[a-z]+=/i.test(s.outerHTML) }; });
+                assert(ws.names === 0 && ws.ids >= 15 && !ws.inline, 'Privacy on the Wildcat sheet: ' + JSON.stringify(ws));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B14 (i604) fix 1 Behind on checkpoints leaves out a student already scheduled in the Mon-Sun week of the Wildcat target date (not of today): a Monday target after Friday\'s Wildcat, a target in the week a Sunday ends; a Sunday counts with the week before; New York and Tokyo',
+        fn: async ({ browser, base }) => {
+            for (const zone of [NEW_YORK, 'Asia/Tokyo']) {
+                const off = zone === 'Asia/Tokyo' ? '+09:00' : '-05:00';
+                // A: Fri Dec 18, 3:30 PM, after the Wildcat bell (3:15): the target is Mon Dec 21 (week Dec 21-27)
+                // B: Wed Dec 16, 2:30 PM, before the Wildcat bell: the target is today (week Dec 14-20, ending Sun Dec 20)
+                for (const c of [
+                    { at: `2026-12-18T15:30:00${off}`, target: '2026-12-21', rows: { 6: '2026-12-17', 7: '2026-12-20', 8: '2026-12-21', 9: '2026-12-27' }, offered: ['06', '07'], left: ['08', '09'] },
+                    { at: `2026-12-16T14:30:00${off}`, target: '2026-12-16', rows: { 6: '2026-12-13', 7: '2026-12-20', 8: '2026-12-14' }, offered: ['06', '09'], left: ['07', '08'] }
+                ]) {
+                    const { context, page, errors } = await openApp(browser, base, { timezoneId: zone, clockTime: c.at });
+                    try {
+                        const f = await b29Seed(page);
+                        await page.evaluate(async ({ ids, rows }) => {
+                            const now = new Date().toISOString();
+                            await db.settings.put({ key: 'bell-schedules', value: { normal: { 1: { start: '07:50', end: '08:38' }, wildcat: { start: '14:46', end: '15:15' } } } });
+                            for (const [n, d] of Object.entries(rows)) await db.wildcatSchedule.add({ studentId: ids[n], targetDate: d, status: 'pending', createdAt: now });
+                        }, { ids: f.ids, rows: c.rows });
+                        const pure = await page.evaluate(async () => ({ target: await modals.wildcatTargetDate(), sun: wildcatSuggest.weekOf('2026-12-20'), mon: wildcatSuggest.weekOf('2026-12-21') }));
+                        assert(pure.target === c.target, zone + ' ' + c.at + ': target ' + pure.target);
+                        assert(JSON.stringify(pure.sun) === '{"from":"2026-12-14","to":"2026-12-20"}' && JSON.stringify(pure.mon) === '{"from":"2026-12-21","to":"2026-12-27"}', zone + ': weeks ' + JSON.stringify(pure));
+                        await b29OpenEndClass(page);
+                        const s = await b31Suggest(page);
+                        const got = s ? s.rows.map(r => r.name.replace('Test Student ', '')) : null;
+                        // 06-09 are all behind on these days (B29's seed); only the target week's rows leave a student out
+                        assert(got && c.offered.every(n => got.includes(n)) && c.left.every(n => !got.includes(n)), zone + ' ' + c.at + ': offered ' + JSON.stringify(got) + ', want ' + JSON.stringify(c.offered) + ' in and ' + JSON.stringify(c.left) + ' out');
+                        assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+                    } finally { await context.close(); }
+                }
+            }
+        }
+    },
+    {
+        name: 'beta B14 (i604) fix 2 "behind" means behindList.compute only: R4\'s K1 groups (alertsEngine.checkpointBehind) are labelled "Same checkpoint pace" and no K1 label, hint, line or accessible name says "behind"; on C2\'s Wildcat sheet and in End class every "behind" word sits in B31\'s list, whose students are behindList.compute\'s',
+        fn: async ({ browser, base }) => {
+            const { context, page, errors } = await b31Open(browser, base);
+            try {
+                await b29Seed(page);
+                await b29OpenEndClass(page);
+                await b14Pick(page);
+                const r = await page.evaluate(async () => {
+                    const words = el => [el.textContent, ...[...el.querySelectorAll('*'), el].flatMap(x => ['aria-label', 'title', 'placeholder'].map(a => x.getAttribute(a) || ''))].join(' ');
+                    const k1 = document.getElementById('end-class-wildcat-groups');
+                    const suggest = document.getElementById('end-class-behind-suggest');
+                    const sec = document.getElementById('wildcat-endclass-section');
+                    const leaves = root => [...root.querySelectorAll('*')].filter(x => [...x.childNodes].some(n => n.nodeType === 3 && /behind/i.test(n.textContent)) || /behind/i.test(['aria-label', 'title', 'placeholder'].map(a => x.getAttribute(a) || '').join(' ')));
+                    const outside = [...leaves(sec), ...leaves(document.getElementById('modal-end-class'))].filter(x => !suggest.contains(x)).map(x => x.outerHTML.slice(0, 120));
+                    const entry = (await behindList.load(getTodayString())).periods.find(p => p.period === '1');
+                    const fromCompute = new Set((entry.missing || []).map(m => String(m.studentId)));
+                    const members = new Map();
+                    for (const m of excludeDeleted(await db.teamMembers.toArray())) { const k = String(m.teamId); if (!members.has(k)) members.set(k, []); members.get(k).push(String(m.studentId)); }
+                    for (const t of entry.teams || []) for (const sid of members.get(String(t.teamId)) || []) fromCompute.add(sid);
+                    const listed = [...suggest.querySelectorAll('.wildcat-suggest__row')].map(x => x.dataset.student);
+                    return { k1: !!k1 && /behind/i.test(words(k1)), k1Label: k1 ? k1.querySelector('.wildcat-groups__kind') && k1.querySelector('.wildcat-groups__kind').textContent.trim() : null,
+                        k1Groups: k1 ? k1.querySelectorAll('.wildcat-group').length : 0, outside, listed: listed.length, allFromCompute: listed.every(id => fromCompute.has(id)),
+                        suggestTitle: suggest.querySelector('.wildcat-groups__title').textContent.trim() };
+                });
+                assert(r.k1Groups >= 2 && !r.k1 && r.k1Label === 'Same checkpoint pace', 'K1: ' + JSON.stringify(r));
+                assert(r.outside.length === 0, '"behind" outside B31\'s list: ' + JSON.stringify(r.outside));
+                assert(r.listed > 0 && r.allFromCompute && /^Behind on checkpoints/.test(r.suggestTitle), 'B31\'s list: ' + JSON.stringify(r));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        name: 'beta B14 (i604) fix 8 golden copy-in of End class\'s rows: a copy-in source holding "Where we left off", the guide day and the End class done mark brings all three in intact, E3 and C1 show them; Refresh (a source without them) drops all three; Auto-Sync stays off',
+        fn: async ({ browser, base }) => {
+            const { page, errors, context } = await b14Open(browser, base, { beta: true, ls: { 'automations-enabled': 'false' } });
+            try {
+                const f = await b14Seed(page);
+                const r = await page.evaluate(async actId => {
+                    const today = getTodayString();
+                    const now = new Date().toISOString();
+                    const rows = [
+                        { key: 'end-class-left-off-1', value: { note: 'Fake: stopped at the hinge sketch', date: today }, updatedAt: now },
+                        { key: 'end-class-guide-day-1-' + today, value: { activityId: actId, guideDay: 3, guideDays: 8, date: today, period: '1' }, updatedAt: now },
+                        { key: 'end-class-done-1-' + today, value: { period: '1', date: today, doneAt: now }, updatedAt: now }];
+                    const data = JSON.parse(JSON.stringify(await pages.settings.buildExportData()));
+                    data.settings = data.settings.filter(x => !rows.some(y => y.key === x.key)).concat(rows);
+                    await betaCopy.replace(data, { route: 'file', file: null, fileTime: null });
+                    const got = {};
+                    for (const x of rows) { const g = await db.settings.get(x.key); got[x.key] = g ? JSON.stringify(g.value) : null; }
+                    return { want: Object.fromEntries(rows.map(x => [x.key, JSON.stringify(x.value)])), got, sync: appStorage.local.getItem('drive-sync-enabled'), today, data };
+                }, f.actId);
+                assert(JSON.stringify(r.got) === JSON.stringify(r.want), 'copy-in: ' + JSON.stringify(r.got));
+                assert(r.sync !== 'true', 'Auto-Sync on after the copy-in: ' + r.sync);
+                await b29OpenEndClass(page);
+                const e3 = await page.evaluate(async () => ({ note: document.getElementById('end-class-leftoff-text').value, day: document.getElementById('end-class-guide-day-n').textContent,
+                    shown: !document.getElementById('end-class-guide-day').hidden, done: await endClassSheet.isDone('1'), c1: ((await homeView.leftOff('1')) || {}).note || null }));
+                assert(e3.note === 'Fake: stopped at the hinge sketch' && e3.shown && e3.day === '3' && e3.done && e3.c1 === 'Fake: stopped at the hinge sketch', 'E3 and C1 after the copy-in: ' + JSON.stringify(e3));
+                await page.evaluate(() => modals.hideEndClassModal());
+                // Refresh: a copy-in source without them drops all three
+                const after = await page.evaluate(async ({ data, keys }) => {
+                    data.settings = data.settings.filter(x => !keys.includes(x.key));
+                    await betaCopy.replace(data, { route: 'file', file: null, fileTime: null });
+                    return Promise.all(keys.map(k => db.settings.get(k).then(x => x || null)));
+                }, { data: r.data, keys: Object.keys(r.want) });
+                assert(after.every(x => x === null), 'Refresh kept a row: ' + JSON.stringify(after));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
     }
 ];
 
@@ -28344,9 +28982,10 @@ async function b29Seed(page, opts = {}) {
             await add(17, { deletedAt: now });
             await add(18, {}, '2');
         }
-        // B29 fix 2: 19's enrollment row holds the period as a number (1, not '1'): End Class's own pick list
-        // (strict '1') leaves 19 out, so K1 must too
-        if (opts.pickGap) await add(19, {}, 1);
+        // B29 fix 2: a student End Class's own pick list leaves out must be in no K1 group. B14 (META, from B29's
+        // review) made the pick list String-safe, so 19's numeric period (1, not '1') no longer leaves 19 out;
+        // 19 is now left out by an enrollment that ended yesterday (enrollmentEnded), the pick list's other rule
+        if (opts.pickGap) { const id19 = await add(19, {}, 1); await db.enrollments.where('studentId').equals(id19).modify({ endedOn: addDaysToDateString(today, -1) }); }
         const actId = await db.activities.add({ name: 'Fake Code Assignment', classId, startDate: addDaysToDateString(today, -20), endDate: addDaysToDateString(today, 10), status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
         const cp = [];
         for (let i = 1; i <= 5; i++) cp.push(await db.checkpoints.add({ activityId: actId, number: i, title: 'Fake CP ' + i, suggestedDate: addDaysToDateString(today, -12 + i), createdAt: now }));
@@ -29399,7 +30038,8 @@ const B06_SHEETS = [
     { id: 'modal-bulk-skill', row: '#234', page: 'skills', tap: 'button[onclick="pages.skills.showBulkUpdateModal()"]' },
     { id: 'modal-certify', row: '#235', page: 'skills', tap: 'button[onclick="pages.skills.showCertifyModal()"]' },
     { id: 'modal-standard', row: '#236', page: 'skills', tap: 'button[onclick="pages.skills.showAddStandardModal()"]' },
-    { id: 'modal-end-class', row: '#194-#203', page: 'dashboard', tap: 'button[onclick="modals.showEndClass()"]', call: 'endclass' },
+    // B14 (E3): End class's own close is "Not yet" (board E3), so the walk names it (lesson 3: setup only)
+    { id: 'modal-end-class', row: '#194-#203', page: 'dashboard', tap: 'button[onclick="modals.showEndClass()"]', call: 'endclass', close: '#end-class-not-yet' },
     { id: 'modal-behind-period', row: '#44', page: 'dashboard', call: 'behind' },
     { id: 'modal-confirm', row: '#24', page: 'dashboard', call: 'confirm' },
     // Beta B10 (i586): home's two new sheets, from their buttons on C2 and C1
@@ -30311,5 +30951,50 @@ async function b23Seed(page) {
     }, ids);
     return { ...ids, ...more };
 }
+
+async function b14Open(browser, base, { beta = false, at = '2026-12-16T14:00:00', ls = {} } = {}) {
+    const url = beta ? base.replace('/shopflow/', '/shopflow-beta/') : base;
+    return openApp(browser, url, { clockTime: at, localStorageInit: { ...B02_LS, ...ls } });
+}
+
+async function b14Seed(page, opts = {}) {
+    const f = await b29Seed(page, { extras: true, ...opts });
+    const more = await page.evaluate(async S => {
+        const now = new Date().toISOString();
+        const today = getTodayString();
+        await db.attendance.add({ studentId: String(S[4]), date: today, period: '1', status: 'absent', createdAt: now });
+        const item = name => db.inventory.add({ name, category: 'tools', quantity: 1, createdAt: now });
+        const cal = await item('Fake Calipers 4'), saw = await item('Fake Saw 2'), tape = await item('Fake Tape 9');
+        const out = (itemId, studentId, period) => db.checkouts.add({ itemId, studentId, period, checkedOutAt: now, createdAt: now });
+        const co = [await out(cal, S[1], '1'), await out(saw, S[1], '1'), await out(tape, S[5], '1')];
+        const other = await out(tape, S[5], '2');
+        return { co, other };
+    }, f.ids);
+    return { ...f, ...more };
+}
+
+function b14View(page) {
+    return page.evaluate(() => ({
+        title: document.getElementById('end-class-title').textContent,
+        eyebrow: document.getElementById('end-class-eyebrow').textContent,
+        count: document.getElementById('end-class-done-count').textContent,
+        steps: [...document.querySelectorAll('#end-class-steps > .end-class-step')].filter(li => li.style.display !== 'none' && li.getClientRects().length)
+            .map(li => ({ key: li.dataset.step, n: (li.querySelector('.end-class-step__state').textContent.match(/^Step (\d+), /) || [])[1] || '', done: li.classList.contains('is-done'),
+                shown: li.querySelector('.end-class-step__n').textContent || (li.querySelector('.end-class-step__tick') ? 'tick' : ''),
+                state: li.querySelector('.end-class-step__state').textContent }))
+    }));
+}
+
+async function b14Pick(page) {
+    await page.evaluate(() => endClassSheet.openWildcat());
+    await page.waitForSelector('#wildcat-endclass-section', { state: 'visible' });
+    await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null))));
+}
+
+async function b14Back(page) {
+    await page.evaluate(() => homeView.hideWildcat());
+    await page.waitForSelector('#modal-end-class', { state: 'visible' });
+}
+
 
 

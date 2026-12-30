@@ -733,12 +733,7 @@ pages.course = {
             this.setTab(list[(i + list.length) % list.length]);
             setTimeout(() => { const b = tabs.querySelector('[aria-selected="true"]'); if (b) b.focus(); }, 0);
         });
-        // The assignment view's Back (index.html): the Assignments tab of that assignment's course
-        const back = document.getElementById('activity-detail-back');
-        if (back) back.addEventListener('click', async () => {
-            const a = state.selectedActivity != null ? await db.activities.get(state.selectedActivity) : null;
-            this.openFor(a ? a.classId : null, 'assignments');
-        });
+        // The assignment page's Back (#ad-back) is wired in js/pages/activityDetail.js (B18): this course's Assignments tab
         const close = document.getElementById('course-guide-close');
         if (close) close.addEventListener('click', () => this.closeGuideImport());
         const done = document.getElementById('course-guide-done');

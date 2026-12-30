@@ -24901,13 +24901,15 @@ const tests = [
                         await pages.studentDetail.render(sid);
                         await pages.studentDetail.renderAssignmentsTab();
                         const st = pages.studentDetail._data.attendanceStats;
-                        const box = [...document.querySelectorAll('#student-assignments-content div')].find(d => d.textContent.trim() === 'Missing');
+                        // B17 meeting B15 (trial recipe): the student page's Missing count is D3's "Missing (n)" switch (js/features/studentPage.js)
+                        const sw = document.querySelector('#student-assignments-content [data-assign-filter="missing"]');
+                        const missingN = sw ? ((/\((\d+)\)/.exec(sw.textContent) || [])[1] || null) : null;
                         const res = await masteryEngine.recomputeAll(classId);
                         const g = res.students.find(x => String(x.studentId) === String(sid));
                         const r2 = x => (x == null ? '—' : String(Math.round(x * 100) / 100));
                         const sa = await studentAlerts.forStudent(sid);   // Beta 8 recipe "B11 meeting B15": the Alerts tab's count
                         const alerts = sa ? sa.items.length : 0;
-                        return { attendance: st.total ? st.pct + '%' : '—', missing: box ? box.previousElementSibling.textContent.trim() : null, eng: r2(g && g.technical.grade), prof: r2(g && g.professional.grade), alerts: String(alerts) };
+                        return { attendance: st.total ? st.pct + '%' : '—', missing: missingN, eng: r2(g && g.technical.grade), prof: r2(g && g.professional.grade), alerts: String(alerts) };
                     }, { sid, classId: ids.classId });
                     const got = table[String(sid)];
                     for (const k of ['attendance', 'missing', 'eng', 'prof', 'alerts']) assert(got[k] === want[k], `student ${sid} ${k}: ${got[k]} vs ${want[k]}`);
@@ -30168,7 +30170,8 @@ async function b16R5(page, sid) {
     await page.waitForSelector('#sk5', { timeout: 8000 });
     return page.evaluate(() => {
         const out = {};
-        document.querySelectorAll('#sk5 .sk5-row').forEach(tr => { const lv = tr.cells[1].textContent.trim(); out[tr.cells[0].textContent.trim()] = lv === 'Not shown yet' ? '' : lv; });
+        // B17 meeting B16 (trial recipe): D5's rows are list items (js/features/studentPage.js), read as B17 reads them
+        document.querySelectorAll('#sk5 .sk5-row').forEach(li => { const lv = li.querySelector('.sp-skill__level').textContent.trim(); out[li.querySelector('.sp-skill__name').textContent.trim()] = lv === 'Not shown yet' ? '' : lv; });
         const n = id => { const e = document.getElementById(id); return e ? e.textContent.trim() : ''; };
         out.__cards = n('sk5-num-technical') + '/' + n('sk5-num-professional');
         return out;

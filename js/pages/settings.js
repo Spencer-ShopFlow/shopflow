@@ -1730,20 +1730,11 @@ pages.settings = {
                                 } else {
                                     const importTime = importRec.updatedAt || importRec.createdAt || '';
                                     const localTime = localRec.updatedAt || localRec.createdAt || '';
-                                    // I646: rubric scores join criterion by criterion (rubricMerge, utils.js);
-                                    // every other field stays newer-wins
-                                    const rub = tableName === 'submissions' ? rubricMerge.merge(localRec, importRec) : null;
 
                                     if (importTime > localTime) {
-                                        const recCopy = { ...importRec, ...(rub || {}) };
+                                        const recCopy = { ...importRec };
                                         recCopy[primaryKey] = localRec[primaryKey];
                                         await table.put(recCopy);
-                                        if (rub) localMap.set(natKeyStr, recCopy);   // I646: a second copy in the file meets this one
-                                        updated++;
-                                    } else if (rub && rubricMerge.differs(localRec, rub)) {
-                                        // the older row in the file still holds criteria this device lacks
-                                        await table.update(localRec[primaryKey], rub);
-                                        localMap.set(natKeyStr, { ...localRec, ...rub });
                                         updated++;
                                     } else {
                                         skipped++;
@@ -1878,16 +1869,6 @@ pages.settings = {
                             const timeB = b.updatedAt || b.createdAt || '';
                             return timeB.localeCompare(timeA);
                         });
-
-                        // I646: the kept row first takes every dropped copy's rubric scores, criterion
-                        // by criterion; its own time stays as it is
-                        const rub = tableName === 'submissions' ? rubricMerge.mergeAll(records) : null;
-                        if (rub && rubricMerge.differs(records[0], rub)) {
-                            await db.transaction('rw', table, async () => {
-                                syncHooks.markBulk();
-                                await table.update(records[0].id, rub);
-                            });
-                        }
 
                         // Delete all but the first (newest)
                         for (let i = 1; i < records.length; i++) {

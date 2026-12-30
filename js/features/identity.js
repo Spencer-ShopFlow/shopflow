@@ -557,19 +557,6 @@ const identity = {
 
             // Phase A: decide, per row, without writing
             const plan = [];   // { table, rec, localId (null = new), kind }
-            // I646: rubric scores join criterion by criterion (rubricMerge, utils.js); every other
-            // field stays as the survivor rule says. A winning file row carries the union; a local
-            // row that wins but lacks some of the file row's criteria gets them as a patch.
-            const patches = new Map();   // local id → the local row with the joined rubric fields
-            const rubricJoin = (name, rec, loc, recWins) => {
-                if (name !== 'submissions' || !loc) return rec;
-                const base = patches.get(loc.id) || loc;
-                const rub = rubricMerge.merge(base, rec);
-                if (!rub) return rec;
-                if (recWins) return { ...rec, ...rub };
-                if (rubricMerge.differs(base, rub)) patches.set(loc.id, { ...base, ...rub });
-                return rec;
-            };
             for (const t of uidTables) {
                 const name = t.name;
                 const byUid = new Map(localRows[name].filter(r => r.uid).map(r => [r.uid, r]));
@@ -603,8 +590,8 @@ const identity = {
                     const loc = byUid.get(rec.uid);
                     if (loc) {
                         claimed.add(loc.id);
-                        if (this.importWins(rec, loc)) plan.push({ table: name, rec: rubricJoin(name, rec, loc, true), localId: loc.id, kind: 'updated' });
-                        else { rubricJoin(name, rec, loc, false); s.skipped++; }
+                        if (this.importWins(rec, loc)) plan.push({ table: name, rec, localId: loc.id, kind: 'updated' });
+                        else s.skipped++;
                         continue;
                     }
                     if (byNat) {
@@ -617,11 +604,9 @@ const identity = {
                                 claimed.add(other.id);
                                 survivorOf.set(other.uid, rec.uid);
                                 local.uidToId[name].set(rec.uid, other.id);
-                                const joined = rubricJoin(name, rec, other, true);
-                                plan.push({ table: name, rec: joined, localId: other.id, kind: 'updated' });
-                                byNat.set(k.key, { ...joined, id: other.id });
+                                plan.push({ table: name, rec, localId: other.id, kind: 'updated' });
+                                byNat.set(k.key, { ...rec, id: other.id });
                             } else {
-                                rubricJoin(name, rec, other, false);
                                 survivorOf.set(rec.uid, other.uid);
                                 s.skipped++;
                             }
@@ -669,13 +654,6 @@ const identity = {
                 await db.table(p.table).put(row);
                 s[p.kind]++;
             }
-            // I646: local rows that stayed, with the criteria only the file's copy had
-            for (const [localId, row] of patches) {
-                const rub = { rubricScores: row.rubricScores };
-                if (row.rubricScoreTimes) rub.rubricScoreTimes = row.rubricScoreTimes;
-                await db.submissions.update(localId, rub);
-                s.updated++;
-            }
 
             // Settings: by key, translated (§3.4)
             const deviceOnly = (typeof syncHooks !== 'undefined' && syncHooks.DEVICE_SETTINGS) || [];
@@ -721,12 +699,6 @@ const identity = {
                     if (rows.length < 2) continue;
                     let best = rows[0];
                     for (const r of rows.slice(1)) if (this.survives(r, best)) best = r;
-                    // I646: the survivor (the same row as before) first takes every dropped copy's
-                    // rubric scores, criterion by criterion
-                    if (name === 'submissions') {
-                        const rub = rubricMerge.mergeAll([best, ...rows.filter(r => r !== best)]);
-                        if (rub && rubricMerge.differs(best, rub)) await db.table(name).update(best.id, rub);
-                    }
                     for (const r of rows) if (r !== best) { await db.table(name).delete(r.id); removed++; }
                 }
             }

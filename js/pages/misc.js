@@ -79,7 +79,9 @@ pages.inventory = {
         const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
         on('inventory-add-btn', () => modals.showAddInventoryItem());
         on('inventory-shopping-list-btn', () => this.showShoppingList());
-        on('inventory-import-btn', () => { const f = document.getElementById('update-equipment-file'); if (f) f.click(); });
+        // B24 fix v2: the file input's change listener is bound in Settings' initShell (once; it is idempotent),
+        // so bind it here first: a fresh session can update from a file before Settings is ever drawn.
+        on('inventory-import-btn', () => { pages.settings.initShell(); const f = document.getElementById('update-equipment-file'); if (f) f.click(); });
         on('inventory-item-back', () => this.showMain());
         on('inventory-item-edit', () => { if (this.itemId != null) modals.showEditInventoryItem(this.itemId); });
         on('inventory-item-checkout', () => { if (this.itemId != null) modals.showCheckoutModal(this.itemId); });

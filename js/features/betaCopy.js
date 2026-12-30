@@ -290,8 +290,8 @@ const betaCopy = {
     showBetaTab() {
         if (typeof router === 'undefined' || typeof pages === 'undefined') return;
         if (typeof state !== 'undefined' && state.currentPage !== 'settings') router.navigate('settings');
-        const btn = document.getElementById('settings-tab-btn-beta');
-        if (btn) pages.settings.setTab('beta', btn);
+        // Beta B24: B23's grouped menu has no tab buttons; open the Beta section itself
+        pages.settings.openSection('beta');
     },
 
     status(text, kind) {

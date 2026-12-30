@@ -39,10 +39,8 @@ const appIdentity = {
 
         const build = SHOPFLOW_BUILD.buildNumber || 'not set';
         const tabBtn = byId('settings-tab-btn-beta');
-        if (tabBtn) {
-            tabBtn.hidden = false;
-            tabBtn.addEventListener('click', () => pages.settings.setTab('beta', tabBtn));
-        }
+        // Beta B24: the Beta item is in B23's grouped menu, whose own listener opens its section
+        if (tabBtn) tabBtn.hidden = false;
         const buildEl = byId('beta-build-number');
         if (buildEl) buildEl.textContent = build;
         const sendingEl = byId('beta-sending-state');

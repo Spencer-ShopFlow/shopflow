@@ -165,9 +165,18 @@ const autoBackup = {
     // the app holds in memory when it prunes, whatever her data grows to.
     MAX_TOTAL_CHARS: 200 * 1024 * 1024,
 
+    // Beta B24: Back up now snapshots (slot 'manual') are counted apart: the newest MAX_MANUAL are kept,
+    // and they neither count toward nor are removed by the automatic caps below.
+    MAX_MANUAL: 2,
+    async pruneManual() {
+        const manual = (await backupDb.backups.orderBy('createdAt').toArray()).filter(b => b.slot === 'manual');
+        for (const b of manual.slice(0, Math.max(0, manual.length - this.MAX_MANUAL))) await backupDb.backups.delete(b.id);
+    },
+
     // Oldest first, until both caps hold. The snapshot just made (keepId) and the newest are never removed.
+    // Beta B24: Back up now's 'manual' rows are left out (pruneManual keeps them to MAX_MANUAL).
     async prune(keepId) {
-        const all = await backupDb.backups.orderBy('createdAt').toArray();
+        const all = (await backupDb.backups.orderBy('createdAt').toArray()).filter(b => b.slot !== 'manual');
         const sizeOf = b => (typeof b.size === 'number' ? b.size : (typeof b.data === 'string' ? b.data.length : 0));
         const newestId = all.length ? all[all.length - 1].id : null;
         let count = all.length;
@@ -190,9 +199,12 @@ const autoBackup = {
             data.exportDate = new Date().toISOString();
             data.schemaVersion = db.verno;
 
+            // Beta B24 (J2's Back up now): a snapshot made by hand is labelled with its own time
+            const slotTime = slot === 'noon' ? '12:00 PM' : slot === 'manual'
+                ? `${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} (Back up now)` : '4:00 PM';
             const label = `${new Date().toLocaleDateString('en-US', { 
                 weekday: 'short', month: 'short', day: 'numeric' 
-            })} — ${slot === 'noon' ? '12:00 PM' : '4:00 PM'}`;
+            })} — ${slotTime}`;
 
             const json = JSON.stringify(data);
             const id = await backupDb.backups.add({
@@ -203,7 +215,8 @@ const autoBackup = {
                 size: json.length,
                 data: json
             });
-            await this.prune(id);
+            // Beta B24: a Back up now snapshot never prunes the noon or 4 PM ones; it keeps the newest MAX_MANUAL of its own
+            if (slot === 'manual') await this.pruneManual(); else await this.prune(id);
 
             console.log(`✓ Auto-backup saved: ${label}`);
             appStorage.local.removeItem('auto-backup-last-failure');
@@ -213,7 +226,7 @@ const autoBackup = {
             console.error('Auto-backup failed:', err);
             // 3-18: say so, instead of failing silently
             const msg = this.recordFailure(err);
-            if (typeof ui !== 'undefined') ui.showToast(`The ${slot === 'noon' ? '12:00' : '4:00'} Auto-Backup failed: ${msg}. Export a backup by hand today (Settings → Data → Export JSON).`, 'warning', 10000);
+            if (typeof ui !== 'undefined') ui.showToast(`The ${slot === 'noon' ? '12:00' : slot === 'manual' ? 'Back up now' : '4:00'} Auto-Backup failed: ${msg}. Export a backup by hand today (Settings → Data → Export JSON).`, 'warning', 10000);
             return false;
         }
     },
@@ -521,6 +534,11 @@ const autoBackup = {
         }
 
         container.innerHTML = '';
+        // Beta B24: one listener on the list, no inline handlers
+        if (!container.dataset.wired) {
+            container.dataset.wired = '1';
+            container.addEventListener('click', e => { const b = e.target.closest('button[data-backup-restore]'); if (b) this.confirmRestore(Number(b.dataset.backupRestore)); });
+        }
         all.forEach(backup => {
             const row = document.createElement('div');
             row.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-bottom: var(--space-xs);';
@@ -528,10 +546,7 @@ const autoBackup = {
                 <div>
                     <span style="font-weight: 500;">${escapeHtml(backup.label)}</span>
                 </div>
-                <button class="btn btn--secondary" style="font-size: var(--font-size-body-small); padding: var(--space-xs) var(--space-sm);"
-                    onclick="autoBackup.confirmRestore(${backup.id})">
-                    Restore
-                </button>
+                <button type="button" class="btn btn--secondary" data-backup-restore="${backup.id}" aria-label="Restore the backup of ${escapeHtml(backup.label)}">Restore</button>
             `;
             container.appendChild(row);
         });

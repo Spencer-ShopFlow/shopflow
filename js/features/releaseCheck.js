@@ -4,6 +4,11 @@
 // the reload, so Settings → Data can say line by line whether anything changed in the update.
 // Table names and counts only, never names. Kept in this device's localStorage only: never
 // synced, not in Export JSON or the Hub, no table of its own and no schema change.
+// Beta B24 (i606; i529, Dec 17): a manual Record now line is never replaced by the update bar's
+// automatic record. The automatic record is kept beside it (`auto`, in the same device-only
+// 'release-check' entry). The manual line stays the Before line only when it counts: recorded on the
+// version the update came from and after the last completed check (`lastAfterAt`); otherwise the
+// automatic line is the Before line, as before B24, and the manual one is kept as `unused`.
 // ----------------------------------------
 const releaseCheck = {
     STORAGE_KEY: 'release-check',
@@ -59,16 +64,34 @@ const releaseCheck = {
         };
     },
 
+    // B24: does a manual Before line count for this update? Only when it was recorded on the version
+    // the update came from (the automatic line's old version) and after the last completed check.
+    manualCounts: function(manual, auto, lastAfterAt) {
+        if (!manual || manual.reason !== 'manual' || !auto) return false;
+        if (manual.version !== auto.version) return false;
+        if (lastAfterAt && !(Date.parse(manual.at) > Date.parse(lastAfterAt))) return false;
+        return true;
+    },
+
     // Called by the update bar (index.html, i255) once the unsaved-work check has passed and
     // sync has closed, just before the reload. Never holds the reload for long, never throws.
     recordBeforeReload: async function() {
         try {
             let timer;
             const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(null), this.RECORD_TIMEOUT_MS); });
-            const before = await Promise.race([this._snapshot('update'), timeout]);
+            const auto = await Promise.race([this._snapshot('update'), timeout]);
             clearTimeout(timer);
-            if (!before) return false;
-            return this._write({ before, after: null, pendingAfter: true });
+            if (!auto) return false;
+            // B24: a manual Record now line is never replaced; the automatic record goes beside it
+            const prev = this._read();
+            const lastAfterAt = (prev.after && prev.after.at) || prev.lastAfterAt || null;
+            const manual = prev.before && prev.before.reason === 'manual' ? prev.before : null;
+            if (this.manualCounts(manual, auto, lastAfterAt)) {
+                return this._write({ before: manual, auto, after: null, pendingAfter: true, lastAfterAt });
+            }
+            const out = { before: auto, after: null, pendingAfter: true, lastAfterAt };
+            if (manual) out.unused = manual;
+            return this._write(out);
         } catch (e) {
             console.warn('Release check: could not record the counts before the reload', e);
             return false;
@@ -79,7 +102,10 @@ const releaseCheck = {
     recordNow: async function() {
         try {
             const before = await this._snapshot('manual');
-            if (!this._write({ before, after: null, pendingAfter: true })) throw new Error('localStorage unavailable');
+            // B24: the last completed check's After time is kept, so a later update can tell whether this line counts
+            const prev = this._read();
+            const lastAfterAt = (prev.after && prev.after.at) || prev.lastAfterAt || null;
+            if (!this._write({ before, after: null, pendingAfter: true, lastAfterAt })) throw new Error('localStorage unavailable');
             ui.showToast('Counts recorded (no names)', 'success');
         } catch (e) {
             console.error('Release check failed:', e);
@@ -134,6 +160,15 @@ const releaseCheck = {
             const changed = rows.filter(r => r.result === 'changed');
             const why = before.reason === 'update' ? 'recorded when the update bar reloaded the app' : 'recorded with Record now';
             const fromTo = before.newVersion ? `${before.version}, updating to ${before.newVersion}` : before.version;
+            // B24: the automatic record beside a manual Before line, and a manual line that did not count
+            const auto = data.auto && data.auto.at && before.reason === 'manual' ? data.auto : null;
+            const autoLine = auto
+                ? `<div><strong>Automatic:</strong> <span id="release-check-auto-meta">recorded when the update bar reloaded the app, ${escapeHtml(fmt(auto.at))}, ${escapeHtml(auto.version || 'unknown')} updating to ${escapeHtml(auto.newVersion || auto.version || 'unknown')}</span></div>`
+                : '';
+            const unused = data.unused && data.unused.at ? data.unused : null;
+            const unusedLine = unused
+                ? `<div><strong>Record now:</strong> <span id="release-check-unused-meta">Recorded ${escapeHtml(fmt(unused.at))} on ${escapeHtml(unused.version || 'unknown')}: not used</span></div>`
+                : '';
             const afterLabel = hasAfter ? 'After' : 'Now';
             const afterLine = hasAfter
                 ? `<div><strong>After:</strong> <span id="release-check-after-meta">${escapeHtml(fmt(data.after.at))} · ${escapeHtml(data.after.version || 'unknown')} · recorded when the app started again</span></div>`
@@ -147,6 +182,7 @@ const releaseCheck = {
             body.innerHTML = `
                 <div style="display: grid; gap: var(--space-xs); margin-bottom: var(--space-base); font-size: var(--font-size-body-small);">
                     <div><strong>Before:</strong> <span id="release-check-before-meta">${escapeHtml(fmt(before.at))} · ${escapeHtml(fromTo || 'unknown')} · ${why}</span></div>
+                    ${autoLine}${unusedLine}
                     ${afterLine}
                 </div>
                 ${summary}

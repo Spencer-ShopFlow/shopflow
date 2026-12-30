@@ -128,7 +128,7 @@ pages.tasks = {
             const cancel = e.target.closest('[data-wildcat-cancel]');
             if (cancel) return this.wildcatCancel(Number(cancel.dataset.wildcatCancel));
             const go = e.target.closest('[data-task-setup]');
-            if (go) router.navigate('settings');
+            if (go) pages.settings.go('courses');   // Beta B24: "Set up your classes" opens Settings > Courses and periods
         });
         // Privacy mode: the task form's "Link to" student list shows ids, not names (it is refilled on each pick)
         const linkList = document.getElementById('task-link-entity-id');

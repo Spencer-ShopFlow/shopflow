@@ -542,7 +542,31 @@ const homeView = {
     checkInSource: async function(period) {
         const all = await studentAlerts.load(this.today());
         const p = all.periods.find(x => String(x.period) === String(period));
-        return (p ? p.rows : []).map(e => ({ student: e.student, things: e.items.length }));
+        // I643: under each line, the student's notes ticked "At next check-in" (studentAlerts.nextCheckInNotes)
+        return (p ? p.rows : []).map(e => ({ student: e.student, things: e.things, notes: e.nextNotes || [] }));
+    },
+
+    // I643: the notes ticked "At next check-in" for one line of C1's check-in card, oldest first, each with
+    // its date and its full words (never drawn in Privacy mode: the card shows a count only)
+    checkInNotes: function(r) {
+        const list = document.createElement('ul');
+        list.className = 'home-row__notes';
+        list.dataset.studentId = r.student.id;
+        list.setAttribute('aria-label', `At next check-in with ${displayName(r.student)}`);
+        r.notes.forEach(n => {
+            const li = document.createElement('li');
+            li.className = 'home-row__note';
+            li.dataset.noteId = n.id;
+            const when = document.createElement('span');
+            when.className = 'home-row__note-when';
+            when.textContent = `At next check-in · ${studentAlerts.fmtDate(n.createdAt)}`;
+            const text = document.createElement('span');
+            text.className = 'home-row__note-text';
+            text.textContent = String(n.content || '');
+            li.append(when, text);
+            list.appendChild(li);
+        });
+        return list;
     },
 
     // One student line (C1's card and the Follow-ups sheet): initial, name, "n things"; opens the Alerts tab
@@ -568,13 +592,18 @@ const homeView = {
     // M-3 (Release 14): at most 10 lines, then "n more"
     rowsWithMore: function(body, rows) {
         const top = studentAlerts.TOP;
-        rows.forEach((r, i) => { const el = this.studentRow(r); if (i >= top) el.hidden = true; body.appendChild(el); });
+        rows.forEach((r, i) => {
+            const el = this.studentRow(r);
+            if (i >= top) el.hidden = true;
+            body.appendChild(el);
+            if (r.notes && r.notes.length) { const ul = this.checkInNotes(r); ul.hidden = el.hidden; body.appendChild(ul); }   // I643
+        });
         if (rows.length > top) {
             const more = document.createElement('button');
             more.type = 'button';
             more.className = 'btn btn--secondary home-more';
             more.textContent = `${rows.length - top} more`;
-            more.addEventListener('click', () => { body.querySelectorAll('.home-row[hidden]').forEach(el => { el.hidden = false; }); more.remove(); });
+            more.addEventListener('click', () => { body.querySelectorAll('.home-row[hidden], .home-row__notes[hidden]').forEach(el => { el.hidden = false; }); more.remove(); });
             body.appendChild(more);
         }
     },
@@ -1014,7 +1043,7 @@ const homeView = {
                 h.textContent = `Period ${p.period}`;
                 sec.appendChild(h);
                 if (priv) this.empty(sec, `${privacyMode.plural(p.rows.length, 'student', 'students')} to check in with`);
-                else this.rowsWithMore(sec, p.rows.map(e => ({ student: e.student, things: e.items.length })));
+                else this.rowsWithMore(sec, p.rows.map(e => ({ student: e.student, things: e.things })));
                 list.appendChild(sec);
             });
             // The snoozed list ("Remind me next week", row #56): who is snoozed, and bring one back

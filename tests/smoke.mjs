@@ -2390,6 +2390,7 @@ const tests = [
     {
         name: 'dashboard: the Wildcat Emails box hides when automations are on and shows when they are off (i148)',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const ls = { webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token', 'automations-enabled': 'true' };
             const { page, errors, context } = await openApp(browser, base, { localStorageInit: ls });
             const { studentIds } = await seedFakeData(page);
@@ -5965,6 +5966,7 @@ const tests = [
     {
         name: 'notify teachers: if noting who was emailed fails after the script answered success, the toast says the emails went out, not "Failed to send" (i314)',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const ls = { 'automations-enabled': 'true', webhook_wildcat: 'https://script.google.com/macros/s/TEST/exec', webhook_token: 'test-token' };
             const { page, errors, context, stub } = await openApp(browser, base, { localStorageInit: ls });
             const { studentIds: s } = await seedFakeData(page);
@@ -16971,6 +16973,7 @@ const tests = [
   {
         name: 'beta B2W (i615) part 3: a sync time copied from her live app says so in the beta ("Hub: synced <date> in your live app", "Last synced in your live app: <date>"); today\'s words are unchanged',
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const copied = '2026-12-01T17:00:00.000Z';
             const look = async p => {
                 const aid = await p.evaluate(async t => {
@@ -20710,6 +20713,7 @@ const tests = [
     {
         name: "beta B12 (i597) test 10: after taps, C1's Attendance tile, C2's Absent today and the student page's Attendance tab agree with E1's counts",
         fn: async ({ browser, base }) => {
+            pinClock('2026-12-16T11:00:00-05:00');   // I632: Node's and the browser's clock on one school-day instant, so the day it seeds is the day it checks on any date, in any zone
             const { page, errors, context } = await openApp(browser, base, { localStorageInit: B12_LS });
             try {
                 const ids = await seedFakeData(page);

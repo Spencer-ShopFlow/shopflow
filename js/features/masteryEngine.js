@@ -451,7 +451,7 @@ const masteryEngine = {
         const activeYear = await getActiveSchoolYear();
         const mapRow = await db.settings.get('period-year-map');
         const map = (mapRow && mapRow.value) || {};
-        const periods = Object.entries(map).filter(([, c]) => S(c) === S(classId)).map(([p]) => S(p));
+        const periods = Object.entries(map).filter(([p, c]) => p !== 'wildcat' && S(c) === S(classId)).map(([p]) => S(p));   // Beta I645 (i645): Wildcat is not a class period
         const students = (await db.students.toArray()).filter(s => !s.deletedAt && (s.status || 'active') !== 'archived');
         if (!periods.length) return students.filter(s => S(s.classId) === S(classId)).map(s => s.id);
         const enrolled = new Set((await db.enrollments.toArray())

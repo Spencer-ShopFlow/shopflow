@@ -835,9 +835,10 @@ const autoTasks = {
 
                 if (submittedCount > 0) {
                     // Build description
-                    const periods = classToPeriodsMap[activity.classId] || [];
+                    // Beta I645 (i645): the 'wildcat' key reads as the flex period name, no "P"; left out when there is no flex name
+                    const periods = (classToPeriodsMap[activity.classId] || []).filter(p => p !== 'wildcat' || state.flexPeriodName);
                     const periodStr = periods.length > 0
-                        ? ` (${periods.map(p => 'P' + p).join(', ')})`
+                        ? ` (${periods.map(p => p === 'wildcat' ? state.flexPeriodName : 'P' + p).join(', ')})`
                         : '';
                     const desc = `Grade: ${activity.name} — ${submittedCount} submission${submittedCount !== 1 ? 's' : ''} ready${periodStr}`;
 
@@ -955,7 +956,8 @@ const autoTasks = {
                     const placeholder = !!(existing && existing.markOnly && !existing.deletedAt && (existing.status || 'not-started') === 'not-started');
                     if (existing && !placeholder) continue;
 
-                    const wasAbsentOnStart = periodsForClass.some(period =>
+                    // Beta I645 (i645): an absence at Wildcat is not an absence on start (as absentToday drops it)
+                    const wasAbsentOnStart = periodsForClass.filter(period => period !== 'wildcat').some(period =>
                         allAttendance.some(a =>
                             a.studentId === String(student.id) &&
                             a.date === activity.startDate &&

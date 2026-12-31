@@ -30207,6 +30207,190 @@ const tests = [
                 assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             } finally { await context.close(); }
         })
+    },
+    {
+        // Beta I645 (i645), reader 1 (a): the menu's course list labels the 'wildcat' key with the flex period name, no "P"
+        name: 'beta I645 (i645) menu course list: a course mapped to P1 and Wildcat reads "P1, <flex name>", a Wildcat-only course reads the flex name alone, never "Pwildcat"; with no flex name the Wildcat key is left out',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await seedFakeData(page);
+                const read = () => page.evaluate(async c => {
+                    await menuSheet.renderCourses();
+                    const t = id => { const b = document.querySelector(`#menu-courses .menu-sheet__course[data-class-id="${id}"] .menu-sheet__item-meta`); return b ? b.textContent : null; };
+                    return { one: t(c.one), only: t(c.only), all: document.getElementById('menu-courses').textContent };
+                }, ids.c);
+                // A second course with no periods of its own, mapped only to Wildcat
+                ids.c = await page.evaluate(async classId => {
+                    const only = await db.classes.add({ name: 'Fake Flex Course', color: '#22aa66', status: 'active', createdAt: new Date().toISOString() });
+                    await db.settings.put({ key: 'period-year-map', value: { 1: String(classId), wildcat: String(only) } });
+                    state.flexPeriodName = 'Fake Flex';
+                    return { one: classId, only };
+                }, ids.classId);
+                let r = await read();
+                assert(r.one === 'P1' && r.only === 'Fake Flex', 'Wildcat on its own course: ' + JSON.stringify(r));
+                await page.evaluate(async c => db.settings.put({ key: 'period-year-map', value: { 1: String(c.one), wildcat: String(c.one) } }), ids.c);
+                r = await read();
+                assert(r.one === 'P1, Fake Flex', 'P1 and Wildcat: ' + JSON.stringify(r));
+                assert(!r.all.includes('Pwildcat'), 'Pwildcat shown: ' + r.all);
+                await page.evaluate(() => { state.flexPeriodName = ''; });
+                r = await read();
+                assert(r.one === 'P1' && !r.all.includes('Pwildcat') && !r.all.includes('wildcat'), 'no flex name: ' + JSON.stringify(r));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        // Beta I645 (i645), reader 1 (b): the "Grade: ... submissions ready" task text labels Wildcat the same way
+        name: 'beta I645 (i645) grading task text: a course mapped to P1 and Wildcat reads "ready (P1, <flex name>)", never "Pwildcat"; with no flex name the Wildcat key is left out',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await seedFakeData(page);
+                const desc = (flex) => page.evaluate(async ([ids, flex]) => {
+                    state.flexPeriodName = flex;
+                    await db.settings.put({ key: 'period-year-map', value: { 1: String(ids.classId), wildcat: String(ids.classId) } });
+                    if (!(await db.submissions.where('activityId').equals(ids.activityId).filter(s => s.status === 'submitted').count())) {
+                        await db.submissions.add({ activityId: ids.activityId, studentId: ids.studentIds[0], status: 'submitted', submittedAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+                    }
+                    await autoTasks.checkGradingNeeded(await db.tasks.toArray());
+                    const t = (await db.tasks.toArray()).find(t => t.autoKey === 'grading-needed-' + ids.activityId && !t.completed);
+                    return t ? t.description : null;
+                }, [ids, flex]);
+                let d = await desc('Fake Flex');
+                assert(d && d.endsWith('ready (P1, Fake Flex)'), 'with a flex name: ' + d);
+                assert(!d.includes('Pwildcat'), 'Pwildcat in the task: ' + d);
+                d = await desc('');
+                assert(d && d.endsWith('ready (P1)') && !d.includes('wildcat'), 'with no flex name: ' + d);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        // Beta I645 (i645), reader 2 (c): masteryEngine.classStudentIds ignores 'wildcat' when it collects a course's periods
+        name: 'beta I645 (i645) mastery roster: a course whose only map entry is Wildcat gets the same roster as with no map entry (every student with that classId), not an empty one',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await b23Seed(page);
+                const r = await page.evaluate(async ids => {
+                    const S = x => String(x);
+                    await db.settings.put({ key: 'period-year-map', value: { 1: S(ids.classId) } });
+                    const none = (await masteryEngine.classStudentIds(ids.e3)).map(S).sort();
+                    await db.settings.put({ key: 'period-year-map', value: { 1: S(ids.classId), wildcat: S(ids.e3) } });
+                    const wild = (await masteryEngine.classStudentIds(ids.e3)).map(S).sort();
+                    await db.settings.put({ key: 'period-year-map', value: { 1: S(ids.classId), 3: S(ids.e3), wildcat: S(ids.e3) } });
+                    const p3 = (await masteryEngine.classStudentIds(ids.e3)).map(S).sort();
+                    const byClass = (await db.students.toArray()).filter(s => S(s.classId) === S(ids.e3)).map(s => S(s.id)).sort();
+                    return { none, wild, p3, byClass };
+                }, ids);
+                assert(r.none.length === 2 && JSON.stringify(r.none) === JSON.stringify(r.byClass), 'no map entry: ' + JSON.stringify(r));
+                assert(JSON.stringify(r.wild) === JSON.stringify(r.none), 'Wildcat-only map entry: ' + JSON.stringify(r));
+                assert(r.p3.length === 1, 'P3 and Wildcat still use the P3 enrollments: ' + JSON.stringify(r));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        // Beta I645 (i645), reader 3 (d): an absence at Wildcat only on the start day is not an absence on start
+        name: 'beta I645 (i645) start-day absence: a student marked Absent at Wildcat only on the start day starts in-progress (as with no wildcat key), while an Absent in the class period still starts not-started',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                await seedFakeData(page);
+                const r = await page.evaluate(async () => {
+                    const now = new Date().toISOString();
+                    const today = getTodayString();
+                    const year = await getActiveSchoolYear();
+                    const cls = await db.classes.add({ name: 'Fake Start Course', color: '#aa6622', periods: ['3'], status: 'active', createdAt: now });
+                    const old = (await db.settings.get('period-year-map')).value;
+                    const sids = [];
+                    for (const f of ['Pia', 'Raf']) {
+                        const sid = await db.students.add({ firstName: f, lastName: 'Example', name: f + ' Example', classId: cls, status: 'active', createdAt: now, updatedAt: now });
+                        await db.enrollments.add({ studentId: sid, period: '3', schoolYear: year, createdAt: now });
+                        sids.push(sid);
+                    }
+                    await db.attendance.add({ studentId: String(sids[0]), date: today, period: 'wildcat', status: 'absent' });
+                    await db.attendance.add({ studentId: String(sids[1]), date: today, period: '3', status: 'absent' });
+                    const run = async (map) => {
+                        await db.settings.put({ key: 'period-year-map', value: map });
+                        const act = await db.activities.add({ name: 'Fake Start Assignment', classId: cls, startDate: today, endDate: today, status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
+                        await autoTasks.initializeSubmissions();
+                        const subs = await db.submissions.where('activityId').equals(act).toArray();
+                        const st = sid => (subs.find(s => String(s.studentId) === String(sid)) || {}).status || null;
+                        await db.activities.update(act, { status: 'archived' });
+                        return [st(sids[0]), st(sids[1])];
+                    };
+                    const noKey = await run({ ...old, 3: String(cls) });
+                    const withKey = await run({ ...old, 3: String(cls), wildcat: String(cls) });
+                    return { noKey, withKey };
+                });
+                assert(r.noKey[0] === 'in-progress' && r.noKey[1] === 'not-started', 'no wildcat key: ' + JSON.stringify(r));
+                assert(JSON.stringify(r.withKey) === JSON.stringify(r.noKey), 'with a wildcat key: ' + JSON.stringify(r));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        // Beta I645 (i645), reader 4 (e): Attendance's "a period is set up" does not count a Wildcat-only map
+        name: 'beta I645 (i645) attendance setup check: a map holding only Wildcat shows the same "No class periods are set up yet." screen as an empty map; a map with a numbered period still asks to choose a period',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await seedFakeData(page);
+                await page.evaluate(() => router.navigate('attendance'));
+                await page.waitForTimeout(300);
+                const shown = (map) => page.evaluate(async map => {
+                    await db.settings.put({ key: 'period-year-map', value: map });
+                    const s = document.getElementById('attendance-period'); if (s) s.value = '';
+                    await pages.attendance.render();
+                    const l = document.getElementById('attendance-student-list');
+                    return { text: (l.querySelector('.att-empty__text') || {}).textContent || null, go: [...l.querySelectorAll('.att-empty__action')].map(b => b.dataset.go) };
+                }, map);
+                const empty = await shown({});
+                const wild = await shown({ wildcat: String(ids.classId) });
+                const p1 = await shown({ 1: String(ids.classId), wildcat: String(ids.classId) });
+                assert(empty.text === 'No class periods are set up yet.', 'empty map: ' + JSON.stringify(empty));
+                assert(JSON.stringify(wild) === JSON.stringify(empty), 'Wildcat-only map: ' + JSON.stringify(wild));
+                assert(p1.text === 'Choose a class period to take attendance.', 'numbered period: ' + JSON.stringify(p1));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
+    },
+    {
+        // Beta I645 (i645), reader 4 (f): the dashboard setup card's "Map periods to classes" does not count a Wildcat-only map
+        name: 'beta I645 (i645) dashboard setup card: a map holding only Wildcat leaves "Map periods to classes" to do, as an empty map does; a map with a numbered period still counts it done',
+        fn: async ({ browser, base }) => {
+            const { page, context, errors } = await b23Open(browser, base);
+            try {
+                const ids = await seedFakeData(page);
+                // The beta's index.html has no setup card and nothing calls renderSetupCard (dead in the beta): the test
+                // adds the card's three elements the function reads, so the reader itself is what is checked
+                await page.evaluate(() => {
+                    if (document.getElementById('dashboard-setup-card')) return;
+                    const card = document.createElement('div'); card.id = 'dashboard-setup-card';
+                    const list = document.createElement('div'); list.id = 'setup-checklist';
+                    const btn = document.createElement('button'); btn.id = 'setup-card-dismiss';
+                    card.append(list, btn); document.body.appendChild(card);
+                });
+                const step = (map) => page.evaluate(async map => {
+                    await db.settings.delete('setup-complete');
+                    await db.settings.put({ key: 'period-year-map', value: map });
+                    await pages.dashboard.renderSetupCard();
+                    const c = document.getElementById('setup-checklist');
+                    if (c.querySelector('.setup-card__done-banner')) return 'done (all set)';
+                    const row = [...c.querySelectorAll('.setup-card__item')].find(r => r.textContent.includes('Map periods to classes'));
+                    return row ? (row.classList.contains('setup-card__item--done') ? 'done' : 'to do') : null;
+                }, map);
+                const empty = await step({});
+                const wild = await step({ wildcat: String(ids.classId) });
+                const p1 = await step({ 1: String(ids.classId), wildcat: String(ids.classId) });
+                assert(empty === 'to do', 'empty map: ' + empty);
+                assert(wild === empty, 'Wildcat-only map: ' + wild);
+                assert(p1 === 'done' || p1 === 'done (all set)', 'numbered period: ' + p1);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
     }
 ];
 
@@ -32518,6 +32702,7 @@ async function i643WithClocks(fn) {
     globalThis.Date = PinnedDate;
     try { return await fn(ms => { offset = Number(ms) - RealDate.now(); }); } finally { globalThis.Date = RealDate; }
 }
+
 
 
 

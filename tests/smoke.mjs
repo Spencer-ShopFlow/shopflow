@@ -30070,6 +30070,33 @@ const tests = [
             assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
             await context.close();
         }
+    },
+    {
+        name: 'B14 meeting B24: the End class sheet\'s Settings link opens its Settings section',
+        fn: async ({ browser, base }) => {
+            // Beta 9 recipe step 3b (META, Dec 30): B14's "Settings" link in End class opens B24's End class steps section
+            // (the section whose panel holds #setting-end-class-steps, the control B14's link opened on Beta 8), by pages.settings.go
+            const { page, errors, context } = await b14Open(browser, base);
+            try {
+                await b14Seed(page);
+                // Settings left on About first, as B24 test 14 does
+                await page.evaluate(() => { router.navigate('settings'); pages.settings.openSection('about', { force: true }); });
+                await page.waitForTimeout(300);
+                await b29OpenEndClass(page);
+                assert(await page.evaluate(() => !document.getElementById('modal-end-class').classList.contains('hidden')), 'End class did not open');
+                await page.click('#end-class-settings-link');
+                await page.waitForTimeout(400);
+                const o = await page.evaluate(() => ({
+                    settings: !document.getElementById('page-settings').classList.contains('hidden'),
+                    section: pages.settings.currentSection,
+                    shown: (s => !!s && !s.hidden)(document.getElementById('settings-section-endclass')),
+                    steps: (s => !!s && !!s.closest('#settings-section-endclass'))(document.getElementById('setting-end-class-steps')),
+                    closed: document.getElementById('modal-end-class').classList.contains('hidden')
+                }));
+                assert(o.settings && o.section === 'endclass' && o.shown && o.steps && o.closed, 'End class Settings link: ' + JSON.stringify(o));
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        }
     }
 ];
 

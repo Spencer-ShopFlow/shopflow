@@ -317,9 +317,7 @@ const endClassSheet = {
 
     openSettings: function() {
         if (!this.requestClose()) return;
-        router.navigate('settings');
-        const tab = [...document.querySelectorAll('#page-settings .tabs .tab-btn')].find(b => b.textContent.trim() === 'Preferences');
-        if (tab && pages.settings && pages.settings.setTab) pages.settings.setTab('preferences', tab);
+        pages.settings.go('endclass');
     },
 
     init: function() {

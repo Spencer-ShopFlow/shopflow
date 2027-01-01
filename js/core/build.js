@@ -20,7 +20,7 @@ const SHOPFLOW_BUILD_SETTINGS = {
     identity: 'beta',
     storageNamespace: 'ShopFlowBeta',
     sending: 'off',
-    buildNumber: '9'
+    buildNumber: '10'
 };
 /* </build-settings> */
 

@@ -5,7 +5,8 @@
 //   - assignmentTeamProgress: today's Assignments page "Progress Overview" team rows (row #108); that page
 //                             now calls this helper too, so C4's "Teams done with each checkpoint" is the same count
 //   - attendanceSummary:     the student overview's attendance rule (row #82, students.js renderStudentDetail)
-//   - missingCount:          the student page's Assignments tab "Missing" count (students.js renderAssignmentsTab)
+//   - missingCount:          the student page's Assignments tab "Missing" count: D3's own rule (I649, i649:
+//                            studentPage.missingCount, js/features/studentPage.js)
 //   - alertCount:            the student's open alerts: B11's per-student list (studentAlerts.load, the Alerts tab's),
 //                            or, given a plain list, today's alert list (alertOrder.collect, the dashboard's list)
 //   - statusOf:              today's Active / Upcoming / Past rule (activities.js loadAssignmentProgressCards)
@@ -13,7 +14,7 @@
 //                            skillsSummary.entryFor / skillsSummary.rows, B16's grid's reader; B15 fix 6)
 // Reads only; writes nothing.
 // ============================================
-/* global skillsSummary */
+/* global skillsSummary, studentPage */
 const courseData = {
     LEVELS: ['Beginning', 'Developing', 'Proficient', 'Advanced'],
 
@@ -75,12 +76,10 @@ const courseData = {
         return { total, absent, late, present, pct: total > 0 ? Math.round((present / total) * 100) : 0 };
     },
 
-    missingCount: function(student, activities, submissions, today) {
-        const subs = new Map(submissions.filter(s => s.studentId === student.id).map(s => [s.activityId, s]));
-        return excludeDeleted(activities).filter(a => a.classId === student.classId).filter(a => {
-            const sub = subs.get(a.id);
-            return a.dueDate && a.dueDate < today && (!sub || sub.status === 'not-started');
-        }).length;
+    // I649 (i649): F1's Missing is D3's "Missing (n)", by D3's own code (dueDateFor: extensions, Extended time over
+    // the no-school days; endDate, not the old dueDate field). niDays: the active no-school days, loaded once per table.
+    missingCount: function(student, activities, submissions, today, niDays) {
+        return studentPage.missingCount(student, activities, submissions, today, niDays);
     },
 
     // items: studentAlerts.load()'s result (B11: that student's own alerts, as the Alerts tab counts them),

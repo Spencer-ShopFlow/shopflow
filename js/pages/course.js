@@ -400,7 +400,7 @@ pages.course = {
                 student: s, name: this.nameOf(s), period: d.studentPeriod.get(String(s.id)) || '', team: team ? team.name : '',
                 attendance: courseData.attendanceSummary(s.id, attendance, niDays),
                 eng: g ? markOf(g.technical.grade) : null, prof: g ? markOf(g.professional.grade) : null,
-                missing: courseData.missingCount(s, activities, submissions, d.today),
+                missing: courseData.missingCount(s, activities, submissions, d.today, niDays),   // I649: D3's rule
                 alerts: courseData.alertCount(s.id, items)
             };
         });

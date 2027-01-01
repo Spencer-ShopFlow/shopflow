@@ -30941,6 +30941,75 @@ const tests = [
             assert(errs.length === 0, 'page errors: ' + errs.join(' | '));
             await pc.context.close(); await ipad.context.close();
         }
+    },
+    {
+        name: 'beta I649 (i649) F1 Missing follows D3: on the course page\'s Students table each student\'s Missing equals the student page\'s Assignments "Missing (n)" and the number the rule gives: an extension past today, Extended time carried over a no-school day, an assignment saved with no dueDate field (as the app saves one), a second enrollment in another course, and a plain student; the Missing sort follows the new numbers (browser and Node clocks pinned together, Wed 16 Dec 2026 10:00 AM in the zone the run tests)',
+        fn: async ({ browser, base }) => i643WithClocks(async setNode => {
+            const zone = process.env.SHOPFLOW_TEST_TZ || NEW_YORK;
+            const { page, errors, context } = await b22Open(browser, base, { zone });
+            try {
+                setNode(await page.evaluate(() => Date.now()));   // Node's clock to the page's pinned instant
+                assert(await page.evaluate(() => getTodayString()) === '2026-12-16', 'page clock not pinned to Dec 16');
+                assert(new Date().toISOString().slice(0, 10) === new Date(b10Time(zone, '10:00')).toISOString().slice(0, 10), 'Node clock not pinned');
+                const ids = await b22Seed(page);   // E1 (period 1: Ada, Liam, Maya, Noah) and E3 (period 2); winter break Dec 21 - Jan 1
+                const who = await page.evaluate(async ids => {
+                    const now = new Date().toISOString();
+                    const year = await getActiveSchoolYear();
+                    const [ada, liam, maya, noah] = ids.studentIds;
+                    const bridge = ids.activityId;   // E1, Dec 1-11
+                    await db.activities.update(bridge, { dueDate: '2026-12-11' });   // carries the old dueDate field too (as b15Seed's), so causes 1-3 show alone
+                    const bracket = await db.activities.add({ name: 'Fake Shelf Bracket', classId: ids.classId, startDate: '2026-12-07', endDate: '2026-12-11', status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });   // no dueDate field
+                    const factoryB = await db.activities.add({ name: 'Fake Mini Factory B', classId: ids.e3, startDate: '2026-12-07', endDate: '2026-12-11', dueDate: '2026-12-11', status: 'active', scoringType: 'complete-incomplete', createdAt: now, updatedAt: now });
+                    const kai = await db.students.add({ firstName: 'Kai', lastName: 'Example', name: 'Kai Example', email: 'kai@example.test', classId: ids.classId, status: 'active', anonId: 'STU-TEST-6', createdAt: now, updatedAt: now });
+                    await db.enrollments.add({ studentId: kai, period: '1', schoolYear: year, createdAt: now });
+                    await db.enrollments.add({ studentId: kai, period: '2', schoolYear: year, createdAt: now });   // second enrollment: E3
+                    const sub = (studentId, activityId, extra) => db.submissions.add({ studentId, activityId, status: 'submitted', createdAt: now, ...extra });
+                    // Ada: the plain student (control): Fake Bridge Build past due, nothing handed in
+                    await sub(ada, bracket);
+                    // Liam: an extension on Fake Bridge Build to Fri Dec 18 (past today), not started
+                    await sub(liam, bridge, { status: 'not-started', dueDate: '2026-12-18', extendedAt: now });
+                    await sub(liam, bracket);
+                    // Maya: Extended time, 2 school days (this device): Fri Dec 11 -> Mon Dec 14 -> Tue Dec 15; a no-school day on Dec 15 moves it to Wed Dec 16, not past due today
+                    await sub(maya, bracket);
+                    const flagged = accommodations.set(await db.students.get(maya), 'extended-time', true, 2);
+                    const ni = (await db.settings.get('non-instructional-days')).value;
+                    await db.settings.put({ key: 'non-instructional-days', value: [...ni, { name: 'Fake teacher work day', type: 'no-school', start: '2026-12-15', end: null }] });
+                    // Noah: Fake Shelf Bracket (no dueDate field) past due, nothing handed in
+                    await sub(noah, bridge);
+                    // Kai: everything in E1 handed in; E3's Fake Mini Factory B past due, nothing handed in
+                    await sub(kai, bridge); await sub(kai, bracket);
+                    return { ada, liam, maya, noah, kai, factoryB, flagged };
+                }, ids);
+                assert(who.flagged === true, 'Extended time not saved');
+                // The rule's numbers (D3: dueDateFor over the assignments of student.classId, not started or no submission)
+                const want = { [who.ada]: '1', [who.liam]: '0', [who.maya]: '0', [who.noah]: '1', [who.kai]: '0' };
+                const label = { [who.ada]: 'plain', [who.liam]: 'extension', [who.maya]: 'no-school day', [who.noah]: 'no dueDate field', [who.kai]: 'second enrollment' };
+                await page.evaluate(id => pages.course.open(id, { tab: 'students' }), ids.classId); await page.waitForTimeout(900);
+                const f1 = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#course-students-table tbody tr')].map(r => [r.dataset.studentId, (r.querySelector('[data-col="missing"]') || {}).textContent])));
+                assert(Object.keys(f1).length === 5, 'rows: ' + JSON.stringify(f1));
+                const d3 = {};
+                for (const sid of Object.keys(want)) {
+                    d3[sid] = await page.evaluate(async sid => {
+                        await pages.studentDetail.render(Number(sid));
+                        await pages.studentDetail.renderAssignmentsTab();
+                        const sw = document.querySelector('#student-assignments-content [data-assign-filter="missing"]');
+                        return sw ? ((/\((\d+)\)/.exec(sw.textContent) || [])[1] || null) : null;
+                    }, sid);
+                }
+                const seen = Object.keys(want).map(sid => `${label[sid]}: F1 ${f1[sid]}, D3 ${d3[sid]}, rule ${want[sid]}`).join('; ');
+                for (const sid of Object.keys(want)) {
+                    assert(d3[sid] === want[sid], `D3 ${label[sid]}: ${d3[sid]} (${seen})`);
+                    assert(f1[sid] === d3[sid], `F1 ${label[sid]}: ${f1[sid]} vs D3 ${d3[sid]} (${seen})`);
+                }
+                // The Missing sort reads the same numbers
+                await page.evaluate(id => pages.course.open(id, { tab: 'students' }), ids.classId); await page.waitForTimeout(600);
+                await page.click('#course-students-table [data-sort="missing"]'); await page.waitForTimeout(350);
+                await page.click('#course-students-table [data-sort="missing"]'); await page.waitForTimeout(350);
+                const order = await page.evaluate(() => [...document.querySelectorAll('#course-students-table th')].find(t => t.querySelector('[data-sort="missing"]')).getAttribute('aria-sort') + ':' + [...document.querySelectorAll('#course-students-table [data-col="missing"]')].map(c => c.textContent).join());
+                assert(order === 'descending:1,1,0,0,0', 'missing sort: ' + order);
+                assert(real(errors).length === 0, 'page errors: ' + real(errors).join(' | '));
+            } finally { await context.close(); }
+        })
     }
 ];
 

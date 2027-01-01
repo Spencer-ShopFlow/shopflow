@@ -258,6 +258,21 @@ const studentPage = {
 
     // ---- D3, Assignments ----
     ASSIGN_FILTERS: [['all', 'All'], ['current', 'Current'], ['missing', 'Missing'], ['done', 'Done']],
+    // I649 (i649): D3's Missing rule, in one place. An assignment is missing for a student when its due date for
+    // that student (dueDateFor: their extension, else endDate moved on by this device's Extended time over the
+    // no-school days) is before today and nothing was handed in (no submission, or one not started). D3's cards
+    // and filter count read it, and so does the course page's Students table (F1, courseData.missingCount).
+    isMissing: function(a, sub, student, today, niDays) {
+        const due = dueDateFor(a, sub, { student, nonInstructionalDays: niDays || [] });
+        return !!(due && due < today) && (!sub || sub.status === 'not-started');
+    },
+    // D3's "Missing (n)": the student's class's assignments (student.classId, as classActivities), their own
+    // submissions (deleted ones left out, as assignmentRows)
+    missingCount: function(student, activities, submissions, today, niDays) {
+        const subs = new Map(submissions.filter(x => x.studentId === student.id && !x.deletedAt).map(x => [x.activityId, x]));
+        return excludeDeleted(activities).filter(a => a.classId === student.classId)
+            .filter(a => this.isMissing(a, subs.get(a.id) || null, student, today, niDays)).length;
+    },
     assignmentRows: function(d) {
         const s = d.student;
         const today = getTodayString();
@@ -267,8 +282,7 @@ const studentPage = {
             const sub = subs.get(a.id) || null;
             const status = sub ? sub.status : 'not-started';
             const due = dueDateFor(a, sub, { student: s, nonInstructionalDays: niDays });
-            const pastDue = !!(due && due < today);
-            const missing = pastDue && (!sub || sub.status === 'not-started');
+            const missing = this.isMissing(a, sub, s, today, niDays);   // I649: the one rule (F1 reads it too)
             const current = !!(a.startDate && a.endDate && a.startDate <= today && today <= a.endDate);
             const done = status === 'submitted' || status === 'graded';
             const pos = current ? getSchoolDayPosition(today, a.startDate, a.endDate, niDays) : null;

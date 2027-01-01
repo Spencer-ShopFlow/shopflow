@@ -136,7 +136,9 @@ const formImport = {
             await db.submissions.update(existing.id, {
                 attempts, status: 'submitted', gradedAt: null, gradedBy: null, statusSetBy: null, markOnly: false,
                 score: null, rubricScores: {}, feedback: '',
-                formResponses, formFeedback, submittedAt: ts, updatedAt: now
+                formResponses, formFeedback, submittedAt: ts, updatedAt: now,
+                // I646: the moved scores leave a reset marker each, so a sync can't bring them back
+                ...(existing.rubricScores || existing.rubricScoreTimes ? { rubricScoreTimes: rubricMerge.resetAll(existing, now) } : {})
             });
             return 'new-attempt';
         }

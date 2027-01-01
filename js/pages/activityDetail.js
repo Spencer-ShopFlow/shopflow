@@ -2653,55 +2653,85 @@ pages.activityDetail = {
         return this.saveRubricScore(activityId, studentId, criterion.name, level);
     },
 
-    saveRubricScore: async function(activityId, studentId, criterionName, level) {
+    // I646 (path h): rubric taps for one student and assignment are saved one after another. A
+    // second tap waits for the first save to finish (a promise chain keyed by the pair, removed
+    // when it empties); taps on other students don't wait. A failed save shows its toast as before
+    // and never blocks the next tap.
+    _rubricQueue: new Map(),
+
+    saveRubricScore: function(activityId, studentId, criterionName, level) {
+        const key = JSON.stringify([activityId, studentId]);
+        const queue = this._rubricQueue;
+        const before = queue.get(key) || Promise.resolve();
+        const run = before.then(() => this._saveRubricScoreNow(activityId, studentId, criterionName, level));
+        const tail = run.catch(() => {});
+        queue.set(key, tail);
+        tail.then(() => { if (queue.get(key) === tail) queue.delete(key); });
+        return run;
+    },
+
+    _saveRubricScoreNow: async function(activityId, studentId, criterionName, level) {
         try {
-            const existing = await db.submissions
-                .where('activityId').equals(activityId)
-                .filter(s => s.studentId === studentId)
-                .first();
-
-            let rubricScores = existing?.rubricScores || {};
-            // Toggle: if already selected, deselect
-            if (rubricScores[criterionName] === level) {
-                delete rubricScores[criterionName];
-            } else {
-                rubricScores[criterionName] = level;
-            }
-
-            // Auto-set to graded if all criteria have been scored
+            // Read the assignment first: only database work may wait inside the transaction below
             const activityForRubric = await db.activities.get(activityId);
             const allCriteria = activityForRubric?.rubric?.criteria || [];
-            const allScored = allCriteria.length > 0 && allCriteria.every(c => rubricScores[c.name]);
-            
-            // i435: a placeholder row (markOnly) still not started counts as no row, as for an unmarked student
-            const placeholder = !!(existing && existing.markOnly && (existing.status || 'not-started') === 'not-started');
-            const newStatus = allScored ? 'graded' : ((!placeholder && existing?.status) || 'in-progress');
-            const oldStatus = existing?.status || 'not-started';
-            const data = {
-                activityId: activityId,
-                studentId: studentId,
-                rubricScores: rubricScores,
-                status: newStatus,
-                score: existing?.score || null,
-                feedback: existing?.feedback || '',
-                updatedAt: new Date().toISOString()
-            };
-            if (existing && existing.markOnly) data.markOnly = false;   // i435
-            // Sprint 13.5: Set/clear gradedAt on status transition
-            if (newStatus === 'graded' && oldStatus !== 'graded') {
-                data.gradedAt = new Date().toISOString();
-            } else if (newStatus !== 'graded' && oldStatus === 'graded') {
-                data.gradedAt = null;
-            } else if (existing?.gradedAt) {
-                data.gradedAt = existing.gradedAt;
-            }
 
-            if (existing) {
-                await db.submissions.update(existing.id, data);
-            } else {
-                data.submittedAt = new Date().toISOString();
-                await db.submissions.add(data);
-            }
+            // I646: read the row, change this one criterion and write, in one transaction, so a
+            // second save can never write back a copy read before this one wrote. The row is found
+            // by (activityId, studentId), so two first taps make one row, never two.
+            await db.transaction('rw', db.submissions, async () => {
+                const existing = await db.submissions
+                    .where('activityId').equals(activityId)
+                    .filter(s => s.studentId === studentId)
+                    .first();
+
+                const now = new Date().toISOString();
+                const rubricScores = { ...(existing?.rubricScores || {}) };
+                // I646: the time of each criterion's last score or reset; a reset deletes the score
+                // and keeps its time (a reset marker), so an older score can't come back by sync
+                const rubricScoreTimes = { ...(existing?.rubricScoreTimes || {}) };
+                // Toggle: if already selected, deselect
+                if (rubricScores[criterionName] === level) {
+                    delete rubricScores[criterionName];
+                } else {
+                    rubricScores[criterionName] = level;
+                }
+                rubricScoreTimes[criterionName] = now;
+
+                // Auto-set to graded if all criteria have been scored
+                const allScored = allCriteria.length > 0 && allCriteria.every(c => rubricScores[c.name]);
+
+                // i435: a placeholder row (markOnly) still not started counts as no row, as for an unmarked student
+                const placeholder = !!(existing && existing.markOnly && (existing.status || 'not-started') === 'not-started');
+                const newStatus = allScored ? 'graded' : ((!placeholder && existing?.status) || 'in-progress');
+                const oldStatus = existing?.status || 'not-started';
+                const data = {
+                    activityId: activityId,
+                    studentId: studentId,
+                    rubricScores: rubricScores,
+                    rubricScoreTimes: rubricScoreTimes,
+                    status: newStatus,
+                    score: existing?.score || null,
+                    feedback: existing?.feedback || '',
+                    updatedAt: now
+                };
+                if (existing && existing.markOnly) data.markOnly = false;   // i435
+                // Sprint 13.5: Set/clear gradedAt on status transition
+                if (newStatus === 'graded' && oldStatus !== 'graded') {
+                    data.gradedAt = now;
+                } else if (newStatus !== 'graded' && oldStatus === 'graded') {
+                    data.gradedAt = null;
+                } else if (existing?.gradedAt) {
+                    data.gradedAt = existing.gradedAt;
+                }
+
+                if (existing) {
+                    await db.submissions.update(existing.id, data);
+                } else {
+                    data.submittedAt = now;
+                    await db.submissions.add(data);
+                }
+            });
             driveSync.markDirty();
             // Re-render using cached student list (sort is applied inside renderSubmissions)
             const activityReload = await db.activities.get(activityId);

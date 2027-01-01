@@ -29768,13 +29768,20 @@ const tests = [
                 await P.saveFeedback(aid, b, 'Fake: tidy the title block.');
             }, { aid: ids.activityId, b, skill: sk.skill });
             await page.waitForTimeout(400);
+            let recsTimes = null;
             const recs = await page.evaluate(async ({ aid, ss }) => {
                 const drop = o => { const c = { ...o }; ['id', 'uid', 'createdAt', 'updatedAt', 'submittedAt', 'gradedAt', 'observedAt', 'studentId', 'entityId', 'statusSetAt', 'device', 'lastModifiedBy'].forEach(k => delete c[k]); return c; };
                 // Keys sorted at every depth. (v1 passed Object.keys(...) to JSON.stringify as its replacer: that list
                 // is an allow-list at every depth, so nested objects such as rubricScores came out as {}.)
                 const stable = v => Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'
                     : (v && typeof v === 'object') ? '{' + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}' : JSON.stringify(v);
-                const sort = arr => arr.map(o => stable(drop(o))).sort();
+                // B18 meeting I646 (Beta 10 recipe 1b, test only): I646 stamps each rubric criterion with the wall-clock time of its tap
+                // (rubricScoreTimes), which differs between the two paths. Compare its criteria (sorted keys) and check every time is ISO.
+                const badTimes = []; let timesSeen = 0;
+                const times = o => { if (!o || o.rubricScoreTimes === undefined) return o; const c = { ...o }; const t = c.rubricScoreTimes || {};
+                    Object.values(t).forEach(v => { timesSeen++; if (!(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(v) && !isNaN(Date.parse(v)))) badTimes.push(v); });
+                    c.rubricScoreTimes = Object.keys(t).sort(); return c; };
+                const sort = arr => arr.map(o => stable(drop(times(o)))).sort();
                 const out = {};
                 for (const s of ss) {
                     out[s] = {
@@ -29784,8 +29791,9 @@ const tests = [
                         levels: sort((await db.skillLevels.toArray()).filter(l => l.studentId === s && !l.deletedAt).map(l => ({ skillId: l.skillId, level: l.level })))
                     };
                 }
-                return out;
-            }, { aid: ids.activityId, ss: [a, a2, b, b2] });
+                return { out, badTimes, timesSeen };
+            }, { aid: ids.activityId, ss: [a, a2, b, b2] }).then(r => { recsTimes = { badTimes: r.badTimes, timesSeen: r.timesSeen }; return r.out; });
+            assert(recsTimes.badTimes.length === 0, 'rubricScoreTimes values that are not ISO times: ' + JSON.stringify(recsTimes.badTimes));
             for (const k of ['marks', 'sub', 'obs', 'levels']) {
                 assert(JSON.stringify(recs[a][k]) === JSON.stringify(recs[b][k]), `${k} differ (Step 2 vs today's functions): ` + JSON.stringify(recs[a][k]) + ' vs ' + JSON.stringify(recs[b][k]));
             }
